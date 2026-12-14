@@ -14,7 +14,7 @@
 
     <!-- 统计卡片 -->
     <el-row :gutter="16">
-      <el-col :span="6" v-for="card in cards" :key="card.title">
+      <el-col :xs="12" :sm="12" :md="6" v-for="card in cards" :key="card.title">
         <div class="stat-card hover-lift" :style="{ '--accent': card.accent, '--accent-soft': card.soft }">
           <div class="stat-top">
             <div class="stat-icon"><el-icon :size="20"><component :is="card.icon" /></el-icon></div>
@@ -29,17 +29,17 @@
 
     <el-row :gutter="16" class="section-row">
       <!-- 最近销售订单 -->
-      <el-col :span="15">
+      <el-col :xs="24" :md="15">
         <div class="panel">
           <div class="panel-head">
             <div class="panel-title"><span class="title-mark"></span>最近销售订单</div>
             <el-button link type="primary" @click="$router.push('/sales/orders')">查看全部 →</el-button>
           </div>
-          <el-table :data="recentSales" size="large" border class="order-table">
+          <el-table :data="recentSales" :size="narrow ? 'small' : 'large'" border class="order-table">
             <el-table-column prop="docNo" label="单号" min-width="150">
               <template #default="{ row }"><span class="mono doc-no">{{ row.docNo }}</span></template>
             </el-table-column>
-            <el-table-column prop="orderDate" label="日期" width="120" />
+            <el-table-column v-if="!narrow" prop="orderDate" label="日期" width="120" />
             <el-table-column label="金额" align="right" min-width="120">
               <template #default="{ row }"><span class="amount">¥ {{ money(row.totalAmount) }}</span></template>
             </el-table-column>
@@ -54,7 +54,7 @@
       </el-col>
 
       <!-- 经营概览 -->
-      <el-col :span="9">
+      <el-col :xs="24" :md="9">
         <div class="panel">
           <div class="panel-head">
             <div class="panel-title"><span class="title-mark"></span>经营概览</div>
@@ -91,7 +91,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, onUnmounted, computed } from 'vue'
 import {
   TrendCharts, Money, WarningFilled, Wallet, Sunny,
   ShoppingCart, Box, Sell, Document, DataAnalysis
@@ -104,6 +104,13 @@ import { useUserStore } from '@/store/user'
 
 const userStore = useUserStore()
 const loading = ref(true)
+/* 窄屏下订单表放不下四列，日期列让位，避免横向滚动遮住金额 */
+const narrow = ref(false)
+const mq = window.matchMedia('(max-width: 640px)')
+const syncNarrow = () => { narrow.value = mq.matches }
+syncNarrow()
+mq.addEventListener('change', syncNarrow)
+onUnmounted(() => mq.removeEventListener('change', syncNarrow))
 const recentSales = ref<any[]>([])
 const profit = ref<any>({ revenue: 0, cost: 0, grossProfit: 0, margin: 0 })
 const warningCount = ref(0)
@@ -260,6 +267,30 @@ onMounted(async () => {
   padding: 20px 22px;
 }
 .quick-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
+
+/* ---------- 窄屏：卡片降级、面板通栏、留白收紧 ---------- */
+@media (max-width: 1100px) {
+  .quick-grid { grid-template-columns: repeat(3, 1fr); }
+}
+/* md 断点以下是单列堆叠，需要补上列间距 */
+@media (max-width: 991px) {
+  .section-row .el-col + .el-col .panel { margin-top: 14px; }
+}
+@media (max-width: 900px) {
+  .greet-title { font-size: 21px; }
+  .greeting { margin-bottom: 18px; }
+  .stat-card { padding: 16px 16px 18px; }
+  .stat-value { font-size: 24px; }
+  .panel { padding: 16px 16px 18px; }
+}
+@media (max-width: 640px) {
+  .greet-title { font-size: 19px; }
+  .greet-badge { display: none; }
+  .stat-value { font-size: 22px; }
+  .stat-label { margin-top: 6px; }
+  .stat-desc { display: none; }
+  .quick-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+}
 .quick-item {
   display: flex; flex-direction: column; align-items: center; gap: 10px;
   padding: 18px 8px;

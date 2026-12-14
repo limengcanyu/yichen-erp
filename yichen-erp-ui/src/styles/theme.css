@@ -751,3 +751,72 @@ a { color: var(--el-color-primary); text-decoration: none; }
 /* ---- 5. 按钮按压反馈：轻微下沉，替代"只变深"的廉价感 ---- */
 .el-button:not(.is-disabled):active { transform: translateY(.5px) scale(.995); }
 .el-table .el-button.is-link:active { transform: none; }
+
+/* ============================================================
+   响应式（全局）
+   Element Plus 的弹窗/抽屉宽度来自 inline style，窄屏必须 !important 才压得住。
+   ============================================================ */
+@media (max-width: 900px) {
+  /* 弹窗不越界，页眉页脚收窄 */
+  .el-dialog {
+    width: calc(100vw - 24px) !important;
+    max-width: 100%;
+    margin-top: 4vh !important;
+    margin-bottom: 4vh !important;
+  }
+  .el-dialog__header { padding: 12px 46px 12px 16px; }
+  .el-dialog__body { padding: 16px; }
+  .el-dialog__footer { padding: 10px 16px; }
+  /* 抽屉占满屏宽 */
+  .el-drawer { width: 100% !important; max-width: 100%; }
+  .el-drawer__header { padding: 12px 16px; }
+  .el-drawer__body { padding: 14px 16px 18px; }
+  .doc-total__value { font-size: 17px; }
+  .doc-drawer-title { gap: 8px; }
+  .doc-drawer-title .no { font-size: 12px; }
+}
+
+@media (max-width: 640px) {
+  .el-main > .el-card > .el-card__body,
+  .el-main > div > .el-card > .el-card__body { padding: 14px 12px 16px; }
+  .el-main .toolbar { gap: 8px; margin-bottom: 12px; padding-bottom: 12px; }
+  /* 筛选控件等分一行，主操作按钮独占一行靠右，方便拇指点击 */
+  .el-main .toolbar > .el-input,
+  .el-main .toolbar > .el-select,
+  .el-main .toolbar > .el-date-editor {
+    width: auto !important;
+    flex: 1 1 132px;
+    min-width: 0;
+  }
+  .el-main .toolbar > .el-button[style*="margin-left: auto"] {
+    flex: 1 1 100%;
+    margin-left: 0 !important;
+  }
+  .el-main .el-pagination { margin-top: 12px; justify-content: center; }
+  .el-main .el-pagination__total { display: none; }
+  .el-main .el-table { font-size: 12.5px; }
+  .el-main .el-table .cell { padding: 0 8px; }
+  /* 弹窗页脚两个按钮等分，避免右侧挤成一团 */
+  .el-dialog__footer { display: flex; gap: 8px; }
+  .el-dialog__footer .el-button { flex: 1; margin-left: 0 !important; }
+  .doc-add { height: 38px; }
+  .doc-section__title { margin-bottom: 10px; }
+  /* 弹窗/抽屉里的两列表单在手机上一列一列堆，否则 el-col :span=12 只剩 90px 可读宽度 */
+  .el-dialog .el-row > .el-col,
+  .el-drawer .el-row > .el-col {
+    flex: 0 0 100% !important;
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+  .el-dialog .el-form-item,
+  .el-drawer .el-form-item { margin-bottom: 12px; }
+  /* 固定操作列在手机上会遮住大半个表格（300px 宽 vs 390px 屏宽），
+     改为随表滚动放到最右，让单据号等信息先可读 */
+  .el-main .el-table .el-table-fixed-column--right,
+  .el-main .el-table .el-table-fixed-column--left {
+    position: static !important;
+    box-shadow: none !important;
+  }
+  .el-main .el-table .el-table-fixed-column--right::before,
+  .el-main .el-table .el-table-fixed-column--right::after { display: none !important; }
+}

@@ -25,6 +25,13 @@
     <!-- 右侧登录表单 -->
     <div class="login-side">
       <div class="login-card">
+        <div class="mobile-brand">
+          <div class="mb-mark"><el-icon :size="18"><Connection /></el-icon></div>
+          <div class="mb-text">
+            <div class="mb-name">易宸 ERP</div>
+            <div class="mb-sub">ENTERPRISE SUITE</div>
+          </div>
+        </div>
         <div class="login-head">
           <div class="login-title">欢迎回来</div>
           <div class="login-sub">登录您的账户，继续管理工作</div>
@@ -159,9 +166,33 @@ async function handleLogin() {
 }
 .login-tip code { font-family: var(--font-mono); background: var(--bg-muted); padding: 2px 6px; border-radius: 4px; color: var(--brand-600); }
 
+/* 窄屏品牌行：品牌墙隐藏后，用一行小标识把品牌感接住 */
+.mobile-brand { display: none; }
+
 /* ---- 响应式 ---- */
 @media (max-width: 900px) {
   .brand-wall { display: none; }
-  .login-side { padding: 24px; }
+  .login-side { padding: 24px 20px; }
+  .mobile-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 26px;
+  }
+  .mb-mark {
+    width: 34px; height: 34px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 9px;
+    color: #fff;
+    background: linear-gradient(135deg, var(--brand-400), var(--brand-600));
+    box-shadow: 0 4px 12px var(--btn-primary-shadow);
+  }
+  .mb-name { font-size: 15px; font-weight: 600; letter-spacing: 1px; color: var(--text-primary); }
+  .mb-sub { font-size: 8.5px; letter-spacing: 1.5px; color: var(--text-placeholder); margin-top: 2px; }
+}
+@media (max-width: 420px) {
+  .login-side { padding: 20px 16px; }
+  .login-title { font-size: 24px; }
+  .login-card { max-width: 100%; }
 }
 </style>

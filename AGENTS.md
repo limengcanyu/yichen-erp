@@ -176,6 +176,15 @@ mvn test    # H2 内存库，无需 Docker
   - 空态：全站列表页的空态其实是 `el-table` 自带的"暂无数据"，不是 `el-empty`（只有工作台/报表用 el-empty）。给 `.el-table__empty-text` 加 `flex-column` + `::before` 的 42px 托盘图标（`mask` + `background: var(--ink-300)` 才能随主题变色，直接 background-image 写死颜色在暗色下不对），`min-height: 168px`
   - 主内容滚动条改 10px 细条，静止 22% 灰、hover 42%，用 `background-clip: content-box` 做内缩
   - 验收：过渡类挂载、切页滚动复位（600→0）、空态图标/字号、暗色遮罩配色、按压反馈规则共 7 项断言；21 菜单回归 21/21、8 主题 8/8、build 通过、0 JS 错误
+- **窄屏响应式（≤1100 / ≤900 / ≤640 三档）**：
+  - 工作台用 Element 的响应式栅格 `:xs/:sm/:md` 而不是自己写媒体查询：统计卡 `12/12/6`、订单与概览 `24/24/15|9`。注意 `md` 断点是 ≥992，所以 768–991 区间列会堆叠，但 el-col 堆叠后**没有纵向间距**，必须补 `@media (max-width: 991px) { .el-col + .el-col .panel { margin-top: 14px } }`
+  - 手机端最近订单表放不下四列，用 `matchMedia('(max-width: 640px)')` 驱动 `narrow`，`v-if` 关掉日期列并把 `size` 降为 small；不要用 CSS 隐藏单元格，el-table 是 fixed 布局，隐藏 td 会留下 colgroup 空列
+  - 顶栏精简：隐藏 `crumb-root`/`crumb-sep`（只留当前页名）、环境徽标、分隔线、用户名，header 64→56px；页头隐藏右侧日期
+  - 弹窗与抽屉宽度来自 inline style（`width: 880px` / `size="600px"`），窄屏必须 `width: calc(100vw - 24px) !important` / `width: 100% !important` 才压得住；页脚两个按钮 `flex: 1` 等分
+  - **固定操作列在手机上是灾难**：300px 的 `fixed="right"` 会盖住 390px 屏的 4/5，只剩单号可见。做法是 `@media (max-width:640px) .el-table-fixed-column--right { position: static !important }` 让它随表滚动，一行全局 CSS 修好 14 个列表页
+  - 弹窗里的 `el-col :span="12"` 在 366px 宽下每列只剩 90px（下拉框显示"选…"），窄屏统一 `flex: 0 0 100%` 让它整行堆叠
+  - 登录页品牌墙 <900px 隐藏后只剩裸表单，补了一个 34px 品牌标记 + 名称的 `.mobile-brand` 行，别让窄屏失去品牌感
+  - 验收：390/768 两档 7 页审计无横向溢出，手机端侧栏抽屉开合与跳转收起、弹窗贴边、抽屉整屏、分页居中、表单单列共 14 项断言全过；宽屏 21 菜单 21/21、8 主题 8/8、单据弹窗 21 项、build 通过、0 JS 错误
 
 **关键坑（新增）：**
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错

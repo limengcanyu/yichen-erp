@@ -906,6 +906,30 @@ onUnmounted(() => {
 .ph-date { font-size: 11.5px; color: var(--text-placeholder); font-variant-numeric: tabular-nums; }
 
 .main { padding: 20px 8px 24px 8px; overflow-y: auto; }
+
+/* ============ 窄屏适配 ============
+   1100px 以下侧栏转抽屉（逻辑在 script 里），这里只管顶栏与页头收窄：
+   面包屑保留当前页名、隐藏根级与分隔符，环境徽标与日期让位给内容。 */
+@media (max-width: 900px) {
+  .header { height: 56px; padding: 0 12px 0 6px; }
+  .breadcrumb { font-size: 13px; }
+  .breadcrumb .crumb-root,
+  .breadcrumb .crumb-sep { display: none; }
+  .env-badge,
+  .divider-v { display: none; }
+  .main { padding: 14px 8px 20px; }
+  .page-header { align-items: flex-start; margin-bottom: 12px; gap: 10px; }
+  .ph-title { font-size: 19px; }
+  .ph-date { display: none; }
+}
+@media (max-width: 640px) {
+  .header { padding: 0 10px 0 2px; }
+  .user-name,
+  .user-caret { display: none; }
+  .user-chip { padding: 4px; }
+  .ph-title { font-size: 18px; }
+  .ph-eyebrow { font-size: 10px; letter-spacing: .12em; }
+}
 </style>
 
 <style>
