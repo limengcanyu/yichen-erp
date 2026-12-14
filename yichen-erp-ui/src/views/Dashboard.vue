@@ -1,75 +1,108 @@
 <template>
-  <div v-loading="loading">
+  <div v-loading="loading" class="dashboard">
+    <!-- 问候条 -->
+    <div class="greeting">
+      <div>
+        <h1 class="greet-title">{{ greeting }}，{{ userStore.realName || '管理员' }}</h1>
+        <p class="greet-desc">{{ today }} · 这是今天的经营概览</p>
+      </div>
+      <div class="greet-badge">
+        <el-icon :size="15"><Sunny /></el-icon>
+        数据实时更新
+      </div>
+    </div>
+
+    <!-- 统计卡片 -->
     <el-row :gutter="16">
       <el-col :span="6" v-for="card in cards" :key="card.title">
-        <el-card class="stat-card" shadow="hover">
-          <div class="stat-icon" :style="{ background: card.color }">
-            <el-icon :size="22"><component :is="card.icon" /></el-icon>
+        <div class="stat-card hover-lift" :style="{ '--accent': card.accent, '--accent-soft': card.soft }">
+          <div class="stat-top">
+            <div class="stat-icon"><el-icon :size="20"><component :is="card.icon" /></el-icon></div>
+            <span class="stat-trend" :class="card.trendType">{{ card.trend }}</span>
           </div>
-          <div class="stat-label">{{ card.title }}</div>
           <div class="stat-value">{{ card.value }}</div>
+          <div class="stat-label">{{ card.title }}</div>
           <div class="stat-desc">{{ card.desc }}</div>
-        </el-card>
+        </div>
       </el-col>
     </el-row>
 
-    <el-row :gutter="16" style="margin-top:16px">
-      <el-col :span="14">
-        <el-card shadow="never">
-          <template #header>
-            <div class="card-header">
-              <span>最近销售订单</span>
-              <el-button link type="primary" @click="$router.push('/sales/orders')">查看全部 →</el-button>
-            </div>
-          </template>
-          <el-table :data="recentSales" size="small" border>
-            <el-table-column prop="docNo" label="单号" width="150" />
+    <el-row :gutter="16" class="section-row">
+      <!-- 最近销售订单 -->
+      <el-col :span="15">
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="title-mark"></span>最近销售订单</div>
+            <el-button link type="primary" @click="$router.push('/sales/orders')">查看全部 →</el-button>
+          </div>
+          <el-table :data="recentSales" size="large" border class="order-table">
+            <el-table-column prop="docNo" label="单号" min-width="150">
+              <template #default="{ row }"><span class="mono doc-no">{{ row.docNo }}</span></template>
+            </el-table-column>
             <el-table-column prop="orderDate" label="日期" width="120" />
-            <el-table-column label="金额" align="right">
-              <template #default="{ row }">¥ {{ money(row.totalAmount) }}</template>
+            <el-table-column label="金额" align="right" min-width="120">
+              <template #default="{ row }"><span class="amount">¥ {{ money(row.totalAmount) }}</span></template>
             </el-table-column>
             <el-table-column label="状态" width="100" align="center">
               <template #default="{ row }">
-                <el-tag :type="statusTag(row.status)" size="small">{{ statusText(row.status) }}</el-tag>
+                <el-tag :type="statusTag(row.status)" size="small" effect="light">{{ statusText(row.status) }}</el-tag>
               </template>
             </el-table-column>
           </el-table>
-          <el-empty v-if="!recentSales.length" description="暂无销售订单" :image-size="60" />
-        </el-card>
+          <el-empty v-if="!recentSales.length" description="暂无销售订单" :image-size="64" />
+        </div>
       </el-col>
-      <el-col :span="10">
-        <el-card shadow="never">
-          <template #header><span>经营概览</span></template>
+
+      <!-- 经营概览 -->
+      <el-col :span="9">
+        <div class="panel">
+          <div class="panel-head">
+            <div class="panel-title"><span class="title-mark"></span>经营概览</div>
+            <el-tag size="small" type="info" effect="plain">累计</el-tag>
+          </div>
           <div class="overview">
-            <div class="ov-row"><span>营业收入</span><b>¥ {{ money(profit.revenue) }}</b></div>
-            <div class="ov-row"><span>营业成本</span><b>¥ {{ money(profit.cost) }}</b></div>
-            <div class="ov-row"><span>毛利润</span><b class="profit">¥ {{ money(profit.grossProfit) }}</b></div>
-            <div class="ov-row"><span>毛利率</span><b>{{ Number(profit.margin || 0).toFixed(1) }}%</b></div>
-            <el-divider />
+            <div class="ov-row"><span>营业收入</span><b class="mono">¥ {{ money(profit.revenue) }}</b></div>
+            <div class="ov-row"><span>营业成本</span><b class="mono">¥ {{ money(profit.cost) }}</b></div>
+            <div class="ov-row"><span>毛利润</span><b class="mono profit">¥ {{ money(profit.grossProfit) }}</b></div>
+            <div class="margin-block">
+              <div class="margin-head"><span>毛利率</span><b class="mono">{{ Number(profit.margin || 0).toFixed(1) }}%</b></div>
+              <div class="margin-track"><div class="margin-fill" :style="{ width: marginWidth }"></div></div>
+            </div>
+            <el-divider class="ov-divider" />
             <div class="ov-row"><span>库存 SKU</span><b>{{ stockSku }}</b></div>
-            <div class="ov-row"><span>库存总量</span><b>{{ stockQty }}</b></div>
+            <div class="ov-row"><span>库存总量</span><b class="mono">{{ stockQty }}</b></div>
             <div class="ov-row"><span>客户 / 供应商</span><b>{{ customers }} / {{ suppliers }}</b></div>
           </div>
-        </el-card>
+        </div>
       </el-col>
     </el-row>
 
-    <el-card class="welcome-card" style="margin-top:16px" shadow="never">
-      <template #header><span>欢迎使用易宸 ERP</span></template>
-      <p>采购、销售、库存、财务、经营分析等核心模块已接入真实数据。使用左侧菜单进入各功能，或直接访问接口文档：</p>
-      <p><code>http://localhost:18080/doc.html</code></p>
-    </el-card>
+    <!-- 快捷入口 -->
+    <div class="quick-panel">
+      <div class="panel-head"><div class="panel-title"><span class="title-mark"></span>快捷入口</div></div>
+      <div class="quick-grid">
+        <div v-for="q in quickLinks" :key="q.path" class="quick-item hover-lift" @click="$router.push(q.path)">
+          <div class="quick-icon" :style="{ color: q.color, background: q.soft }"><el-icon :size="20"><component :is="q.icon" /></el-icon></div>
+          <span>{{ q.title }}</span>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import { Money, TrendCharts, WarningFilled, Wallet } from '@element-plus/icons-vue'
+import {
+  TrendCharts, Money, WarningFilled, Wallet, Sunny,
+  ShoppingCart, Box, Sell, Document, DataAnalysis
+} from '@element-plus/icons-vue'
 import { listSalesOrders } from '@/api/sales'
 import { listStocks, listWarnings } from '@/api/inventory'
 import { listReceivables, profitReport } from '@/api/finance'
 import { customerApi, supplierApi } from '@/api/base'
+import { useUserStore } from '@/store/user'
 
+const userStore = useUserStore()
 const loading = ref(true)
 const recentSales = ref<any[]>([])
 const profit = ref<any>({ revenue: 0, cost: 0, grossProfit: 0, margin: 0 })
@@ -81,21 +114,36 @@ const stockQty = ref(0)
 const customers = ref(0)
 const suppliers = ref(0)
 
+const now = new Date()
+const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
+const today = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 ${weekdays[now.getDay()]}`
+const hour = now.getHours()
+const greeting = hour < 6 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好'
+
 const money = (v: any) => Number(v || 0).toFixed(2)
 const statusText = (s: string) => ({ DRAFT: '草稿', SUBMITTED: '待审批', APPROVED: '已审批', POSTED: '已过账', VOID: '已作废', CLOSED: '已关闭' }[s] || s)
 const statusTag = (s: string) => ({ APPROVED: 'success', POSTED: 'success', DRAFT: 'info', SUBMITTED: 'warning', VOID: 'danger', CLOSED: 'info' }[s] || 'info')
+const marginWidth = computed(() => `${Math.max(0, Math.min(100, Number(profit.value.margin || 0)))}%`)
 
-// 每个请求独立兜底，任一接口失败不影响整页
 const safe = async (fn: () => Promise<any>, fallback: any): Promise<any> => {
   try { return await fn() } catch { return fallback }
 }
 
+// 图标底色/主色统一引用 CSS 变量，随主题自动换肤
 const cards = computed(() => [
-  { title: '销售收入', value: '¥ ' + money(profit.value.revenue), desc: '累计营业收入', icon: TrendCharts, color: '#e8f3ff' },
-  { title: '待审批单据', value: String(pendingCount.value), desc: '草稿 / 待提交', icon: Money, color: '#fff4e5' },
-  { title: '库存预警', value: String(warningCount.value), desc: '低于安全库存', icon: WarningFilled, color: '#fef0f0' },
-  { title: '应收余额', value: '¥ ' + money(receivableTotal.value), desc: '未核销金额', icon: Wallet, color: '#f0f9eb' }
+  { title: '销售收入', value: '¥ ' + money(profit.value.revenue), desc: '累计营业收入', icon: TrendCharts, accent: 'var(--brand-500)', soft: 'var(--brand-50)', trend: '实时', trendType: 'neutral' },
+  { title: '待审批单据', value: String(pendingCount.value), desc: '草稿 / 待提交', icon: Money, accent: 'var(--color-warning)', soft: 'var(--warning-surface)', trend: '待处理', trendType: 'warn' },
+  { title: '库存预警', value: String(warningCount.value), desc: '低于安全库存', icon: WarningFilled, accent: 'var(--color-danger)', soft: 'var(--danger-surface)', trend: warningCount.value ? '需关注' : '正常', trendType: warningCount.value ? 'danger' : 'neutral' },
+  { title: '应收余额', value: '¥ ' + money(receivableTotal.value), desc: '未核销金额', icon: Wallet, accent: 'var(--color-info)', soft: 'var(--info-surface)', trend: '未结清', trendType: 'neutral' }
 ])
+
+const quickLinks = [
+  { path: '/purchase/orders', title: '采购订单', icon: ShoppingCart, color: 'var(--brand-500)', soft: 'var(--brand-50)' },
+  { path: '/inventory/stocks', title: '库存台账', icon: Box, color: 'var(--color-warning)', soft: 'var(--warning-surface)' },
+  { path: '/sales/orders', title: '销售订单', icon: Sell, color: 'var(--color-info)', soft: 'var(--info-surface)' },
+  { path: '/finance/vouchers', title: '财务凭证', icon: Document, color: 'var(--brand-400)', soft: 'var(--brand-50)' },
+  { path: '/report/analysis', title: '经营分析', icon: DataAnalysis, color: 'var(--brand-600)', soft: 'var(--brand-100)' }
+]
 
 onMounted(async () => {
   const emptyPage = { records: [], total: 0 }
@@ -120,7 +168,6 @@ onMounted(async () => {
   stockSku.value = stocks.length
   stockQty.value = stocks.reduce((sum: number, r: any) => sum + Number(r.quantity || 0), 0)
 
-  // 统计各业务模块草稿/待审批单据
   const [po, ro, ic, it] = await Promise.all([
     safe(() => import('@/api/purchase').then(m => m.listOrders({ pageNum: 1, pageSize: 100 })), emptyPage),
     safe(() => listSalesOrders({ pageNum: 1, pageSize: 100 }), emptyPage),
@@ -139,15 +186,88 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.stat-card { text-align: center; position: relative; padding-top: 8px; }
-.stat-icon { width: 44px; height: 44px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; color: #409eff; margin-bottom: 6px; }
-.stat-label { color: #909399; font-size: 13px; }
-.stat-value { font-size: 26px; font-weight: 600; margin: 6px 0; color: #303133; }
-.stat-desc { color: #c0c4cc; font-size: 12px; }
-.card-header { display: flex; justify-content: space-between; align-items: center; }
-.overview .ov-row { display: flex; justify-content: space-between; padding: 7px 2px; font-size: 14px; color: #606266; }
-.overview .ov-row b { color: #303133; }
-.overview .ov-row b.profit { color: #d46b08; }
-.welcome-card p { color: #606266; line-height: 1.8; margin: 4px 0; }
-code { background: #f5f7fa; padding: 2px 6px; border-radius: 4px; }
+.dashboard { max-width: 1500px; }
+
+/* 问候条 */
+.greeting { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-6); }
+.greet-title { font-size: 24px; font-weight: 600; color: var(--ink-900); }
+.greet-desc { font-size: 13px; color: var(--text-secondary); margin-top: 6px; }
+.greet-badge {
+  display: flex; align-items: center; gap: 7px;
+  font-size: 12px; color: var(--brand-600);
+  background: var(--brand-50);
+  border: 1px solid var(--brand-100);
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+}
+
+/* 统计卡片 */
+.stat-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-lg);
+  padding: 20px 22px;
+}
+.stat-top { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 14px; }
+.stat-icon {
+  width: 42px; height: 42px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: flex; align-items: center; justify-content: center;
+}
+.stat-trend { font-size: 11px; padding: 3px 8px; border-radius: var(--radius-pill); font-weight: 500; }
+.stat-trend.neutral { color: var(--text-secondary); background: var(--bg-muted); }
+.stat-trend.warn { color: var(--color-warning); background: var(--warning-surface); }
+.stat-trend.danger { color: var(--color-danger); background: var(--danger-surface); }
+.stat-value { font-size: 28px; font-weight: 600; color: var(--ink-900); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.stat-label { font-size: 13px; font-weight: 500; color: var(--ink-700); margin-top: 8px; }
+.stat-desc { font-size: 12px; color: var(--text-placeholder); margin-top: 3px; }
+
+/* 面板 */
+.section-row { margin-top: 16px; }
+.panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-lg);
+  padding: 20px 22px;
+  height: 100%;
+}
+.panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+.panel-title { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 600; color: var(--ink-900); }
+.title-mark { width: 3px; height: 15px; border-radius: 2px; background: var(--brand-500); }
+.doc-no { color: var(--ink-700); font-size: 13px; }
+.amount { font-weight: 600; color: var(--ink-900); font-variant-numeric: tabular-nums; }
+.order-table :deep(.el-table__header th) { background: var(--bg-muted); color: var(--ink-700); font-weight: 500; }
+
+/* 经营概览 */
+.overview .ov-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; font-size: 13px; color: var(--text-regular); }
+.overview .ov-row b { color: var(--ink-900); font-size: 14px; }
+.overview .ov-row b.profit { color: var(--brand-600); }
+.margin-block { padding: 12px 0 4px; }
+.margin-head { display: flex; justify-content: space-between; font-size: 13px; color: var(--text-regular); margin-bottom: 8px; }
+.margin-head b { color: var(--brand-600); font-size: 14px; }
+.margin-track { height: 7px; background: var(--bg-muted); border-radius: var(--radius-pill); overflow: hidden; }
+.margin-fill { height: 100%; background: linear-gradient(90deg, var(--brand-400), var(--brand-600)); border-radius: var(--radius-pill); transition: width var(--dur-slow) var(--ease); }
+.ov-divider { margin: 12px 0; }
+
+/* 快捷入口 */
+.quick-panel {
+  margin-top: 16px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-lg);
+  padding: 20px 22px;
+}
+.quick-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; }
+.quick-item {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 18px 8px;
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  font-size: 13px; font-weight: 500; color: var(--ink-700);
+  background: var(--bg-surface);
+}
+.quick-icon { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; }
 </style>

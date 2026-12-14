@@ -1,0 +1,299 @@
+/* ============================================================
+   易宸 ERP · 主题覆盖
+   通过 Element Plus CSS 变量让原生组件统一换肤，
+   并提供全局基础样式与通用工具类。依赖 tokens.css。
+   ============================================================ */
+
+:root {
+  /* ---- Element Plus 主色 → 跟随当前主题的 brand 色阶 ---- */
+  --el-color-primary: var(--brand-500);
+  --el-color-primary-light-3: var(--brand-400);
+  --el-color-primary-light-5: var(--brand-300);
+  --el-color-primary-light-7: var(--brand-200);
+  --el-color-primary-light-8: var(--brand-100);
+  --el-color-primary-light-9: var(--brand-50);
+  --el-color-primary-dark-2: var(--brand-600);
+
+  --el-color-success: #2d7d5a;
+  --el-color-success-light-3: #5a9c7f;
+  --el-color-success-light-5: #83b79e;
+  --el-color-success-light-7: #afd4c2;
+  --el-color-success-light-9: #edf6f1;
+  --el-color-success-dark-2: #226348;
+
+  --el-color-warning: #b7791f;
+  --el-color-warning-light-3: #c89549;
+  --el-color-warning-light-5: #d9af75;
+  --el-color-warning-light-9: #fdf6e7;
+  --el-color-warning-dark-2: #94611a;
+
+  --el-color-danger: #c0392b;
+  --el-color-danger-light-3: #ce6055;
+  --el-color-danger-light-5: #dc8a82;
+  --el-color-danger-light-9: #fdefed;
+  --el-color-danger-dark-2: #9a2e23;
+
+  --el-color-info: #3a6ea5;
+  --el-color-info-light-3: #6589b6;
+  --el-color-info-light-9: #eef3f9;
+  --el-color-info-dark-2: #2f5885;
+
+  /* ---- Element Plus 表面 / 文字 / 边框（跟随主题） ---- */
+  --el-bg-color: var(--bg-surface);
+  --el-bg-color-page: var(--bg-page);
+  --el-bg-color-overlay: var(--bg-surface);
+  --el-fill-color-blank: var(--bg-surface);
+  --el-fill-color-light: var(--bg-page);
+  --el-fill-color: var(--bg-muted);
+  --el-border-color-extra-light-import: var(--bg-muted);
+  --el-fill-color-dark: var(--ink-200);
+
+  --el-text-color-primary: var(--ink-900);
+  --el-text-color-regular: var(--ink-700);
+  --el-text-color-secondary: var(--ink-500);
+  --el-text-color-placeholder: var(--ink-400);
+  --el-text-color-disabled: var(--ink-300);
+
+  --el-border-color: var(--ink-200);
+  --el-border-color-light: var(--ink-100);
+  --el-border-color-lighter: var(--border-color-light);
+  --el-border-color-extra-light: var(--bg-muted);
+  --el-border-color-dark: var(--ink-300);
+
+  /* ---- 表格 / 分隔线（跟随主题） ---- */
+  --el-table-border-color: var(--border-color-light);
+  --el-table-header-bg-color: var(--bg-muted);
+  --el-table-tr-bg-color: var(--bg-surface);
+  --el-table-row-hover-bg-color: var(--bg-page);
+  --el-fill-color-extra-light: var(--bg-muted);
+
+  /* ---- Element Plus 圆角 / 字体 ---- */
+  --el-border-radius-base: var(--radius-sm);
+  --el-border-radius-small: 4px;
+  --el-border-radius-round: var(--radius-pill);
+  --el-border-radius-circle: 50%;
+  --el-font-family: var(--font-sans);
+  --el-font-size-base: var(--text-base);
+
+  /* ---- Element Plus 阴影 ---- */
+  --el-box-shadow-light: var(--shadow-sm);
+  --el-box-shadow: var(--shadow-md);
+  --el-box-shadow-dark: var(--shadow-lg);
+}
+
+/* ---- 全局基础 ---- */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body, #app { height: 100%; margin: 0; padding: 0; }
+
+body {
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  color: var(--text-primary);
+  background: var(--bg-page);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, p { margin: 0; }
+
+a { color: var(--el-color-primary); text-decoration: none; }
+
+/* ---- 滚动条 ---- */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--ink-300); border-radius: var(--radius-pill); }
+::-webkit-scrollbar-thumb:hover { background: var(--ink-400); }
+
+/* ---- 通用工具类 ---- */
+.page-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+}
+
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-5);
+}
+.page-head .title { font-size: var(--text-xl); font-weight: 600; color: var(--text-primary); }
+.page-head .desc { font-size: var(--text-sm); color: var(--text-secondary); margin-top: 2px; }
+
+.stat-label { color: var(--text-secondary); font-size: var(--text-sm); }
+
+.text-secondary { color: var(--text-secondary); }
+.text-muted { color: var(--text-placeholder); }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+/* ---- 卡片悬浮微交互 ---- */
+.hover-lift { transition: transform var(--dur) var(--ease), box-shadow var(--dur) var(--ease); }
+.hover-lift:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
+
+/* ---- 数字等宽对齐（表格金额） ---- */
+.el-table .cell { font-variant-numeric: tabular-nums; }
+
+/* ============================================================
+   亚克力质感按钮
+   - primary：品牌实色 + 顶部内高光 + 斜向微光 + 柔和投影
+   - default：品牌浅底 + 细描边（不再是空白无层次）
+   - danger：保持实色醒目，仅加极淡高光
+   质感令牌定义在 tokens.css，随主题自动换色。
+   ============================================================ */
+
+/* primary 主按钮 */
+.el-button--primary {
+  border-color: var(--brand-500);
+  background-image: linear-gradient(180deg, var(--btn-gloss) 0%, transparent 46%),
+                    linear-gradient(135deg, var(--btn-sheen) 0%, transparent 55%);
+  box-shadow: inset 0 1px 0 var(--btn-gloss), var(--btn-primary-shadow);
+  transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur) var(--ease), filter var(--dur-fast) var(--ease);
+}
+.el-button--primary:hover {
+  background-color: var(--brand-600);
+  border-color: var(--brand-600);
+  box-shadow: inset 0 1px 0 var(--btn-gloss), var(--btn-primary-shadow-hover);
+  transform: translateY(-1px);
+}
+.el-button--primary:active {
+  transform: translateY(0);
+  box-shadow: inset 0 2px 4px rgba(0, 0, 0, .16);
+}
+
+/* default 次按钮：浅底色 */
+.el-button:not(.el-button--primary):not(.el-button--danger):not(.is-text):not(.is-link):not(.is-plain) {
+  background-color: var(--btn-ghost-bg);
+  border-color: var(--btn-ghost-border);
+  color: var(--btn-ghost-color);
+}
+.el-button:not(.el-button--primary):not(.el-button--danger):not(.is-text):not(.is-link):not(.is-plain):hover {
+  background-color: var(--btn-ghost-hover-bg);
+  border-color: var(--brand-200);
+  color: var(--brand-700);
+}
+
+/* danger 危险按钮：实色 + 极淡高光，保持警示度 */
+.el-button--danger {
+  background-image: linear-gradient(180deg, var(--btn-gloss) 0%, transparent 46%);
+  box-shadow: inset 0 1px 0 var(--btn-gloss), 0 3px 10px -2px rgba(192, 57, 43, .4);
+}
+
+/* 圆角统一到令牌 */
+.el-button { border-radius: var(--radius-sm); }
+
+/* ============================================================
+   暗色主题：语义色的浅色底改为深色底，避免刺眼
+   ============================================================ */
+[data-theme="dark"] {
+  --el-color-success: #3fbf8e;
+  --el-color-success-light-3: #349e76;
+  --el-color-success-light-5: #2c8061;
+  --el-color-success-light-7: #23634b;
+  --el-color-success-light-9: var(--success-surface);
+  --el-color-success-dark-2: #4fd0a0;
+
+  --el-color-danger-light-9: var(--danger-surface);
+  --el-color-warning-light-9: var(--warning-surface);
+  --el-color-info-light-9: var(--info-surface);
+
+  /* 暗色下提亮 info/warning 主色，保证操作列胶囊与标签有足够对比 */
+  --el-color-info: #6ea8dc;
+  --el-color-warning: #e0a94a;
+
+  --el-color-primary-light-9: var(--brand-950);
+}
+
+/* ============================================================
+   表格操作列：link 文字按钮 → 轻量胶囊
+   - 浅色底 + 半透明细边，颜色由 currentColor 派生 → 自动跟随 primary/danger/success/warning/info 语义色与主题
+   - hover 加深并微微上浮，静止克制不抢戏
+   - 仅作用于 .el-table 内，不影响表单/卡片中的文字链接
+   ============================================================ */
+.el-table .el-button.is-link {
+  height: 26px;
+  padding: 0 9px;
+  margin: 2px 4px 2px 0;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  background-color: color-mix(in srgb, currentColor 9%, transparent);
+  border: 0.5px solid color-mix(in srgb, currentColor 22%, transparent);
+  transition: background-color var(--dur-fast) var(--ease),
+              border-color var(--dur-fast) var(--ease),
+              transform var(--dur-fast) var(--ease),
+              box-shadow var(--dur-fast) var(--ease);
+}
+.el-table .el-button.is-link:hover {
+  background-color: color-mix(in srgb, currentColor 16%, transparent);
+  border-color: color-mix(in srgb, currentColor 34%, transparent);
+  transform: translateY(-1px);
+  box-shadow: 0 2px 6px color-mix(in srgb, currentColor 18%, transparent);
+}
+.el-table .el-button.is-link:active {
+  transform: translateY(0);
+  box-shadow: none;
+}
+.el-table .el-button.is-link.is-disabled,
+.el-table .el-button.is-link:disabled {
+  opacity: .5;
+  transform: none;
+  box-shadow: none;
+}
+
+/* ============================================================
+   侧栏折叠后的子菜单浮层
+   菜单本身是深色透明底+浅色字，浮层会继承导致浅字配浅底看不清
+   这里显式给出卡片式浮层配色，随主题/暗色自适应
+   ============================================================ */
+.el-menu--popup-container .el-menu--popup,
+.el-menu--popup {
+  background: var(--bg-surface) !important;
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  min-width: 148px;
+}
+.el-menu--popup-container .el-menu--popup .el-menu-item,
+.el-menu--popup .el-menu-item {
+  height: 38px;
+  line-height: 38px;
+  margin: 2px 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-regular) !important;
+  font-size: 13px;
+}
+.el-menu--popup-container .el-menu--popup .el-menu-item:hover,
+.el-menu--popup .el-menu-item:hover {
+  background: var(--bg-muted) !important;
+  color: var(--text-primary) !important;
+}
+.el-menu--popup-container .el-menu--popup .el-menu-item.is-active,
+.el-menu--popup .el-menu-item.is-active {
+  background: var(--brand-500) !important;
+  color: #fff !important;
+}
+
+/* ---- 浮层（tooltip / dropdown / popover）统一走主题表面色，暗色下不再是浅灰块 ---- */
+.el-popper.is-light {
+  background: var(--bg-surface);
+  border-color: var(--border-color-light);
+  color: var(--text-primary);
+}
+.el-popper.is-light .el-popper__arrow::before {
+  background: var(--bg-surface);
+  border-color: var(--border-color-light);
+}
+
+/* ---- 浮层（tooltip / dropdown / popover）统一走主题表面色，暗色下不再是浅灰块 ---- */
+.el-popper.is-light {
+  background: var(--bg-surface);
+  border-color: var(--border-color-light);
+  color: var(--text-primary);
+}
+.el-popper.is-light .el-popper__arrow::before {
+  background: var(--bg-surface);
+  border-color: var(--border-color-light);
+}

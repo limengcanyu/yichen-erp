@@ -1,0 +1,234 @@
+/* ============================================================
+   易宸 ERP · 设计令牌 (Design Tokens)
+   默认方案：沉稳墨绿 (Calm Forest)
+   :root 为默认主题；[data-theme="xxx"] 覆盖品牌色阶即可换肤。
+   所有组件/页面只引用语义令牌，不写死色值。
+   注意：语义色 success/warning/danger/info 保持稳定，不随主题变化。
+   ============================================================ */
+:root {
+  /* ---------- L1 品牌墨绿色阶 ---------- */
+  --brand-50:  #edf6f1;
+  --brand-100: #d3e8dd;
+  --brand-200: #a7d1bc;
+  --brand-300: #79b69a;
+  --brand-400: #4a9a78;
+  --brand-500: #2d7d5a;   /* 主色 */
+  --brand-600: #226348;
+  --brand-700: #1b503a;
+  --brand-800: #16402f;
+  --brand-900: #123527;
+  --brand-950: #0c261c;
+
+  /* ---------- L1 中性色（微暖灰） ---------- */
+  --ink-50:  #f7f8f6;
+  --ink-100: #eef0ec;
+  --ink-200: #e2e6df;
+  --ink-300: #cbd2c9;
+  --ink-400: #9aa69c;
+  --ink-500: #6f7d74;
+  --ink-600: #526058;
+  --ink-700: #3a463f;
+  --ink-800: #25302a;
+  --ink-900: #17201b;
+
+  /* ---------- L1 语义色 ---------- */
+  --color-success: #2d7d5a;
+  --color-warning: #b7791f;
+  --color-danger:  #c0392b;
+  --color-info:    #3a6ea5;
+
+  --success-surface: #edf6f1;
+  --warning-surface: #fdf6e7;
+  --danger-surface:  #fdefed;
+  --info-surface:    #eef3f9;
+
+  /* ---------- L2 语义表面与文字 ---------- */
+  --bg-page:      #f6f8f5;   /* 米白页面底 */
+  --bg-surface:   #ffffff;   /* 卡片 */
+  --bg-muted:     #f2f5f0;   /* 次级填充 */
+  --bg-sidebar:   var(--brand-950);
+  --bg-sidebar-sub: #103024;
+
+  --text-primary:   var(--ink-900);
+  --text-regular:   var(--ink-700);
+  --text-secondary: var(--ink-500);
+  --text-placeholder: var(--ink-400);
+  --text-inverse:   #ffffff;
+  --text-sidebar:   #b9cdc2;
+  --text-sidebar-active: #ffffff;
+
+  --border-color:      var(--ink-200);
+  --border-color-light: var(--ink-100);
+
+  /* ---------- L1 字体 ---------- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: "SF Mono", "JetBrains Mono", Consolas, monospace;
+
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 26px;
+  --text-3xl: 32px;
+
+  /* ---------- L1 间距刻度（4px 基准） ---------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* ---------- L1 圆角 ---------- */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  /* ---------- L1 阴影（柔和、微绿调） ---------- */
+  --shadow-xs: 0 1px 2px rgba(18, 53, 39, .05);
+  --shadow-sm: 0 2px 8px rgba(18, 53, 39, .06);
+  --shadow-md: 0 6px 20px rgba(18, 53, 39, .08);
+  --shadow-lg: 0 16px 40px rgba(18, 53, 39, .12);
+
+  /* ---------- L1 动效 ---------- */
+  --ease: cubic-bezier(.4, 0, .2, 1);
+  --dur-fast: .16s;
+  --dur: .24s;
+  --dur-slow: .36s;
+
+  /* ---------- 玻璃/亚克力按钮质感令牌（随主题自动变） ---------- */
+  --btn-gloss: rgba(255, 255, 255, .22);       /* 顶部内高光 */
+  --btn-sheen: rgba(255, 255, 255, .10);       /* 斜向微光 */
+  --btn-primary-shadow: 0 4px 14px -2px rgba(45, 125, 90, .42);
+  --btn-primary-shadow-hover: 0 6px 20px -2px rgba(45, 125, 90, .55);
+  --btn-ghost-bg: var(--brand-50);             /* default 按钮浅底 */
+  --btn-ghost-border: var(--brand-100);
+  --btn-ghost-color: var(--brand-700);
+  --btn-ghost-hover-bg: var(--brand-100);
+}
+
+/* ============================================================
+   主题 2：专业靛蓝 (Indigo)
+   ============================================================ */
+[data-theme="indigo"] {
+  --brand-50:#eef2ff; --brand-100:#e0e7ff; --brand-200:#c7d2fe; --brand-300:#a5b4fc;
+  --brand-400:#7c8ff0; --brand-500:#4f63d2; --brand-600:#3f51b5; --brand-700:#35429a;
+  --brand-800:#2c377d; --brand-900:#242e63; --brand-950:#1a2249;
+  --bg-page:#f6f7fc; --bg-muted:#f0f2fb;
+  --bg-sidebar:var(--brand-950); --bg-sidebar-sub:#1c254f;
+  --text-sidebar:#c2caf0;
+  --btn-primary-shadow:0 4px 14px -2px rgba(79,99,210,.42);
+  --btn-primary-shadow-hover:0 6px 20px -2px rgba(79,99,210,.55);
+}
+
+/* ============================================================
+   主题 3：青碧科技 (Teal)
+   ============================================================ */
+[data-theme="teal"] {
+  --brand-50:#ecfdf8; --brand-100:#cdf5e8; --brand-200:#9ae9d3; --brand-300:#66d9bd;
+  --brand-400:#2fbf9e; --brand-500:#0e9f83; --brand-600:#0b826b; --brand-700:#096954;
+  --brand-800:#095344; --brand-900:#094438; --brand-950:#062c25;
+  --bg-page:#f4faf7; --bg-muted:#eef7f3;
+  --bg-sidebar:var(--brand-950); --bg-sidebar-sub:#083a30;
+  --text-sidebar:#b3e4d6;
+  --btn-primary-shadow:0 4px 14px -2px rgba(14,159,131,.42);
+  --btn-primary-shadow-hover:0 6px 20px -2px rgba(14,159,131,.55);
+}
+
+/* ============================================================
+   主题 4：暖橙活力 (Amber)
+   ============================================================ */
+[data-theme="amber"] {
+  --brand-50:#fff7ed; --brand-100:#ffedd5; --brand-200:#fed7aa; --brand-300:#fdba74;
+  --brand-400:#f59a45; --brand-500:#e07b1a; --brand-600:#bf6413; --brand-700:#9a4f10;
+  --brand-800:#7a3f0e; --brand-900:#63340e; --brand-950:#452208;
+  --bg-page:#fdf9f4; --bg-muted:#fbf3e9;
+  --bg-sidebar:var(--brand-950); --bg-sidebar-sub:#4a2709;
+  --text-sidebar:#f0d5b8;
+  --btn-primary-shadow:0 4px 14px -2px rgba(224,123,26,.42);
+  --btn-primary-shadow-hover:0 6px 20px -2px rgba(224,123,26,.55);
+}
+
+/* ============================================================
+   主题 5：紫罗兰 (Violet)
+   ============================================================ */
+[data-theme="violet"] {
+  --brand-50:#f5f3ff; --brand-100:#ede9fe; --brand-200:#ddd6fe; --brand-300:#c4b5fd;
+  --brand-400:#a78bfa; --brand-500:#7c5cd6; --brand-600:#6845c4; --brand-700:#5735a6;
+  --brand-800:#472c88; --brand-900:#3b276f; --brand-950:#291b50;
+  --bg-page:#f8f6fd; --bg-muted:#f3effb;
+  --bg-sidebar:var(--brand-950); --bg-sidebar-sub:#2e1f59;
+  --text-sidebar:#d6cbf5;
+  --btn-primary-shadow:0 4px 14px -2px rgba(124,92,214,.42);
+  --btn-primary-shadow-hover:0 6px 20px -2px rgba(124,92,214,.55);
+}
+
+/* ============================================================
+   主题 6：酒红 (Wine)
+   ============================================================ */
+[data-theme="wine"] {
+  --brand-50:#fdf3f4; --brand-100:#f9e2e5; --brand-200:#f0c5cb; --brand-300:#e59ca7;
+  --brand-400:#d16e7e; --brand-500:#b84558; --brand-600:#9e3547; --brand-700:#822b3a;
+  --brand-800:#6b2531; --brand-900:#58212b; --brand-950:#3d161d;
+  --bg-page:#fdf7f8; --bg-muted:#faf0f1;
+  --bg-sidebar:var(--brand-950); --bg-sidebar-sub:#461a22;
+  --text-sidebar:#edc9cf;
+  --btn-primary-shadow:0 4px 14px -2px rgba(184,69,88,.42);
+  --btn-primary-shadow-hover:0 6px 20px -2px rgba(184,69,88,.55);
+}
+
+/* ============================================================
+   主题 7：靛青 (Cyan-Blue)
+   ============================================================ */
+[data-theme="cyan"] {
+  --brand-50:#ecf9fc; --brand-100:#d0eff6; --brand-200:#a3dfed; --brand-300:#71c9e0;
+  --brand-400:#3eaccb; --brand-500:#1589ab; --brand-600:#0f6f8d; --brand-700:#115a72;
+  --brand-800:#134a5e; --brand-900:#153e4e; --brand-950:#0d2a36;
+  --bg-page:#f4fafc; --bg-muted:#edf6f9;
+  --bg-sidebar:var(--brand-950); --bg-sidebar-sub:#0f3444;
+  --text-sidebar:#b8dfe9;
+  --btn-primary-shadow:0 4px 14px -2px rgba(21,137,171,.42);
+  --btn-primary-shadow-hover:0 6px 20px -2px rgba(21,137,171,.55);
+}
+
+/* ============================================================
+   主题 8：暗黑 (Dark) — 反转中性色与表面
+   ============================================================ */
+[data-theme="dark"] {
+  --brand-50:#16302a; --brand-100:#1c4035; --brand-200:#256b52; --brand-300:#2f9d72;
+  --brand-400:#3fbf8e; --brand-500:#4fd0a0; --brand-600:#3eb18a; --brand-700:#338f70;
+  --brand-800:#2c735b; --brand-900:#235c49; --brand-950:#163a2e;
+
+  /* ink 色阶保持"文字语义"：数值越大颜色越深字越重，但暗色下整体保持高亮，
+     否则页面里用 --ink-900/700 作文字的地方会变成深色字配深色底而看不见 */
+  --ink-50:#1c231e; --ink-100:#252e28; --ink-200:#323c35; --ink-300:#4a584f;
+  --ink-400:#7d8b84; --ink-500:#9aa89f; --ink-600:#b5c1b8; --ink-700:#d0d9d2;
+  --ink-800:#e0e7e1; --ink-900:#f0f4f1;
+
+  --bg-page:#111613; --bg-surface:#1b221d; --bg-muted:#252e28;
+  --bg-sidebar:#0c100e; --bg-sidebar-sub:#131a16;
+  --text-primary:var(--ink-900); --text-regular:var(--ink-700); --text-secondary:var(--ink-500);
+  --text-placeholder:var(--ink-400); --text-inverse:#111613;
+  --text-sidebar:#9db1a5; --text-sidebar-active:#ffffff;
+  --border-color:#39463d; --border-color-light:#2b352e;
+
+  --success-surface:#173328; --warning-surface:#3a2f16;
+  --danger-surface:#3a201e; --info-surface:#1b2c3c;
+
+  --shadow-xs:0 1px 2px rgba(0,0,0,.3);
+  --shadow-sm:0 2px 8px rgba(0,0,0,.35);
+  --shadow-md:0 6px 20px rgba(0,0,0,.4);
+  --shadow-lg:0 16px 40px rgba(0,0,0,.5);
+
+  --btn-gloss:rgba(255,255,255,.16); --btn-sheen:rgba(255,255,255,.07);
+  --btn-primary-shadow:0 4px 14px -2px rgba(79,208,160,.3);
+  --btn-primary-shadow-hover:0 6px 20px -2px rgba(79,208,160,.42);
+  --btn-ghost-bg:#1f3a2e; --btn-ghost-border:#295442;
+  --btn-ghost-color:#7fd9ae; --btn-ghost-hover-bg:#295442;
+}
