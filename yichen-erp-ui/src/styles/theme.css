@@ -301,7 +301,9 @@ a { color: var(--el-color-primary); text-decoration: none; }
   box-shadow: var(--shadow-xs);
 }
 .el-main > .el-card > .el-card__body,
-.el-main > div > .el-card > .el-card__body { padding: 18px 20px 20px; }
+.el-main > div > .el-card > .el-card__body {
+  padding: var(--d-card-py) var(--d-card-px) var(--d-card-pb);
+}
 /* 一页多卡片（如开放平台）时给后续卡片留间距 */
 .el-main > div > .el-card + .el-card { margin-top: 14px; }
 
@@ -310,9 +312,9 @@ a { color: var(--el-color-primary); text-decoration: none; }
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-bottom: 14px;
-  padding-bottom: 14px;
+  gap: var(--d-toolbar-gap);
+  margin-bottom: var(--d-toolbar-mb);
+  padding-bottom: var(--d-toolbar-mb);
   border-bottom: 1px solid var(--border-color-light);
 }
 /* 页面里大量 inline margin-right 是历史写法，统一交给 gap */
@@ -335,15 +337,15 @@ a { color: var(--el-color-primary); text-decoration: none; }
   border-radius: var(--radius-md);
 }
 .el-main .el-table th.el-table__cell {
-  padding: 10px 0;
+  padding: var(--d-th-py) 0;
   background: var(--bg-muted) !important;
   color: var(--text-secondary);
   font-size: 12.5px;
   font-weight: 600;
 }
 .el-main .el-table th.el-table__cell .cell { line-height: 1.4; }
-.el-main .el-table td.el-table__cell { padding: 9px 0; }
-.el-main .el-table .cell { padding: 0 12px; }
+.el-main .el-table td.el-table__cell { padding: var(--d-td-py) 0; }
+.el-main .el-table .cell { padding: 0 var(--d-cell-px); }
 .el-main .el-table__body tr:hover > td.el-table__cell {
   background: color-mix(in srgb, var(--brand-500) 4%, var(--bg-surface)) !important;
 }
@@ -434,7 +436,7 @@ a { color: var(--el-color-primary); text-decoration: none; }
 .el-dialog__headerbtn:hover { background: var(--bg-muted); }
 .el-dialog__headerbtn .el-dialog__close { color: var(--text-secondary); font-size: 15px; }
 .el-dialog__body {
-  padding: 20px 22px 22px;
+  padding: var(--d-dialog-py) var(--d-dialog-px) calc(var(--d-dialog-px) + 2px);
   color: var(--text-regular);
   font-size: 13px;
 }
@@ -478,7 +480,7 @@ a { color: var(--el-color-primary); text-decoration: none; }
   color: var(--brand-500);
   margin-right: 3px;
 }
-.el-form-item { margin-bottom: 16px; }
+.el-form-item { margin-bottom: var(--d-form-mb); }
 .el-dialog .el-form-item:last-child,
 .el-drawer .el-form-item:last-child { margin-bottom: 0; }
 /* 输入框默认描边偏淡，聚焦时用品牌色细环强化 */

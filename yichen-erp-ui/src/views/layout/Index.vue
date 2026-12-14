@@ -118,17 +118,18 @@
           </div>
         </div>
         <div class="header-right">
-          <el-popover placement="bottom-end" :width="268" trigger="click" popper-class="theme-popper">
+          <el-popover placement="bottom-end" :width="300" trigger="click" popper-class="theme-popper">
             <template #reference>
-              <button class="icon-btn" title="主题设置">
+              <button class="icon-btn" title="偏好设置">
                 <el-icon :size="18"><Brush /></el-icon>
               </button>
             </template>
             <div class="theme-panel">
               <div class="theme-panel-head">
-                <span class="theme-panel-title">主题外观</span>
-                <span class="theme-panel-sub">选择偏好的配色</span>
+                <span class="theme-panel-title">偏好设置</span>
+                <span class="theme-panel-sub">配色、信息密度与圆角，仅对本机生效</span>
               </div>
+
               <div class="theme-grid">
                 <button
                   v-for="t in themeStore.options"
@@ -143,7 +144,45 @@
                   <span class="swatch-name">{{ t.name }}</span>
                 </button>
               </div>
-              <div class="theme-panel-foot">设置会自动保存到本地</div>
+
+              <div class="pref-row">
+                <span class="pref-label">密度</span>
+                <div class="pref-seg">
+                  <button
+                    v-for="d in themeStore.densityOptions"
+                    :key="d.id"
+                    class="pref-seg-btn"
+                    :class="{ active: themeStore.density === d.id }"
+                    :title="d.desc"
+                    @click="themeStore.applyDensity(d.id)"
+                  >
+                    <span class="seg-preview den" :class="d.id"><i></i><i></i><i></i></span>
+                    <span class="seg-name">{{ d.name }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="pref-row">
+                <span class="pref-label">圆角</span>
+                <div class="pref-seg">
+                  <button
+                    v-for="r in themeStore.radiusOptions"
+                    :key="r.id"
+                    class="pref-seg-btn"
+                    :class="{ active: themeStore.radius === r.id }"
+                    :title="r.desc"
+                    @click="themeStore.applyRadius(r.id)"
+                  >
+                    <span class="seg-preview rad" :class="r.id"></span>
+                    <span class="seg-name">{{ r.name }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="theme-panel-foot">
+                <span>偏好已自动保存</span>
+                <button class="pref-reset" @click="themeStore.reset()">恢复默认</button>
+              </div>
             </div>
           </el-popover>
           <div class="env-badge"><span class="env-dot"></span> 生产环境</div>
@@ -651,8 +690,8 @@ onUnmounted(() => {
 /* ---- 态一：默认（40px 紧凑行高） ---- */
 .side-menu :deep(.el-menu-item),
 .side-menu :deep(.el-sub-menu__title) {
-  height: 40px;
-  line-height: 40px;
+  height: var(--d-menu-h);
+  line-height: var(--d-menu-h);
   border-radius: var(--radius-sm);
   margin-bottom: 2px;
   padding-left: 14px !important;
@@ -749,8 +788,8 @@ onUnmounted(() => {
 /* ---- 子项：缩进对齐父级图标，加竖向引导线 ---- */
 .side-menu :deep(.el-sub-menu .el-menu-item) {
   min-width: 0;
-  height: 36px;
-  line-height: 36px;
+  height: var(--d-submenu-h);
+  line-height: var(--d-submenu-h);
   padding-left: 48px !important;
   font-size: 13px;
 }
@@ -972,9 +1011,94 @@ onUnmounted(() => {
 .swatch-name { font-size: 11px; color: var(--text-regular); line-height: 1.2; text-align: center; }
 .theme-swatch.active .swatch-name { color: var(--brand-700); font-weight: 500; }
 .theme-panel-foot {
-  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 16px;
   border-top: 1px solid var(--border-color-light);
   font-size: var(--text-xs);
   color: var(--text-placeholder);
 }
+.pref-reset {
+  border: none;
+  background: none;
+  padding: 3px 6px;
+  margin-right: -6px;
+  border-radius: 4px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: color var(--dur-fast), background var(--dur-fast);
+}
+.pref-reset:hover { color: var(--brand-600); background: var(--brand-50); }
+
+/* ---- 偏好分段控件（密度 / 圆角） ---- */
+.pref-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 16px 11px;
+  border-top: 1px solid var(--border-color-light);
+}
+.pref-label {
+  width: 26px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  letter-spacing: .05em;
+  color: var(--text-secondary);
+}
+.pref-seg {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: calc(var(--radius-sm) + 1px);
+  background: var(--bg-muted);
+}
+.pref-seg-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+}
+.pref-seg-btn:hover { color: var(--text-primary); background: color-mix(in srgb, var(--bg-surface) 65%, transparent); }
+.pref-seg-btn.active {
+  background: var(--bg-surface);
+  border-color: var(--brand-500);
+  color: var(--brand-600);
+  box-shadow: var(--shadow-xs);
+}
+.seg-name { font-size: 10.5px; line-height: 1.1; }
+/* 密度预览：三条横线，行距即密度 */
+.seg-preview.den { display: flex; flex-direction: column; gap: 2px; height: 19px; justify-content: center; }
+.seg-preview.den i {
+  display: block;
+  width: 15px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  opacity: .5;
+}
+/* 三档用行距区分：1.5 / 3.5 / 5.5，肉眼可辨 */
+.seg-preview.den.compact { gap: 1.5px; }
+.seg-preview.den.loose { gap: 5.5px; }
+/* 圆角预览：方形描边，圆角即档位 */
+.seg-preview.rad {
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid currentColor;
+  opacity: .75;
+}
+.seg-preview.rad.sharp { border-radius: 1px; }
+.seg-preview.rad.standard { border-radius: 3.5px; }
+.seg-preview.rad.round { border-radius: 6px; }
 </style>

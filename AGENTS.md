@@ -185,6 +185,16 @@ mvn test    # H2 内存库，无需 Docker
   - 弹窗里的 `el-col :span="12"` 在 366px 宽下每列只剩 90px（下拉框显示"选…"），窄屏统一 `flex: 0 0 100%` 让它整行堆叠
   - 登录页品牌墙 <900px 隐藏后只剩裸表单，补了一个 34px 品牌标记 + 名称的 `.mobile-brand` 行，别让窄屏失去品牌感
   - 验收：390/768 两档 7 页审计无横向溢出，手机端侧栏抽屉开合与跳转收起、弹窗贴边、抽屉整屏、分页居中、表单单列共 14 项断言全过；宽屏 21 菜单 21/21、8 主题 8/8、单据弹窗 21 项、build 通过、0 JS 错误
+- **偏好面板（配色 + 密度 + 圆角）**：
+  - 三项正交，各自一个 html 属性：`data-theme` / `data-density` / `data-radius`，分别持久化到 `erp-theme` / `erp-density` / `erp-radius`，`store/theme.ts` 的 `init()` 一次写全
+  - 密度不写媒体查询、不给每页加类名，走 **`--d-*` 令牌**（`--d-card-py/-px/-pb`、`--d-th-py`、`--d-td-py`、`--d-cell-px`、`--d-toolbar-gap/-mb`、`--d-form-mb`、`--d-dialog-py/-px`、`--d-menu-h/-submenu-h`），`:root` 是标准档，`html[data-density="compact|loose"]` 覆盖。theme.css 里原本写死的 `padding: 18px 20px 20px` 全部改成引用令牌，否则动了 store 页面没反应
+  - **`standard` 不复写属性块**：让 `data-density="standard"` 直接落回 `:root` 默认值，避免三份数值互相漂移（改标准值只改一处）
+  - 圆角只缩放 `--radius-sm/md/lg/xl` 四个刻度（sharp 3/6/9/12、标准 6/10/14/20、round 10/14/20/26），`--radius-pill` 不动
+  - 选择器写成 `html[data-radius="sharp"]`（0,1,1）而不是 `[data-radius=...]`（0,1,0）：后者与 `:root` 同权重，只靠源码顺序取胜，容易被后续插入的块破坏
+  - 侧栏菜单行高也接令牌（40/36 → 紧凑 34/32、宽松 44/40），否则紧凑模式下侧栏明显比内容区松；改行高不影响子项引导线，因为它用 `top/bottom` 定位而非算高度
+  - 分段控件的预览是纯 CSS：密度用三条 2px 横线 + gap 1.5/3.5/5.5 表达行距，圆角用 15px 描边方块 + radius 1/3.5/6；不要用图标库，尺度过小会糊成一团
+  - 面板宽度 300px（4 列色卡 × 8 套），手机端实测 left 34 / right 334 / vw 390 不越界
+  - 验收：偏好面板 13 项（默认值、面板结构、三档密度实测行高 49→41→57、卡片内边距 20→14、圆角 14→9/20、刷新保持、恢复默认、暗色+紧凑叠加）+ 侧栏行高 4 项 + 手机面板 1 项全过；21 菜单 21/21、8 主题 8/8、单据弹窗 21 项、窄屏 11 项、build 通过、0 JS 错误
 
 **关键坑（新增）：**
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错

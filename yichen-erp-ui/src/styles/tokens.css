@@ -232,3 +232,74 @@
   --btn-ghost-bg:#1f3a2e; --btn-ghost-border:#295442;
   --btn-ghost-color:#7fd9ae; --btn-ghost-hover-bg:#295442;
 }
+
+/* ============================================================
+   偏好层：密度（data-density）与圆角（data-radius）
+   这两项与配色正交——ERP 里表格密度对效率的影响比配色更大，
+   所以做成独立的 html 属性，由主题 store 统一写入。
+   ============================================================ */
+
+/* 默认 = 标准密度 */
+:root {
+  --d-card-py: 18px;
+  --d-card-px: 20px;
+  --d-card-pb: 20px;
+  --d-th-py: 10px;
+  --d-td-py: 9px;
+  --d-cell-px: 12px;
+  --d-toolbar-gap: 10px;
+  --d-toolbar-mb: 14px;
+  --d-form-mb: 16px;
+  --d-dialog-py: 20px;
+  --d-dialog-px: 22px;
+  --d-menu-h: 40px;
+  --d-submenu-h: 36px;
+}
+
+/* 紧凑：一屏多看 3~4 行，适合财务/仓管长时间盯表 */
+html[data-density="compact"] {
+  --d-card-py: 12px;
+  --d-card-px: 14px;
+  --d-card-pb: 14px;
+  --d-th-py: 7px;
+  --d-td-py: 5px;
+  --d-cell-px: 10px;
+  --d-toolbar-gap: 8px;
+  --d-toolbar-mb: 10px;
+  --d-form-mb: 12px;
+  --d-dialog-py: 14px;
+  --d-dialog-px: 18px;
+  --d-menu-h: 34px;
+  --d-submenu-h: 32px;
+}
+
+/* 宽松：留白优先，适合演示与触屏 */
+html[data-density="loose"] {
+  --d-card-py: 24px;
+  --d-card-px: 26px;
+  --d-card-pb: 26px;
+  --d-th-py: 13px;
+  --d-td-py: 13px;
+  --d-cell-px: 14px;
+  --d-toolbar-gap: 12px;
+  --d-toolbar-mb: 18px;
+  --d-form-mb: 22px;
+  --d-dialog-py: 24px;
+  --d-dialog-px: 26px;
+  --d-menu-h: 44px;
+  --d-submenu-h: 40px;
+}
+
+/* 圆角：默认值在 :root（6/10/14/20），这里只覆盖两端 */
+html[data-radius="sharp"] {
+  --radius-sm: 3px;
+  --radius-md: 6px;
+  --radius-lg: 9px;
+  --radius-xl: 12px;
+}
+html[data-radius="round"] {
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 26px;
+}
