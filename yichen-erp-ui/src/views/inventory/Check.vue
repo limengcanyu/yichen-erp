@@ -66,6 +66,7 @@
 
     <!-- 新建盘点单 -->
     <el-dialog v-model="formVisible" title="新建盘点单" width="760px" top="6vh">
+      <div class="doc-section__title">单据信息</div>
       <el-form label-width="90px">
         <el-row :gutter="16">
           <el-col :span="12">
@@ -83,6 +84,7 @@
         </el-row>
       </el-form>
 
+      <div class="doc-section__title" style="margin-top: 6px">盘点明细 <span class="count">{{ form.items.length }} 条</span></div>
       <el-table :data="form.items" border size="small">
         <el-table-column label="物料" min-width="180">
           <template #default="{ row }">
@@ -105,13 +107,16 @@
             {{ (Number(row.realQty || 0) - Number(bookMap[row.materialId] || 0)).toFixed(2) }}
           </template>
         </el-table-column>
-        <el-table-column width="60" align="center">
+        <el-table-column label="操作" width="64" align="center">
           <template #default="{ $index }">
-            <el-button link type="danger" @click="form.items.splice($index, 1)">删</el-button>
+            <el-button link type="danger" @click="form.items.splice($index, 1)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
-      <el-button style="margin-top: 8px" @click="addRow">+ 添加物料</el-button>
+      <button type="button" class="doc-add" @click="addRow">
+        <el-icon><Plus /></el-icon>
+        添加物料
+      </button>
 
       <el-form label-width="90px" style="margin-top: 8px">
         <el-form-item label="备注">
@@ -141,7 +146,7 @@
         <el-descriptions-item label="备注" :span="2">{{ detail?.check?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
-      <h4 style="margin: 16px 0 8px">明细（{{ detail?.items?.length || 0 }} 条）</h4>
+      <div class="doc-section__title" style="margin-top: 20px">明细 <span class="count">{{ detail?.items?.length || 0 }} 条</span></div>
       <el-table :data="detail?.items" border size="small">
         <el-table-column label="物料" min-width="150">
           <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
@@ -169,6 +174,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import { materialApi, type BaseData } from '@/api/base'
 import {

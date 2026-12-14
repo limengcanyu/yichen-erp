@@ -160,6 +160,15 @@ mvn test    # H2 内存库，无需 Docker
   - **坑：页面 scoped `.toolbar { display:flex; margin-bottom:12px }` 会盖住全局同名规则**（scoped 带 `[data-v]` 权重更高，且后注入）。做法是批量删掉 17 个文件里的单行 `.toolbar {...}` / `.pager {...}`，样式全部收敛到 theme.css；不删就得在全局加 `!important`
   - 顺带清掉 theme.css 里重复出现两遍的 `.el-popper.is-light` 块
   - 验收：21 页页头一致性与无横向溢出 21/21、全菜单回归 21/21（0 业务错误/0 页面错误）、8 主题 8/8、build 通过、0 JS 错误
+- **单据弹窗与详情抽屉（阶段四）**：单据录入是全站操作最密集的地方，统一外壳写在 `theme.css`，页面只加语义类名
+  - 弹窗：Element Plus 2.14 的 `.el-dialog` 自带 `padding: var(--el-dialog-padding-primary)`，整块被内边距包住，做不了"页眉通栏"效果。解法是把该变量置 0 + `padding: 0`，再让 header/body/footer 各自设 padding，页眉与页脚才有通栏分隔线。页眉 `padding-right: 52px` 给关闭按钮让位，否则长标题会钻到 × 下面
+  - 抽屉：EP 默认 `.el-drawer__header` 有 `margin-bottom: 32px` 且底部无边框，必须覆写 `margin: 0` 才能和页身贴合
+  - 分节：`.doc-section__title` 用 3px 品牌竖条 + 12.5px/600 灰字 + 可选的 `.count` 计数，替代裸 `<h4>`；明细表的行号列（`type="index"`）让"这是第几行"可见
+  - 明细表可编辑态：输入框默认透明无边框，`tr:hover` 才出 1px 描边、聚焦换品牌色环。数据表里塞满输入框时，这样比"每个格子都有框"干净得多
+  - 明细行内的删除按钮**不能沿用全局操作列胶囊**（每行一颗红胶囊太吵），用 `.doc-items .el-table .el-button.is-link` 提高权重退回纯文字，仅 hover 有 10% 当前色底
+  - 合计条 `.doc-total`：虚线分隔 + 右对齐 + 19px 品牌色金额 + `tabular-nums`，录入时数字不会左右跳
+  - 描述列表：EP 的 `.el-descriptions__body .el-descriptions__table.is-bordered .el-descriptions__cell` 权重较高，只写 `.el-descriptions__label` 改不动字号，必须补齐父级选择器
+  - 验收：采购/销售订单新建弹窗 11 项 + 详情抽屉 6 项、入库/出库/凭证/盘点/调拨 5 页回归、暗色弹窗对比度检查，全部 PASS；21 菜单回归 21/21、8 主题 8/8、build 通过、0 JS 错误
 
 **关键坑（新增）：**
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错

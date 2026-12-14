@@ -74,61 +74,89 @@
     />
 
     <!-- 新建 / 编辑 -->
-    <el-dialog v-model="formVisible" :title="form.id ? `编辑订单 - ${form.docNo}` : '新建采购订单'" width="860px" top="6vh">
-      <el-form :model="form" label-width="90px">
-        <el-row :gutter="16">
-          <el-col :span="12">
-            <el-form-item label="供应商" required>
-              <el-select v-model="form.supplierId" placeholder="选择供应商" filterable style="width: 100%">
-                <el-option v-for="s in suppliers" :key="s.id" :label="`${s.code} - ${s.name}`" :value="s.id!" />
-              </el-select>
-            </el-form-item>
-          </el-col>
-          <el-col :span="12">
-            <el-form-item label="订单日期" required>
-              <el-date-picker v-model="form.orderDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
-            </el-form-item>
-          </el-col>
-        </el-row>
-      </el-form>
+    <el-dialog
+      v-model="formVisible"
+      width="880px"
+      top="6vh"
+      :close-on-click-modal="false"
+      :show-close="true"
+    >
+      <template #header>
+        <div class="doc-drawer-title">
+          <span class="t">{{ form.id ? '编辑采购订单' : '新建采购订单' }}</span>
+          <span v-if="form.docNo" class="no">{{ form.docNo }}</span>
+        </div>
+      </template>
 
-      <el-table :data="form.items" border size="small">
-        <el-table-column label="物料" min-width="220">
-          <template #default="{ row }">
-            <el-select v-model="row.materialId" placeholder="选择物料" filterable>
-              <el-option v-for="m in materials" :key="m.id" :label="`${m.code} - ${m.name}`" :value="m.id!" />
-            </el-select>
-          </template>
-        </el-table-column>
-        <el-table-column label="数量" width="160">
-          <template #default="{ row }">
-            <el-input-number v-model="row.quantity" :min="0.0001" :precision="4" :controls="false" style="width: 100%" />
-          </template>
-        </el-table-column>
-        <el-table-column label="单价" width="160">
-          <template #default="{ row }">
-            <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false" style="width: 100%" />
-          </template>
-        </el-table-column>
-        <el-table-column label="金额" width="120" align="right">
-          <template #default="{ row }">¥ {{ ((row.quantity || 0) * (row.price || 0)).toFixed(2) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="70">
-          <template #default="{ $index }">
-            <el-button link type="danger" @click="form.items!.splice($index, 1)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <div class="item-toolbar">
-        <el-button size="small" @click="addItem">添加明细</el-button>
-        <span class="total">合计：¥ {{ formTotal.toFixed(2) }}</span>
+      <div class="doc-section">
+        <div class="doc-section__title">基本信息</div>
+        <el-form :model="form" label-width="82px">
+          <el-row :gutter="18">
+            <el-col :span="12">
+              <el-form-item label="供应商" required>
+                <el-select v-model="form.supplierId" placeholder="选择供应商" filterable style="width: 100%">
+                  <el-option v-for="s in suppliers" :key="s.id" :label="`${s.code} - ${s.name}`" :value="s.id!" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="订单日期" required>
+                <el-date-picker v-model="form.orderDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
+              </el-form-item>
+            </el-col>
+          </el-row>
+        </el-form>
       </div>
 
-      <el-form :model="form" label-width="90px" style="margin-top: 8px">
-        <el-form-item label="备注">
-          <el-input v-model="form.remark" type="textarea" :rows="2" />
-        </el-form-item>
-      </el-form>
+      <div class="doc-section">
+        <div class="doc-section__title">
+          采购明细 <span class="count">{{ form.items?.length || 0 }} 条</span>
+        </div>
+        <div class="doc-items">
+          <el-table :data="form.items" border size="small">
+            <el-table-column type="index" label="#" width="46" align="center" />
+            <el-table-column label="物料" min-width="220">
+              <template #default="{ row }">
+                <el-select v-model="row.materialId" placeholder="选择物料" filterable>
+                  <el-option v-for="m in materials" :key="m.id" :label="`${m.code} - ${m.name}`" :value="m.id!" />
+                </el-select>
+              </template>
+            </el-table-column>
+            <el-table-column label="数量" width="140">
+              <template #default="{ row }">
+                <el-input-number v-model="row.quantity" :min="0.0001" :precision="4" :controls="false" style="width: 100%" />
+              </template>
+            </el-table-column>
+            <el-table-column label="单价" width="140">
+              <template #default="{ row }">
+                <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false" style="width: 100%" />
+              </template>
+            </el-table-column>
+            <el-table-column label="金额" width="120" align="right" class-name="amount">
+              <template #default="{ row }">¥ {{ ((row.quantity || 0) * (row.price || 0)).toFixed(2) }}</template>
+            </el-table-column>
+            <el-table-column label="操作" width="62" align="center">
+              <template #default="{ $index }">
+                <el-button link type="danger" @click="form.items!.splice($index, 1)">删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <button type="button" class="doc-add" @click="addItem">
+            <el-icon><Plus /></el-icon>
+            添加明细行
+          </button>
+        </div>
+        <div class="doc-total">
+          <span class="doc-total__label">合计金额</span>
+          <span class="doc-total__value"><span class="cur">¥</span>{{ formTotal.toFixed(2) }}</span>
+        </div>
+      </div>
+
+      <div class="doc-section">
+        <div class="doc-section__title">备注</div>
+        <el-input v-model="form.remark" type="textarea" :rows="2" placeholder="交货要求、付款条件、验收标准等（选填）" />
+      </div>
+
       <template #footer>
         <el-button @click="formVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
@@ -136,32 +164,49 @@
     </el-dialog>
 
     <!-- 详情 -->
-    <el-drawer v-model="detailVisible" :title="`订单详情 - ${detail?.docNo || ''}`" size="560px">
+    <el-drawer v-model="detailVisible" size="600px">
+      <template #header>
+        <div class="doc-drawer-title">
+          <span class="t">采购订单</span>
+          <span class="no">{{ detail?.docNo }}</span>
+          <el-tag :type="STATUS_TAGS[detail?.status || ''] || 'info'" size="small">
+            {{ STATUS_LABELS[detail?.status || ''] || detail?.status }}
+          </el-tag>
+        </div>
+      </template>
+
       <el-descriptions :column="2" border>
-        <el-descriptions-item label="单据号">{{ detail?.docNo }}</el-descriptions-item>
-        <el-descriptions-item label="状态">
-          <el-tag :type="STATUS_TAGS[detail?.status || ''] || 'info'">{{ STATUS_LABELS[detail?.status || ''] || detail?.status }}</el-tag>
-        </el-descriptions-item>
         <el-descriptions-item label="供应商">{{ supplierNameMap[detail?.supplierId!] || detail?.supplierId }}</el-descriptions-item>
         <el-descriptions-item label="订单日期">{{ detail?.orderDate }}</el-descriptions-item>
-        <el-descriptions-item label="总金额">¥ {{ Number(detail?.totalAmount || 0).toFixed(2) }}</el-descriptions-item>
         <el-descriptions-item label="审核时间">{{ detail?.auditTime || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="总金额">¥ {{ Number(detail?.totalAmount || 0).toFixed(2) }}</el-descriptions-item>
         <el-descriptions-item label="备注" :span="2">{{ detail?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
-      <h4 style="margin: 16px 0 8px">明细（{{ detail?.items?.length || 0 }} 条）</h4>
-      <el-table :data="detail?.items" border size="small">
-        <el-table-column label="物料" min-width="180">
-          <template #default="{ row }">{{ materialNameMap[row.materialId] || row.materialId }}</template>
-        </el-table-column>
-        <el-table-column prop="quantity" label="数量" width="90" align="right" />
-        <el-table-column label="单价" width="90" align="right">
-          <template #default="{ row }">{{ Number(row.price).toFixed(2) }}</template>
-        </el-table-column>
-        <el-table-column label="金额" width="100" align="right">
-          <template #default="{ row }">¥ {{ Number(row.amount).toFixed(2) }}</template>
-        </el-table-column>
-      </el-table>
+      <div class="doc-section" style="margin-top: 20px">
+        <div class="doc-section__title">
+          采购明细 <span class="count">{{ detail?.items?.length || 0 }} 条</span>
+        </div>
+        <div class="doc-items">
+          <el-table :data="detail?.items" border size="small">
+            <el-table-column type="index" label="#" width="46" align="center" />
+            <el-table-column label="物料" min-width="180">
+              <template #default="{ row }">{{ materialNameMap[row.materialId] || row.materialId }}</template>
+            </el-table-column>
+            <el-table-column prop="quantity" label="数量" width="86" align="right" />
+            <el-table-column label="单价" width="90" align="right">
+              <template #default="{ row }">{{ Number(row.price).toFixed(2) }}</template>
+            </el-table-column>
+            <el-table-column label="金额" width="104" align="right" class-name="amount">
+              <template #default="{ row }">¥ {{ Number(row.amount).toFixed(2) }}</template>
+            </el-table-column>
+          </el-table>
+        </div>
+        <div class="doc-total">
+          <span class="doc-total__label">合计金额</span>
+          <span class="doc-total__value"><span class="cur">¥</span>{{ Number(detail?.totalAmount || 0).toFixed(2) }}</span>
+        </div>
+      </div>
     </el-drawer>
   </el-card>
 </template>
@@ -169,6 +214,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import { materialApi, supplierApi, type BaseData } from '@/api/base'
 import {
@@ -311,8 +357,3 @@ onMounted(async () => {
   await Promise.all([load(), loadOptions()])
 })
 </script>
-
-<style scoped>
-.item-toolbar { margin-top: 8px; display: flex; align-items: center; gap: 16px; }
-.item-toolbar .total { font-weight: 600; color: #e6a23c; }
-</style>

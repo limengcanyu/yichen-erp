@@ -61,6 +61,7 @@
 
     <!-- 生成入库单 -->
     <el-dialog v-model="formVisible" title="从采购订单生成入库单" width="760px" top="6vh">
+      <div class="doc-section__title">单据信息</div>
       <el-form label-width="90px">
         <el-row :gutter="16">
           <el-col :span="12">
@@ -80,6 +81,7 @@
         </el-row>
       </el-form>
 
+      <div class="doc-section__title" style="margin-top: 6px">入库明细 <span class="count">{{ form.items.length }} 条</span></div>
       <el-table :data="form.items" border size="small">
         <el-table-column label="物料" min-width="180">
           <template #default="{ row }">{{ materialMap[row.materialId!] || row.materialId }}</template>
@@ -102,7 +104,10 @@
           </template>
         </el-table-column>
       </el-table>
-      <div class="total-line">本次入库总数量：{{ formTotal.toFixed(2) }}</div>
+      <div class="doc-total">
+        <span class="doc-total__label">本次入库总数量</span>
+        <span class="doc-total__value">{{ formTotal.toFixed(2) }}</span>
+      </div>
 
       <el-form label-width="90px" style="margin-top: 8px">
         <el-form-item label="备注">
@@ -131,7 +136,7 @@
         <el-descriptions-item label="备注" :span="2">{{ detail?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
-      <h4 style="margin: 16px 0 8px">明细（{{ detail?.items?.length || 0 }} 条）</h4>
+      <div class="doc-section__title" style="margin-top: 20px">明细 <span class="count">{{ detail?.items?.length || 0 }} 条</span></div>
       <el-table :data="detail?.items" border size="small">
         <el-table-column label="物料" min-width="160">
           <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
@@ -288,5 +293,4 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.total-line { margin-top: 8px; font-weight: 600; color: #67c23a; text-align: right; }
 </style>

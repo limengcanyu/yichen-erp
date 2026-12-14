@@ -72,7 +72,7 @@
         <el-descriptions-item label="备注" :span="2">{{ detail?.voucher?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
-      <h4 style="margin: 16px 0 8px">会计分录（{{ detail?.lines?.length || 0 }} 条）</h4>
+      <div class="doc-section__title" style="margin-top: 20px">会计分录 <span class="count">{{ detail?.lines?.length || 0 }} 条</span></div>
       <el-table :data="detail?.lines" border size="small">
         <el-table-column prop="lineNo" label="# " width="50" />
         <el-table-column prop="subjectCode" label="科目编码" width="100" />
