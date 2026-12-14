@@ -163,7 +163,7 @@
           </el-dropdown>
         </div>
       </el-header>
-      <el-main class="main">
+      <el-main ref="mainRef" class="main">
         <!-- 统一页头：业务页由路由 meta 提供标题与描述，工作台有自己的问候条故隐藏 -->
         <div v-if="!route.meta.hideHeader" class="page-header">
           <div class="ph-left">
@@ -175,7 +175,11 @@
             <span class="ph-date">{{ todayLabel }}</span>
           </div>
         </div>
-        <router-view />
+        <router-view v-slot="{ Component }">
+          <transition name="page" mode="out-in">
+            <component :is="Component" :key="route.path" />
+          </transition>
+        </router-view>
       </el-main>
     </el-container>
   </el-container>
@@ -360,6 +364,15 @@ const closeDrawerIfNarrow = () => {
   if (isNarrow.value) drawerOpen.value = false
 }
 watch(() => route.path, closeDrawerIfNarrow)
+
+// 切换页面后内容区回到顶部（滚动容器是 el-main，vue-router 的 scrollBehavior 管不到）
+const mainRef = ref<any>()
+watch(() => route.path, () => {
+  nextTick(() => {
+    const el = mainRef.value?.$el as HTMLElement | undefined
+    if (el) el.scrollTop = 0
+  })
+})
 
 function onCommand(cmd: string) {
   if (cmd === 'logout') {

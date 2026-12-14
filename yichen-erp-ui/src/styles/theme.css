@@ -660,3 +660,94 @@ a { color: var(--el-color-primary); text-decoration: none; }
   padding: 9px 12px;
   font-variant-numeric: tabular-nums;
 }
+
+/* ============================================================
+   动效与状态（阶段四）
+   页面切换、加载、空态、滚动条 —— 这些细节决定"是否像一个产品"。
+   ============================================================ */
+
+/* ---- 1. 页面切换：淡入 + 轻微上浮，离开更快（mode="out-in"） ---- */
+.page-enter-active {
+  transition: opacity .2s var(--ease), transform .2s var(--ease);
+}
+.page-leave-active { transition: opacity .12s var(--ease); }
+.page-enter-from { opacity: 0; transform: translateY(6px); }
+.page-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .page-enter-active,
+  .page-leave-active { transition: none; }
+}
+
+/* ---- 2. 加载态：遮罩跟随主题表面色（暗色下不再是一块白雾） ---- */
+.el-loading-mask {
+  background-color: color-mix(in srgb, var(--bg-surface) 74%, transparent);
+  backdrop-filter: blur(1.5px);
+  transition: opacity var(--dur) var(--ease);
+}
+.el-loading-mask .el-loading-spinner .path { stroke: var(--brand-500); }
+.el-loading-mask .el-loading-spinner .el-loading-text {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  letter-spacing: .2px;
+}
+/* 表格加载时遮罩只覆盖表格区，去掉四角圆角与外溢 */
+.el-main .el-table .el-loading-mask { border-radius: var(--radius-md); }
+
+/* ---- 3. 空态 ----
+   全站列表页真正的空态是 el-table 自带的"暂无数据"，比 el-empty 更常用，
+   所以先把表格空态做成"浅色托盘图标 + 一句降级文案"。 */
+.el-main .el-table__empty-block { min-height: 168px; background: transparent; }
+.el-main .el-table__empty-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text-placeholder);
+  letter-spacing: .2px;
+  line-height: 1.6;
+}
+.el-main .el-table__empty-text::before {
+  content: '';
+  width: 42px;
+  height: 42px;
+  background: var(--ink-300);
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M9 27h7.5l3 5h9l3-5H39'/><path d='M13 9h22l4 18v8a3 3 0 0 1-3 3H12a3 3 0 0 1-3-3v-8z'/></svg>") center / contain no-repeat;
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M9 27h7.5l3 5h9l3-5H39'/><path d='M13 9h22l4 18v8a3 3 0 0 1-3 3H12a3 3 0 0 1-3-3v-8z'/></svg>") center / contain no-repeat;
+}
+
+/* el-empty 页（工作台、报表）同样降饱和、文案降级 */
+.el-main .el-empty { padding: 34px 0; }
+.el-main .el-empty__image {
+  width: 84px;
+  opacity: .55;
+  filter: saturate(.25);
+}
+.el-main .el-empty__description { margin-top: 6px; }
+.el-main .el-empty__description p {
+  font-size: 12.5px;
+  color: var(--text-placeholder);
+  letter-spacing: .2px;
+}
+
+/* ---- 4. 主内容滚动条：细、静止近乎透明、hover 才显形 ---- */
+.el-main {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-color) transparent;
+}
+.el-main::-webkit-scrollbar { width: 10px; height: 10px; }
+.el-main::-webkit-scrollbar-track { background: transparent; }
+.el-main::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--ink-400) 22%, transparent);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: var(--radius-pill);
+}
+.el-main::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--ink-400) 42%, transparent);
+  background-clip: content-box;
+}
+
+/* ---- 5. 按钮按压反馈：轻微下沉，替代"只变深"的廉价感 ---- */
+.el-button:not(.is-disabled):active { transform: translateY(.5px) scale(.995); }
+.el-table .el-button.is-link:active { transform: none; }

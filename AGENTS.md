@@ -169,6 +169,13 @@ mvn test    # H2 内存库，无需 Docker
   - 合计条 `.doc-total`：虚线分隔 + 右对齐 + 19px 品牌色金额 + `tabular-nums`，录入时数字不会左右跳
   - 描述列表：EP 的 `.el-descriptions__body .el-descriptions__table.is-bordered .el-descriptions__cell` 权重较高，只写 `.el-descriptions__label` 改不动字号，必须补齐父级选择器
   - 验收：采购/销售订单新建弹窗 11 项 + 详情抽屉 6 项、入库/出库/凭证/盘点/调拨 5 页回归、暗色弹窗对比度检查，全部 PASS；21 菜单回归 21/21、8 主题 8/8、build 通过、0 JS 错误
+- **动效与状态（阶段四）**：
+  - 页面切换：`<router-view v-slot>` + `<transition name="page" mode="out-in" :key="route.path">`，进入 0.2s 淡入上浮 6px、离开 0.12s 只淡出；`prefers-reduced-motion` 下关掉。过渡类必须写在 `theme.css`（全局），页面 scoped 样式作用不到 transition 类
+  - **滚动复位要自己做**：内容滚动容器是 `el-main`，不是 window，vue-router 的 `scrollBehavior` 管不到；在 layout 里 `watch(route.path)` + `nextTick` 把 `mainRef.value.$el.scrollTop = 0`（el-main 的 ref 是组件实例，得取 `$el`）
+  - 加载遮罩：`background: color-mix(bg-surface 74%, transparent)` + `backdrop-filter: blur(1.5px)`，修掉暗色主题下一块白雾；spinner 描边走 brand-500
+  - 空态：全站列表页的空态其实是 `el-table` 自带的"暂无数据"，不是 `el-empty`（只有工作台/报表用 el-empty）。给 `.el-table__empty-text` 加 `flex-column` + `::before` 的 42px 托盘图标（`mask` + `background: var(--ink-300)` 才能随主题变色，直接 background-image 写死颜色在暗色下不对），`min-height: 168px`
+  - 主内容滚动条改 10px 细条，静止 22% 灰、hover 42%，用 `background-clip: content-box` 做内缩
+  - 验收：过渡类挂载、切页滚动复位（600→0）、空态图标/字号、暗色遮罩配色、按压反馈规则共 7 项断言；21 菜单回归 21/21、8 主题 8/8、build 通过、0 JS 错误
 
 **关键坑（新增）：**
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错
