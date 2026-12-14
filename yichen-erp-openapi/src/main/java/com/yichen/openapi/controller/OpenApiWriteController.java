@@ -1,0 +1,48 @@
+package com.yichen.openapi.controller;
+
+import com.yichen.common.Result;
+import com.yichen.openapi.dto.StockWriteRequest;
+import com.yichen.openapi.dto.StockWriteResponse;
+import com.yichen.openapi.service.OpenApiWriteService;
+import jakarta.servlet.http.HttpServletRequest;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+/**
+ * 开放平台写接口：由 OpenApiSignatureFilter 完成 HMAC 签名认证与租户注入，
+ * 写操作额外要求 inventory:write scope，并通过请求体 idempotencyKey 保证幂等。
+ */
+@RestController
+@RequestMapping("/api/v1/open/v1")
+@RequiredArgsConstructor
+public class OpenApiWriteController {
+
+    private final OpenApiWriteService writeService;
+
+    /** MES 工单完工入库 */
+    @PostMapping("/inventory/inbound")
+    @PreAuthorize("hasAuthority('SCOPE_inventory:write')")
+    public Result<StockWriteResponse> inbound(@RequestBody StockWriteRequest req,
+                                              HttpServletRequest request) {
+        return Result.ok(writeService.write(appKey(request), OpenApiWriteService.API_INBOUND,
+                req, bodyHash(request)));
+    }
+
+    /** 委外领料 / 生产领料出库 */
+    @PostMapping("/inventory/outbound")
+    @PreAuthorize("hasAuthority('SCOPE_inventory:write')")
+    public Result<StockWriteResponse> outbound(@RequestBody StockWriteRequest req,
+                                               HttpServletRequest request) {
+        return Result.ok(writeService.write(appKey(request), OpenApiWriteService.API_OUTBOUND,
+                req, bodyHash(request)));
+    }
+
+    private String appKey(HttpServletRequest request) {
+        return (String) request.getAttribute("openapi.appKey");
+    }
+
+    private String bodyHash(HttpServletRequest request) {
+        return (String) request.getAttribute("openapi.bodyHash");
+    }
+}

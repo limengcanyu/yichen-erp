@@ -1,0 +1,317 @@
+<template>
+  <el-card>
+    <div class="toolbar">
+      <el-select v-model="materialId" placeholder="全部物料" clearable filterable style="width: 220px; margin-right: 12px" @change="load(1)">
+        <el-option v-for="m in materials" :key="m.id" :label="`${m.code} - ${m.name}`" :value="m.id!" />
+      </el-select>
+      <el-select v-model="warehouseId" placeholder="全部仓库" clearable style="width: 180px; margin-right: 12px" @change="load(1)">
+        <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id!" />
+      </el-select>
+      <el-button @click="load(1)">查询</el-button>
+      <el-button :type="warningOnly ? 'warning' : 'default'" @click="toggleWarning">
+        {{ warningOnly ? '显示全部' : '只看预警' }}
+      </el-button>
+      <el-button v-if="hasPerm('inv:stock:safety')" @click="openSafety">安全库存</el-button>
+      <el-button
+        v-if="hasPerm('inv:stock:adjust')"
+        type="primary" style="margin-left: auto" @click="openAdjust"
+      >库存调整</el-button>
+    </div>
+
+    <el-table :data="stocks" v-loading="loading" border>
+      <el-table-column label="物料" min-width="200">
+        <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
+      </el-table-column>
+      <el-table-column label="仓库" min-width="120">
+        <template #default="{ row }">{{ warehouseMap[row.warehouseId] || row.warehouseId }}</template>
+      </el-table-column>
+      <el-table-column prop="batchNo" label="批次" width="100" />
+      <el-table-column label="可用数量" width="120" align="right">
+        <template #default="{ row }">
+          <span :style="{ color: isWarning(row) ? '#f56c6c' : '' , fontWeight: isWarning(row) ? 600 : 400 }">
+            {{ Number(row.quantity || 0).toFixed(2) }}
+          </span>
+          <el-tag v-if="isWarning(row)" type="danger" size="small" style="margin-left: 4px">低库存</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="安全库存" width="110" align="right">
+        <template #default="{ row }">{{ Number(row.safetyQty || 0).toFixed(2) }}</template>
+      </el-table-column>
+      <el-table-column label="锁定数量" width="110" align="right">
+        <template #default="{ row }">{{ Number(row.lockedQty || 0).toFixed(2) }}</template>
+      </el-table-column>
+      <el-table-column label="成本单价" width="120" align="right">
+        <template #default="{ row }">¥ {{ Number(row.costPrice || 0).toFixed(4) }}</template>
+      </el-table-column>
+      <el-table-column label="库存金额" width="130" align="right">
+        <template #default="{ row }">¥ {{ (Number(row.quantity || 0) * Number(row.costPrice || 0)).toFixed(2) }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="100" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="openTx(row)">流水</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <el-pagination
+      class="pager"
+      layout="total, prev, pager, next"
+      :total="total" :page-size="pageSize" :current-page="pageNum"
+      @current-change="load"
+    />
+
+    <!-- 安全库存设置 -->
+    <el-dialog v-model="safetyVisible" title="设置安全库存（预警线）" width="480px">
+      <el-form :model="safetyForm" label-width="90px">
+        <el-form-item label="物料" required>
+          <el-select v-model="safetyForm.materialId" filterable style="width: 100%">
+            <el-option v-for="m in materials" :key="m.id" :label="`${m.code} - ${m.name}`" :value="m.id!" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="仓库" required>
+          <el-select v-model="safetyForm.warehouseId" style="width: 100%">
+            <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id!" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="安全库存" required>
+          <el-input-number v-model="safetyForm.safetyQty" :min="0" :precision="4" :controls="false" style="width: 100%" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="safetyVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveSafety">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 库存调整 -->
+    <el-dialog v-model="adjustVisible" title="库存调整（其他出入库）" width="480px">
+      <el-form :model="adjustForm" label-width="90px">
+        <el-form-item label="物料" required>
+          <el-select v-model="adjustForm.materialId" filterable style="width: 100%">
+            <el-option v-for="m in materials" :key="m.id" :label="`${m.code} - ${m.name}`" :value="m.id!" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="仓库" required>
+          <el-select v-model="adjustForm.warehouseId" style="width: 100%">
+            <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id!" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="方向" required>
+          <el-radio-group v-model="adjustForm.direction">
+            <el-radio value="IN">入库（盘盈/其他入）</el-radio>
+            <el-radio value="OUT">出库（盘亏/其他出）</el-radio>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item label="数量" required>
+          <el-input-number v-model="adjustForm.quantity" :min="0.0001" :precision="4" :controls="false" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="单价">
+          <el-input-number v-model="adjustForm.price" :min="0" :precision="4" :controls="false" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="adjustForm.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="adjustVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveAdjust">确认调整</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 流水抽屉 -->
+    <el-drawer v-model="txVisible" :title="`库存流水 - ${txMaterial}`" size="640px">
+      <el-table :data="txRecords" v-loading="txLoading" border size="small">
+        <el-table-column label="时间" width="160">
+          <template #default="{ row }">{{ (row.createdTime || '').replace('T', ' ').slice(0, 19) }}</template>
+        </el-table-column>
+        <el-table-column label="类型" width="100">
+          <template #default="{ row }">{{ TRANS_LABELS[row.transType] || row.transType }}</template>
+        </el-table-column>
+        <el-table-column label="来源" min-width="140">
+          <template #default="{ row }">{{ row.bizNo || row.bizType || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="数量" width="110" align="right">
+          <template #default="{ row }">
+            <span :style="{ color: Number(row.quantity) > 0 ? '#67c23a' : '#f56c6c' }">
+              {{ Number(row.quantity) > 0 ? '+' : '' }}{{ Number(row.quantity).toFixed(2) }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="结存" width="110" align="right">
+          <template #default="{ row }">{{ Number(row.balanceQty).toFixed(2) }}</template>
+        </el-table-column>
+      </el-table>
+      <el-pagination
+        style="margin-top: 10px; justify-content: flex-end"
+        layout="total, prev, pager, next"
+        :total="txTotal" :page-size="txPageSize" :current-page="txPageNum"
+        @current-change="loadTx"
+      />
+    </el-drawer>
+  </el-card>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
+import { useUserStore } from '@/store/user'
+import { materialApi, type BaseData } from '@/api/base'
+import {
+  warehouseApi, listStocks, listWarnings, listTransactions, adjustStock, setSafetyQty,
+  type InvStock, type InvTransaction
+} from '@/api/inventory'
+
+const TRANS_LABELS: Record<string, string> = {
+  PUR_IN: '采购入库', PUR_RETURN: '采购退货', SALE_OUT: '销售出库',
+  OTHER_IN: '其他入库', OTHER_OUT: '其他出库',
+  CHECK_IN: '盘盈', CHECK_OUT: '盘亏', TRANSFER_IN: '调拨入库', TRANSFER_OUT: '调拨出库'
+}
+
+const userStore = useUserStore()
+function hasPerm(code?: string) {
+  return userStore.hasPermission(code!)
+}
+
+const materials = ref<BaseData[]>([])
+const warehouses = ref<BaseData[]>([])
+const materialMap = computed(() =>
+  Object.fromEntries(materials.value.map(m => [m.id!, `${m.code} - ${m.name}`])))
+const warehouseMap = computed(() =>
+  Object.fromEntries(warehouses.value.map(w => [w.id!, w.name as string])))
+
+const stocks = ref<InvStock[]>([])
+const total = ref(0)
+const pageNum = ref(1)
+const pageSize = 20
+const materialId = ref<number | undefined>()
+const warehouseId = ref<number | undefined>()
+const loading = ref(false)
+const warningOnly = ref(false)
+
+const safetyVisible = ref(false)
+const safetyForm = ref<{ materialId?: number; warehouseId?: number; safetyQty?: number }>({})
+
+const adjustVisible = ref(false)
+const saving = ref(false)
+const adjustForm = ref<{ materialId?: number; warehouseId?: number; direction: 'IN' | 'OUT'; quantity?: number; price?: number; remark?: string }>({ direction: 'IN' })
+
+const txVisible = ref(false)
+const txLoading = ref(false)
+const txRecords = ref<InvTransaction[]>([])
+const txTotal = ref(0)
+const txPageNum = ref(1)
+const txPageSize = 50
+const txMaterialId = ref<number | undefined>()
+const txMaterial = ref('')
+
+async function load(page = 1) {
+  pageNum.value = page
+  loading.value = true
+  try {
+    const params = { pageNum: pageNum.value, pageSize, materialId: materialId.value, warehouseId: warehouseId.value }
+    const data = (warningOnly.value
+      ? await listWarnings({ pageNum: params.pageNum, pageSize: params.pageSize, warehouseId: params.warehouseId })
+      : await listStocks(params)) as any
+    stocks.value = data.records
+    total.value = Number(data.total)
+  } finally {
+    loading.value = false
+  }
+}
+
+function isWarning(row: InvStock) {
+  return Number(row.safetyQty || 0) > 0 && Number(row.quantity || 0) < Number(row.safetyQty!)
+}
+
+function toggleWarning() {
+  warningOnly.value = !warningOnly.value
+  load(1)
+}
+
+function openSafety() {
+  safetyForm.value = { materialId: undefined, warehouseId: warehouseId.value, safetyQty: 0 }
+  safetyVisible.value = true
+}
+
+async function saveSafety() {
+  const f = safetyForm.value
+  if (!f.materialId || !f.warehouseId || f.safetyQty === undefined) {
+    ElMessage.warning('物料、仓库和安全库存不能为空')
+    return
+  }
+  saving.value = true
+  try {
+    await setSafetyQty({ materialId: f.materialId, warehouseId: f.warehouseId, safetyQty: f.safetyQty })
+    ElMessage.success('安全库存已保存')
+    safetyVisible.value = false
+    await load(pageNum.value)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function loadOptions() {
+  const [mRes, wRes] = await Promise.all([
+    materialApi.list({ pageNum: 1, pageSize: 200 }),
+    warehouseApi.list({ pageNum: 1, pageSize: 100 })
+  ]) as any[]
+  materials.value = mRes.records
+  warehouses.value = wRes.records
+}
+
+function openAdjust() {
+  adjustForm.value = { direction: 'IN' }
+  adjustVisible.value = true
+}
+
+async function saveAdjust() {
+  const f = adjustForm.value
+  if (!f.materialId || !f.warehouseId || !f.quantity) {
+    ElMessage.warning('物料、仓库和数量不能为空')
+    return
+  }
+  saving.value = true
+  try {
+    await adjustStock({
+      materialId: f.materialId, warehouseId: f.warehouseId,
+      direction: f.direction, quantity: f.quantity,
+      price: f.price || 0, remark: f.remark
+    })
+    ElMessage.success('调整成功')
+    adjustVisible.value = false
+    await load(pageNum.value)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function openTx(row: InvStock) {
+  txMaterialId.value = row.materialId
+  txMaterial.value = materialMap.value[row.materialId!] || String(row.materialId)
+  txVisible.value = true
+  await loadTx(1)
+}
+
+async function loadTx(page = 1) {
+  txPageNum.value = page
+  txLoading.value = true
+  try {
+    const data = await listTransactions({
+      pageNum: txPageNum.value, pageSize: txPageSize, materialId: txMaterialId.value
+    }) as any
+    txRecords.value = data.records
+    txTotal.value = Number(data.total)
+  } finally {
+    txLoading.value = false
+  }
+}
+
+onMounted(async () => {
+  await Promise.all([load(), loadOptions()])
+})
+</script>
+
+<style scoped>
+.toolbar { margin-bottom: 12px; display: flex; align-items: center; }
+.pager { margin-top: 12px; justify-content: flex-end; }
+</style>

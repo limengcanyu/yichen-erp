@@ -1,0 +1,294 @@
+<template>
+  <el-card>
+    <div class="toolbar">
+      <el-input
+        v-model="keyword" placeholder="搜索单据号..." clearable
+        style="width: 220px; margin-right: 12px"
+        @keyup.enter="load(1)" @clear="load(1)"
+      />
+      <el-select v-model="status" placeholder="全部状态" clearable style="width: 130px; margin-right: 12px" @change="load(1)">
+        <el-option label="草稿" value="DRAFT" />
+        <el-option label="已审核" value="APPROVED" />
+      </el-select>
+      <el-button @click="load(1)">搜索</el-button>
+      <el-button v-if="hasPerm('sales:delivery:edit')" type="primary" style="margin-left: auto" @click="openCreate">
+        生成出库单
+      </el-button>
+    </div>
+
+    <el-table :data="records" v-loading="loading" border>
+      <el-table-column prop="docNo" label="出库单号" min-width="150" />
+      <el-table-column prop="deliveryDate" label="出库日期" width="120" />
+      <el-table-column label="客户" min-width="140">
+        <template #default="{ row }">{{ customerMap[row.customerId] || row.customerId }}</template>
+      </el-table-column>
+      <el-table-column label="仓库" min-width="110">
+        <template #default="{ row }">{{ warehouseMap[row.warehouseId] || row.warehouseId }}</template>
+      </el-table-column>
+      <el-table-column label="总数量" width="110" align="right">
+        <template #default="{ row }">{{ Number(row.totalQty || 0).toFixed(2) }}</template>
+      </el-table-column>
+      <el-table-column prop="status" label="状态" width="100">
+        <template #default="{ row }">
+          <el-tag :type="row.status === 'APPROVED' ? 'success' : 'info'">
+            {{ row.status === 'APPROVED' ? '已审核' : '草稿' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="auditTime" label="审核时间" width="160">
+        <template #default="{ row }">{{ (row.auditTime || '-').replace('T', ' ').slice(0, 19) }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="200" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="openDetail(row)">详情</el-button>
+          <el-button
+            v-if="hasPerm('sales:delivery:audit') && row.status === 'DRAFT'"
+            link type="success" @click="doApprove(row)"
+          >审核出库</el-button>
+          <el-button
+            v-if="hasPerm('sales:delivery:delete') && row.status === 'DRAFT'"
+            link type="danger" @click="handleDelete(row)"
+          >删除</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <el-pagination
+      class="pager" layout="total, prev, pager, next"
+      :total="total" :page-size="pageSize" :current-page="pageNum"
+      @current-change="load"
+    />
+
+    <!-- 生成出库单 -->
+    <el-dialog v-model="formVisible" title="从销售订单生成出库单" width="760px" top="6vh">
+      <el-form label-width="90px">
+        <el-row :gutter="16">
+          <el-col :span="12">
+            <el-form-item label="销售订单" required>
+              <el-select v-model="form.orderId" placeholder="选择已审核的销售订单" filterable style="width: 100%" @change="loadOrderItems">
+                <el-option v-for="o in approvedOrders" :key="o.id" :label="`${o.docNo}（¥${Number(o.totalAmount).toFixed(2)}）`" :value="o.id!" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="出库仓库" required>
+              <el-select v-model="form.warehouseId" style="width: 100%">
+                <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id!" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-form>
+
+      <el-table :data="form.items" border size="small">
+        <el-table-column label="物料" min-width="180">
+          <template #default="{ row }">{{ materialMap[row.materialId!] || row.materialId }}</template>
+        </el-table-column>
+        <el-table-column label="订单数量" width="100" align="right">
+          <template #default="{ row }">{{ Number(row.orderQty).toFixed(2) }}</template>
+        </el-table-column>
+        <el-table-column label="已发" width="100" align="right">
+          <template #default="{ row }">{{ Number(row.deliveredQty || 0).toFixed(2) }}</template>
+        </el-table-column>
+        <el-table-column label="可发" width="100" align="right">
+          <template #default="{ row }">{{ Number(row.orderQty - (row.deliveredQty || 0)).toFixed(2) }}</template>
+        </el-table-column>
+        <el-table-column label="本次出库" width="150">
+          <template #default="{ row }">
+            <el-input-number
+              v-model="row.quantity" :min="0" :precision="4" :controls="false"
+              :max="Number(row.orderQty - (row.deliveredQty || 0))" style="width: 100%"
+            />
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="total-line">本次出库总数量：{{ formTotal.toFixed(2) }}</div>
+
+      <el-form label-width="90px" style="margin-top: 8px">
+        <el-form-item label="备注">
+          <el-input v-model="form.remark" type="textarea" :rows="2" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="formVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="save">保存草稿</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 详情 -->
+    <el-drawer v-model="detailVisible" :title="`出库单详情 - ${detail?.docNo || ''}`" size="560px">
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="单据号">{{ detail?.docNo }}</el-descriptions-item>
+        <el-descriptions-item label="状态">
+          <el-tag :type="detail?.status === 'APPROVED' ? 'success' : 'info'">
+            {{ detail?.status === 'APPROVED' ? '已审核' : '草稿' }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="客户">{{ customerMap[detail?.customerId!] || detail?.customerId }}</el-descriptions-item>
+        <el-descriptions-item label="仓库">{{ warehouseMap[detail?.warehouseId!] || detail?.warehouseId }}</el-descriptions-item>
+        <el-descriptions-item label="出库日期">{{ detail?.deliveryDate }}</el-descriptions-item>
+        <el-descriptions-item label="总数量">{{ Number(detail?.totalQty || 0).toFixed(2) }}</el-descriptions-item>
+        <el-descriptions-item label="备注" :span="2">{{ detail?.remark || '-' }}</el-descriptions-item>
+      </el-descriptions>
+
+      <h4 style="margin: 16px 0 8px">明细（{{ detail?.items?.length || 0 }} 条）</h4>
+      <el-table :data="detail?.items" border size="small">
+        <el-table-column label="物料" min-width="160">
+          <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
+        </el-table-column>
+        <el-table-column label="数量" width="90" align="right">
+          <template #default="{ row }">{{ Number(row.quantity).toFixed(2) }}</template>
+        </el-table-column>
+        <el-table-column label="单价" width="90" align="right">
+          <template #default="{ row }">{{ Number(row.price).toFixed(2) }}</template>
+        </el-table-column>
+        <el-table-column label="金额" width="100" align="right">
+          <template #default="{ row }">¥ {{ Number(row.amount).toFixed(2) }}</template>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
+  </el-card>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { useUserStore } from '@/store/user'
+import { materialApi, customerApi, type BaseData } from '@/api/base'
+import { warehouseApi } from '@/api/inventory'
+import {
+  listSalesOrders, getSalesOrder, listDeliveries, getDelivery, createDelivery, approveDelivery, deleteDelivery,
+  type SalesDelivery
+} from '@/api/sales'
+
+interface OrderRow { id?: number; docNo?: string; totalAmount?: number; status?: string }
+interface DraftItem { orderItemId?: number; materialId?: number; orderQty: number; deliveredQty?: number; quantity?: number }
+
+const userStore = useUserStore()
+function hasPerm(code?: string) {
+  return userStore.hasPermission(code!)
+}
+
+const records = ref<SalesDelivery[]>([])
+const total = ref(0)
+const pageNum = ref(1)
+const pageSize = 20
+const keyword = ref('')
+const status = ref('')
+const loading = ref(false)
+
+const customers = ref<BaseData[]>([])
+const warehouses = ref<BaseData[]>([])
+const materials = ref<BaseData[]>([])
+const approvedOrders = ref<OrderRow[]>([])
+const customerMap = computed(() => Object.fromEntries(customers.value.map(c => [c.id!, c.name as string])))
+const warehouseMap = computed(() => Object.fromEntries(warehouses.value.map(w => [w.id!, w.name as string])))
+const materialMap = computed(() => Object.fromEntries(materials.value.map(m => [m.id!, `${m.code} - ${m.name}`])))
+
+const formVisible = ref(false)
+const saving = ref(false)
+const form = ref<{ orderId?: number; warehouseId?: number; remark?: string; items: DraftItem[] }>({ items: [] })
+const formTotal = computed(() => form.value.items.reduce((s, it) => s + (it.quantity || 0), 0))
+
+const detailVisible = ref(false)
+const detail = ref<SalesDelivery | null>(null)
+
+async function load(page = 1) {
+  pageNum.value = page
+  loading.value = true
+  try {
+    const data = await listDeliveries({
+      pageNum: pageNum.value, pageSize,
+      keyword: keyword.value || undefined, status: status.value || undefined
+    }) as any
+    records.value = data.records
+    total.value = Number(data.total)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function loadOptions() {
+  const [cRes, wRes, mRes, oRes] = await Promise.all([
+    customerApi.list({ pageNum: 1, pageSize: 200 }),
+    warehouseApi.list({ pageNum: 1, pageSize: 100 }),
+    materialApi.list({ pageNum: 1, pageSize: 200 }),
+    listSalesOrders({ pageNum: 1, pageSize: 100, status: 'APPROVED' })
+  ]) as any[]
+  customers.value = cRes.records
+  warehouses.value = wRes.records
+  materials.value = mRes.records
+  approvedOrders.value = oRes.records
+}
+
+async function openCreate() {
+  if (approvedOrders.value.length === 0) {
+    ElMessage.warning('没有已审核的销售订单可出库')
+    return
+  }
+  form.value = { orderId: undefined, warehouseId: warehouses.value[0]?.id, remark: '', items: [] }
+  formVisible.value = true
+}
+
+async function loadOrderItems(orderId: number) {
+  const resp = await getSalesOrder(orderId) as any
+  form.value.items = (resp.items || []).map((it: any) => ({
+    orderItemId: it.id,
+    materialId: it.materialId,
+    orderQty: Number(it.quantity),
+    deliveredQty: Number(it.deliveredQty || 0),
+    quantity: Math.max(0, Number(it.quantity) - Number(it.deliveredQty || 0))
+  }))
+}
+
+async function save() {
+  if (!form.value.orderId || !form.value.warehouseId) {
+    ElMessage.warning('请选择销售订单和仓库')
+    return
+  }
+  const items = form.value.items.filter(it => (it.quantity || 0) > 0)
+  if (items.length === 0) {
+    ElMessage.warning('请至少填写一条出库数量大于 0 的明细')
+    return
+  }
+  saving.value = true
+  try {
+    await createDelivery({ ...form.value, items } as any)
+    ElMessage.success('出库单已保存')
+    formVisible.value = false
+    await load(1)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function doApprove(row: SalesDelivery) {
+  await ElMessageBox.confirm(`确认审核出库单「${row.docNo}」吗？审核后库存将扣减`, '提示', { type: 'warning' })
+  await approveDelivery(row.id!)
+  ElMessage.success('已出库')
+  await load(pageNum.value)
+}
+
+async function handleDelete(row: SalesDelivery) {
+  await ElMessageBox.confirm(`确定删除出库单「${row.docNo}」吗？`, '提示', { type: 'warning' })
+  await deleteDelivery(row.id!)
+  ElMessage.success('删除成功')
+  await load(pageNum.value)
+}
+
+async function openDetail(row: SalesDelivery) {
+  const resp = await getDelivery(row.id!) as any
+  detail.value = { ...resp.delivery, items: resp.items }
+  detailVisible.value = true
+}
+
+onMounted(async () => {
+  await Promise.all([load(), loadOptions()])
+})
+</script>
+
+<style scoped>
+.toolbar { margin-bottom: 12px; display: flex; align-items: center; }
+.pager { margin-top: 12px; justify-content: flex-end; }
+.total-line { margin-top: 8px; font-weight: 600; color: #f56c6c; text-align: right; }
+</style>

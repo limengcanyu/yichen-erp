@@ -1,0 +1,48 @@
+import request from './request'
+
+export interface Role {
+  id?: number
+  name: string
+  code: string
+  status?: string
+  remark?: string
+}
+
+export interface PermissionNode {
+  id: number
+  parentId: number
+  name: string
+  code: string
+  type: string
+  path?: string
+  sortNo?: number
+  children: PermissionNode[]
+}
+
+export function listRoles(pageNum = 1, pageSize = 20) {
+  return request.get('/v1/system/roles', { params: { pageNum, pageSize } })
+}
+
+export function createRole(data: Role) {
+  return request.post('/v1/system/roles', data)
+}
+
+export function updateRole(id: number, data: Partial<Role>) {
+  return request.put(`/v1/system/roles/${id}`, data)
+}
+
+export function deleteRole(id: number) {
+  return request.delete(`/v1/system/roles/${id}`)
+}
+
+export function getRolePermissionIds(id: number) {
+  return request.get(`/v1/system/roles/${id}/permissionIds`)
+}
+
+export function assignRolePermissions(id: number, permissionIds: number[]) {
+  return request.put(`/v1/system/roles/${id}/permissions`, { permissionIds })
+}
+
+export function getPermissionTree() {
+  return request.get('/v1/system/permissions/tree')
+}

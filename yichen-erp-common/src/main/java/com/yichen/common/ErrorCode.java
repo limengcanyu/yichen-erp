@@ -1,0 +1,33 @@
+package com.yichen.common;
+
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+
+/**
+ * 错误码分段
+ * 10000-19999 通用 / 20000-29999 平台 / 30000-39999 业务 / 40000-49999 集成
+ */
+@Getter
+@AllArgsConstructor
+public enum ErrorCode {
+
+    SUCCESS(0, "success"),
+    PARAM_ERROR(10001, "参数错误"),
+    UNAUTHORIZED(10002, "未登录或登录已过期"),
+    FORBIDDEN(10003, "无权限访问"),
+    NOT_FOUND(10004, "资源不存在"),
+    SYSTEM_ERROR(10005, "系统内部错误"),
+
+    USER_NOT_FOUND(20001, "用户不存在"),
+    PASSWORD_ERROR(20002, "密码错误"),
+
+    STOCK_NOT_ENOUGH(30001, "库存不足"),
+    INVALID_DOC_STATUS(30002, "单据状态不允许此操作"),
+    VOUCHER_NOT_BALANCE(30003, "凭证借贷不平衡"),
+
+    IDEMPOTENCY_CONFLICT(40001, "幂等键重复且请求内容不一致"),
+    IDEMPOTENCY_PROCESSING(40002, "相同幂等键请求正在处理中");
+
+    private final int code;
+    private final String message;
+}

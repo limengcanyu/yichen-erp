@@ -1,0 +1,163 @@
+import request from './request'
+
+export interface FinVoucher {
+  id?: number
+  docNo?: string
+  voucherDate?: string
+  bizType?: string
+  bizNo?: string
+  totalDebit?: number
+  totalCredit?: number
+  status?: string
+  auditTime?: string
+  remark?: string
+}
+
+export interface VoucherLine {
+  id?: number
+  lineNo?: number
+  summary?: string
+  subjectCode?: string
+  subjectName?: string
+  debitAmount?: number
+  creditAmount?: number
+}
+
+export interface SubjectBalanceRow {
+  subjectCode?: string
+  subjectName?: string
+  category?: string
+  debitTotal?: number
+  creditTotal?: number
+  balance?: number
+}
+
+export function listVouchers(params: {
+  pageNum: number; pageSize: number; keyword?: string; bizType?: string; status?: string
+}) {
+  return request.get('/v1/finance/vouchers', { params })
+}
+
+export function getVoucher(id: number) {
+  return request.get(`/v1/finance/vouchers/${id}`)
+}
+
+export function voidVoucher(id: number) {
+  return request.post(`/v1/finance/vouchers/${id}/void`)
+}
+
+export function subjectBalance(params: { from?: string; to?: string }) {
+  return request.get('/v1/finance/reports/subject-balance', { params })
+}
+
+// ---------------- 应收应付 ----------------
+
+export interface ArapRecord {
+  id?: number
+  docNo?: string
+  customerId?: number
+  supplierId?: number
+  bizNo?: string
+  amount?: number
+  settledAmount?: number
+  invoicedAmount?: number
+  dueDate?: string
+  status?: string
+  remark?: string
+}
+
+export interface Settlement {
+  id?: number
+  docNo?: string
+  settleType?: string
+  targetId?: number
+  amount?: number
+  settleDate?: string
+  method?: string
+  remark?: string
+}
+
+export interface ProfitReport {
+  revenue?: number
+  cost?: number
+  grossProfit?: number
+  margin?: number
+}
+
+export function listReceivables(params: {
+  pageNum: number; pageSize: number; customerId?: number; status?: string; keyword?: string
+}) {
+  return request.get('/v1/finance/receivables', { params })
+}
+
+export function listPayables(params: {
+  pageNum: number; pageSize: number; supplierId?: number; status?: string; keyword?: string
+}) {
+  return request.get('/v1/finance/payables', { params })
+}
+
+export function settleReceivable(id: number, data: {
+  amount: number; settleDate?: string; method?: string; remark?: string
+}) {
+  return request.post(`/v1/finance/receivables/${id}/settle`, data)
+}
+
+export function settlePayable(id: number, data: {
+  amount: number; settleDate?: string; method?: string; remark?: string
+}) {
+  return request.post(`/v1/finance/payables/${id}/settle`, data)
+}
+
+export function listSettlements(params: { settleType: string; targetId: number }) {
+  return request.get('/v1/finance/settlements', { params })
+}
+
+export function profitReport(params: { from?: string; to?: string }) {
+  return request.get('/v1/finance/reports/profit', { params })
+}
+
+// ---------------- 发票管理 ----------------
+
+export interface InvoiceRecord {
+  id?: number
+  docNo?: string
+  invoiceType?: 'OUTPUT' | 'INPUT'
+  targetId?: number
+  sourceNo?: string
+  partnerId?: number
+  invoiceNo?: string
+  invoiceTitle?: string
+  taxNo?: string
+  invoiceDate?: string
+  amount?: number
+  status?: 'DRAFT' | 'ISSUED' | 'VOID'
+  issuedTime?: string
+  voidTime?: string
+  remark?: string
+}
+
+export function listInvoices(params: {
+  pageNum: number; pageSize: number; invoiceType?: string; status?: string; keyword?: string; targetId?: number
+}) {
+  return request.get('/v1/finance/invoices', { params })
+}
+
+export function getInvoice(id: number) {
+  return request.get(`/v1/finance/invoices/${id}`)
+}
+
+export function createInvoice(data: {
+  invoiceType: 'OUTPUT' | 'INPUT'; targetId: number; amount: number; remark?: string
+}) {
+  return request.post('/v1/finance/invoices', data)
+}
+
+export function issueInvoice(id: number, data: {
+  invoiceNo: string; invoiceTitle?: string; taxNo?: string; invoiceDate?: string
+}) {
+  return request.post(`/v1/finance/invoices/${id}/issue`, data)
+}
+
+export function voidInvoice(id: number) {
+  return request.post(`/v1/finance/invoices/${id}/void`)
+}

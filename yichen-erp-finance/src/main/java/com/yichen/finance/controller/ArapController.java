@@ -1,0 +1,77 @@
+package com.yichen.finance.controller;
+
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.yichen.common.Result;
+import com.yichen.finance.dto.ProfitReportRow;
+import com.yichen.finance.dto.SettleRequest;
+import com.yichen.finance.entity.FinPayable;
+import com.yichen.finance.entity.FinReceivable;
+import com.yichen.finance.entity.FinSettlement;
+import com.yichen.finance.service.ArapService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDate;
+import java.util.List;
+
+/**
+ * 应收应付与核销、经营利润报表
+ */
+@RestController
+@RequestMapping("/api/v1/finance")
+@RequiredArgsConstructor
+public class ArapController {
+
+    private final ArapService arapService;
+
+    @GetMapping("/receivables")
+    @PreAuthorize("hasAuthority('fin:receivable')")
+    public Result<IPage<FinReceivable>> receivables(@RequestParam(defaultValue = "1") long pageNum,
+                                                    @RequestParam(defaultValue = "20") long pageSize,
+                                                    @RequestParam(required = false) Long customerId,
+                                                    @RequestParam(required = false) String status,
+                                                    @RequestParam(required = false) String keyword) {
+        return Result.ok(arapService.receivables(pageNum, pageSize, customerId, status, keyword));
+    }
+
+    @GetMapping("/payables")
+    @PreAuthorize("hasAuthority('fin:payable')")
+    public Result<IPage<FinPayable>> payables(@RequestParam(defaultValue = "1") long pageNum,
+                                              @RequestParam(defaultValue = "20") long pageSize,
+                                              @RequestParam(required = false) Long supplierId,
+                                              @RequestParam(required = false) String status,
+                                              @RequestParam(required = false) String keyword) {
+        return Result.ok(arapService.payables(pageNum, pageSize, supplierId, status, keyword));
+    }
+
+    @PostMapping("/receivables/{id}/settle")
+    @PreAuthorize("hasAuthority('fin:settle')")
+    public Result<Void> settleReceivable(@PathVariable Long id, @RequestBody SettleRequest req) {
+        arapService.settle("RECEIVE", id, req);
+        return Result.ok();
+    }
+
+    @PostMapping("/payables/{id}/settle")
+    @PreAuthorize("hasAuthority('fin:settle')")
+    public Result<Void> settlePayable(@PathVariable Long id, @RequestBody SettleRequest req) {
+        arapService.settle("PAY", id, req);
+        return Result.ok();
+    }
+
+    @GetMapping("/settlements")
+    @PreAuthorize("hasAnyAuthority('fin:receivable', 'fin:payable')")
+    public Result<List<FinSettlement>> settlements(@RequestParam(required = false) String settleType,
+                                                   @RequestParam(required = false) Long targetId) {
+        return Result.ok(arapService.settlements(settleType, targetId));
+    }
+
+    @GetMapping("/reports/profit")
+    @PreAuthorize("hasAuthority('fin:report')")
+    public Result<ProfitReportRow> profitReport(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return Result.ok(arapService.profitReport(from, to));
+    }
+}

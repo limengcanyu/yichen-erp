@@ -1,0 +1,120 @@
+package com.yichen.openapi.controller;
+
+import com.yichen.base.entity.BaseCustomer;
+import com.yichen.base.entity.BaseMaterial;
+import com.yichen.base.entity.BaseSupplier;
+import com.yichen.base.entity.BaseWarehouse;
+import com.yichen.common.Result;
+import com.yichen.framework.config.TenantContext;
+import com.yichen.inventory.entity.InvStock;
+import com.yichen.openapi.dto.OpenPage;
+import com.yichen.openapi.service.OpenApiQueryService;
+import com.yichen.purchase.entity.PurchaseOrder;
+import com.yichen.sales.entity.SalesOrder;
+import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 开放平台只读同步接口：由 OpenApiSignatureFilter 完成签名认证，scope 控制访问范围。
+ */
+@RestController
+@RequestMapping("/api/v1/open/v1")
+@RequiredArgsConstructor
+public class OpenApiController {
+
+    private final OpenApiQueryService queryService;
+
+    @GetMapping("/ping")
+    public Result<Map<String, Object>> ping(Authentication authentication) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("app", authentication.getName());
+        data.put("tenantId", String.valueOf(TenantContext.getTenantId()));
+        data.put("serverTime", LocalDateTime.now().toString());
+        data.put("scopes", authentication.getAuthorities().stream()
+                .map(a -> a.getAuthority())
+                .filter(a -> a.startsWith("SCOPE_"))
+                .map(a -> a.substring(6))
+                .sorted().toList());
+        return Result.ok(data);
+    }
+
+    @GetMapping("/base/materials")
+    @PreAuthorize("hasAuthority('SCOPE_base:read')")
+    public Result<OpenPage<BaseMaterial>> materials(
+            @RequestParam(defaultValue = "1") long pageNum,
+            @RequestParam(defaultValue = "50") long pageSize,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime updatedTimeAfter) {
+        return Result.ok(queryService.materials(pageNum, pageSize, keyword, updatedTimeAfter));
+    }
+
+    @GetMapping("/base/customers")
+    @PreAuthorize("hasAuthority('SCOPE_base:read')")
+    public Result<OpenPage<BaseCustomer>> customers(
+            @RequestParam(defaultValue = "1") long pageNum,
+            @RequestParam(defaultValue = "50") long pageSize,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime updatedTimeAfter) {
+        return Result.ok(queryService.customers(pageNum, pageSize, keyword, updatedTimeAfter));
+    }
+
+    @GetMapping("/base/suppliers")
+    @PreAuthorize("hasAuthority('SCOPE_base:read')")
+    public Result<OpenPage<BaseSupplier>> suppliers(
+            @RequestParam(defaultValue = "1") long pageNum,
+            @RequestParam(defaultValue = "50") long pageSize,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime updatedTimeAfter) {
+        return Result.ok(queryService.suppliers(pageNum, pageSize, keyword, updatedTimeAfter));
+    }
+
+    @GetMapping("/base/warehouses")
+    @PreAuthorize("hasAuthority('SCOPE_base:read')")
+    public Result<OpenPage<BaseWarehouse>> warehouses(
+            @RequestParam(defaultValue = "1") long pageNum,
+            @RequestParam(defaultValue = "50") long pageSize,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime updatedTimeAfter) {
+        return Result.ok(queryService.warehouses(pageNum, pageSize, keyword, updatedTimeAfter));
+    }
+
+    @GetMapping("/inventory/stocks")
+    @PreAuthorize("hasAuthority('SCOPE_inventory:read')")
+    public Result<OpenPage<InvStock>> stocks(
+            @RequestParam(defaultValue = "1") long pageNum,
+            @RequestParam(defaultValue = "50") long pageSize,
+            @RequestParam(required = false) Long materialId,
+            @RequestParam(required = false) Long warehouseId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime updatedTimeAfter) {
+        return Result.ok(queryService.stocks(pageNum, pageSize, materialId, warehouseId, updatedTimeAfter));
+    }
+
+    @GetMapping("/purchase/orders")
+    @PreAuthorize("hasAuthority('SCOPE_purchase:read')")
+    public Result<OpenPage<PurchaseOrder>> purchaseOrders(
+            @RequestParam(defaultValue = "1") long pageNum,
+            @RequestParam(defaultValue = "50") long pageSize,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime updatedTimeAfter) {
+        return Result.ok(queryService.purchaseOrders(pageNum, pageSize, keyword, status, updatedTimeAfter));
+    }
+
+    @GetMapping("/sales/orders")
+    @PreAuthorize("hasAuthority('SCOPE_sales:read')")
+    public Result<OpenPage<SalesOrder>> salesOrders(
+            @RequestParam(defaultValue = "1") long pageNum,
+            @RequestParam(defaultValue = "50") long pageSize,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime updatedTimeAfter) {
+        return Result.ok(queryService.salesOrders(pageNum, pageSize, keyword, status, updatedTimeAfter));
+    }
+}

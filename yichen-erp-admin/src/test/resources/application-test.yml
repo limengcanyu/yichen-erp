@@ -1,0 +1,27 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:yichen_test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  data:
+    redis:
+      host: localhost
+      port: 6379
+  flyway:
+    enabled: false
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+
+mybatis-plus:
+  global-config:
+    db-config:
+      logic-delete-field: deleted
+      logic-delete-value: true
+      logic-not-delete-value: false
+
+yichen:
+  jwt:
+    secret: yichen-erp-secret-key-must-be-at-least-32-characters-long-change-me

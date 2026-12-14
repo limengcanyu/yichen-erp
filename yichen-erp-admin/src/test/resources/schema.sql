@@ -1,0 +1,190 @@
+-- 测试用 H2 内存库表结构（PostgreSQL 兼容模式）
+CREATE TABLE IF NOT EXISTS sys_tenant (
+    id BIGINT PRIMARY KEY,
+    name VARCHAR(128) NOT NULL,
+    status VARCHAR(16) DEFAULT 'ENABLED',
+    created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS sys_user (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL DEFAULT 0,
+    doc_no VARCHAR(32),
+    status VARCHAR(16) DEFAULT 'ENABLED',
+    version INT DEFAULT 0,
+    org_id BIGINT,
+    username VARCHAR(64) NOT NULL,
+    password VARCHAR(128) NOT NULL,
+    real_name VARCHAR(64),
+    mobile VARCHAR(20),
+    email VARCHAR(128),
+    created_by BIGINT,
+    created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT,
+    updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE,
+    remark VARCHAR(500)
+);
+
+MERGE INTO sys_tenant (id, name) KEY (id) VALUES (1, '默认租户');
+
+CREATE TABLE IF NOT EXISTS sys_role (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL DEFAULT 0,
+    doc_no VARCHAR(32),
+    version INT DEFAULT 0,
+    name VARCHAR(64) NOT NULL,
+    code VARCHAR(64) NOT NULL,
+    status VARCHAR(16) DEFAULT 'ENABLED',
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE,
+    remark VARCHAR(500)
+);
+
+CREATE TABLE IF NOT EXISTS sys_permission (
+    id BIGINT PRIMARY KEY,
+    parent_id BIGINT DEFAULT 0,
+    name VARCHAR(64) NOT NULL,
+    code VARCHAR(128) NOT NULL,
+    type VARCHAR(16) NOT NULL DEFAULT 'MENU',
+    path VARCHAR(128),
+    sort_no INT DEFAULT 0,
+    status VARCHAR(16) DEFAULT 'ENABLED',
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE,
+    remark VARCHAR(500)
+);
+
+CREATE TABLE IF NOT EXISTS sys_user_role (
+    id BIGINT PRIMARY KEY,
+    user_id BIGINT NOT NULL,
+    role_id BIGINT NOT NULL,
+    created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS sys_role_permission (
+    id BIGINT PRIMARY KEY,
+    role_id BIGINT NOT NULL,
+    permission_id BIGINT NOT NULL,
+    created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+MERGE INTO sys_role (id, tenant_id, name, code, status, remark)
+KEY (id) VALUES (1, 1, '超级管理员', 'ADMIN', 'ENABLED', '内置超级管理员角色');
+
+CREATE TABLE IF NOT EXISTS base_material (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL DEFAULT 0,
+    doc_no VARCHAR(32),
+    version INT DEFAULT 0,
+    code VARCHAR(64) NOT NULL,
+    name VARCHAR(128) NOT NULL,
+    category VARCHAR(64),
+    unit VARCHAR(32),
+    spec VARCHAR(128),
+    purchase_price DECIMAL(18,4) DEFAULT 0,
+    sale_price DECIMAL(18,4) DEFAULT 0,
+    status VARCHAR(16) DEFAULT 'ENABLED',
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE,
+    remark VARCHAR(500)
+);
+
+CREATE TABLE IF NOT EXISTS base_customer (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL DEFAULT 0,
+    doc_no VARCHAR(32),
+    version INT DEFAULT 0,
+    code VARCHAR(64) NOT NULL,
+    name VARCHAR(128) NOT NULL,
+    contact VARCHAR(64),
+    phone VARCHAR(32),
+    email VARCHAR(128),
+    address VARCHAR(256),
+    credit_limit DECIMAL(18,4) DEFAULT 0,
+    status VARCHAR(16) DEFAULT 'ENABLED',
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE,
+    remark VARCHAR(500)
+);
+
+CREATE TABLE IF NOT EXISTS base_supplier (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL DEFAULT 0,
+    doc_no VARCHAR(32),
+    version INT DEFAULT 0,
+    code VARCHAR(64) NOT NULL,
+    name VARCHAR(128) NOT NULL,
+    contact VARCHAR(64),
+    phone VARCHAR(32),
+    email VARCHAR(128),
+    address VARCHAR(256),
+    status VARCHAR(16) DEFAULT 'ENABLED',
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE,
+    remark VARCHAR(500)
+);
+
+-- 财务应收应付（H2 冒烟测试用，字段与 V12 对齐）
+CREATE TABLE IF NOT EXISTS fin_receivable (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    customer_id BIGINT NOT NULL, biz_type VARCHAR(40) NOT NULL, biz_id BIGINT NOT NULL, biz_no VARCHAR(32),
+    amount DECIMAL(18,4) NOT NULL, settled_amount DECIMAL(18,4) DEFAULT 0,
+    invoiced_amount DECIMAL(18,4) DEFAULT 0, due_date DATE, status VARCHAR(16) DEFAULT 'OPEN',
+    version INT DEFAULT 0, created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+CREATE TABLE IF NOT EXISTS fin_payable (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    supplier_id BIGINT NOT NULL, biz_type VARCHAR(40) NOT NULL, biz_id BIGINT NOT NULL, biz_no VARCHAR(32),
+    amount DECIMAL(18,4) NOT NULL, settled_amount DECIMAL(18,4) DEFAULT 0,
+    invoiced_amount DECIMAL(18,4) DEFAULT 0, due_date DATE, status VARCHAR(16) DEFAULT 'OPEN',
+    version INT DEFAULT 0, created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+
+-- V13 发票管理（H2 冒烟测试用）
+CREATE TABLE IF NOT EXISTS fin_invoice (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32) NOT NULL,
+    invoice_type VARCHAR(16) NOT NULL, target_id BIGINT NOT NULL, source_no VARCHAR(32), partner_id BIGINT NOT NULL,
+    invoice_no VARCHAR(64), invoice_title VARCHAR(200), tax_no VARCHAR(64), invoice_date DATE,
+    amount DECIMAL(18,4) NOT NULL, issued_time TIMESTAMP, void_time TIMESTAMP,
+    status VARCHAR(16) DEFAULT 'DRAFT', version INT DEFAULT 0,
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+CREATE INDEX IF NOT EXISTS idx_fin_invoice_target ON fin_invoice (tenant_id, invoice_type, target_id);
+CREATE INDEX IF NOT EXISTS idx_fin_invoice_status ON fin_invoice (tenant_id, status);
+
+-- V14 开放平台应用（H2 冒烟测试用）
+CREATE TABLE IF NOT EXISTS sys_open_app (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, doc_no VARCHAR(32),
+    name VARCHAR(100) NOT NULL, app_key VARCHAR(64) NOT NULL, app_secret_cipher VARCHAR(500) NOT NULL,
+    scopes VARCHAR(500) DEFAULT '', last_access_time TIMESTAMP, status VARCHAR(16) DEFAULT 'ENABLED',
+    version INT DEFAULT 0, created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_sys_open_app_key ON sys_open_app (app_key);
+
+-- V16 开放平台写接口幂等表（H2 冒烟测试用，字段与 V16 对齐）
+CREATE TABLE IF NOT EXISTS sys_open_idempotency (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL, doc_no VARCHAR(64),
+    status VARCHAR(16) DEFAULT 'PROCESSING', version INT DEFAULT 0,
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500),
+    app_key VARCHAR(64) NOT NULL, idem_key VARCHAR(128) NOT NULL,
+    api VARCHAR(64) NOT NULL, request_hash VARCHAR(64) NOT NULL,
+    response_json VARCHAR(2000)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_open_idem ON sys_open_idempotency (app_key, idem_key);
+CREATE INDEX IF NOT EXISTS idx_open_idem_created ON sys_open_idempotency (tenant_id, created_time);

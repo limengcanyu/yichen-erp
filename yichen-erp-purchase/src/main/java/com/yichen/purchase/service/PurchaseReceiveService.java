@@ -1,0 +1,268 @@
+package com.yichen.purchase.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yichen.base.entity.BaseWarehouse;
+import com.yichen.base.mapper.BaseWarehouseMapper;
+import com.yichen.common.BusinessException;
+import com.yichen.common.ErrorCode;
+import com.yichen.finance.dto.ArapCreateRequest;
+import com.yichen.finance.dto.VoucherPostRequest;
+import com.yichen.finance.service.ArapService;
+import com.yichen.finance.service.FinanceService;
+import com.yichen.inventory.service.InventoryService;
+import com.yichen.purchase.dto.ReceiveRequest;
+import com.yichen.purchase.dto.ReceiveResponse;
+import com.yichen.purchase.entity.PurchaseOrder;
+import com.yichen.purchase.entity.PurchaseOrderItem;
+import com.yichen.purchase.entity.PurchaseReceive;
+import com.yichen.purchase.entity.PurchaseReceiveItem;
+import com.yichen.purchase.mapper.PurchaseOrderItemMapper;
+import com.yichen.purchase.mapper.PurchaseOrderMapper;
+import com.yichen.purchase.mapper.PurchaseReceiveItemMapper;
+import com.yichen.purchase.mapper.PurchaseReceiveMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 采购入库单服务：从审核通过的采购订单生成，审核时增加库存并回写已收数量
+ */
+@Service
+@RequiredArgsConstructor
+public class PurchaseReceiveService {
+
+    private static final DateTimeFormatter DOC_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
+
+    private final PurchaseReceiveMapper receiveMapper;
+    private final PurchaseReceiveItemMapper receiveItemMapper;
+    private final PurchaseOrderMapper orderMapper;
+    private final PurchaseOrderItemMapper orderItemMapper;
+    private final BaseWarehouseMapper warehouseMapper;
+    private final InventoryService inventoryService;
+    private final FinanceService financeService;
+    private final ArapService arapService;
+
+    public IPage<PurchaseReceive> page(long pageNum, long pageSize, String keyword, String status) {
+        LambdaQueryWrapper<PurchaseReceive> wrapper = new LambdaQueryWrapper<>();
+        if (StringUtils.hasText(keyword)) {
+            wrapper.like(PurchaseReceive::getDocNo, keyword);
+        }
+        if (StringUtils.hasText(status)) {
+            wrapper.eq(PurchaseReceive::getStatus, status);
+        }
+        wrapper.orderByDesc(PurchaseReceive::getCreatedTime);
+        return receiveMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+    }
+
+    public ReceiveResponse detail(Long id) {
+        PurchaseReceive receive = receiveMapper.selectById(id);
+        if (receive == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "入库单不存在");
+        }
+        List<PurchaseReceiveItem> items = receiveItemMapper.selectList(
+                new LambdaQueryWrapper<PurchaseReceiveItem>().eq(PurchaseReceiveItem::getReceiveId, id)
+                        .orderByAsc(PurchaseReceiveItem::getId));
+        return ReceiveResponse.of(receive, items);
+    }
+
+    /**
+     * 从采购订单生成入库单（草稿）：只允许 APPROVED 订单，校验未超收
+     */
+    @Transactional
+    public PurchaseReceive create(ReceiveRequest req) {
+        if (req.getOrderId() == null || req.getWarehouseId() == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "采购订单和仓库不能为空");
+        }
+        PurchaseOrder order = orderMapper.selectById(req.getOrderId());
+        if (order == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "采购订单不存在");
+        }
+        if (!"APPROVED".equals(order.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有已审核的采购订单才能生成入库单");
+        }
+        BaseWarehouse warehouse = warehouseMapper.selectById(req.getWarehouseId());
+        if (warehouse == null || !"ENABLED".equals(warehouse.getStatus())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "仓库不存在或已停用");
+        }
+        if (req.getItems() == null || req.getItems().isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "入库明细不能为空");
+        }
+
+        PurchaseReceive receive = new PurchaseReceive();
+        receive.setOrderId(order.getId());
+        receive.setSupplierId(order.getSupplierId());
+        receive.setWarehouseId(req.getWarehouseId());
+        receive.setReceiveDate(req.getReceiveDate() != null ? req.getReceiveDate() : LocalDate.now());
+        receive.setRemark(req.getRemark());
+        receive.setStatus("DRAFT");
+        receive.setDocNo(generateDocNo());
+        receiveMapper.insert(receive);
+
+        BigDecimal totalQty = BigDecimal.ZERO;
+        for (ReceiveRequest.Item reqItem : req.getItems()) {
+            if (reqItem.getOrderItemId() == null || reqItem.getQuantity() == null
+                    || reqItem.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "入库明细的订单行和数量必须有效");
+            }
+            PurchaseOrderItem orderItem = orderItemMapper.selectById(reqItem.getOrderItemId());
+            if (orderItem == null || !orderItem.getOrderId().equals(order.getId())) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "订单行不属于该采购订单");
+            }
+            BigDecimal ordered = orderItem.getQuantity();
+            BigDecimal received = orderItem.getReceivedQty() == null ? BigDecimal.ZERO : orderItem.getReceivedQty();
+            if (ordered.subtract(received).compareTo(reqItem.getQuantity()) < 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "入库数量超过订单行未收数量（可收 " + ordered.subtract(received).toPlainString() + "）");
+            }
+
+            PurchaseReceiveItem item = new PurchaseReceiveItem();
+            item.setReceiveId(receive.getId());
+            item.setOrderItemId(orderItem.getId());
+            item.setMaterialId(orderItem.getMaterialId());
+            item.setQuantity(reqItem.getQuantity());
+            item.setPrice(orderItem.getPrice());
+            item.setAmount(reqItem.getQuantity().multiply(orderItem.getPrice()));
+            item.setRemark(reqItem.getRemark());
+            item.setRowStatus("NORMAL");
+            receiveItemMapper.insert(item);
+            totalQty = totalQty.add(item.getQuantity());
+        }
+        receive.setTotalQty(totalQty);
+        receiveMapper.updateById(receive);
+        return receive;
+    }
+
+    /**
+     * 审核入库：DRAFT -> APPROVED，增加库存、写流水、回写订单行已收数量
+     */
+    @Transactional
+    public void approve(Long id) {
+        PurchaseReceive receive = receiveMapper.selectById(id);
+        if (receive == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "入库单不存在");
+        }
+        if (!"DRAFT".equals(receive.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的入库单才能审核");
+        }
+        List<PurchaseReceiveItem> items = receiveItemMapper.selectList(
+                new LambdaQueryWrapper<PurchaseReceiveItem>().eq(PurchaseReceiveItem::getReceiveId, id));
+        if (items.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "入库单没有明细");
+        }
+
+        for (PurchaseReceiveItem item : items) {
+            // 审核时再次校验超收（多张草稿同时排队时，先审先得，防止累计超收）
+            PurchaseOrderItem orderItem = orderItemMapper.selectById(item.getOrderItemId());
+            if (orderItem == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "来源订单行不存在");
+            }
+            BigDecimal ordered = orderItem.getQuantity();
+            BigDecimal received = orderItem.getReceivedQty() == null ? BigDecimal.ZERO : orderItem.getReceivedQty();
+            if (ordered.subtract(received).compareTo(item.getQuantity()) < 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "入库数量超过订单行未收数量（可收 " + ordered.subtract(received).toPlainString() + "）");
+            }
+            // 增加库存（内部事务嵌套，共用外层事务）
+            inventoryService.increase(item.getMaterialId(), receive.getWarehouseId(), item.getQuantity(),
+                    item.getPrice(), "PUR_IN", "PURCHASE_RECEIVE", receive.getId(), receive.getDocNo());
+            // 回写采购订单行已收数量
+            BigDecimal newReceived = received.add(item.getQuantity());
+            orderItem.setReceivedQty(newReceived);
+            orderItemMapper.updateById(orderItem);
+        }
+
+        receive.setStatus("APPROVED");
+        receive.setAuditorId(currentUserId());
+        receive.setAuditTime(LocalDateTime.now());
+        receiveMapper.updateById(receive);
+
+        // 自动记账：借 库存商品(1405) / 贷 应付账款(2202)，借贷金额 = 入库金额
+        VoucherPostRequest voucherReq = new VoucherPostRequest();
+        voucherReq.setBizType("PURCHASE_RECEIVE");
+        voucherReq.setBizId(receive.getId());
+        voucherReq.setBizNo(receive.getDocNo());
+        voucherReq.setVoucherDate(receive.getReceiveDate());
+        voucherReq.setRemark("采购入库自动记账：" + receive.getDocNo());
+        List<VoucherPostRequest.Line> lines = new ArrayList<>();
+        BigDecimal payableAmount = BigDecimal.ZERO;
+        for (PurchaseReceiveItem item : items) {
+            BigDecimal amount = item.getAmount() == null ? BigDecimal.ZERO : item.getAmount();
+            if (amount.signum() == 0) continue;
+            payableAmount = payableAmount.add(amount);
+            VoucherPostRequest.Line debit = new VoucherPostRequest.Line();
+            debit.setSubjectCode("1405");
+            debit.setSummary("采购入库-" + receive.getDocNo());
+            debit.setDebitAmount(amount);
+            lines.add(debit);
+            VoucherPostRequest.Line credit = new VoucherPostRequest.Line();
+            credit.setSubjectCode("2202");
+            credit.setSummary("采购入库-" + receive.getDocNo());
+            credit.setCreditAmount(amount);
+            lines.add(credit);
+        }
+        if (!lines.isEmpty()) {
+            voucherReq.setLines(lines);
+            financeService.post(voucherReq);
+            // 应付账款：按入库金额、账期 30 天生成（幂等）
+            ArapCreateRequest apReq = new ArapCreateRequest();
+            apReq.setPartnerId(receive.getSupplierId());
+            apReq.setBizType("PURCHASE_RECEIVE");
+            apReq.setBizId(receive.getId());
+            apReq.setBizNo(receive.getDocNo());
+            apReq.setAmount(payableAmount);
+            apReq.setDueDate(receive.getReceiveDate() == null ? null : receive.getReceiveDate().plusDays(30));
+            apReq.setRemark("采购入库生成应付：" + receive.getDocNo());
+            arapService.ensurePayable(apReq);
+        }
+    }
+
+    @Transactional
+    public void delete(Long id) {
+        PurchaseReceive receive = receiveMapper.selectById(id);
+        if (receive == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "入库单不存在");
+        }
+        if (!"DRAFT".equals(receive.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的入库单才能删除");
+        }
+        receiveItemMapper.delete(new LambdaQueryWrapper<PurchaseReceiveItem>()
+                .eq(PurchaseReceiveItem::getReceiveId, id));
+        receiveMapper.deleteById(id);
+    }
+
+    /** 入库单号：RK + yyyyMMdd + 3 位流水 */
+    private String generateDocNo() {
+        String prefix = "RK" + LocalDate.now().format(DOC_DATE_FMT) + "-";
+        PurchaseReceive max = receiveMapper.selectOne(new LambdaQueryWrapper<PurchaseReceive>()
+                .likeRight(PurchaseReceive::getDocNo, prefix)
+                .orderByDesc(PurchaseReceive::getDocNo)
+                .last("LIMIT 1"));
+        int seq = 1;
+        if (max != null && max.getDocNo() != null) {
+            try {
+                seq = Integer.parseInt(max.getDocNo().substring(prefix.length())) + 1;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return prefix + String.format("%03d", seq);
+    }
+
+    private Long currentUserId() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof Long userId) {
+            return userId;
+        }
+        return null;
+    }
+}

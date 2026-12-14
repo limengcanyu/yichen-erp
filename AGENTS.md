@@ -1,0 +1,179 @@
+# AGENTS.md — 易宸 ERP AI 开发指南
+
+> 本文件面向 AI 编程助手（Claude/WorkBuddy/Trae/Cursor/Copilot 等）。
+> 请在开始任何开发工作前**完整阅读本文件**，遵守其中的规范与约定。
+
+## 1. 项目是什么
+
+**易宸 ERP（yichen-erp）**：面向中小企业的开源通用型 ERP，以「进销存 + 财务」为核心。
+- 中文名：易宸（宸 = 北极星/中枢，寓意企业管理的核心枢纽）
+- 仓库名：`yichen-erp`，Java 包名前缀：`com.yichen`
+- 详细规划文档见仓库外工作区：`开源ERP系统详细规划方案.md`（若无则按本文件与 README 推进）
+
+### 核心原则（不可妥协）
+1. **模块化单体，不做微服务**——模块间通过 Maven 依赖协作，将来有需要再拆。
+2. **多租户隔离**——所有业务表带 `tenant_id`，由 MyBatis-Plus 租户拦截器自动拼接条件，业务代码**不要**手写 tenant_id 条件。
+3. **金额一律 `BigDecimal` / `DECIMAL(18,4)`，绝对禁止 `double`/`float`**。
+4. **表结构变更只走 Flyway**（`yichen-erp-admin/src/main/resources/db/migration/`），禁止手动改库。
+5. **所有业务实体继承 `BaseEntity`**（id 雪花、tenant_id、version 乐观锁、审计字段、deleted 逻辑删除）。
+
+## 2. 技术栈
+
+| 层 | 技术 | 版本 |
+|----|------|------|
+| 后端 | Spring Boot + Spring Security + JWT(jjwt) | 3.2.5 |
+| ORM | MyBatis-Plus | 3.5.5（不要升级到 3.5.17+，见踩坑） |
+| 工作流 | Flowable（规划中，未引入） | - |
+| 数据库 | PostgreSQL | 18（alpine） |
+| 缓存 | Redis | 7 |
+| 文件存储 | MinIO（compose 已配置，镜像未拉取） | - |
+| 迁移 | Flyway | - |
+| 接口文档 | knife4j（`http://localhost:18080/doc.html`） | - |
+| 前端 | Vue 3 + TypeScript + Element Plus + Pinia + Vite | - |
+
+## 3. 工程结构
+
+```
+yichen-erp/
+├── pom.xml                    # 父 POM（依赖管理、编译参数）
+├── yichen-erp-common/         # Result/ErrorCode/BusinessException/BaseEntity
+├── yichen-erp-framework/      # JWT、Security 配置、MyBatis-Plus 配置、多租户、全局异常
+├── yichen-erp-system/         # 平台底座：认证、用户、角色权限、组织
+├── yichen-erp-workflow/       # 工作流（空壳，预留）
+├── yichen-erp-base/           # 基础资料：物料/客户/供应商（下一阶段）
+├── yichen-erp-purchase/       # 采购
+├── yichen-erp-sales/          # 销售
+├── yichen-erp-inventory/      # 库存
+├── yichen-erp-finance/        # 财务（凭证、应收应付）
+├── yichen-erp-report/         # 报表
+├── yichen-erp-openapi/        # 开放 API
+├── yichen-erp-admin/          # 启动模块：启动类、application.yml、Flyway、DataInitializer
+└── yichen-erp-ui/             # 前端
+```
+
+**依赖方向**：admin → 业务模块 → framework → common。业务模块之间**不互相依赖**，跨模块调用等有真实需求时通过接口/事件解决。
+
+## 4. 代码规范
+
+### 后端
+- 包结构（每个业务模块统一）：`entity / mapper / service / service.impl / controller / dto`
+- Controller 只做参数校验与编排，业务逻辑在 Service；异常一律抛 `BusinessException(ErrorCode, "消息")`
+- 统一响应：`Result<T>` = `{code, message, data, traceId}`，成功 code=0
+- 错误码分段：**10000-19999 通用**（10001 参数、10002 未登录、10003 无权限、10004 不存在、10005 系统错误）、**20000-29999 平台**（20001 用户不存在、20002 密码错误）、**30000-39999 业务**（30001 库存不足、30002 单据状态、30003 凭证不平衡）、40000+ 集成
+- 数据库命名：`snake_case`；表名前缀按模块：`sys_` / `base_` / `pur_` / `sal_` / `inv_` / `fin_`
+- 每张业务表必有：`id BIGINT PRIMARY KEY`（雪花）、`tenant_id`、`version`、审计字段、`deleted BOOLEAN`
+
+### 前端
+- 页面放 `src/views/<模块>/`，API 封装放 `src/api/`，统一走 `request.ts`（自动带 token、统一错误提示）
+- 路由与侧边菜单：菜单项的 `meta.permission` 填权限码，渲染时与 `/auth/me` 返回的 `permissionCodes` 求交集
+
+### 多租户细节
+- 租户拦截器忽略清单在 `TenantLineHandlerImpl.IGNORE_TABLES`：目前 `sys_tenant`、`sys_permission`、`sys_user_role`、`sys_role_permission`
+- **新增全局表（不带 tenant_id）必须加入忽略清单**，否则 SQL 会报"column tenant_id not exist"
+- 启动期/跨租户操作用 `InterceptorIgnoreHelper.handle(IgnoreStrategy.builder().tenantLine(true).build())`，用完必须 `clearIgnoreStrategy()`
+
+## 5. 如何运行
+
+```bash
+# 1. 基础设施（需要 Docker Desktop 已启动）
+docker compose up -d postgres redis    # MinIO 可选
+
+# 2. 后端（端口 18080 —— 专用端口段，避免与本机其他项目冲突）
+mvn spring-boot:run -pl yichen-erp-admin
+# 接口文档：http://localhost:18080/doc.html
+
+# 3. 前端（端口 5173）
+cd yichen-erp-ui && npm install && npm run dev
+
+# 4. 测试
+mvn test    # H2 内存库，无需 Docker
+```
+
+**端口规划（本机有多个项目共存，全部只绑 127.0.0.1）**：
+| 服务 | 端口 |
+|------|------|
+| PostgreSQL | 15432（容器内 5432） |
+| Redis | 16379（容器内 6379） |
+| MinIO | 19000 API / 19001 控制台（镜像未拉取） |
+| 后端 | 18080 |
+| 前端 | 5173 |
+
+- Flyway 启动时自动执行迁移；测试环境用 `yichen-erp-admin/src/test/resources/schema.sql`（H2 兼容模式，**加表后需同步更新此文件**）
+- 测试账号：由 `DataInitializer` 启动时自动创建（用户名 admin），初始密码见 README；另有仓库管理员演示账号
+- 默认角色：`sys_role.id=1` ADMIN（内置，代码禁止删除），权限码见 V2 迁移脚本
+
+## 6. 已知踩坑（重要，避免重复踩）
+
+1. **本机 Java 25 编译**：Lombok 必须用 1.18.38+（父 POM dependencyManagement 已覆盖，勿降级）
+2. **父 POM 未继承 spring-boot-starter-parent**，所以 compiler 插件显式开启了 `-parameters`（缺了它 `@RequestParam` 直接 500）——改编译配置时不要删
+3. **MyBatis-Plus 3.5.5**：`DbType` 枚举是 `POSTGRE_SQL`（不是 POSTGRESQL）；没有 `@InterceptorIgnore` 注解，跨租户用 `InterceptorIgnoreHelper`
+4. **PG 18 官方镜像**数据卷挂载点是 `/var/lib/postgresql`（不是 `.../data`）；跨大版本升级不能复用旧数据卷
+5. **401 JSON 响应**必须设 `setCharacterEncoding("UTF-8")` + `APPLICATION_JSON_VALUE`，否则中文乱码
+6. **密码安全**：创建用户密码必填 + BCrypt 加密；任何查询返回前把 password 置 null；更新接口禁止覆盖密码字段；**任何文档/代码不得提交明文密码**
+7. **Docker Hub 直连可能超时**：本机已配置镜像源（daemon.json），MinIO 镜像需指定版本从 dockerproxy 拉
+8. **前端所有接口路径必须带 `/v1` 前缀**：后端统一映射 `/api/v1/**`；system 模块前端 `role.ts` 曾漏写 `/v1`（写成 `/system/roles`），Spring 找不到映射抛 `NoResourceFoundException`，被全局异常处理成 `code=10005 系统内部错误`（日志特征：`No static resource api/system/...`）。新增 API 封装务必核对后端 `@RequestMapping` 完整路径
+9. **request 拦截器已解包 `body.data`，页面不要再解一层**：`request.ts` 响应拦截器 `return body.data`，所以 `await listXxx()` 拿到的直接是数据本体。RoleList.vue 曾写 `const {data}=await listRoles(); data.data.records` 导致 `Cannot read properties of undefined (reading 'data')`——正确写法 `const data=await listRoles(); data.records`
+10. **Vue ref 作为对象属性要取 `.value`**：`BaseList.vue` 曾写 `api.list({ pageNum, ... })`（`pageNum` 是 ref），序列化成 `pageNum=[object Object]` 触发后端 10005。正确写法 `{ pageNum: pageNum.value, ... }`
+11. **UI 回归要用真实浏览器逐页点**：纯 curl 测接口发现不了前端传参/解包 bug。本机可用 Playwright-core + 系统 Edge（`/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge`，headless + `--no-sandbox`），登录后逐路由 `goto`，拦截响应解析 `code≠0` + 监听 `pageerror`/`console.error` + 检查 `.el-message--error` 组件；检测错误关键词"500"会误报（金额/ID含 500），应以接口 code 和错误组件为准
+
+## 7. 当前进度（2026-12-14）
+
+**已完成：**
+- 平台底座：认证（JWT 携带权限码）、用户 CRUD、多租户拦截、全局异常/响应、Flyway V1
+- RBAC：角色/权限/关联表（V2）、角色 CRUD、权限树、用户分配角色、`/auth/me` 返回权限码；前端动态菜单；**接口级权限校验（@EnableMethodSecurity + @PreAuthorize，权限不足返回 10003）**
+- 基础资料（V3）：物料/客户/供应商 + 仓库（V5），均支持关键字搜索 + updatedTimeAfter 增量同步（MES 对接）
+- **采购订单（V4）：头行结构、状态机 DRAFT→SUBMITTED→APPROVED/REJECTED→CLOSED、单据号 PO+yyyyMMdd+3位流水、驳回回草稿；前端采购订单页**
+- **库存 MVP（V5/V6）：base_warehouse、inv_stock 台账、inv_transaction 流水；InventoryService 增加/减少库存（事务+乐观锁+移动加权成本+流水留痕）；手动库存调整；前端库存台账页（含流水抽屉）+ 仓库管理页**
+- **采购入库（V5）：purchase_receive 头行、从 APPROVED 订单生成（部分/多次入库）、审核时加库存+回写订单行 received_qty、创建与审核双重超收校验；单据号 RK 前缀；前端入库单页**
+- **销售订单（V7）：sales_order 头行、状态机与采购对称、SO 单据号、客户校验；前端销售订单页（明细默认带出售价）**
+- **销售出库（V7）：sales_delivery 头行、从 APPROVED 订单生成、审核时调 InventoryService.decrease 扣库存（不足 30001 且事务回滚）+回写 delivered_qty、双重超发校验；SD 单据号；前端出库单页**
+- **库存进阶（V8-V10）：安全库存预警（inv_stock.safety_qty + `/stocks/warning`）、盘点单（inv_check 头行，账面快照→实盘差异→审核调账，CK 单据号）、调拨单（inv_transfer 头行，审核时双仓变动+源仓成本结转，TF 单据号）；前端盘点/调拨页 + 台账预警标红**
+- **财务凭证（V11）：fin_account 预置 5 科目（1405/2202/1122/6001/6401）、fin_voucher(_line) 凭证头行；采购入库审核自动记「借 库存商品 / 贷 应付账款」，销售出库审核自动记「借 应收账款 / 贷 主营业务收入」+「借 主营业务成本 / 贷 库存商品」（成本取 SALE_OUT 流水）；借贷不平衡抛 30003 使审核事务回滚；biz_type+biz_id 唯一防重复记账；PZ 单据号、冲销 VOID、科目余额表；前端凭证页/余额表页**
+- **应收应付（V12）：fin_receivable(_payable) 在销售出库/采购入库审核时按金额自动生成（YS/YF 单据号、biz_type+biz_id 幂等）；支持部分/全额核销（OPEN→PARTIAL→SETTLED，超额报 10001），fin_settlement 核销流水（HX 单据号）；经营利润报表（收入 6001 − 成本 6401，毛利率）；前端应收/应付/利润表页面**
+- **发票管理（V13）：fin_invoice 支持销项（关联应收，XF 单号）/进项（关联应付，JX 单号）业务登记；DRAFT→ISSUED→VOID，支持部分开票、税局号码类型内唯一、累计开票额度校验、作废释放额度；应收/应付新增 invoiced_amount 并同步回写，乐观锁防并发超额；前端发票页 + 应收应付已开票列。仅业务登记，不对接税局，也不重复生成出入库已完成的收入/成本凭证**
+- **开放平台（V14）：sys_open_app 应用凭据（AppSecret AES-GCM 加密、仅创建/重置返回一次）；独立安全链 + HMAC-SHA256 签名（X-App-Key/X-Timestamp/X-Nonce/X-Signature，±5 分钟、Redis nonce 10 分钟防重放）；scope 控制基础资料/库存/采购/销售只读增量接口；管理端应用启停与重置密钥；前端开放平台页；对接文档 `docs/openapi-integration.md`**
+- **经营分析（V15）：report 模块从空壳启用，聚合应收应付账龄（截止日分 5 桶）、采购价格月度趋势（加权均价）、库存周转（出库成本/当前库存金额与周转天数）；前端三标签页（SVG 折线图，无新增图表依赖）；口径文档 `docs/analysis-report.md`**
+- **开放平台写接口（V16）：新增 `inventory:write` scope + `POST /inventory/inbound`(MI)/`outbound`(MO)；请求体带 `idempotencyKey`（已被 bodyHash 覆盖进签名），sys_open_idempotency 唯一键(app_key,idem_key) 保证只处理一次；幂等记录与 InventoryService 增减库存在同一事务（不足 30001 整单回滚、可同键重试）；命中 SUCCESS 返回缓存不重复变动，同键不同内容 40001、并发 40002；对接文档 `docs/openapi-integration.md` 增写接口章节**
+- 端到端接口测试：`scripts/e2e-test.sh`（采购+库存 35 项）、`scripts/sales-e2e-test.sh`（销售线 24 项）、`scripts/inventory-e2e-test.sh`（库存进阶 34 项）、`scripts/finance-e2e-test.sh`（财务凭证 33 项）、`scripts/arap-e2e-test.sh`（应收应付 31 项）、`scripts/invoice-e2e-test.sh`（发票管理 41 项）、`scripts/openapi-e2e-test.sh`（开放平台 41 项）、`scripts/analysis-e2e-test.sh`（经营分析 34 项）、`scripts/openapi-write-e2e-test.sh`（开放平台写接口 29 项）全通过；凭据运行时从 Login.vue / 环境变量提取，避免明文
+- 基础设施：docker-compose（PG 15432 / Redis 16379 / 后端 18080）、CI、knife4j、H2 冒烟/集成测试
+
+**关键坑（新增）：**
+- **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错
+- **单据实体字段与 DDL 必须逐列核对**：V5 漏了 inv_transaction.trans_time 导致入库审核 500（已 V6 补列）
+- **超收/超卖校验要在创建与审核两处都做**：两张草稿同时排队时先审先得，防止累计超收
+- **所有继承 BaseEntity 的实体，DDL 必须有对应列**：V8 漏了 inv_check/transfer 头表的 version（V9 补）和明细表的 status（V10 补），导致创建/审核 500；建表后逐列对照 BaseEntity：id/tenant_id/doc_no/status/version/created_by/created_time/updated_by/updated_time/deleted/remark
+- **开票不要重复生成收入/成本凭证**：V13 发票只更新 invoiced_amount，收入与成本已在销售出库审核时记账；若未来接入税务接口，应额外设计销项税/进项税凭证，不能重复挂 6001/6401
+- **开放平台是两条独立 SecurityFilterChain**：`/api/v1/open/**` 走 @Order(1) 的 HMAC 链，其余走 @Order(2) JWT 链；主链也要 permitAll 该路径，否则签名过滤器永远不会执行
+- **sys_open_app 是全局表，必须加入租户忽略清单**：签名认证阶段尚未有租户上下文，只能先按 app_key 跨租户查应用，再显式设置 `TenantContext`；管理端所有查询必须手动校验 tenant_id
+- **签名 PATH 含 `/api/v1`，且时间戳是毫秒**：客户端易把 BASE_URL 与 PATH 重复拼接或误用秒级时间戳；联调先用 `/ping` 排查
+- **AppSecret 不可哈希存储**：HMAC 校验需要原文，因此使用 AES-GCM 加密落库；生产必须设置 `YICHEN_OPENAPI_MASTER_SECRET`，更换主密钥后需重置全部应用密钥
+- **库存周转是近似口径**：当前未保存每日库存快照，周转率使用「期间出库成本 / 当前库存金额」，不能当作标准财务报表；如要严格计算，需新增库存日结快照表
+- **幂等键放请求体不放 header**：写接口把 `idempotencyKey` 放进 body，使其天然被 `SHA256(BODY)` 纳入签名防篡改；签名过滤器把 bodyHash 通过 request attribute 透传给 service 作为幂等指纹。幂等（业务语义，长期）与 nonce（传输层，10 分钟）职责分离
+- **写接口幂等记录必须和业务同事务**：库存不足时整单回滚，幂等记录一并回滚，客户端可用同键同内容重试；否则会留下 PROCESSING 死锁记录
+- **测试脚本单号断言不要写死 `00` 前缀流水**：`^XX[0-9]{8}-00[0-9]+$` 在流水到 010 后必然失配，统一用 `-[0-9]{3,}$`
+
+**下一步（按顺序）：**
+1. 库存日结快照 + 标准周转天数（为经营分析提供准确平均库存）
+2. 税务集成（电子发票平台对接与税费凭证，需确认服务商接口）
+3. MES 二期扩展：工单完工回传增加质检状态、BOM 倒冲领料（复用写接口 + 新单据类型）
+
+**MVP 验收标准**：跑通「销售下单 → 采购入库 → 开票 → 自动记账 → 出报表」。
+
+## 8. AI 开发工作流约定
+
+1. 改完代码**必须验证**：后端 `mvn -q clean package`（含测试），前端 `npm run build`
+2. 涉及新表：Flyway 新增 `V<N>__<描述>.sql` + 同步更新测试 schema.sql
+3. 新增接口用 curl 做真实回归（服务可用 H2 外挂方式启动，见下）；不要只依赖 MockMvc
+4. 单据类新表：头表带 `doc_no`（编号规则 `<前缀><yyyyMMdd><4位序号>`）、状态机字段 + 审核接口
+5. 提交信息格式：`<模块>: <做了什么>`（如 `base: 物料管理 CRUD`）
+
+### H2 外挂启动方式（无 Docker 时做接口测试）
+```bash
+java -Dloader.path=~/.m2/repository/com/h2database/h2/2.3.232/h2-2.3.232.jar \
+  -cp yichen-erp-admin/target/yichen-erp-admin-0.1.0-SNAPSHOT.jar \
+  org.springframework.boot.loader.launch.PropertiesLauncher \
+  --spring.datasource.url="jdbc:h2:mem:demo;MODE=PostgreSQL;DB_CLOSE_DELAY=-1" \
+  --spring.datasource.driver-class-name=org.h2.Driver --spring.datasource.username=sa --spring.datasource.password= \
+  --spring.flyway.enabled=false --spring.sql.init.mode=always \
+  --spring.sql.init.schema-locations="file:$PWD/yichen-erp-admin/src/test/resources/schema.sql"
+```

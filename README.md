@@ -1,0 +1,93 @@
+# 易宸 ERP（yichen-erp）
+
+> 面向中小企业的开源 ERP 系统 · 进销存 + 财务为核心
+> 技术栈：Java 17 / Spring Boot 3 / Vue 3 / PostgreSQL
+> 许可证：AGPL-3.0
+
+## 名称寓意
+
+宸，北极星之位、帝王居所，寓意企业管理的中枢与核心。
+
+## 快速开始
+
+### 1. 启动基础设施（PostgreSQL / Redis / MinIO）
+
+```bash
+docker compose up -d
+```
+
+### 2. 启动后端
+
+需要 JDK 17+，在项目根目录执行：
+
+```bash
+mvn clean package -DskipTests
+java -jar yichen-erp-admin/target/yichen-erp-admin-0.1.0-SNAPSHOT.jar
+```
+
+后端启动后：
+- 接口文档：http://localhost:18080/doc.html
+- 默认账号：`admin`（首次启动自动创建，初始密码 `admin123`，**首次登录后请立即修改**）
+
+## AI 开发指南
+
+**给 AI 编程助手（Claude / WorkBuddy / Trae / Cursor / Copilot）**：请先完整阅读根目录的 [`AGENTS.md`](AGENTS.md)——它包含项目定位、技术栈、模块结构、代码规范、多租户约定、已知踩坑、当前进度与开发工作流。各工具的兼容入口：`CLAUDE.md`、`.cursorrules`、`.trae/rules/project_rules.md`、`.github/copilot-instructions.md`。
+
+### 3. 启动前端
+
+需要 Node.js 20+：
+
+```bash
+cd yichen-erp-ui
+npm install
+npm run dev
+```
+
+访问 http://localhost:5173
+
+## 项目结构
+
+```
+yichen-erp/
+├── pom.xml                       # 父 POM，统一依赖版本
+├── yichen-erp-common/            # 通用：统一响应、异常、基类
+├── yichen-erp-framework/         # 框架：安全、JWT、多租户、分页、全局异常
+├── yichen-erp-system/            # 平台底座：用户、认证
+├── yichen-erp-workflow/          # 工作流（Flowable，待接入）
+├── yichen-erp-base/              # 基础资料（待实现）
+├── yichen-erp-purchase/          # 采购（待实现）
+├── yichen-erp-sales/             # 销售（待实现）
+├── yichen-erp-inventory/         # 库存（待实现）
+├── yichen-erp-finance/           # 财务（待实现）
+├── yichen-erp-report/            # 报表（待实现）
+├── yichen-erp-openapi/           # 开放 API（待实现）
+├── yichen-erp-admin/             # 启动模块
+├── yichen-erp-ui/                # 前端工程
+├── docker-compose.yml            # 基础设施编排
+└── docs/                         # 文档
+```
+
+## 当前进度
+
+- [x] 多模块工程骨架
+- [x] 统一响应 / 异常 / 审计字段基类
+- [x] JWT 认证 + Spring Security
+- [x] 多租户自动隔离（MyBatis-Plus）
+- [x] Flyway 数据库迁移
+- [x] 登录接口 + 用户管理
+- [x] RBAC 角色权限（角色 CRUD / 权限树 / 用户角色绑定 / `/auth/me`）
+- [x] 前端登录 + 主框架 + 工作台 + 角色管理页
+- [ ] 前端动态菜单（按权限码过滤）
+- [ ] 基础资料（物料/客户/供应商）
+- [ ] 采购 / 销售 / 库存闭环
+- [ ] 财务凭证与报表
+- [ ] 工作流审批
+
+## 开发规范
+
+1. 金额一律 `BigDecimal` / `DECIMAL(18,4)`，禁用 `double`
+2. 业务表继承 `BaseEntity`，自动带租户与审计字段
+3. 表结构变更走 Flyway 迁移脚本，禁止手工改库
+4. 提交遵循 Conventional Commits
+
+详细规划见：`开源ERP系统详细规划方案.md`

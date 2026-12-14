@@ -1,0 +1,24 @@
+package com.yichen.purchase.entity;
+
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.yichen.common.BaseEntity;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+
+import java.math.BigDecimal;
+
+/**
+ * 采购入库单行
+ */
+@Data
+@EqualsAndHashCode(callSuper = true)
+@TableName("purchase_receive_item")
+public class PurchaseReceiveItem extends BaseEntity {
+    private Long receiveId;
+    private Long orderItemId;
+    private Long materialId;
+    private BigDecimal quantity;
+    private BigDecimal price;
+    private BigDecimal amount;
+    private String rowStatus;
+}

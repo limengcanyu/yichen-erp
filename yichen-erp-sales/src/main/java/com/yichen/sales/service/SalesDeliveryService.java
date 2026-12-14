@@ -1,0 +1,287 @@
+package com.yichen.sales.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yichen.base.entity.BaseWarehouse;
+import com.yichen.base.mapper.BaseWarehouseMapper;
+import com.yichen.common.BusinessException;
+import com.yichen.common.ErrorCode;
+import com.yichen.finance.dto.ArapCreateRequest;
+import com.yichen.finance.dto.VoucherPostRequest;
+import com.yichen.finance.service.ArapService;
+import com.yichen.finance.service.FinanceService;
+import com.yichen.inventory.service.InventoryService;
+import com.yichen.sales.dto.DeliveryRequest;
+import com.yichen.sales.dto.DeliveryResponse;
+import com.yichen.sales.entity.SalesDelivery;
+import com.yichen.sales.entity.SalesDeliveryItem;
+import com.yichen.sales.entity.SalesOrder;
+import com.yichen.sales.entity.SalesOrderItem;
+import com.yichen.sales.mapper.SalesDeliveryItemMapper;
+import com.yichen.sales.mapper.SalesDeliveryMapper;
+import com.yichen.sales.mapper.SalesOrderItemMapper;
+import com.yichen.sales.mapper.SalesOrderMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 销售出库单服务：从审核通过的销售订单生成，审核时扣减库存并回写已发数量
+ */
+@Service
+@RequiredArgsConstructor
+public class SalesDeliveryService {
+
+    private static final DateTimeFormatter DOC_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
+
+    private final SalesDeliveryMapper deliveryMapper;
+    private final SalesDeliveryItemMapper deliveryItemMapper;
+    private final SalesOrderMapper orderMapper;
+    private final SalesOrderItemMapper orderItemMapper;
+    private final BaseWarehouseMapper warehouseMapper;
+    private final InventoryService inventoryService;
+    private final FinanceService financeService;
+    private final ArapService arapService;
+
+    public IPage<SalesDelivery> page(long pageNum, long pageSize, String keyword, String status) {
+        LambdaQueryWrapper<SalesDelivery> wrapper = new LambdaQueryWrapper<>();
+        if (StringUtils.hasText(keyword)) {
+            wrapper.like(SalesDelivery::getDocNo, keyword);
+        }
+        if (StringUtils.hasText(status)) {
+            wrapper.eq(SalesDelivery::getStatus, status);
+        }
+        wrapper.orderByDesc(SalesDelivery::getCreatedTime);
+        return deliveryMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+    }
+
+    public DeliveryResponse detail(Long id) {
+        SalesDelivery delivery = deliveryMapper.selectById(id);
+        if (delivery == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "出库单不存在");
+        }
+        List<SalesDeliveryItem> items = deliveryItemMapper.selectList(
+                new LambdaQueryWrapper<SalesDeliveryItem>().eq(SalesDeliveryItem::getDeliveryId, id)
+                        .orderByAsc(SalesDeliveryItem::getId));
+        return DeliveryResponse.of(delivery, items);
+    }
+
+    /**
+     * 从销售订单生成出库单（草稿）：只允许 APPROVED 订单
+     */
+    @Transactional
+    public SalesDelivery create(DeliveryRequest req) {
+        if (req.getOrderId() == null || req.getWarehouseId() == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "销售订单和仓库不能为空");
+        }
+        SalesOrder order = orderMapper.selectById(req.getOrderId());
+        if (order == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "销售订单不存在");
+        }
+        if (!"APPROVED".equals(order.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有已审核的销售订单才能生成出库单");
+        }
+        BaseWarehouse warehouse = warehouseMapper.selectById(req.getWarehouseId());
+        if (warehouse == null || !"ENABLED".equals(warehouse.getStatus())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "仓库不存在或已停用");
+        }
+        if (req.getItems() == null || req.getItems().isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "出库明细不能为空");
+        }
+
+        SalesDelivery delivery = new SalesDelivery();
+        delivery.setOrderId(order.getId());
+        delivery.setCustomerId(order.getCustomerId());
+        delivery.setWarehouseId(req.getWarehouseId());
+        delivery.setDeliveryDate(req.getDeliveryDate() != null ? req.getDeliveryDate() : LocalDate.now());
+        delivery.setRemark(req.getRemark());
+        delivery.setStatus("DRAFT");
+        delivery.setDocNo(generateDocNo());
+        deliveryMapper.insert(delivery);
+
+        BigDecimal totalQty = BigDecimal.ZERO;
+        for (DeliveryRequest.Item reqItem : req.getItems()) {
+            if (reqItem.getOrderItemId() == null || reqItem.getQuantity() == null
+                    || reqItem.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "出库明细的订单行和数量必须有效");
+            }
+            SalesOrderItem orderItem = orderItemMapper.selectById(reqItem.getOrderItemId());
+            if (orderItem == null || !orderItem.getOrderId().equals(order.getId())) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "订单行不属于该销售订单");
+            }
+            // 创建时按已审核出库量校验超发（草稿单不占额度，审核时再严格校验）
+            BigDecimal ordered = orderItem.getQuantity();
+            BigDecimal delivered = orderItem.getDeliveredQty() == null ? BigDecimal.ZERO : orderItem.getDeliveredQty();
+            if (ordered.subtract(delivered).compareTo(reqItem.getQuantity()) < 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "出库数量超过订单行未发数量（可发 " + ordered.subtract(delivered).toPlainString() + "）");
+            }
+
+            SalesDeliveryItem item = new SalesDeliveryItem();
+            item.setDeliveryId(delivery.getId());
+            item.setOrderItemId(orderItem.getId());
+            item.setMaterialId(orderItem.getMaterialId());
+            item.setQuantity(reqItem.getQuantity());
+            item.setPrice(orderItem.getPrice());
+            item.setAmount(reqItem.getQuantity().multiply(orderItem.getPrice()));
+            item.setRemark(reqItem.getRemark());
+            item.setRowStatus("NORMAL");
+            deliveryItemMapper.insert(item);
+            totalQty = totalQty.add(item.getQuantity());
+        }
+        delivery.setTotalQty(totalQty);
+        deliveryMapper.updateById(delivery);
+        return delivery;
+    }
+
+    /**
+     * 审核出库：DRAFT -> APPROVED，扣减库存（不足报 30001）、写流水、回写订单行已发数量
+     */
+    @Transactional
+    public void approve(Long id) {
+        SalesDelivery delivery = deliveryMapper.selectById(id);
+        if (delivery == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "出库单不存在");
+        }
+        if (!"DRAFT".equals(delivery.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的出库单才能审核");
+        }
+        List<SalesDeliveryItem> items = deliveryItemMapper.selectList(
+                new LambdaQueryWrapper<SalesDeliveryItem>().eq(SalesDeliveryItem::getDeliveryId, id));
+        if (items.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "出库单没有明细");
+        }
+
+        // 自动记账分录（收入确认 + 成本结转，两组借贷各自平衡）
+        List<VoucherPostRequest.Line> voucherLines = new ArrayList<>();
+        BigDecimal revenueTotal = BigDecimal.ZERO;
+
+        for (SalesDeliveryItem item : items) {
+            // 审核时再次校验超发（多张草稿排队时先审先得）
+            SalesOrderItem orderItem = orderItemMapper.selectById(item.getOrderItemId());
+            if (orderItem == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "来源订单行不存在");
+            }
+            BigDecimal ordered = orderItem.getQuantity();
+            BigDecimal delivered = orderItem.getDeliveredQty() == null ? BigDecimal.ZERO : orderItem.getDeliveredQty();
+            if (ordered.subtract(delivered).compareTo(item.getQuantity()) < 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "出库数量超过订单行未发数量（可发 " + ordered.subtract(delivered).toPlainString() + "）");
+            }
+            // 扣减库存（不足抛 30001，整个事务回滚）
+            inventoryService.decrease(item.getMaterialId(), delivery.getWarehouseId(), item.getQuantity(),
+                    "SALE_OUT", "SALES_DELIVERY", delivery.getId(), delivery.getDocNo());
+            // 回写销售订单行已发数量
+            orderItem.setDeliveredQty(delivered.add(item.getQuantity()));
+            orderItemMapper.updateById(orderItem);
+
+            // 收入分录：借 应收账款(1122) / 贷 主营业务收入(6001)
+            BigDecimal revenue = item.getAmount() == null ? BigDecimal.ZERO : item.getAmount();
+            // 成本分录：借 主营业务成本(6401) / 贷 库存商品(1405)，成本取本次出库流水的移动加权成本
+            BigDecimal cost = inventoryService.lastOutCostAmount(delivery.getId(), "SALES_DELIVERY",
+                    item.getMaterialId(), "SALE_OUT");
+            String summary = "销售出库-" + delivery.getDocNo();
+            if (revenue.signum() > 0) {
+                revenueTotal = revenueTotal.add(revenue);
+                VoucherPostRequest.Line ar = new VoucherPostRequest.Line();
+                ar.setSubjectCode("1122");
+                ar.setSummary(summary);
+                ar.setDebitAmount(revenue);
+                voucherLines.add(ar);
+                VoucherPostRequest.Line income = new VoucherPostRequest.Line();
+                income.setSubjectCode("6001");
+                income.setSummary(summary);
+                income.setCreditAmount(revenue);
+                voucherLines.add(income);
+            }
+            if (cost.signum() > 0) {
+                VoucherPostRequest.Line cogs = new VoucherPostRequest.Line();
+                cogs.setSubjectCode("6401");
+                cogs.setSummary(summary);
+                cogs.setDebitAmount(cost);
+                voucherLines.add(cogs);
+                VoucherPostRequest.Line stock = new VoucherPostRequest.Line();
+                stock.setSubjectCode("1405");
+                stock.setSummary(summary);
+                stock.setCreditAmount(cost);
+                voucherLines.add(stock);
+            }
+        }
+
+        delivery.setStatus("APPROVED");
+        delivery.setAuditorId(currentUserId());
+        delivery.setAuditTime(LocalDateTime.now());
+        deliveryMapper.updateById(delivery);
+
+        // 自动记账（借贷不平衡或科目无效时抛异常，整个审核事务回滚）
+        if (!voucherLines.isEmpty()) {
+            VoucherPostRequest voucherReq = new VoucherPostRequest();
+            voucherReq.setBizType("SALES_DELIVERY");
+            voucherReq.setBizId(delivery.getId());
+            voucherReq.setBizNo(delivery.getDocNo());
+            voucherReq.setVoucherDate(delivery.getDeliveryDate());
+            voucherReq.setRemark("销售出库自动记账：" + delivery.getDocNo());
+            voucherReq.setLines(voucherLines);
+            financeService.post(voucherReq);
+            // 应收账款：按收入金额、账期 30 天生成（幂等）
+            ArapCreateRequest arReq = new ArapCreateRequest();
+            arReq.setPartnerId(delivery.getCustomerId());
+            arReq.setBizType("SALES_DELIVERY");
+            arReq.setBizId(delivery.getId());
+            arReq.setBizNo(delivery.getDocNo());
+            arReq.setAmount(revenueTotal);
+            arReq.setDueDate(delivery.getDeliveryDate() == null ? null : delivery.getDeliveryDate().plusDays(30));
+            arReq.setRemark("销售出库生成应收：" + delivery.getDocNo());
+            arapService.ensureReceivable(arReq);
+        }
+    }
+
+    @Transactional
+    public void delete(Long id) {
+        SalesDelivery delivery = deliveryMapper.selectById(id);
+        if (delivery == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "出库单不存在");
+        }
+        if (!"DRAFT".equals(delivery.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的出库单才能删除");
+        }
+        deliveryItemMapper.delete(new LambdaQueryWrapper<SalesDeliveryItem>()
+                .eq(SalesDeliveryItem::getDeliveryId, id));
+        deliveryMapper.deleteById(id);
+    }
+
+    /** 出库单号：SD + yyyyMMdd + 3 位流水 */
+    private String generateDocNo() {
+        String prefix = "SD" + LocalDate.now().format(DOC_DATE_FMT) + "-";
+        SalesDelivery max = deliveryMapper.selectOne(new LambdaQueryWrapper<SalesDelivery>()
+                .likeRight(SalesDelivery::getDocNo, prefix)
+                .orderByDesc(SalesDelivery::getDocNo)
+                .last("LIMIT 1"));
+        int seq = 1;
+        if (max != null && max.getDocNo() != null) {
+            try {
+                seq = Integer.parseInt(max.getDocNo().substring(prefix.length())) + 1;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return prefix + String.format("%03d", seq);
+    }
+
+    private Long currentUserId() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof Long userId) {
+            return userId;
+        }
+        return null;
+    }
+}

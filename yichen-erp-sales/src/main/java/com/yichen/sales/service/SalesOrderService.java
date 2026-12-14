@@ -1,0 +1,251 @@
+package com.yichen.sales.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yichen.base.entity.BaseCustomer;
+import com.yichen.base.entity.BaseMaterial;
+import com.yichen.base.mapper.BaseCustomerMapper;
+import com.yichen.base.mapper.BaseMaterialMapper;
+import com.yichen.common.BusinessException;
+import com.yichen.common.ErrorCode;
+import com.yichen.sales.dto.SalesOrderRequest;
+import com.yichen.sales.dto.SalesOrderResponse;
+import com.yichen.sales.entity.SalesOrder;
+import com.yichen.sales.entity.SalesOrderItem;
+import com.yichen.sales.mapper.SalesOrderItemMapper;
+import com.yichen.sales.mapper.SalesOrderMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 销售订单服务：单据号生成、明细校验、状态机流转
+ */
+@Service
+@RequiredArgsConstructor
+public class SalesOrderService {
+
+    private static final DateTimeFormatter DOC_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
+
+    private final SalesOrderMapper orderMapper;
+    private final SalesOrderItemMapper itemMapper;
+    private final BaseMaterialMapper materialMapper;
+    private final BaseCustomerMapper customerMapper;
+
+    public IPage<SalesOrder> page(long pageNum, long pageSize, String keyword, String status) {
+        LambdaQueryWrapper<SalesOrder> wrapper = new LambdaQueryWrapper<>();
+        if (StringUtils.hasText(keyword)) {
+            wrapper.like(SalesOrder::getDocNo, keyword);
+        }
+        if (StringUtils.hasText(status)) {
+            wrapper.eq(SalesOrder::getStatus, status);
+        }
+        wrapper.orderByDesc(SalesOrder::getCreatedTime);
+        return orderMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+    }
+
+    public SalesOrderResponse detail(Long id) {
+        SalesOrder order = requireOrder(id);
+        return SalesOrderResponse.of(order, listItems(id));
+    }
+
+    @Transactional
+    public SalesOrder create(SalesOrderRequest req) {
+        validateRequest(req);
+        SalesOrder order = new SalesOrder();
+        order.setCustomerId(req.getCustomerId());
+        order.setOrderDate(req.getOrderDate() != null ? req.getOrderDate() : LocalDate.now());
+        order.setRemark(req.getRemark());
+        order.setStatus("DRAFT");
+        order.setDocNo(generateDocNo());
+        orderMapper.insert(order);
+
+        BigDecimal total = saveItems(order.getId(), req.getItems());
+        order.setTotalAmount(total);
+        orderMapper.updateById(order);
+        return order;
+    }
+
+    @Transactional
+    public SalesOrderResponse update(Long id, SalesOrderRequest req) {
+        validateRequest(req);
+        SalesOrder order = requireOrder(id);
+        if (!"DRAFT".equals(order.getStatus()) && !"REJECTED".equals(order.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿/被驳回状态的订单才能修改");
+        }
+        order.setCustomerId(req.getCustomerId());
+        order.setOrderDate(req.getOrderDate() != null ? req.getOrderDate() : order.getOrderDate());
+        order.setRemark(req.getRemark());
+        if ("REJECTED".equals(order.getStatus())) {
+            order.setStatus("DRAFT");
+        }
+        orderMapper.updateById(order);
+
+        itemMapper.delete(new LambdaQueryWrapper<SalesOrderItem>().eq(SalesOrderItem::getOrderId, id));
+        BigDecimal total = saveItems(id, req.getItems());
+        order.setTotalAmount(total);
+        orderMapper.updateById(order);
+        return detail(id);
+    }
+
+    @Transactional
+    public void delete(Long id) {
+        SalesOrder order = requireOrder(id);
+        if (!"DRAFT".equals(order.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的订单才能删除");
+        }
+        itemMapper.delete(new LambdaQueryWrapper<SalesOrderItem>().eq(SalesOrderItem::getOrderId, id));
+        orderMapper.deleteById(id);
+    }
+
+    @Transactional
+    public void submit(Long id) {
+        SalesOrder order = requireOrder(id);
+        transition(order, "DRAFT", "REJECTED", "SUBMITTED");
+    }
+
+    @Transactional
+    public void approve(Long id) {
+        SalesOrder order = requireOrder(id);
+        transition(order, "SUBMITTED", "APPROVED");
+        order.setAuditorId(currentUserId());
+        order.setAuditTime(LocalDateTime.now());
+        orderMapper.updateById(order);
+    }
+
+    @Transactional
+    public void reject(Long id) {
+        SalesOrder order = requireOrder(id);
+        transition(order, "SUBMITTED", "REJECTED");
+        order.setAuditorId(currentUserId());
+        order.setAuditTime(LocalDateTime.now());
+        orderMapper.updateById(order);
+    }
+
+    @Transactional
+    public void close(Long id) {
+        SalesOrder order = requireOrder(id);
+        transition(order, "APPROVED", "CLOSED");
+    }
+
+    // ---------------- 私有方法 ----------------
+
+    private void transition(SalesOrder order, String expected, String target) {
+        if (!expected.equals(order.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "单据状态为 " + order.getStatus() + "，不允许流转到 " + target);
+        }
+        order.setStatus(target);
+        orderMapper.updateById(order);
+    }
+
+    private void transition(SalesOrder order, String expectedA, String expectedB, String target) {
+        if (!expectedA.equals(order.getStatus()) && !expectedB.equals(order.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "单据状态为 " + order.getStatus() + "，不允许流转到 " + target);
+        }
+        order.setStatus(target);
+        orderMapper.updateById(order);
+    }
+
+    private SalesOrder requireOrder(Long id) {
+        SalesOrder order = orderMapper.selectById(id);
+        if (order == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "销售订单不存在");
+        }
+        return order;
+    }
+
+    private List<SalesOrderItem> listItems(Long orderId) {
+        return itemMapper.selectList(new LambdaQueryWrapper<SalesOrderItem>()
+                .eq(SalesOrderItem::getOrderId, orderId)
+                .orderByAsc(SalesOrderItem::getId));
+    }
+
+    private void validateRequest(SalesOrderRequest req) {
+        if (req.getCustomerId() == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "客户不能为空");
+        }
+        BaseCustomer customer = customerMapper.selectById(req.getCustomerId());
+        if (customer == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "客户不存在或未启用");
+        }
+        if (req.getItems() == null || req.getItems().isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "销售明细不能为空");
+        }
+        Set<Long> seen = new HashSet<>();
+        for (SalesOrderRequest.Item item : req.getItems()) {
+            if (item.getMaterialId() == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "明细物料不能为空");
+            }
+            BaseMaterial material = materialMapper.selectById(item.getMaterialId());
+            if (material == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "物料不存在: " + item.getMaterialId());
+            }
+            if (item.getQuantity() == null || item.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "明细数量必须大于 0");
+            }
+            if (item.getPrice() == null || item.getPrice().compareTo(BigDecimal.ZERO) < 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "明细单价不能为负数");
+            }
+            if (!seen.add(item.getMaterialId())) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "同一物料不能重复出现多条明细");
+            }
+        }
+    }
+
+    /** 保存明细并计算总金额 */
+    private BigDecimal saveItems(Long orderId, List<SalesOrderRequest.Item> items) {
+        BigDecimal total = BigDecimal.ZERO;
+        for (SalesOrderRequest.Item req : items) {
+            SalesOrderItem item = new SalesOrderItem();
+            item.setOrderId(orderId);
+            item.setMaterialId(req.getMaterialId());
+            item.setQuantity(req.getQuantity());
+            item.setPrice(req.getPrice());
+            item.setAmount(req.getQuantity().multiply(req.getPrice()));
+            item.setDeliveredQty(BigDecimal.ZERO);
+            item.setRemark(req.getRemark());
+            item.setRowStatus("NORMAL");
+            itemMapper.insert(item);
+            total = total.add(item.getAmount());
+        }
+        return total;
+    }
+
+    /** 单据号：SO + yyyyMMdd + 3 位流水 */
+    private String generateDocNo() {
+        String prefix = "SO" + LocalDate.now().format(DOC_DATE_FMT) + "-";
+        SalesOrder max = orderMapper.selectOne(new LambdaQueryWrapper<SalesOrder>()
+                .likeRight(SalesOrder::getDocNo, prefix)
+                .orderByDesc(SalesOrder::getDocNo)
+                .last("LIMIT 1"));
+        int seq = 1;
+        if (max != null && max.getDocNo() != null) {
+            try {
+                seq = Integer.parseInt(max.getDocNo().substring(prefix.length())) + 1;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return prefix + String.format("%03d", seq);
+    }
+
+    private Long currentUserId() {
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof Long userId) {
+            return userId;
+        }
+        return null;
+    }
+}

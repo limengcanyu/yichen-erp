@@ -1,0 +1,152 @@
+<template>
+  <el-card>
+    <div class="toolbar">
+      <el-input
+        v-model="keyword" placeholder="搜索凭证号/来源单号..." clearable
+        style="width: 240px; margin-right: 12px"
+        @keyup.enter="load(1)" @clear="load(1)"
+      />
+      <el-select v-model="bizType" placeholder="全部来源" clearable style="width: 150px; margin-right: 12px" @change="load(1)">
+        <el-option label="采购入库" value="PURCHASE_RECEIVE" />
+        <el-option label="销售出库" value="SALES_DELIVERY" />
+      </el-select>
+      <el-select v-model="status" placeholder="全部状态" clearable style="width: 130px; margin-right: 12px" @change="load(1)">
+        <el-option label="已记账" value="POSTED" />
+        <el-option label="已冲销" value="VOID" />
+      </el-select>
+      <el-button @click="load(1)">搜索</el-button>
+    </div>
+
+    <el-table :data="records" v-loading="loading" border>
+      <el-table-column prop="docNo" label="凭证号" min-width="150" />
+      <el-table-column prop="voucherDate" label="记账日期" width="120" />
+      <el-table-column label="业务来源" width="130">
+        <template #default="{ row }">{{ BIZ_LABELS[row.bizType] || row.bizType }}</template>
+      </el-table-column>
+      <el-table-column prop="bizNo" label="来源单号" min-width="150" />
+      <el-table-column label="借方合计" width="130" align="right">
+        <template #default="{ row }">¥ {{ Number(row.totalDebit || 0).toFixed(2) }}</template>
+      </el-table-column>
+      <el-table-column label="贷方合计" width="130" align="right">
+        <template #default="{ row }">¥ {{ Number(row.totalCredit || 0).toFixed(2) }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="100">
+        <template #default="{ row }">
+          <el-tag :type="row.status === 'POSTED' ? 'success' : 'info'">
+            {{ row.status === 'POSTED' ? '已记账' : '已冲销' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column prop="auditTime" label="记账时间" width="160">
+        <template #default="{ row }">{{ (row.auditTime || '-').replace('T', ' ').slice(0, 19) }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="160" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="openDetail(row)">分录</el-button>
+          <el-button
+            v-if="hasPerm('fin:voucher:void') && row.status === 'POSTED'"
+            link type="danger" @click="doVoid(row)"
+          >冲销</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <el-pagination
+      class="pager" layout="total, prev, pager, next"
+      :total="total" :page-size="pageSize" :current-page="pageNum"
+      @current-change="load"
+    />
+
+    <el-drawer v-model="detailVisible" :title="`记账凭证 - ${detail?.voucher?.docNo || ''}`" size="680px">
+      <el-descriptions :column="2" border>
+        <el-descriptions-item label="凭证号">{{ detail?.voucher?.docNo }}</el-descriptions-item>
+        <el-descriptions-item label="记账日期">{{ detail?.voucher?.voucherDate }}</el-descriptions-item>
+        <el-descriptions-item label="来源单号">{{ detail?.voucher?.bizNo }}</el-descriptions-item>
+        <el-descriptions-item label="状态">
+          <el-tag :type="detail?.voucher?.status === 'POSTED' ? 'success' : 'info'">
+            {{ detail?.voucher?.status === 'POSTED' ? '已记账' : '已冲销' }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="借方合计">¥ {{ Number(detail?.voucher?.totalDebit || 0).toFixed(2) }}</el-descriptions-item>
+        <el-descriptions-item label="贷方合计">¥ {{ Number(detail?.voucher?.totalCredit || 0).toFixed(2) }}</el-descriptions-item>
+        <el-descriptions-item label="备注" :span="2">{{ detail?.voucher?.remark || '-' }}</el-descriptions-item>
+      </el-descriptions>
+
+      <h4 style="margin: 16px 0 8px">会计分录（{{ detail?.lines?.length || 0 }} 条）</h4>
+      <el-table :data="detail?.lines" border size="small">
+        <el-table-column prop="lineNo" label="# " width="50" />
+        <el-table-column prop="subjectCode" label="科目编码" width="100" />
+        <el-table-column prop="subjectName" label="科目名称" min-width="130" />
+        <el-table-column prop="summary" label="摘要" min-width="160" />
+        <el-table-column label="借方" width="120" align="right">
+          <template #default="{ row }">{{ Number(row.debitAmount || 0) > 0 ? Number(row.debitAmount).toFixed(2) : '-' }}</template>
+        </el-table-column>
+        <el-table-column label="贷方" width="120" align="right">
+          <template #default="{ row }">{{ Number(row.creditAmount || 0) > 0 ? Number(row.creditAmount).toFixed(2) : '-' }}</template>
+        </el-table-column>
+      </el-table>
+    </el-drawer>
+  </el-card>
+</template>
+
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { useUserStore } from '@/store/user'
+import { listVouchers, getVoucher, voidVoucher, type FinVoucher } from '@/api/finance'
+
+const BIZ_LABELS: Record<string, string> = {
+  PURCHASE_RECEIVE: '采购入库', SALES_DELIVERY: '销售出库'
+}
+
+const userStore = useUserStore()
+function hasPerm(code?: string) { return userStore.hasPermission(code!) }
+
+const records = ref<FinVoucher[]>([])
+const total = ref(0)
+const pageNum = ref(1)
+const pageSize = 20
+const keyword = ref('')
+const bizType = ref('')
+const status = ref('')
+const loading = ref(false)
+
+const detailVisible = ref(false)
+const detail = ref<any>(null)
+
+async function load(page = 1) {
+  pageNum.value = page
+  loading.value = true
+  try {
+    const data = await listVouchers({
+      pageNum: pageNum.value, pageSize,
+      keyword: keyword.value || undefined,
+      bizType: bizType.value || undefined,
+      status: status.value || undefined
+    }) as any
+    records.value = data.records
+    total.value = Number(data.total)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function openDetail(row: FinVoucher) {
+  detail.value = await getVoucher(row.id!)
+  detailVisible.value = true
+}
+
+async function doVoid(row: FinVoucher) {
+  await ElMessageBox.confirm(`确认冲销凭证「${row.docNo}」吗？冲销后不计入科目余额`, '提示', { type: 'warning' })
+  await voidVoucher(row.id!)
+  ElMessage.success('凭证已冲销')
+  await load(pageNum.value)
+}
+
+onMounted(() => load())
+</script>
+
+<style scoped>
+.toolbar { margin-bottom: 12px; display: flex; align-items: center; }
+.pager { margin-top: 12px; justify-content: flex-end; }
+</style>
