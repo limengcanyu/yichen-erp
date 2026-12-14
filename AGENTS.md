@@ -150,6 +150,10 @@ mvn test    # H2 内存库，无需 Docker
   - 徽标让位箭头：`el-sub-menu__title` 的箭头是 `absolute right: 20px`，故标题 `padding-right: 40px !important`（34px 时数字贴箭头太挤）；折叠态 `padding: 0 !important` 权重更高可覆盖
   - 底部工具条 44px：左"服务运行正常"（呼吸光晕 dot，3s opacity 1↔.5）+ 右 `v0.1.0`（10px/opacity .3），折叠态只留居中圆点
   - 演示数据：原库所有单据都是 APPROVED/POSTED、`safety_qty` 全 0，所以徽标与工作台"待审批/预警"卡片一直显示 0。用真实业务接口造数（新建采购/销售草稿 → submit ；`PUT stocks/safety` 把安全线设为现有量+5 触发预警），不要直接 SQL 改状态
+- **侧栏阶段三：菜单搜索 + 窄屏抽屉**：
+  - 搜索：菜单节点加 `keywords`（拼音首字母，如 cg/yszk），`norm` 去空格小写后匹配 title/path/keywords；父级命中→显示其全部子项，子项命中→只显示命中子项，空组自动省略。命中父菜单用 `watch(search)` + `menuRef.open(path)` 自动展开（直接改 `:default-openeds` 不会随输入更新）；空态 `.menu-empty` 用 `flex:1` 占满剩余空间垂直居中，同时给 el-menu 加 `.is-empty-search { flex:0 0 0 }` 否则它把空态挤到最底部。折叠态用 `.search-collapsed` 图标按钮，点击先展开侧栏再 `nextTick` 聚焦 input；Esc 清空
+  - 窄屏抽屉：`NARROW_AT=1100`，resize 监听只在跨越阈值时重置状态；drawer 用 `position:fixed !important` + `transform:translateX(-100%)`（el-aside 的 inline width 必须用 `width:232px !important` 覆盖），遮罩 z-index 2000、抽屉 2001。header 折叠按钮在窄屏变汉堡（`Menu` 图标），brand 区加关闭按钮。**关闭要双保险**：`watch(route.path)` 只覆盖路由变化，点当前页菜单时路由不变，必须再挂 `@select="closeDrawerIfNarrow"` 才能关掉抽屉
+  - 浏览器验证：搜索拼音/中文/空态/清空/折叠入口 + 窄屏隐藏/打开/遮罩关闭/跳转关闭/恢复宽屏共 17 项断言全过；8 主题回归 8/8，零 JS 错误
 
 **关键坑（新增）：**
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错

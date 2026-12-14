@@ -1,19 +1,52 @@
 <template>
   <el-container class="layout">
-    <el-aside :width="collapsed ? '64px' : '232px'" class="aside">
+    <div v-if="isNarrow && drawerOpen" class="drawer-mask" @click="drawerOpen = false"></div>
+    <el-aside
+      :width="isNarrow ? '232px' : (collapsed ? '64px' : '232px')"
+      class="aside"
+      :class="{ drawer: isNarrow, open: drawerOpen }"
+    >
       <div class="brand" :class="{ collapsed }">
         <div class="brand-mark"><el-icon :size="20"><Connection /></el-icon></div>
         <div v-if="!collapsed" class="brand-text">
           <div class="brand-name">易宸 ERP</div>
           <div class="brand-sub">ENTERPRISE SUITE</div>
         </div>
+        <button v-if="isNarrow" class="drawer-close" title="关闭菜单" @click="drawerOpen = false">
+          <el-icon :size="16"><Close /></el-icon>
+        </button>
       </div>
+
+      <!-- 菜单搜索：展开态为输入框，折叠态为图标入口 -->
+      <div v-if="!collapsed" class="menu-search">
+        <div class="search-box" :class="{ focused: !!search }">
+          <el-icon :size="14" class="search-icon"><Search /></el-icon>
+          <input
+            ref="searchInput"
+            v-model="search"
+            type="text"
+            placeholder="搜索菜单…"
+            aria-label="搜索菜单"
+            @keydown.esc="search = ''"
+          />
+          <button v-if="search" class="search-clear" title="清空" @click="search = ''">
+            <el-icon :size="13"><Close /></el-icon>
+          </button>
+        </div>
+      </div>
+      <button v-else class="search-collapsed" title="搜索菜单" @click="openSearch">
+        <el-icon :size="16"><Search /></el-icon>
+      </button>
+
       <el-menu
+        ref="menuRef"
         :default-active="$route.path"
         :collapse="collapsed"
         :collapse-transition="false"
         router
         class="side-menu"
+        @select="closeDrawerIfNarrow"
+        :class="{ 'is-empty-search': !!search && !groupedMenus.length }"
         background-color="transparent"
         text-color="var(--text-sidebar)"
         active-text-color="#ffffff"
@@ -55,6 +88,10 @@
           </template>
         </template>
       </el-menu>
+      <div v-if="search && !groupedMenus.length" class="menu-empty">
+        <el-icon :size="18"><Search /></el-icon>
+        <span>未找到「{{ search }}」相关菜单</span>
+      </div>
       <div class="aside-footer" :class="{ collapsed }" :title="collapsed ? '服务运行正常' : ''">
         <span class="status">
           <span class="dot"></span>
@@ -67,8 +104,12 @@
     <el-container class="content-wrap">
       <el-header class="header">
         <div class="header-left">
-          <button class="collapse-btn" @click="collapsed = !collapsed" :title="collapsed ? '展开菜单' : '收起菜单'">
-            <el-icon :size="18"><Expand v-if="collapsed" /><Fold v-else /></el-icon>
+          <button
+            class="collapse-btn"
+            @click="toggleSidebar"
+            :title="isNarrow ? '打开菜单' : (collapsed ? '展开菜单' : '收起菜单')"
+          >
+            <el-icon :size="18"><Menu v-if="isNarrow" /><Expand v-else-if="collapsed" /><Fold v-else /></el-icon>
           </button>
           <div class="breadcrumb">
             <span class="crumb-root">易宸 ERP</span>
@@ -130,19 +171,55 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { useThemeStore } from '@/store/theme'
 import {
   DataBoard, Setting, Goods, ShoppingCart, Box, Sell, Wallet, Connection, TrendCharts,
-  Fold, Expand, ArrowRight, ArrowDown, Brush, Check
+  Fold, Expand, ArrowRight, ArrowDown, Brush, Check, Menu, Close, Search
 } from '@element-plus/icons-vue'
 
+const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const themeStore = useThemeStore()
 const collapsed = ref(false)
+
+/* ---- 窄屏抽屉：≤1100px 侧栏转浮层 ---- */
+const NARROW_AT = 1100
+const isNarrow = ref(typeof window !== 'undefined' && window.innerWidth <= NARROW_AT)
+const drawerOpen = ref(false)
+const updateNarrow = () => {
+  const next = window.innerWidth <= NARROW_AT
+  if (isNarrow.value !== next) {
+    isNarrow.value = next
+    drawerOpen.value = false
+  }
+}
+const toggleSidebar = () => {
+  if (isNarrow.value) {
+    drawerOpen.value = true
+    collapsed.value = false
+  } else {
+    collapsed.value = !collapsed.value
+  }
+}
+
+/* ---- 菜单搜索 ---- */
+const search = ref('')
+const searchInput = ref<HTMLInputElement | null>(null)
+const menuRef = ref<any>(null)
+const norm = (s: string) => s.toLowerCase().replace(/\s+/g, '')
+const matches = (node: MenuNode, q: string) =>
+  !q || norm(node.title).includes(q) || norm(node.path).includes(q) || norm(node.keywords || '').includes(q)
+
+const openSearch = async () => {
+  if (isNarrow.value) drawerOpen.value = true
+  collapsed.value = false
+  await nextTick()
+  searchInput.value?.focus()
+}
 
 /** 菜单配置：permission 为权限码，与后端 sys_permission 对应 */
 interface MenuNode {
@@ -151,6 +228,8 @@ interface MenuNode {
   icon?: any
   permission?: string
   group?: MenuGroup
+  /** 拼音首字母辅助搜索：搜 cg 命中采购管理、搜 yszk 命中应收账款 */
+  keywords?: string
   children?: MenuNode[]
 }
 
@@ -158,55 +237,55 @@ interface MenuNode {
 type MenuGroup = 'overview' | 'biz' | 'sys'
 
 const menus: MenuNode[] = [
-  { path: '/dashboard', title: '工作台', icon: DataBoard, group: 'overview' },
-  { path: '/report/analysis', title: '经营分析', icon: TrendCharts, permission: 'report:analysis', group: 'overview' },
+  { path: '/dashboard', title: '工作台', icon: DataBoard, keywords: 'gzt dashboard home', group: 'overview' },
+  { path: '/report/analysis', title: '经营分析', icon: TrendCharts, permission: 'report:analysis', keywords: 'jfx report analysis', group: 'overview' },
   {
-    path: '/base', title: '基础资料', icon: Goods, permission: 'biz:base', group: 'biz',
+    path: '/base', title: '基础资料', icon: Goods, permission: 'biz:base', keywords: 'jczl base', group: 'biz',
     children: [
-      { path: '/base/materials', title: '物料管理' },
-      { path: '/base/customers', title: '客户管理' },
-      { path: '/base/suppliers', title: '供应商管理' }
+      { path: '/base/materials', title: '物料管理', keywords: 'wlgl material' },
+      { path: '/base/customers', title: '客户管理', keywords: 'khgl customer' },
+      { path: '/base/suppliers', title: '供应商管理', keywords: 'gysgl supplier' }
     ]
   },
   {
-    path: '/purchase', title: '采购管理', icon: ShoppingCart, permission: 'biz:purchase', group: 'biz',
+    path: '/purchase', title: '采购管理', icon: ShoppingCart, permission: 'biz:purchase', keywords: 'cg purchase', group: 'biz',
     children: [
-      { path: '/purchase/orders', title: '采购订单', permission: 'purchase:order' },
-      { path: '/purchase/receives', title: '采购入库单', permission: 'purchase:receive' }
+      { path: '/purchase/orders', title: '采购订单', permission: 'purchase:order', keywords: 'cgdd order' },
+      { path: '/purchase/receives', title: '采购入库单', permission: 'purchase:receive', keywords: 'cgrkd receive' }
     ]
   },
   {
-    path: '/inventory', title: '库存管理', icon: Box, permission: 'inv:manage', group: 'biz',
+    path: '/inventory', title: '库存管理', icon: Box, permission: 'inv:manage', keywords: 'kc inventory', group: 'biz',
     children: [
-      { path: '/inventory/stocks', title: '库存台账', permission: 'inv:stock' },
-      { path: '/inventory/warehouses', title: '仓库管理', permission: 'inv:warehouse' },
-      { path: '/inventory/checks', title: '库存盘点', permission: 'inv:check' },
-      { path: '/inventory/transfers', title: '库存调拨', permission: 'inv:transfer' }
+      { path: '/inventory/stocks', title: '库存台账', permission: 'inv:stock', keywords: 'kctz stock' },
+      { path: '/inventory/warehouses', title: '仓库管理', permission: 'inv:warehouse', keywords: 'ckgl warehouse' },
+      { path: '/inventory/checks', title: '库存盘点', permission: 'inv:check', keywords: 'kcpd check' },
+      { path: '/inventory/transfers', title: '库存调拨', permission: 'inv:transfer', keywords: 'kcdb transfer' }
     ]
   },
   {
-    path: '/sales', title: '销售管理', icon: Sell, permission: 'biz:sales', group: 'biz',
+    path: '/sales', title: '销售管理', icon: Sell, permission: 'biz:sales', keywords: 'xs sales', group: 'biz',
     children: [
-      { path: '/sales/orders', title: '销售订单', permission: 'sales:order' },
-      { path: '/sales/deliveries', title: '销售出库单', permission: 'sales:delivery' }
+      { path: '/sales/orders', title: '销售订单', permission: 'sales:order', keywords: 'xsdd order' },
+      { path: '/sales/deliveries', title: '销售出库单', permission: 'sales:delivery', keywords: 'xsckd delivery' }
     ]
   },
   {
-    path: '/finance', title: '财务管理', icon: Wallet, permission: 'fin:voucher', group: 'biz',
+    path: '/finance', title: '财务管理', icon: Wallet, permission: 'fin:voucher', keywords: 'cw finance', group: 'biz',
     children: [
-      { path: '/finance/vouchers', title: '财务凭证', permission: 'fin:voucher' },
-      { path: '/finance/receivables', title: '应收账款', permission: 'fin:receivable' },
-      { path: '/finance/payables', title: '应付账款', permission: 'fin:payable' },
-      { path: '/finance/balance', title: '科目余额表', permission: 'fin:report' },
-      { path: '/finance/profit', title: '经营利润表', permission: 'fin:report' },
-      { path: '/finance/invoices', title: '发票管理', permission: 'fin:invoice' }
+      { path: '/finance/vouchers', title: '财务凭证', permission: 'fin:voucher', keywords: 'cwpz voucher' },
+      { path: '/finance/receivables', title: '应收账款', permission: 'fin:receivable', keywords: 'yszk receivable ar' },
+      { path: '/finance/payables', title: '应付账款', permission: 'fin:payable', keywords: 'yfzk payable ap' },
+      { path: '/finance/balance', title: '科目余额表', permission: 'fin:report', keywords: 'kmyeb balance' },
+      { path: '/finance/profit', title: '经营利润表', permission: 'fin:report', keywords: 'jylrb profit' },
+      { path: '/finance/invoices', title: '发票管理', permission: 'fin:invoice', keywords: 'fpgl invoice' }
     ]
   },
-  { path: '/system/open-apps', title: '开放平台', icon: Connection, permission: 'openapi:app', group: 'sys' },
+  { path: '/system/open-apps', title: '开放平台', icon: Connection, permission: 'openapi:app', keywords: 'kfpt open api', group: 'sys' },
   {
-    path: '/system', title: '系统管理', icon: Setting, permission: 'sys:manage', group: 'sys',
+    path: '/system', title: '系统管理', icon: Setting, permission: 'sys:manage', keywords: 'xtgl system', group: 'sys',
     children: [
-      { path: '/system/roles', title: '角色管理', permission: 'sys:role' }
+      { path: '/system/roles', title: '角色管理', permission: 'sys:role', keywords: 'jsgl role' }
     ]
   }
 ]
@@ -227,12 +306,39 @@ const visibleMenus = computed(() =>
     .filter(Boolean) as MenuNode[]
 )
 
+/** 搜索过滤：父级命中则展示其全部子项；子项命中则只展示命中子项 */
+const filteredMenus = computed(() => {
+  const q = norm(search.value)
+  if (!q) return visibleMenus.value
+  return visibleMenus.value
+    .map(m => {
+      if (matches(m, q)) return m
+      if (!m.children) return null
+      const children = m.children.filter(c => matches(c, q))
+      return children.length ? { ...m, children } : null
+    })
+    .filter(Boolean) as MenuNode[]
+})
+
 /** 按语义分组，空组自动省略 */
 const groupedMenus = computed(() =>
   MENU_GROUPS
-    .map(g => ({ ...g, items: visibleMenus.value.filter(m => m.group === g.key) }))
+    .map(g => ({ ...g, items: filteredMenus.value.filter(m => m.group === g.key) }))
     .filter(g => g.items.length > 0)
 )
+
+// 搜索时自动展开命中的父菜单，省去手动逐一点开
+watch(search, async () => {
+  if (!search.value) return
+  await nextTick()
+  filteredMenus.value.filter(m => m.children).forEach(m => menuRef.value?.open(m.path))
+})
+
+// 窄屏下跳转后收起抽屉；点当前页菜单时路由不变，靠 select 事件兜底
+const closeDrawerIfNarrow = () => {
+  if (isNarrow.value) drawerOpen.value = false
+}
+watch(() => route.path, closeDrawerIfNarrow)
 
 function onCommand(cmd: string) {
   if (cmd === 'logout') {
@@ -289,6 +395,11 @@ onMounted(() => {
     userStore.fetchMe()
   }
   loadBadges()
+  window.addEventListener('resize', updateNarrow)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', updateNarrow)
 })
 </script>
 
@@ -366,6 +477,111 @@ onMounted(() => {
   margin-top: 4px;
   white-space: nowrap;
 }
+
+/* ---- 菜单搜索 ---- */
+.menu-search { padding: 10px 10px 6px; flex-shrink: 0; }
+.search-box {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, .055);
+  border: 1px solid transparent;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.search-box:hover { background: rgba(255, 255, 255, .085); }
+.search-box.focused {
+  background: rgba(255, 255, 255, .09);
+  border-color: color-mix(in srgb, var(--brand-400) 48%, transparent);
+}
+.search-icon { color: rgba(185, 205, 194, .55); flex-shrink: 0; }
+.search-box input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #fff;
+  font-size: 12.5px;
+  font-family: inherit;
+}
+.search-box input::placeholder { color: rgba(185, 205, 194, .42); }
+.search-clear {
+  width: 18px; height: 18px;
+  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .1);
+  color: rgba(255, 255, 255, .6);
+  cursor: pointer;
+}
+.search-clear:hover { background: rgba(255, 255, 255, .2); color: #fff; }
+.search-collapsed {
+  height: 32px;
+  margin: 10px 8px 6px;
+  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, .055);
+  color: rgba(255, 255, 255, .62);
+  cursor: pointer;
+  transition: background var(--dur-fast), color var(--dur-fast);
+}
+.search-collapsed:hover { background: rgba(255, 255, 255, .11); color: #fff; }
+.menu-empty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  color: rgba(185, 205, 194, .5);
+  font-size: 11.5px;
+  text-align: center;
+  padding: 0 16px;
+}
+.side-menu.is-empty-search { flex: 0 0 0; min-height: 0; padding: 0; overflow: hidden; }
+
+/* ---- 窄屏抽屉 ---- */
+.drawer-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: rgba(6, 14, 10, .5);
+  animation: maskIn var(--dur-fast) var(--ease);
+}
+@keyframes maskIn { from { opacity: 0; } to { opacity: 1; } }
+.aside.drawer {
+  position: fixed !important;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2001;
+  width: 232px !important;
+  transform: translateX(-100%);
+  transition: transform var(--dur) var(--ease);
+  box-shadow: 12px 0 32px rgba(0, 0, 0, .26);
+}
+.aside.drawer.open { transform: translateX(0); }
+.drawer-close {
+  position: absolute;
+  right: 10px;
+  top: 14px;
+  width: 28px; height: 28px;
+  display: flex; align-items: center; justify-content: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, .06);
+  color: rgba(255, 255, 255, .6);
+  cursor: pointer;
+}
+.drawer-close:hover { background: rgba(255, 255, 255, .13); color: #fff; }
 
 .side-menu {
   flex: 1;
