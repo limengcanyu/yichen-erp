@@ -64,7 +64,6 @@ onMounted(() => load())
 </script>
 
 <style scoped>
-.toolbar { margin-bottom: 16px; display: flex; align-items: center; }
 .hint { margin-left: auto; color: #909399; font-size: 12px; }
 .metric { text-align: center; }
 .label { color: #909399; font-size: 13px; }

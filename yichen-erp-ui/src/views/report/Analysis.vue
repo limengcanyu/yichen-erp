@@ -287,7 +287,6 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.toolbar { display: flex; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 4px; }
 .spacer { flex: 1; }
 .field-label { color: #606266; font-size: 13px; margin-right: 8px; }
 .metrics { margin-bottom: 16px; }

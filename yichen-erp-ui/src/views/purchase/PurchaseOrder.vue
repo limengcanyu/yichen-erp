@@ -313,8 +313,6 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.toolbar { margin-bottom: 12px; display: flex; align-items: center; }
-.pager { margin-top: 12px; justify-content: flex-end; }
 .item-toolbar { margin-top: 8px; display: flex; align-items: center; gap: 16px; }
 .item-toolbar .total { font-weight: 600; color: #e6a23c; }
 </style>

@@ -287,13 +287,109 @@ a { color: var(--el-color-primary); text-decoration: none; }
   border-color: var(--border-color-light);
 }
 
-/* ---- 浮层（tooltip / dropdown / popover）统一走主题表面色，暗色下不再是浅灰块 ---- */
-.el-popper.is-light {
-  background: var(--bg-surface);
-  border-color: var(--border-color-light);
+/* ============================================================
+   业务页统一外壳（列表 / 单据 / 报表）
+   各页只保留业务相关样式，页头、工具栏、表格、分页的间距
+   与密度全部收敛到这里，保证 20+ 页面视觉一致。
+   ============================================================ */
+
+/* ---- 根卡片：统一圆角、细边与极淡投影（含 div 包裹的多卡片页） ---- */
+.el-main > .el-card,
+.el-main > div > .el-card {
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+}
+.el-main > .el-card > .el-card__body,
+.el-main > div > .el-card > .el-card__body { padding: 18px 20px 20px; }
+/* 一页多卡片（如开放平台）时给后续卡片留间距 */
+.el-main > div > .el-card + .el-card { margin-top: 14px; }
+
+/* ---- 筛选 / 操作条 ---- */
+.el-main .toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-color-light);
+}
+/* 页面里大量 inline margin-right 是历史写法，统一交给 gap */
+.el-main .toolbar > * { margin-right: 0 !important; margin-left: 0 !important; }
+/* 主操作按钮仍靠右 */
+.el-main .toolbar > [style*="margin-left: auto"],
+.el-main .toolbar > [style*="margin-left:auto"] { margin-left: auto !important; }
+/* 计数字样（开放平台等）把按钮推到右边 */
+.el-main .toolbar > .count { margin-right: auto !important; }
+.el-main .toolbar > .spacer { flex: 1; }
+.el-main .toolbar .hint,
+.el-main .toolbar .field-label {
+  font-size: 12px;
+  color: var(--text-placeholder);
+}
+
+/* ---- 表格：表头分层、行高与 hover 品牌微染 ---- */
+.el-main .el-table {
+  font-size: 13px;
+  border-radius: var(--radius-md);
+}
+.el-main .el-table th.el-table__cell {
+  padding: 10px 0;
+  background: var(--bg-muted) !important;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.el-main .el-table th.el-table__cell .cell { line-height: 1.4; }
+.el-main .el-table td.el-table__cell { padding: 9px 0; }
+.el-main .el-table .cell { padding: 0 12px; }
+.el-main .el-table__body tr:hover > td.el-table__cell {
+  background: color-mix(in srgb, var(--brand-500) 4%, var(--bg-surface)) !important;
+}
+/* 合计行与固定列跟随表面色，避免露出一块灰 */
+.el-main .el-table .el-table__footer-wrapper td.el-table__cell {
+  background: var(--bg-muted);
   color: var(--text-primary);
+  font-weight: 600;
 }
-.el-popper.is-light .el-popper__arrow::before {
-  background: var(--bg-surface);
-  border-color: var(--border-color-light);
+
+/* ---- 报表指标卡（账龄 / 利润表顶部的数字块） ---- */
+.el-main .metrics .el-card,
+.el-main .el-card.metric {
+  border: 1px solid var(--border-color-light);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, var(--bg-surface) 0%, var(--bg-page) 100%);
+  box-shadow: none;
+  transition: border-color var(--dur-fast) var(--ease);
 }
+.el-main .metrics .el-card:hover,
+.el-main .el-card.metric:hover { border-color: var(--brand-200); }
+.el-main .metrics .el-card .el-card__body,
+.el-main .el-card.metric .el-card__body { padding: 14px 16px 16px; }
+.el-main .metrics .el-card .label,
+.el-main .el-card.metric .label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  letter-spacing: .2px;
+}
+.el-main .metrics .el-card .value,
+.el-main .el-card.metric .value {
+  margin-top: 6px;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 分页：统一右对齐与上间距 ---- */
+.el-main .el-pagination {
+  margin-top: 16px;
+  justify-content: flex-end;
+}
+.el-main .el-pagination.is-background .el-pager li { border-radius: var(--radius-sm); }
+
+/* ---- 空态：收紧留白、文字降级 ---- */
+.el-main .el-empty { padding: 26px 0; }
+.el-main .el-empty__description p { font-size: 13px; color: var(--text-secondary); }

@@ -258,7 +258,5 @@ onMounted(() => Promise.all([load(), loadTargets()]))
 </script>
 
 <style scoped>
-.toolbar { margin-bottom: 12px; display: flex; align-items: center; }
-.pager { margin-top: 12px; justify-content: flex-end; }
 .amount { color: var(--el-color-primary); font-weight: 600; }
 </style>

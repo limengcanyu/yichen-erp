@@ -165,7 +165,5 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.toolbar { margin-bottom: 12px; display: flex; align-items: center; }
-.pager { margin-top: 12px; justify-content: flex-end; }
 .due { color: #f56c6c; font-weight: 600; }
 </style>

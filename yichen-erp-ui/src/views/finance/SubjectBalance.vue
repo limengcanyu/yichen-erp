@@ -57,6 +57,5 @@ onMounted(() => load())
 </script>
 
 <style scoped>
-.toolbar { margin-bottom: 12px; display: flex; align-items: center; }
 .hint { margin-left: auto; color: #909399; font-size: 12px; }
 </style>

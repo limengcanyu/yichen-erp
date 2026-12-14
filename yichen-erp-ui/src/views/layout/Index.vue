@@ -164,6 +164,17 @@
         </div>
       </el-header>
       <el-main class="main">
+        <!-- 统一页头：业务页由路由 meta 提供标题与描述，工作台有自己的问候条故隐藏 -->
+        <div v-if="!route.meta.hideHeader" class="page-header">
+          <div class="ph-left">
+            <div class="ph-eyebrow">{{ sectionLabel }}</div>
+            <h1 class="ph-title">{{ route.meta.title }}</h1>
+            <p v-if="route.meta.desc" class="ph-desc">{{ route.meta.desc }}</p>
+          </div>
+          <div class="ph-right">
+            <span class="ph-date">{{ todayLabel }}</span>
+          </div>
+        </div>
         <router-view />
       </el-main>
     </el-container>
@@ -205,6 +216,16 @@ const toggleSidebar = () => {
     collapsed.value = !collapsed.value
   }
 }
+
+/* ---- 统一页头的元信息 ---- */
+const SECTIONS: Record<string, string> = {
+  base: '基础资料', purchase: '采购管理', inventory: '库存管理',
+  sales: '销售管理', finance: '财务管理', report: '经营分析', system: '系统管理'
+}
+const sectionLabel = computed(() => SECTIONS[route.path.split('/')[1]] || '工作台')
+const now = new Date()
+const weekdays = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六']
+const todayLabel = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日 ${weekdays[now.getDay()]}`
 
 /* ---- 菜单搜索 ---- */
 const search = ref('')
@@ -843,6 +864,33 @@ onUnmounted(() => {
 }
 .user-name { font-size: var(--text-sm); color: var(--text-primary); font-weight: 500; }
 .user-caret { color: var(--text-secondary); font-size: 12px; }
+
+/* ---- 统一页头 ---- */
+.page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+.ph-left { min-width: 0; }
+.ph-eyebrow {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .14em;
+  color: var(--brand-600);
+}
+.ph-title {
+  margin-top: 4px;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -.2px;
+  color: var(--text-primary);
+}
+.ph-desc { margin-top: 5px; font-size: 12.5px; color: var(--text-secondary); }
+.ph-right { flex-shrink: 0; padding-bottom: 3px; }
+.ph-date { font-size: 11.5px; color: var(--text-placeholder); font-variant-numeric: tabular-nums; }
 
 .main { padding: 20px 8px 24px 8px; overflow-y: auto; }
 </style>

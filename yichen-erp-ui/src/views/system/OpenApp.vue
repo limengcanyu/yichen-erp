@@ -188,7 +188,6 @@ onMounted(load)
 .intro-title { font-size: 16px; font-weight: 600; margin-bottom: 8px; }
 .intro-desc { color: #606266; line-height: 1.8; font-size: 13px; }
 code { background: #f5f7fa; padding: 2px 6px; border-radius: 4px; color: #c7254e; }
-.toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .count { color: #909399; font-size: 13px; }
 .mono { font-family: Menlo, Monaco, Consolas, monospace; font-size: 12px; }
 .secret { color: #f56c6c; font-weight: 600; word-break: break-all; }

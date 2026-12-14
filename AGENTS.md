@@ -154,6 +154,12 @@ mvn test    # H2 内存库，无需 Docker
   - 搜索：菜单节点加 `keywords`（拼音首字母，如 cg/yszk），`norm` 去空格小写后匹配 title/path/keywords；父级命中→显示其全部子项，子项命中→只显示命中子项，空组自动省略。命中父菜单用 `watch(search)` + `menuRef.open(path)` 自动展开（直接改 `:default-openeds` 不会随输入更新）；空态 `.menu-empty` 用 `flex:1` 占满剩余空间垂直居中，同时给 el-menu 加 `.is-empty-search { flex:0 0 0 }` 否则它把空态挤到最底部。折叠态用 `.search-collapsed` 图标按钮，点击先展开侧栏再 `nextTick` 聚焦 input；Esc 清空
   - 窄屏抽屉：`NARROW_AT=1100`，resize 监听只在跨越阈值时重置状态；drawer 用 `position:fixed !important` + `transform:translateX(-100%)`（el-aside 的 inline width 必须用 `width:232px !important` 覆盖），遮罩 z-index 2000、抽屉 2001。header 折叠按钮在窄屏变汉堡（`Menu` 图标），brand 区加关闭按钮。**关闭要双保险**：`watch(route.path)` 只覆盖路由变化，点当前页菜单时路由不变，必须再挂 `@select="closeDrawerIfNarrow"` 才能关掉抽屉
   - 浏览器验证：搜索拼音/中文/空态/清空/折叠入口 + 窄屏隐藏/打开/遮罩关闭/跳转关闭/恢复宽屏共 17 项断言全过；8 主题回归 8/8，零 JS 错误
+- **业务页统一外壳（列表/单据/报表 阶段三）**：不逐页重写，改「布局层页头 + 路由 meta + 全局 CSS」三处即可覆盖 21 个页面
+  - 页头放 `layout/Index.vue` 的 `el-main` 顶部，读 `route.meta.title / desc / hideHeader`；eyebrow 由 path 首段映射（base→基础资料…），右侧显示日期。工作台自带问候条，用 `meta.hideHeader` 跳过，否则出现两个标题
+  - 全局壳写 `theme.css`：根卡片同时匹配 `.el-main > .el-card` 和 `.el-main > div > .el-card`（开放平台用 div 包了两张卡，只写前者会漏）；toolbar 用 `gap:10px` + `> * { margin: 0 !important }` 抹掉各页历史 inline `margin-right`，再用 `[style*="margin-left: auto"]` 把主按钮推回右侧、`.count { margin-right: auto }` 处理"共 N 个"这类行；表头 `bg-muted`/12.5px/600、`td padding 9px`、行 hover 用 `color-mix(brand 4%, surface)` 品牌微染；报表指标卡走 `.metrics .el-card` / `.el-card.metric` 渐变底 + 21px 数字
+  - **坑：页面 scoped `.toolbar { display:flex; margin-bottom:12px }` 会盖住全局同名规则**（scoped 带 `[data-v]` 权重更高，且后注入）。做法是批量删掉 17 个文件里的单行 `.toolbar {...}` / `.pager {...}`，样式全部收敛到 theme.css；不删就得在全局加 `!important`
+  - 顺带清掉 theme.css 里重复出现两遍的 `.el-popper.is-light` 块
+  - 验收：21 页页头一致性与无横向溢出 21/21、全菜单回归 21/21（0 业务错误/0 页面错误）、8 主题 8/8、build 通过、0 JS 错误
 
 **关键坑（新增）：**
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错

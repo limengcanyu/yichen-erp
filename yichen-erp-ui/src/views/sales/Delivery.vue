@@ -288,7 +288,5 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.toolbar { margin-bottom: 12px; display: flex; align-items: center; }
-.pager { margin-top: 12px; justify-content: flex-end; }
 .total-line { margin-top: 8px; font-weight: 600; color: #f56c6c; text-align: right; }
 </style>
