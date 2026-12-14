@@ -44,6 +44,10 @@
             <template #default="{ row }"><span class="danger">{{ money(row.over90) }}</span></template>
           </el-table-column>
           <el-table-column prop="invoiceCount" label="单据数" width="90" align="center" />
+          <template #empty>
+            <TableSkeleton v-if="agingLoading" />
+            <span v-else>暂无数据</span>
+          </template>
         </el-table>
         <div class="note">账龄按到期日与截止日期计算；未设置到期日的单据归入“未到期”。数据来自未结清应收/应付。</div>
       </el-tab-pane>
@@ -136,6 +140,10 @@
               </span>
             </template>
           </el-table-column>
+          <template #empty>
+            <TableSkeleton v-if="turnoverLoading" />
+            <span v-else>暂无数据</span>
+          </template>
         </el-table>
         <div class="note">当前库存金额按最新移动加权成本估算；无出库但有库存的物料周转率记为 0，用于识别呆滞库存。</div>
       </el-tab-pane>

@@ -694,6 +694,13 @@ a { color: var(--el-color-primary); text-decoration: none; }
 }
 /* 表格加载时遮罩只覆盖表格区，去掉四角圆角与外溢 */
 .el-main .el-table .el-loading-mask { border-radius: var(--radius-md); }
+/* 首屏已有骨架屏时，遮罩与转圈都让位——两种加载反馈叠在一起既重复又把骨架压灰。
+   遮罩保留（透明）以便继续拦截点击。 */
+.el-main .el-table:has(.tbl-skel) .el-loading-mask {
+  background: transparent;
+  backdrop-filter: none;
+}
+.el-main .el-table:has(.tbl-skel) .el-loading-spinner { display: none; }
 
 /* ---- 3. 空态 ----
    全站列表页真正的空态是 el-table 自带的"暂无数据"，比 el-empty 更常用，
@@ -725,6 +732,15 @@ a { color: var(--el-color-primary); text-decoration: none; }
   opacity: .55;
   filter: saturate(.25);
 }
+/* 骨架屏占位时不要叠托盘图标，也让骨架铺满整行 */
+.el-main .el-table__empty-text:has(.tbl-skel) {
+  width: 100%;
+  gap: 0;
+  padding-bottom: 4px;
+}
+.el-main .el-table__empty-text:has(.tbl-skel)::before { display: none; }
+.el-main .el-table__empty-block:has(.tbl-skel) { align-items: stretch; }
+
 .el-main .el-empty__description { margin-top: 6px; }
 .el-main .el-empty__description p {
   font-size: 12.5px;

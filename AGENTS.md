@@ -203,6 +203,15 @@ mvn test    # H2 内存库，无需 Docker
   - 未登录（登录页）不发请求；回写失败静默——本地已生效，不该弹错
   - 测试注意：账号偏好变成**跨测试共享状态**，`themes2/prefs/pref-sidebar` 三个脚本开头都要调 `resetPrefs()` 重置为 forest/standard/standard，否则第二次运行起点是上一次跑完的暗黑+紧凑
   - 验收：新设备登录自动套用账号偏好、面板改动防抖成 1 个请求、写回后端、换上下文（模拟另一台机器）仍生效、清本地缓存后刷新从服务端恢复、未登录不发请求，8 项断言全过；SQL 核对 `password` 长度 60 未被覆盖；21 菜单 21/21、8 主题 8/8、偏好 13 项、单据弹窗 21 项、窄屏 11 项、build 通过
+- **列表页骨架屏**：
+  - 挂在 `el-table` 的 **`#empty` 插槽**里，而不是另起遮罩：无数据且在加载时插槽才渲染，有数据时 Element 不渲染该插槽，天然不会和 `v-loading` 打架
+  - 组件 `components/TableSkeleton.vue`，纯 CSS shimmer（`background-position` 动画，不用 JS 计时器），`prefers-reduced-motion` 下停止；在 `main.ts` 全局注册，省掉 16 个列表页的重复 import
+  - **骨架行高必须等于真实行高**：`calc(var(--d-td-py) * 2 + 31px)`（标准 49 / 紧凑 41）。先写成 +20px 时实测 38px，数据回来表格整体往下跳一截，是肉眼可见的抖动
+  - 骨架态要让位给遮罩：`.el-table:has(.tbl-skel) .el-loading-mask { background: transparent; backdrop-filter: none }` + `spinner { display: none }`。否则 74% 半透明遮罩把骨架压成一片灰，还叠着一个多余的转圈；遮罩保留透明是为了继续拦点击
+  - 空态与骨架互斥：`.el-table__empty-text:has(.tbl-skel)::before { display: none }`，否则托盘图标会跟骨架叠在一起
+  - 批量插入避坑：脚本按 `<el-table[^>]*v-loading="loading"` 定位主表，但找「起始标签」时不能用 `<el-table` 前缀匹配，否则会命中 `<el-table-column`，算错缩进（本次先错了一次，用 `^\s*<el-table(?=[\s>])` 修正）
+  - 暗色下骨架条改用 `color-mix(in srgb, var(--ink-400) 38%, var(--bg-muted))`：`ink-300` 在暗色主题是深灰，混出来几乎看不见
+  - 验收：骨架 7 行 × 6 列 = 42 条、行高 49px 与真实行一致、紧凑下 41px、铺满空态块、无托盘图标叠层、数据回来即消失、空表仍显示托盘图标与文案，9 项断言全过；21 菜单 21/21、8 主题 8/8、偏好 13 项、单据弹窗 20 项 + 凭证抽屉 3 项、窄屏 11 项、build 通过、0 JS 错误
 
 **关键坑（新增）：**
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错

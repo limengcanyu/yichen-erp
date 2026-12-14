@@ -46,6 +46,10 @@
           <el-button link @click="openDetail(row)">详情</el-button>
         </template>
       </el-table-column>
+      <template #empty>
+        <TableSkeleton v-if="loading" />
+        <span v-else>暂无数据</span>
+      </template>
     </el-table>
 
     <el-pagination class="pager" layout="total, prev, pager, next" :total="total"

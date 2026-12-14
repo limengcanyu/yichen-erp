@@ -25,6 +25,10 @@
       <el-table-column label="余额" width="150" align="right">
         <template #default="{ row }">¥ {{ Number(row.balance || 0).toFixed(2) }}</template>
       </el-table-column>
+      <template #empty>
+        <TableSkeleton v-if="loading" />
+        <span v-else>暂无数据</span>
+      </template>
     </el-table>
   </el-card>
 </template>

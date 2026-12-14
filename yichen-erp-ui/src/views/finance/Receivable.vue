@@ -45,6 +45,10 @@
           <el-button link @click="openHistory(row)">核销记录</el-button>
         </template>
       </el-table-column>
+      <template #empty>
+        <TableSkeleton v-if="loading" />
+        <span v-else>暂无数据</span>
+      </template>
     </el-table>
 
     <el-pagination class="pager" layout="total, prev, pager, next" :total="total"

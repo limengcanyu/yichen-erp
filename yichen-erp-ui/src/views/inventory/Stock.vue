@@ -51,6 +51,10 @@
           <el-button link type="primary" @click="openTx(row)">流水</el-button>
         </template>
       </el-table-column>
+      <template #empty>
+        <TableSkeleton v-if="loading" />
+        <span v-else>暂无数据</span>
+      </template>
     </el-table>
 
     <el-pagination
