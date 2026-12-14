@@ -26,6 +26,10 @@
               <template #title>
                 <el-icon><component :is="item.icon" /></el-icon>
                 <span>{{ item.title }}</span>
+                <span v-if="!collapsed && badges[item.path]" class="menu-badge" :class="badges[item.path].tone">
+                  {{ badgeText(badges[item.path].n) }}
+                </span>
+                <i v-if="collapsed && badges[item.path]" class="menu-badge-dot" :class="badges[item.path].tone"></i>
               </template>
               <el-menu-item v-for="child in item.children" :key="child.path" :index="child.path">
                 {{ child.title }}
@@ -42,13 +46,21 @@
               <el-menu-item :index="item.path">
                 <el-icon><component :is="item.icon" /></el-icon>
                 <span>{{ item.title }}</span>
+                <span v-if="!collapsed && badges[item.path]" class="menu-badge" :class="badges[item.path].tone">
+                  {{ badgeText(badges[item.path].n) }}
+                </span>
+                <i v-if="collapsed && badges[item.path]" class="menu-badge-dot" :class="badges[item.path].tone"></i>
               </el-menu-item>
             </el-tooltip>
           </template>
         </template>
       </el-menu>
-      <div v-if="!collapsed" class="aside-footer">
-        <span class="dot"></span> 系统运行正常
+      <div class="aside-footer" :class="{ collapsed }" :title="collapsed ? '服务运行正常' : ''">
+        <span class="status">
+          <span class="dot"></span>
+          <span v-if="!collapsed" class="status-text">服务运行正常</span>
+        </span>
+        <span v-if="!collapsed" class="ver">v0.1.0</span>
       </div>
     </el-aside>
 
@@ -229,10 +241,54 @@ function onCommand(cmd: string) {
   }
 }
 
+/* ---- 菜单徽标：用真实待办数，静默加载，失败不影响导航 ---- */
+type BadgeTone = 'normal' | 'warn' | 'danger'
+interface Badge { n: number; tone: BadgeTone }
+
+const badges = ref<Record<string, Badge>>({})
+const badgeText = (n: number) => (n > 99 ? '99+' : String(n))
+const isPending = (s: string) => s === 'DRAFT' || s === 'SUBMITTED'
+const recordsOf = (res: any): any[] => (res && Array.isArray(res.records) ? res.records : [])
+
+async function loadBadges() {
+  const page = { pageNum: 1, pageSize: 200 }
+  const empty = { records: [], total: 0 }
+  const safe = async (fn: () => Promise<any>) => { try { return await fn() } catch { return empty } }
+
+  try {
+    const [po, so, ar, warn] = await Promise.all([
+      safe(() => import('@/api/purchase').then(m => m.listOrders(page))),
+      safe(() => import('@/api/sales').then(m => m.listSalesOrders(page))),
+      safe(() => import('@/api/finance').then(m => m.listReceivables({ pageNum: 1, pageSize: 1 }))),
+      safe(() => import('@/api/inventory').then(m => m.listWarnings({ pageNum: 1, pageSize: 1 })))
+    ])
+
+    const next: Record<string, Badge> = {}
+    const pending = (res: any) => recordsOf(res).filter(r => isPending(r.status)).length
+
+    // 采购 / 销售：草稿+待审批的单据数
+    const poN = pending(po)
+    if (poN) next['/purchase'] = { n: poN, tone: 'warn' }
+    const soN = pending(so)
+    if (soN) next['/sales'] = { n: soN, tone: 'warn' }
+    // 财务：未核销应收单数（待收款，非审批类，用中性色）
+    const arN = Number((ar as any)?.total || 0)
+    if (arN) next['/finance'] = { n: arN, tone: 'normal' }
+    // 库存：低于安全库存的台账数（风险，用危险色）
+    const warnN = Number((warn as any)?.total || 0)
+    if (warnN) next['/inventory'] = { n: warnN, tone: 'danger' }
+
+    badges.value = next
+  } catch {
+    /* 徽标只是锦上添花，静默失败 */
+  }
+}
+
 onMounted(() => {
   if (userStore.token) {
     userStore.fetchMe()
   }
+  loadBadges()
 })
 </script>
 
@@ -254,21 +310,62 @@ onMounted(() => {
   align-items: center;
   gap: 11px;
   padding: 0 18px;
+  position: relative;
   border-bottom: 1px solid rgba(255, 255, 255, .07);
+  /* 左上角极淡光晕，给深色面板一点空气感 */
+  background: radial-gradient(130% 130% at 0% 0%, rgba(255, 255, 255, .06), transparent 62%);
 }
-.brand.collapsed { padding: 0 15px; }
+/* 品牌色细线，只在下边框左段 */
+.brand::after {
+  content: '';
+  position: absolute;
+  left: 18px;
+  right: 40%;
+  bottom: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--brand-400) 75%, transparent), transparent);
+  opacity: .55;
+}
+.brand.collapsed { padding: 0; justify-content: center; }
+.brand.collapsed::after { left: 14px; right: 14px; }
 .brand-mark {
   width: 34px; height: 34px;
   flex-shrink: 0;
-  border-radius: 9px;
-  background: linear-gradient(135deg, var(--brand-400), var(--brand-600));
+  border-radius: 10px;
+  position: relative;
+  background: linear-gradient(150deg, var(--brand-400) 0%, var(--brand-600) 58%, var(--brand-700) 100%);
   color: #fff;
   display: flex; align-items: center; justify-content: center;
-  box-shadow: 0 4px 12px var(--btn-primary-shadow);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .34),
+    inset 0 -1px 0 rgba(0, 0, 0, .16),
+    0 6px 14px -5px var(--btn-primary-shadow);
+}
+/* 内圈细边，模拟玻璃切边 */
+.brand-mark::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid rgba(255, 255, 255, .16);
+  pointer-events: none;
 }
 .brand-text { min-width: 0; }
-.brand-name { color: #fff; font-size: 16px; font-weight: 600; letter-spacing: 1px; line-height: 1.2; }
-.brand-sub { color: rgba(185, 205, 194, .55); font-size: 9px; letter-spacing: 1.4px; margin-top: 3px; }
+.brand-name {
+  color: #fff;
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: .5px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.brand-sub {
+  color: rgba(185, 205, 194, .42);
+  font-size: 8.5px;
+  letter-spacing: 1.5px;
+  margin-top: 4px;
+  white-space: nowrap;
+}
 
 .side-menu {
   flex: 1;
@@ -318,6 +415,49 @@ onMounted(() => {
   opacity: .72;
   transition: opacity var(--dur-fast) var(--ease);
 }
+/* 父级标题右侧留给箭头（absolute right 20px），徽标贴其左侧并留 4px 呼吸位 */
+.side-menu :deep(.el-sub-menu__title) { padding-right: 40px !important; }
+
+/* ---- 菜单徽标：展开态为数字胶囊 ---- */
+.menu-badge {
+  margin-left: auto;
+  flex-shrink: 0;
+  min-width: 17px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  letter-spacing: 0;
+  background: rgba(255, 255, 255, .1);
+  color: rgba(255, 255, 255, .7);
+}
+/* 语义只由底色承载，数字统一白色，保证在任意主题侧栏底色上都清晰 */
+.menu-badge.warn {
+  background: color-mix(in srgb, var(--color-warning) 34%, transparent);
+  color: #fff;
+}
+.menu-badge.danger {
+  background: color-mix(in srgb, var(--color-danger) 42%, transparent);
+  color: #fff;
+}
+
+/* ---- 菜单徽标：折叠态退化为小圆点 ---- */
+.menu-badge-dot {
+  position: absolute;
+  top: 7px;
+  right: 9px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-warning);
+  box-shadow: 0 0 0 2px var(--bg-sidebar);
+}
+.menu-badge-dot.danger { background: var(--color-danger); }
+/* 中性（如应收笔数）不用品牌色，避免和"在线状态"混淆 */
+.menu-badge-dot.normal { background: rgba(255, 255, 255, .55); }
 
 /* ---- 态二：悬停 ---- */
 .side-menu :deep(.el-menu-item:hover),
@@ -378,6 +518,7 @@ onMounted(() => {
 .side-menu.el-menu--collapse :deep(.el-menu-item),
 .side-menu.el-menu--collapse :deep(.el-sub-menu__title) {
   padding: 0 !important;
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -389,17 +530,41 @@ onMounted(() => {
 }
 
 .aside-footer {
-  height: 40px;
+  height: 44px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  padding: 0 20px;
+  padding: 0 16px;
   font-size: 11px;
   color: rgba(185, 205, 194, .5);
   border-top: 1px solid rgba(255, 255, 255, .06);
+  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, .08));
+  user-select: none;
 }
-.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--brand-400); box-shadow: 0 0 6px var(--brand-400); }
+.aside-footer.collapsed { justify-content: center; padding: 0; }
+.status { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.status-text { letter-spacing: .2px; white-space: nowrap; }
+.ver {
+  font-size: 10px;
+  letter-spacing: .4px;
+  color: rgba(185, 205, 194, .3);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.dot {
+  width: 6px; height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--brand-400);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-400) 15%, transparent);
+  animation: breathe 3s var(--ease) infinite;
+}
+@keyframes breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .5; }
+}
 
 /* ---- 内容区 ---- */
 .content-wrap { background: var(--bg-page); }

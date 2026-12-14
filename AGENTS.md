@@ -144,6 +144,12 @@ mvn test    # H2 内存库，无需 Docker
 - **暗色主题关键坑**：暗色下 `--ink-*` 色阶必须保持"文字语义"（数值越大越亮），不能简单反转成深色，否则页面里直接用 `--ink-900/700` 作文字的地方会变成深字配深底而看不见；`--bg-*` 才设深色。Dashboard 等页的数据卡图标色原来写死 hex，必须改成 `var(--brand-*)`/`var(--color-*)` 令牌，否则暗色下是白块
 - **操作列按钮改轻量胶囊（不是实色）**：表格操作列一行 2-6 个 `link` 按钮，全做实色会变"色块墙"、撑高行高。方案：`.el-table .el-button.is-link` 统一加 `height:26px;padding:0 9px;border-radius:6px` + `color-mix(in srgb,currentColor 9%,transparent)` 浅底 + 22% 半透明细边，hover 改用 16%/34% 并 `translateY(-1px)`。用 `currentColor` 派生 → 自动跟随 primary/danger/success/warning/info 语义色与主题，无需逐类写规则；仅限 `.el-table` 内，不影响表单/卡片文字链接。暗色需补 `--el-color-info/warning` 提亮（#6ea8dc/#e0a94a）保证胶囊对比
 - **侧栏菜单信息架构 + 四态体系（阶段一）**：菜单加 `group` 字段（overview/biz/sys），`groupedMenus` 按 `MENU_GROUPS` 顺序渲染、空组自动省略；分组标题 11px 字距 .09em opacity .5，折叠态换成 1px 分隔线。四态规范：默认 `--text-sidebar` + 图标 .72 透明；hover 白 5.5% 底 + 文字/图标全亮；父级展开/含激活子项 白 4% 底 + 白字（不铺实色）；当前项 `color-mix(in srgb,var(--brand-500) 20%,transparent)` 浅胶囊 + 左侧 3px 竖条 + 白字。行高 40/子项 36 紧凑；子项 `padding-left:48px` 对齐父级文字起点（实测父级文字 left=56、图标中心=34），`.el-menu--inline::before` 画 34px 处竖向引导线。深色底自定义 6px 滚动条（静止 8% 白，hover 18%）
+- **侧栏细节（阶段二）：徽标 / 品牌区 / 底部工具条**：
+  - 品牌区：`radial-gradient` 左上极淡光晕 + 品牌色下边框细线（`::after`，left 18px→right 40% 渐隐）；logo 改 `linear-gradient(150deg)` 三段 + 内高光 + 内圈 1px 白边（玻璃切边感），圆角 10px；品牌名 15.5px/字距 .5px（1px 在大字号上偏散），副标题 8.5px/字距 1.5px/opacity .42
+  - 菜单徽标：`badges` 记录 `path -> { n, tone }`，数据在 layout `onMounted` 并行拉取（采购/销售取 pageSize=200 前端按 status 数 DRAFT+SUBMITTED，财务取未核销应收 total，库存取 `stocks/warning` total），整段 try/catch 静默失败——徽标是锦上添花，绝不能因为某个接口超时挡住导航。**语义只由底色承载，数字统一白字**（`color-mix` 34%/42% 语义色做底）：早期用"同色系文字"在 amber/wine 主题暖色侧栏上与底色撞色直接糊掉。展开态数字胶囊 17×16px/10.5px/`font-variant-numeric: tabular-nums`，>99 显示 `99+`；折叠态退化为 6px 圆点（`box-shadow: 0 0 0 2px var(--bg-sidebar)` 切边），中性项用半透明白而非 `--brand-400`（品牌绿会让人误读成"在线"）
+  - 徽标让位箭头：`el-sub-menu__title` 的箭头是 `absolute right: 20px`，故标题 `padding-right: 40px !important`（34px 时数字贴箭头太挤）；折叠态 `padding: 0 !important` 权重更高可覆盖
+  - 底部工具条 44px：左"服务运行正常"（呼吸光晕 dot，3s opacity 1↔.5）+ 右 `v0.1.0`（10px/opacity .3），折叠态只留居中圆点
+  - 演示数据：原库所有单据都是 APPROVED/POSTED、`safety_qty` 全 0，所以徽标与工作台"待审批/预警"卡片一直显示 0。用真实业务接口造数（新建采购/销售草稿 → submit ；`PUT stocks/safety` 把安全线设为现有量+5 触发预警），不要直接 SQL 改状态
 
 **关键坑（新增）：**
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错
