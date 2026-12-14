@@ -16,3 +16,29 @@ export interface LoginResult {
 export function login(params: LoginParams): Promise<LoginResult> {
   return request.post('/v1/auth/login', params)
 }
+
+/** 界面偏好：三项均可只传其一 */
+export interface UiPrefs {
+  theme?: string
+  density?: string
+  radius?: string
+}
+
+export interface MeResult {
+  userId: number
+  username: string
+  realName: string
+  tenantId: number
+  roleIds: number[]
+  permissionCodes: string[]
+  prefs?: UiPrefs
+}
+
+export function fetchMe(): Promise<MeResult> {
+  return request.get('/v1/auth/me')
+}
+
+/** 保存界面偏好到当前账号（换设备后仍然生效） */
+export function updatePreferences(prefs: UiPrefs): Promise<void> {
+  return request.put('/v1/auth/preferences', prefs)
+}

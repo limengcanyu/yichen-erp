@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import request from '@/api/request'
+import { useThemeStore } from '@/store/theme'
 
 export const useUserStore = defineStore('user', () => {
   const token = ref(localStorage.getItem('token') || '')
@@ -23,6 +24,8 @@ export const useUserStore = defineStore('user', () => {
       const me = await request.get('/v1/auth/me') as any
       permissionCodes.value = me.permissionCodes || []
       localStorage.setItem('permissionCodes', JSON.stringify(permissionCodes.value))
+      // 账号级界面偏好优先于本机缓存，实现「换电脑跟着走」
+      useThemeStore().applyAccount(me.prefs)
     } catch {
       // /me 失败时保留原值
     }

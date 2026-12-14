@@ -48,6 +48,14 @@ const DEFAULT_THEME = 'forest'
 const DEFAULT_DENSITY = 'standard'
 const DEFAULT_RADIUS = 'standard'
 
+/**
+ * 偏好变更回写账号。
+ * 400ms 防抖：连点色卡不会打出 8 个请求；未登录（登录页）时直接跳过。
+ * 失败静默——本地已经生效，不该因为同步失败给用户弹错。
+ */
+let pushTimer: ReturnType<typeof setTimeout> | undefined
+let suppressPush = false
+
 export const useThemeStore = defineStore('theme', () => {
   const current = ref(localStorage.getItem(THEME_KEY) || DEFAULT_THEME)
   const density = ref(localStorage.getItem(DENSITY_KEY) || DEFAULT_DENSITY)
@@ -61,6 +69,7 @@ export const useThemeStore = defineStore('theme', () => {
     current.value = pick(THEME_OPTIONS, id, DEFAULT_THEME)
     document.documentElement.setAttribute('data-theme', current.value)
     localStorage.setItem(THEME_KEY, current.value)
+    pushToAccount()
   }
 
   /** 应用密度：写入 html[data-density]，standard 时移除属性以走 :root 默认 */
@@ -68,6 +77,7 @@ export const useThemeStore = defineStore('theme', () => {
     density.value = pick(DENSITY_OPTIONS, id, DEFAULT_DENSITY)
     document.documentElement.setAttribute('data-density', density.value)
     localStorage.setItem(DENSITY_KEY, density.value)
+    pushToAccount()
   }
 
   /** 应用圆角：写入 html[data-radius] */
@@ -75,6 +85,36 @@ export const useThemeStore = defineStore('theme', () => {
     radius.value = pick(RADIUS_OPTIONS, id, DEFAULT_RADIUS)
     document.documentElement.setAttribute('data-radius', radius.value)
     localStorage.setItem(RADIUS_KEY, radius.value)
+    pushToAccount()
+  }
+
+  /** 防抖回写账号偏好；未登录或正在应用服务端值时跳过 */
+  function pushToAccount() {
+    if (suppressPush || !localStorage.getItem('token')) return
+    clearTimeout(pushTimer)
+    pushTimer = setTimeout(() => {
+      // 动态导入：request 会反向依赖 router/layout/本 store，静态导入会形成模块环
+      import('@/api/auth')
+        .then(m => m.updatePreferences({
+          theme: current.value,
+          density: density.value,
+          radius: radius.value
+        }))
+        .catch(() => { /* 本地已生效，同步失败不打扰 */ })
+    }, 400)
+  }
+
+  /** 应用账号下发的偏好（登录 /auth/me 后调用），不再回写避免自激 */
+  function applyAccount(prefs?: { theme?: string; density?: string; radius?: string }) {
+    if (!prefs) return
+    suppressPush = true
+    try {
+      if (prefs.theme) apply(prefs.theme)
+      if (prefs.density) applyDensity(prefs.density)
+      if (prefs.radius) applyRadius(prefs.radius)
+    } finally {
+      suppressPush = false
+    }
   }
 
   /** 恢复默认：配色回到墨绿，密度与圆角回到标准 */
@@ -93,7 +133,7 @@ export const useThemeStore = defineStore('theme', () => {
 
   return {
     current, density, radius,
-    apply, applyDensity, applyRadius, reset, init,
+    apply, applyDensity, applyRadius, applyAccount, reset, init,
     options: THEME_OPTIONS,
     densityOptions: DENSITY_OPTIONS,
     radiusOptions: RADIUS_OPTIONS

@@ -195,6 +195,14 @@ mvn test    # H2 内存库，无需 Docker
   - 分段控件的预览是纯 CSS：密度用三条 2px 横线 + gap 1.5/3.5/5.5 表达行距，圆角用 15px 描边方块 + radius 1/3.5/6；不要用图标库，尺度过小会糊成一团
   - 面板宽度 300px（4 列色卡 × 8 套），手机端实测 left 34 / right 334 / vw 390 不越界
   - 验收：偏好面板 13 项（默认值、面板结构、三档密度实测行高 49→41→57、卡片内边距 20→14、圆角 14→9/20、刷新保持、恢复默认、暗色+紧凑叠加）+ 侧栏行高 4 项 + 手机面板 1 项全过；21 菜单 21/21、8 主题 8/8、单据弹窗 21 项、窄屏 11 项、build 通过、0 JS 错误
+- **偏好上云（账号级）**：
+  - `sys_user` 加 `pref_theme / pref_density / pref_radius` 三列（V17 迁移，带 DEFAULT 与 COMMENT），`SysUser` 实体加同名字段（`map-underscore-to-camel-case` 已开，无需 @TableField）
+  - `GET /auth/me` 增 `prefs` 对象；`PUT /auth/preferences` 三项都可只传其一（null = 不改），靠 MyBatis-Plus 默认 NOT_NULL 策略只更新非空列，**不会覆盖 password**；取值走服务端白名单，脏值返回 10001 而不是写库
+  - 前端优先级：**账号 > 本机缓存**。`init()` 先用 localStorage 避免闪烁，`/auth/me` 回来后用 `applyAccount()` 覆盖；`applyAccount` 用 `suppressPush` 抑制回写，否则会和防抖推送形成自激
+  - 变更回写 400ms 防抖 + **动态 import `@/api/auth`**：`request.ts → router → layout → store/theme` 是一条真实存在的模块环，静态 import 会让 store 在 router 初始化前被求值
+  - 未登录（登录页）不发请求；回写失败静默——本地已生效，不该弹错
+  - 测试注意：账号偏好变成**跨测试共享状态**，`themes2/prefs/pref-sidebar` 三个脚本开头都要调 `resetPrefs()` 重置为 forest/standard/standard，否则第二次运行起点是上一次跑完的暗黑+紧凑
+  - 验收：新设备登录自动套用账号偏好、面板改动防抖成 1 个请求、写回后端、换上下文（模拟另一台机器）仍生效、清本地缓存后刷新从服务端恢复、未登录不发请求，8 项断言全过；SQL 核对 `password` 长度 60 未被覆盖；21 菜单 21/21、8 主题 8/8、偏好 13 项、单据弹窗 21 项、窄屏 11 项、build 通过
 
 **关键坑（新增）：**
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错

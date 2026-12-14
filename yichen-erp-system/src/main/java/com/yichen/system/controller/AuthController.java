@@ -6,6 +6,7 @@ import com.yichen.common.Result;
 import com.yichen.framework.config.JwtUtil;
 import com.yichen.system.dto.LoginRequest;
 import com.yichen.system.dto.LoginResponse;
+import com.yichen.system.dto.UserPreferenceRequest;
 import com.yichen.system.entity.SysUser;
 import com.yichen.system.service.SysPermissionService;
 import com.yichen.system.service.SysUserService;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 认证接口
@@ -68,6 +70,56 @@ public class AuthController {
         result.put("tenantId", user.getTenantId());
         result.put("roleIds", permissionService.getUserRoleIds(userId));
         result.put("permissionCodes", permissionService.getUserPermissionCodes(userId));
+        result.put("prefs", prefsOf(user));
         return Result.ok(result);
+    }
+
+    /**
+     * 保存当前用户的界面偏好（配色 / 密度 / 圆角）。
+     * 三项允许只传其一，null 表示保持不变。
+     */
+    @PutMapping("/preferences")
+    public Result<Void> updatePreferences(@RequestBody UserPreferenceRequest request) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !(auth.getPrincipal() instanceof Long userId)) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        SysUser patch = new SysUser();
+        patch.setId(userId);
+        if (request.getTheme() != null) {
+            patch.setPrefTheme(requireOne(THEMES, request.getTheme(), "theme"));
+        }
+        if (request.getDensity() != null) {
+            patch.setPrefDensity(requireOne(DENSITIES, request.getDensity(), "density"));
+        }
+        if (request.getRadius() != null) {
+            patch.setPrefRadius(requireOne(RADII, request.getRadius(), "radius"));
+        }
+        if (patch.getPrefTheme() != null || patch.getPrefDensity() != null || patch.getPrefRadius() != null) {
+            // 只更新非空字段（MyBatis-Plus 默认 NOT_NULL 策略），不会覆盖密码等其它列
+            userService.updateById(patch);
+        }
+        return Result.ok();
+    }
+
+    /** 主题白名单：与前端 store/theme.ts 保持一致，避免脏值写库 */
+    private static final Set<String> THEMES =
+            Set.of("forest", "indigo", "teal", "amber", "violet", "wine", "cyan", "dark");
+    private static final Set<String> DENSITIES = Set.of("compact", "standard", "loose");
+    private static final Set<String> RADII = Set.of("sharp", "standard", "round");
+
+    private static String requireOne(Set<String> allowed, String value, String field) {
+        if (!allowed.contains(value)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR.getCode(), "不支持的 " + field + " 取值: " + value);
+        }
+        return value;
+    }
+
+    private static Map<String, Object> prefsOf(SysUser user) {
+        Map<String, Object> prefs = new HashMap<>();
+        prefs.put("theme", user.getPrefTheme() == null ? "forest" : user.getPrefTheme());
+        prefs.put("density", user.getPrefDensity() == null ? "standard" : user.getPrefDensity());
+        prefs.put("radius", user.getPrefRadius() == null ? "standard" : user.getPrefRadius());
+        return prefs;
     }
 }
