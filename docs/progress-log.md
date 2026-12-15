@@ -160,3 +160,18 @@
 - ERP 15 个 `@Test` 通过；MES 51 个测试通过
 
 **环境坑**：本机 16379 被 `yc-redis`（yichen-drama）占用，ERP 联调时临时用 16381 的 Redis，正式启动需腾出 16379 或改 `spring.data.redis.port`。
+
+---
+
+## 2026-12-15 · M7-B 领料出库联调（ERP 侧零改动）
+
+MES 补了领料发料单（`MR` 单号）后，复用现有 `POST /api/v1/open/v1/inventory/outbound` 推原料出库。ERP 侧**未改代码**——上一轮 `externalNo → inv_transaction.biz_no` 的修复让领料单号可直接反查。
+
+**联调证据**（真实库 + 两个后端进程）：
+
+- 新建原料仓 `WH-MES-RAW`（id `2132785395342073858`），用开放接口播种 `MES-E2E-001` 100 件（幂等键 `SEED:M7B:RAW:1`）
+- MES 领料 12 件 → ERP 结存 100 → 88，流水 `biz_type=MES_ISSUE`、`biz_no=MR202612150001`、`quantity=-12`，成本价 10 保持移动加权
+- 把 MES Outbox 置回 `NEW` 重推 → ERP 返回 `idempotent=true`，结存仍 88、MR 流水仍 1 条
+- 仓库按业务拆开：`default-warehouse-id` = 成品仓，`default-issue-warehouse-id` = 原料仓，同一物料两仓互不影响
+
+**MES 侧**（提交见 yichen-mes）：`wo_material_issue` 头行 + V12 迁移 + `MATERIAL_ISSUED` 投递器分支 + 领料发料页；MES 61 个测试通过。
