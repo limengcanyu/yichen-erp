@@ -44,9 +44,9 @@
         <el-table-column prop="remark" label="备注" min-width="140" />
         <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
-            <el-button v-if="hasPerm('openapi:app:reset')" link type="primary" @click="resetSecret(row)">重置密钥</el-button>
+            <el-button v-if="hasPerm('openapi:app:reset')" link type="primary" :loading="isBusy('app-reset:' + row.id)" @click="resetSecret(row)">重置密钥</el-button>
             <el-button v-if="hasPerm('openapi:app:manage')" link
-              :type="row.status === 'ENABLED' ? 'danger' : 'success'" @click="toggle(row)">
+              :type="row.status === 'ENABLED' ? 'danger' : 'success'" :loading="isBusy('app-toggle:' + row.id)" @click="toggle(row)">
               {{ row.status === 'ENABLED' ? '停用' : '启用' }}
             </el-button>
           </template>
@@ -117,6 +117,7 @@ import {
   listOpenApps, createOpenApp, resetOpenAppSecret, enableOpenApp, disableOpenApp,
   OPEN_SCOPES, type OpenApp, type OpenAppSecret
 } from '@/api/openapi'
+import { isBusy, rowLocked } from '@/utils/actionLock'
 
 const userStore = useUserStore()
 function hasPerm(code?: string) { return userStore.hasPermission(code!) }
@@ -154,6 +155,7 @@ function openCreate() {
 }
 
 async function saveCreate() {
+  if (saving.value) return
   if (!form.value.name.trim()) { ElMessage.warning('请输入应用名称'); return }
   if (!form.value.scopes.length) { ElMessage.warning('至少选择一个访问范围'); return }
   saving.value = true
@@ -165,7 +167,7 @@ async function saveCreate() {
   } finally { saving.value = false }
 }
 
-async function resetSecret(row: OpenApp) {
+async function resetSecretRaw(row: OpenApp) {
   try {
     await ElMessageBox.confirm(`重置后 ${row.name} 的旧密钥立即失效，确认继续？`, '重置应用密钥', { type: 'warning' })
   } catch { return }
@@ -173,7 +175,9 @@ async function resetSecret(row: OpenApp) {
   secretVisible.value = true
 }
 
-async function toggle(row: OpenApp) {
+const resetSecret = rowLocked<any>('app-reset', resetSecretRaw)
+
+async function toggleRaw(row: OpenApp) {
   const enabled = row.status === 'ENABLED'
   try {
     await ElMessageBox.confirm(`确认${enabled ? '停用' : '启用'}应用 ${row.name}？`, '应用状态', { type: 'warning' })
@@ -183,6 +187,8 @@ async function toggle(row: OpenApp) {
   ElMessage.success(`已${enabled ? '停用' : '启用'}`)
   await load()
 }
+
+const toggle = rowLocked<any>('app-toggle', toggleRaw)
 
 onMounted(load)
 </script>

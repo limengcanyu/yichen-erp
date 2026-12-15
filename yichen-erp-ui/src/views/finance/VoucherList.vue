@@ -45,7 +45,7 @@
           <el-button link type="primary" @click="openDetail(row)">分录</el-button>
           <el-button
             v-if="hasPerm('fin:voucher:void') && row.status === 'POSTED'"
-            link type="danger" @click="doVoid(row)"
+            link type="danger" :loading="isBusy('voucher-void:' + row.id)" @click="doVoid(row)"
           >冲销</el-button>
         </template>
       </el-table-column>
@@ -98,6 +98,7 @@ import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { listVouchers, getVoucher, voidVoucher, type FinVoucher } from '@/api/finance'
+import { isBusy, rowLocked } from '@/utils/actionLock'
 
 const BIZ_LABELS: Record<string, string> = {
   PURCHASE_RECEIVE: '采购入库', SALES_DELIVERY: '销售出库'
@@ -140,12 +141,14 @@ async function openDetail(row: FinVoucher) {
   detailVisible.value = true
 }
 
-async function doVoid(row: FinVoucher) {
+async function doVoidRaw(row: FinVoucher) {
   await ElMessageBox.confirm(`确认冲销凭证「${row.docNo}」吗？冲销后不计入科目余额`, '提示', { type: 'warning' })
   await voidVoucher(row.id!)
   ElMessage.success('凭证已冲销')
   await load(pageNum.value)
 }
+
+const doVoid = rowLocked<any>('voucher-void', doVoidRaw)
 
 onMounted(() => load())
 </script>

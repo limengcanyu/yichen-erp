@@ -20,7 +20,7 @@
         <template #default="{ row }">
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
           <el-button link type="primary" @click="openAssign(row)">分配权限</el-button>
-          <el-button link type="danger" :disabled="row.id === 1" @click="handleDelete(row)">删除</el-button>
+          <el-button link type="danger" :disabled="row.id === 1" :loading="isBusy('delete:' + row.id)" @click="handleDelete(row)">删除</el-button>
         </template>
       </el-table-column>
       <template #empty>
@@ -82,6 +82,7 @@ import {
   getRolePermissionIds, assignRolePermissions, getPermissionTree,
   type Role, type PermissionNode
 } from '@/api/role'
+import { isBusy, rowLocked } from '@/utils/actionLock'
 
 const roles = ref<Role[]>([])
 const total = ref(0)
@@ -122,6 +123,7 @@ function openEdit(row: Role) {
 }
 
 async function save() {
+  if (saving.value) return
   if (!form.value.name || !form.value.code) {
     ElMessage.warning('角色名称和编码不能为空')
     return
@@ -141,12 +143,14 @@ async function save() {
   }
 }
 
-async function handleDelete(row: Role) {
+async function handleDeleteRaw(row: Role) {
   await ElMessageBox.confirm(`确定删除角色「${row.name}」吗？`, '提示', { type: 'warning' })
   await deleteRole(row.id!)
   ElMessage.success('删除成功')
   await load(pageNum.value)
 }
+
+const handleDelete = rowLocked<any>('delete', handleDeleteRaw)
 
 async function openAssign(row: Role) {
   current.value = row
@@ -164,6 +168,7 @@ async function nextTickIfChecked(ids: number[]) {
 }
 
 async function savePermissions() {
+  if (assigning.value) return
   if (!current.value) return
   // 叶子全选时父节点也会包含在 getCheckedKeys + getHalfCheckedKeys 中
   const checked = permTreeRef.value?.getCheckedKeys() as number[]

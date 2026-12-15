@@ -119,7 +119,7 @@ mvn test    # H2 内存库，无需 Docker
 13. **`<component :is="'写法字符串'">` 会静默失败**：项目没有全局注册 Element Plus 图标（未 `app.component` 循环注册），所以 `:is="'Fold'"` 这种字符串写法渲染不出图标（顶栏折叠按钮曾因此变成空白按钮，看起来像没有功能）。必须 `import { Fold } from '@element-plus/icons-vue'` 后直接 `<Fold />`
 14. **scoped 样式里覆盖 el-menu 折叠态要写 `.side-menu.el-menu--collapse :deep(...)`**：`el-menu` 同时带 `side-menu` 和 `el-menu--collapse` 两个类，写成 `.side-menu :deep(.el-menu--collapse .el-menu-item)` 是后代选择器，永远匹配不到
 
-## 7. 当前进度（2026-12-14）
+## 7. 当前进度（2026-12-15）
 
 **已完成：**
 - 平台底座：认证（JWT 携带权限码）、用户 CRUD、多租户拦截、全局异常/响应、Flyway V1
@@ -212,6 +212,13 @@ mvn test    # H2 内存库，无需 Docker
   - 批量插入避坑：脚本按 `<el-table[^>]*v-loading="loading"` 定位主表，但找「起始标签」时不能用 `<el-table` 前缀匹配，否则会命中 `<el-table-column`，算错缩进（本次先错了一次，用 `^\s*<el-table(?=[\s>])` 修正）
   - 暗色下骨架条改用 `color-mix(in srgb, var(--ink-400) 38%, var(--bg-muted))`：`ink-300` 在暗色主题是深灰，混出来几乎看不见
   - 验收：骨架 7 行 × 6 列 = 42 条、行高 49px 与真实行一致、紧凑下 41px、铺满空态块、无托盘图标叠层、数据回来即消失、空表仍显示托盘图标与文案，9 项断言全过；21 菜单 21/21、8 主题 8/8、偏好 13 项、单据弹窗 20 项 + 凭证抽屉 3 项、窄屏 11 项、build 通过、0 JS 错误
+- **提交态收口（写操作防重）**：
+  - 新增 `src/utils/actionLock.ts`，模块级 `locks` 记录 `动作:行ID`，`rowLocked(action, fn)` 包装以行对象为首参的异步处理函数（透传 doAction 的 API 函数与成功文案），`runLocked(key, fn)` 给非行操作加锁；`isBusy(key)` 供模板绑定
+  - **锁必须覆盖 confirm → 请求 → 列表刷新整段**：行操作是 `el-button link`，连点时第二次点击会在 confirm 关闭后继续进入处理函数；只在请求处加锁不够。模板 `:loading="isBusy('xxx:' + row.id)"` 给出视觉反馈，函数入口再判一次锁——`dispatchEvent` 能绕过 disabled，靠按钮不够
+  - 覆盖页面：基础资料/盘点/调拨/出入库/订单/凭证冲销/发票作废/应用重置与启停/角色删除/订单状态流转；各自保存到 `saving` 的入口补 `if (saving.value) return`，登录同理
+  - 保存后统一 `await load(pageNum.value)`：盘点/调拨/入库/出库原来写死 `load(1)`，在第 N 页编辑保存后会跳回第一页
+  - 验收：21 菜单 21/21（0 业务错误/0 JS 错误）、表单保存/订单提交/删除各双击只发 1 次请求且按钮显示 loading、8 主题 8/8、密度三档行高 41/49/57、圆角、骨架、单据弹窗分节合计、窄屏 390px 无溢出 + 固定列静态，`vue-tsc` + build 通过
+  - 测试坑：`page.route` 延迟 handler 未全部结算时 `browser.close()` 可能挂住，脚本最后直接 `process.exit()`；密度行高要在采购订单页测（49/41/57），BaseList 行内容更高（65/57/73）是历史内容撑高，不是密度令牌失效
 
 **关键坑（新增）：**
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错

@@ -42,23 +42,23 @@
           >编辑</el-button>
           <el-button
             v-if="hasPerm('sales:order:submit') && (row.status === 'DRAFT' || row.status === 'REJECTED')"
-            link type="warning" @click="doAction(submitSalesOrder, row, '已提交')"
+            link type="warning" :loading="isBusy('order-action:' + row.id)" @click="doAction(submitSalesOrder, row, '已提交')"
           >提交</el-button>
           <el-button
             v-if="hasPerm('sales:order:audit') && row.status === 'SUBMITTED'"
-            link type="success" @click="doAction(approveSalesOrder, row, '已审核')"
+            link type="success" :loading="isBusy('order-action:' + row.id)" @click="doAction(approveSalesOrder, row, '已审核')"
           >审核</el-button>
           <el-button
             v-if="hasPerm('sales:order:audit') && row.status === 'SUBMITTED'"
-            link type="warning" @click="doAction(rejectSalesOrder, row, '已驳回')"
+            link type="warning" :loading="isBusy('order-action:' + row.id)" @click="doAction(rejectSalesOrder, row, '已驳回')"
           >驳回</el-button>
           <el-button
             v-if="hasPerm('sales:order:close') && row.status === 'APPROVED'"
-            link type="info" @click="doAction(closeSalesOrder, row, '已关闭')"
+            link type="info" :loading="isBusy('order-action:' + row.id)" @click="doAction(closeSalesOrder, row, '已关闭')"
           >关闭</el-button>
           <el-button
             v-if="hasPerm('sales:order:delete') && row.status === 'DRAFT'"
-            link type="danger" @click="handleDelete(row)"
+            link type="danger" :loading="isBusy('delete:' + row.id)" @click="handleDelete(row)"
           >删除</el-button>
         </template>
       </el-table-column>
@@ -228,6 +228,7 @@ import {
   submitSalesOrder, approveSalesOrder, rejectSalesOrder, closeSalesOrder,
   type SalesOrder, type SalesItem
 } from '@/api/sales'
+import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
 
 const STATUS_LABELS: Record<string, string> = {
   DRAFT: '草稿', SUBMITTED: '已提交', APPROVED: '已审核', REJECTED: '已驳回', CLOSED: '已关闭'
@@ -318,6 +319,7 @@ async function openEdit(row: SalesOrder) {
 }
 
 async function save() {
+  if (saving.value) return
   if (!form.value.customerId) {
     ElMessage.warning('请选择客户')
     return
@@ -348,18 +350,23 @@ async function openDetail(row: SalesOrder) {
   detailVisible.value = true
 }
 
-async function doAction(fn: (id: number) => Promise<any>, row: SalesOrder, successMsg: string) {
+async function doActionRaw(fn: (id: number) => Promise<any>, row: SalesOrder, successMsg: string) {
   await fn(row.id!)
   ElMessage.success(successMsg)
   await load(pageNum.value)
 }
 
-async function handleDelete(row: SalesOrder) {
+const doAction = (fn: (id: number) => Promise<any>, row: any, successMsg: string) =>
+  runLocked('order-action:' + row.id, () => doActionRaw(fn, row, successMsg))
+
+async function handleDeleteRaw(row: SalesOrder) {
   await ElMessageBox.confirm(`确定删除订单「${row.docNo}」吗？`, '提示', { type: 'warning' })
   await deleteSalesOrder(row.id!)
   ElMessage.success('删除成功')
   await load(pageNum.value)
 }
+
+const handleDelete = rowLocked<any>('delete', handleDeleteRaw)
 
 function today() {
   return new Date().toISOString().slice(0, 10)

@@ -42,7 +42,7 @@
       <el-table-column label="操作" width="180" fixed="right">
         <template #default="{ row }">
           <el-button v-if="hasPerm('fin:invoice:issue') && row.status === 'DRAFT'" link type="primary" @click="openIssue(row)">开票</el-button>
-          <el-button v-if="hasPerm('fin:invoice:void') && row.status === 'ISSUED'" link type="danger" @click="voidRow(row)">作废</el-button>
+          <el-button v-if="hasPerm('fin:invoice:void') && row.status === 'ISSUED'" link type="danger" :loading="isBusy('invoice-void:' + row.id)" @click="voidRow(row)">作废</el-button>
           <el-button link @click="openDetail(row)">详情</el-button>
         </template>
       </el-table-column>
@@ -131,6 +131,7 @@ import {
   listInvoices, listReceivables, listPayables, createInvoice, issueInvoice, voidInvoice,
   type InvoiceRecord, type ArapRecord
 } from '@/api/finance'
+import { isBusy, rowLocked } from '@/utils/actionLock'
 
 const STATUS: Record<string, string> = { DRAFT: '草稿', ISSUED: '已开票', VOID: '已作废' }
 const userStore = useUserStore()
@@ -199,6 +200,7 @@ function openCreate() {
 }
 
 async function saveCreate() {
+  if (saving.value) return
   if (!createForm.value.targetId) { ElMessage.warning('请选择关联应收单或应付单'); return }
   if (!createForm.value.amount || createForm.value.amount <= 0) { ElMessage.warning('发票金额必须大于 0'); return }
   if (createForm.value.amount > selectedRemaining.value) { ElMessage.warning('发票金额超过可开额度'); return }
@@ -218,6 +220,7 @@ function openIssue(row: InvoiceRecord) {
 }
 
 async function saveIssue() {
+  if (saving.value) return
   if (!issueForm.value.invoiceNo.trim()) { ElMessage.warning('请输入税局发票号码'); return }
   saving.value = true
   try {
@@ -228,7 +231,7 @@ async function saveIssue() {
   } finally { saving.value = false }
 }
 
-async function voidRow(row: InvoiceRecord) {
+async function voidRowRaw(row: InvoiceRecord) {
   try {
     await ElMessageBox.confirm(`确认作废发票 ${row.invoiceNo || row.docNo}？作废后将释放关联单据的开票额度。`, '发票作废', { type: 'warning' })
   } catch { return }
@@ -239,6 +242,8 @@ async function voidRow(row: InvoiceRecord) {
     await Promise.all([load(pageNum.value), loadTargets()])
   } finally { saving.value = false }
 }
+
+const voidRow = rowLocked<any>('invoice-void', voidRowRaw)
 
 function openDetail(row: InvoiceRecord) {
   current.value = row

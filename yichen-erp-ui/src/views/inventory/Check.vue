@@ -48,11 +48,11 @@
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button
             v-if="hasPerm('inv:check:audit') && row.status === 'DRAFT'"
-            link type="success" @click="doApprove(row)"
+            link type="success" :loading="isBusy('check-approve:' + row.id)" @click="doApprove(row)"
           >审核</el-button>
           <el-button
             v-if="hasPerm('inv:check:delete') && row.status === 'DRAFT'"
-            link type="danger" @click="handleDelete(row)"
+            link type="danger" :loading="isBusy('delete:' + row.id)" @click="handleDelete(row)"
           >删除</el-button>
         </template>
       </el-table-column>
@@ -185,6 +185,7 @@ import {
   warehouseApi, listStocks, listChecks, getCheck, createCheck, approveCheck, deleteCheck,
   type InvCheck
 } from '@/api/inventory'
+import { isBusy, rowLocked } from '@/utils/actionLock'
 
 interface DraftItem { materialId?: number; realQty?: number }
 
@@ -253,6 +254,7 @@ function openCreate() {
 }
 
 async function save() {
+  if (saving.value) return
   if (!form.value.warehouseId) { ElMessage.warning('请选择盘点仓库'); return }
   const items = form.value.items
     .filter(it => it.materialId && it.realQty !== undefined && it.realQty !== null)
@@ -263,25 +265,29 @@ async function save() {
     await createCheck({ ...form.value, items } as any)
     ElMessage.success('盘点单已保存')
     formVisible.value = false
-    await load(1)
+    await load(pageNum.value)
   } finally {
     saving.value = false
   }
 }
 
-async function doApprove(row: InvCheck) {
+async function doApproveRaw(row: InvCheck) {
   await ElMessageBox.confirm(`确认审核盘点单「${row.docNo}」吗？审核后按差异修正库存台账`, '提示', { type: 'warning' })
   await approveCheck(row.id!)
   ElMessage.success('盘点已生效')
   await load(pageNum.value)
 }
 
-async function handleDelete(row: InvCheck) {
+const doApprove = rowLocked<any>('check-approve', doApproveRaw)
+
+async function handleDeleteRaw(row: InvCheck) {
   await ElMessageBox.confirm(`确定删除盘点单「${row.docNo}」吗？`, '提示', { type: 'warning' })
   await deleteCheck(row.id!)
   ElMessage.success('删除成功')
   await load(pageNum.value)
 }
+
+const handleDelete = rowLocked<any>('delete', handleDeleteRaw)
 
 async function openDetail(row: InvCheck) {
   detail.value = await getCheck(row.id!)

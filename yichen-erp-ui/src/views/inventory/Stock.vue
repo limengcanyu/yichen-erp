@@ -238,6 +238,7 @@ function openSafety() {
 }
 
 async function saveSafety() {
+  if (saving.value) return
   const f = safetyForm.value
   if (!f.materialId || !f.warehouseId || f.safetyQty === undefined) {
     ElMessage.warning('物料、仓库和安全库存不能为空')
@@ -269,6 +270,7 @@ function openAdjust() {
 }
 
 async function saveAdjust() {
+  if (saving.value) return
   const f = adjustForm.value
   if (!f.materialId || !f.warehouseId || !f.quantity) {
     ElMessage.warning('物料、仓库和数量不能为空')

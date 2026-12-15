@@ -36,7 +36,7 @@
       <el-table-column label="操作" width="140" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-          <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
+          <el-button link type="danger" :loading="isBusy('delete:' + row.id)" @click="handleDelete(row)">删除</el-button>
         </template>
       </el-table-column>
       <template #empty>
@@ -79,6 +79,7 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { BaseData } from '@/api/base'
+import { isBusy, rowLocked } from '@/utils/actionLock'
 
 interface Column { prop: string; label: string; width?: number; minWidth?: number; price?: boolean }
 interface FormField { prop: string; label: string; required?: boolean; type?: string; placeholder?: string }
@@ -123,6 +124,7 @@ function openEdit(row: BaseData) {
 }
 
 async function save() {
+  if (saving.value) return
   for (const f of props.formFields) {
     if (f.required && !form.value[f.prop]) {
       ElMessage.warning(`${f.label}不能为空`)
@@ -144,12 +146,14 @@ async function save() {
   }
 }
 
-async function handleDelete(row: BaseData) {
+async function handleDeleteRaw(row: BaseData) {
   await ElMessageBox.confirm(`确定删除「${row.name}」吗？`, '提示', { type: 'warning' })
   await props.api.remove(row.id!)
   ElMessage.success('删除成功')
   await load(pageNum.value)
 }
+
+const handleDelete = rowLocked<any>('delete', handleDeleteRaw)
 
 onMounted(() => load())
 </script>

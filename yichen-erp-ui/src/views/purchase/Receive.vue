@@ -43,11 +43,11 @@
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button
             v-if="hasPerm('purchase:receive:audit') && row.status === 'DRAFT'"
-            link type="success" @click="doApprove(row)"
+            link type="success" :loading="isBusy('receive-approve:' + row.id)" @click="doApprove(row)"
           >审核入库</el-button>
           <el-button
             v-if="hasPerm('purchase:receive:delete') && row.status === 'DRAFT'"
-            link type="danger" @click="handleDelete(row)"
+            link type="danger" :loading="isBusy('delete:' + row.id)" @click="handleDelete(row)"
           >删除</el-button>
         </template>
       </el-table-column>
@@ -169,6 +169,7 @@ import {
   listOrders, getOrder, listReceives, getReceive, createReceive, approveReceive, deleteReceive,
   type PurchaseReceive
 } from '@/api/purchase'
+import { isBusy, rowLocked } from '@/utils/actionLock'
 
 interface OrderRow { id?: number; docNo?: string; totalAmount?: number; status?: string }
 interface DraftItem { orderItemId?: number; materialId?: number; orderQty: number; receivedQty?: number; quantity?: number }
@@ -251,6 +252,7 @@ async function loadOrderItems(orderId: number) {
 }
 
 async function save() {
+  if (saving.value) return
   if (!form.value.orderId || !form.value.warehouseId) {
     ElMessage.warning('请选择采购订单和仓库')
     return
@@ -265,25 +267,29 @@ async function save() {
     await createReceive({ ...form.value, items } as any)
     ElMessage.success('入库单已保存')
     formVisible.value = false
-    await load(1)
+    await load(pageNum.value)
   } finally {
     saving.value = false
   }
 }
 
-async function doApprove(row: PurchaseReceive) {
+async function doApproveRaw(row: PurchaseReceive) {
   await ElMessageBox.confirm(`确认审核入库单「${row.docNo}」吗？审核后库存将增加`, '提示', { type: 'warning' })
   await approveReceive(row.id!)
   ElMessage.success('已入库')
   await load(pageNum.value)
 }
 
-async function handleDelete(row: PurchaseReceive) {
+const doApprove = rowLocked<any>('receive-approve', doApproveRaw)
+
+async function handleDeleteRaw(row: PurchaseReceive) {
   await ElMessageBox.confirm(`确定删除入库单「${row.docNo}」吗？`, '提示', { type: 'warning' })
   await deleteReceive(row.id!)
   ElMessage.success('删除成功')
   await load(pageNum.value)
 }
+
+const handleDelete = rowLocked<any>('delete', handleDeleteRaw)
 
 async function openDetail(row: PurchaseReceive) {
   const resp = await getReceive(row.id!) as any

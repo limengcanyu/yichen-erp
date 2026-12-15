@@ -41,11 +41,11 @@
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button
             v-if="hasPerm('inv:transfer:audit') && row.status === 'DRAFT'"
-            link type="success" @click="doApprove(row)"
+            link type="success" :loading="isBusy('transfer-approve:' + row.id)" @click="doApprove(row)"
           >审核</el-button>
           <el-button
             v-if="hasPerm('inv:transfer:delete') && row.status === 'DRAFT'"
-            link type="danger" @click="handleDelete(row)"
+            link type="danger" :loading="isBusy('delete:' + row.id)" @click="handleDelete(row)"
           >删除</el-button>
         </template>
       </el-table-column>
@@ -171,6 +171,7 @@ import {
   warehouseApi, listStocks, listTransfers, getTransfer, createTransfer, approveTransfer, deleteTransfer,
   type InvTransfer
 } from '@/api/inventory'
+import { isBusy, rowLocked } from '@/utils/actionLock'
 
 interface DraftItem { materialId?: number; quantity?: number }
 
@@ -240,6 +241,7 @@ async function openCreate() {
 }
 
 async function save() {
+  if (saving.value) return
   if (!form.value.fromWarehouseId || !form.value.toWarehouseId) {
     ElMessage.warning('请选择调出仓和调入仓')
     return
@@ -257,25 +259,29 @@ async function save() {
     await createTransfer({ ...form.value, items } as any)
     ElMessage.success('调拨单已保存')
     formVisible.value = false
-    await load(1)
+    await load(pageNum.value)
   } finally {
     saving.value = false
   }
 }
 
-async function doApprove(row: InvTransfer) {
+async function doApproveRaw(row: InvTransfer) {
   await ElMessageBox.confirm(`确认审核调拨单「${row.docNo}」吗？审核后两个仓库库存同时变动`, '提示', { type: 'warning' })
   await approveTransfer(row.id!)
   ElMessage.success('调拨已生效')
   await load(pageNum.value)
 }
 
-async function handleDelete(row: InvTransfer) {
+const doApprove = rowLocked<any>('transfer-approve', doApproveRaw)
+
+async function handleDeleteRaw(row: InvTransfer) {
   await ElMessageBox.confirm(`确定删除调拨单「${row.docNo}」吗？`, '提示', { type: 'warning' })
   await deleteTransfer(row.id!)
   ElMessage.success('删除成功')
   await load(pageNum.value)
 }
+
+const handleDelete = rowLocked<any>('delete', handleDeleteRaw)
 
 async function openDetail(row: InvTransfer) {
   detail.value = await getTransfer(row.id!)

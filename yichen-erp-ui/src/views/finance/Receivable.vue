@@ -147,6 +147,7 @@ function openSettle(row: ArapRecord) {
 }
 
 async function saveSettle() {
+  if (saving.value) return
   if (!form.value.amount || form.value.amount <= 0) { ElMessage.warning('收款金额必须大于 0'); return }
   saving.value = true
   try {
