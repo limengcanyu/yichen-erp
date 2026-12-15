@@ -2,22 +2,22 @@
   <el-card>
     <div class="toolbar">
       <el-input
-        v-model="query.username"
+        v-model="filters.username"
         placeholder="操作人"
         clearable
         style="width: 150px"
         @keyup.enter="search"
         @clear="search"
       />
-      <el-select v-model="query.module" placeholder="全部模块" clearable style="width: 130px" @change="search">
+      <el-select v-model="filters.module" placeholder="全部模块" clearable style="width: 130px" @change="search">
         <el-option v-for="m in MODULES" :key="m" :label="m" :value="m" />
       </el-select>
-      <el-select v-model="query.success" placeholder="全部结果" clearable style="width: 120px" @change="search">
+      <el-select v-model="filters.success" placeholder="全部结果" clearable style="width: 120px" @change="search">
         <el-option label="成功" :value="true" />
         <el-option label="失败" :value="false" />
       </el-select>
       <el-input
-        v-model="query.keyword"
+        v-model="filters.keyword"
         placeholder="接口路径 / 方法 / 错误信息"
         clearable
         style="width: 230px"
@@ -25,14 +25,14 @@
         @clear="search"
       />
       <el-date-picker
-        v-model="range"
+        :model-value="range"
         type="datetimerange"
         range-separator="至"
         start-placeholder="开始时间"
         end-placeholder="结束时间"
         value-format="YYYY-MM-DDTHH:mm:ss"
         style="width: 340px"
-        @change="search"
+        @update:model-value="onRangeChange"
       />
       <el-button type="primary" @click="search">查询</el-button>
       <el-button @click="resetQuery">重置</el-button>
@@ -91,52 +91,78 @@
 
     <el-pagination
       class="pager"
-      layout="total, prev, pager, next"
+      layout="total, sizes, prev, pager, next"
       :total="total"
+      :page-sizes="sizes"
       :page-size="pageSize"
       :current-page="pageNum"
+      @size-change="onSizeChange"
       @current-change="load"
     />
   </el-card>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { listOperLogs, type OperLogItem } from '@/api/operLog'
 import TableSkeleton from '@/components/TableSkeleton.vue'
+import { useListQuery } from '@/composables/useListQuery'
 
 const MODULES = ['system', 'base', 'purchase', 'sales', 'inventory', 'finance', 'report', 'open']
 const ACTION_TEXT: Record<string, string> = { CREATE: '新增', UPDATE: '修改', DELETE: '删除', PATCH: '变更' }
 const ACTION_TAG: Record<string, string> = { CREATE: 'success', UPDATE: 'primary', DELETE: 'danger', PATCH: 'warning' }
 
+const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = useListQuery({
+  filters: {
+    username: 'string',
+    module: 'string',
+    success: 'boolean',
+    keyword: 'string',
+    startTime: 'string',
+    endTime: 'string'
+  }
+})
+
 const logs = ref<OperLogItem[]>([])
 const total = ref(0)
 const loading = ref(false)
-const pageSize = 20
-const pageNum = ref(1)
-const range = ref<[string, string] | null>(null)
 
-const query = reactive<{ username: string; module: string; success: boolean | ''; keyword: string }>({
-  username: '',
-  module: '',
-  success: '',
-  keyword: ''
+/** 时间范围控件与两个 URL 字段互转（不用 v-model，避免 computed setter 的类型重载问题） */
+const range = computed<[string, string] | null>(() =>
+  filters.startTime && filters.endTime
+    ? [String(filters.startTime), String(filters.endTime)]
+    : null
+)
+
+function onRangeChange(value: [string, string] | null) {
+  filters.startTime = value?.[0] ?? ''
+  filters.endTime = value?.[1] ?? ''
+  search()
+}
+
+onMounted(() => {
+  load(pageNum.value)
+  watchUrl(() => load(pageNum.value))
 })
-
-onMounted(() => load())
-
-watch(range, () => search())
 
 function search() {
   load(1)
 }
 
 function resetQuery() {
-  query.username = ''
-  query.module = ''
-  query.success = ''
-  query.keyword = ''
-  range.value = null
+  Object.assign(filters, {
+    username: '',
+    module: '',
+    success: undefined,
+    keyword: '',
+    startTime: '',
+    endTime: ''
+  })
+  load(1)
+}
+
+function onSizeChange(size: number) {
+  changeSize(size)
   load(1)
 }
 
@@ -146,16 +172,17 @@ async function load(page = 1) {
   try {
     const data = await listOperLogs({
       pageNum: pageNum.value,
-      pageSize,
-      username: query.username.trim() || undefined,
-      module: query.module || undefined,
-      success: query.success === '' ? undefined : query.success,
-      keyword: query.keyword.trim() || undefined,
-      startTime: range.value?.[0],
-      endTime: range.value?.[1]
+      pageSize: pageSize.value,
+      username: filters.username ? String(filters.username).trim() : undefined,
+      module: filters.module ? String(filters.module) : undefined,
+      success: typeof filters.success === 'boolean' ? filters.success : undefined,
+      keyword: filters.keyword ? String(filters.keyword).trim() : undefined,
+      startTime: filters.startTime ? String(filters.startTime) : undefined,
+      endTime: filters.endTime ? String(filters.endTime) : undefined
     })
     logs.value = data.records
     total.value = Number(data.total)
+    syncQuery()
   } catch {
     /* 请求拦截器已统一提示 */
   } finally {

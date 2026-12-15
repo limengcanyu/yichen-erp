@@ -2,14 +2,14 @@
   <el-card>
     <div class="toolbar">
       <el-input
-        v-model="keyword"
+        v-model="filters.keyword"
         placeholder="搜索单据号..."
         clearable
         style="width: 220px; margin-right: 12px"
         @keyup.enter="load(1)"
         @clear="load(1)"
       />
-      <el-select v-model="status" placeholder="全部状态" clearable style="width: 140px; margin-right: 12px" @change="load(1)">
+      <el-select v-model="filters.status" placeholder="全部状态" clearable style="width: 140px; margin-right: 12px" @change="load(1)">
         <el-option v-for="(label, key) in STATUS_LABELS" :key="key" :label="label" :value="key" />
       </el-select>
       <el-button @click="load(1)">搜索</el-button>
@@ -75,10 +75,12 @@
 
     <el-pagination
       class="pager"
-      layout="total, prev, pager, next"
+      layout="total, sizes, prev, pager, next"
       :total="total"
+      :page-sizes="sizes"
       :page-size="pageSize"
       :current-page="pageNum"
+      @size-change="onSizeChange"
       @current-change="load"
     />
 
@@ -233,6 +235,7 @@ import {
 } from '@/api/purchase'
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
+import { useListQuery } from '@/composables/useListQuery'
 
 const STATUS_LABELS: Record<string, string> = {
   DRAFT: '草稿', SUBMITTED: '已提交', APPROVED: '已审核', REJECTED: '已驳回', CLOSED: '已关闭'
@@ -248,12 +251,11 @@ function hasPerm(code?: string) {
 
 const records = ref<PurchaseOrder[]>([])
 const total = ref(0)
-const pageNum = ref(1)
-const pageSize = 20
-const keyword = ref('')
-const status = ref('')
 const loading = ref(false)
 const exporting = ref(false)
+const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = useListQuery({
+  filters: { keyword: 'string', status: 'string' }
+})
 
 const suppliers = ref<BaseData[]>([])
 const materials = ref<BaseData[]>([])
@@ -277,12 +279,14 @@ async function load(page = 1) {
   loading.value = true
   try {
     const data = await listOrders({
-      pageNum: pageNum.value, pageSize,
-      keyword: keyword.value || undefined,
-      status: status.value || undefined
+      pageNum: pageNum.value,
+      pageSize: pageSize.value,
+      keyword: filters.keyword ? String(filters.keyword) : undefined,
+      status: filters.status ? String(filters.status) : undefined
     }) as any
     records.value = data.records
     total.value = Number(data.total)
+    syncQuery()
   } finally {
     loading.value = false
   }
@@ -294,7 +298,7 @@ async function exportCsv() {
   exporting.value = true
   try {
     const { rows, truncated } = await collectAll<PurchaseOrder>((pageNum, pageSize) =>
-      listOrders({ pageNum, pageSize, keyword: keyword.value || undefined, status: status.value || undefined }) as any
+      listOrders({ pageNum, pageSize, keyword: filters.keyword ? String(filters.keyword) : undefined, status: filters.status ? String(filters.status) : undefined }) as any
     )
     const columns: CsvColumn<PurchaseOrder>[] = [
       { title: '单据号', value: row => row.docNo },
@@ -398,6 +402,13 @@ function today() {
 }
 
 onMounted(async () => {
-  await Promise.all([load(), loadOptions()])
+  await Promise.all([load(pageNum.value), loadOptions()])
+  // 浏览器前进/后退时按 URL 还原
+  watchUrl(() => load(pageNum.value))
 })
+
+function onSizeChange(size: number) {
+  changeSize(size)
+  load(1)
+}
 </script>

@@ -48,10 +48,12 @@
 
     <el-pagination
       class="pager"
-      layout="total, prev, pager, next"
+      layout="total, sizes, prev, pager, next"
       :total="total"
+      :page-sizes="sizes"
       :page-size="pageSize"
       :current-page="pageNum"
+      @size-change="onSizeChange"
       @current-change="load"
     />
 
@@ -77,11 +79,12 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { BaseData } from '@/api/base'
 import { isBusy, rowLocked } from '@/utils/actionLock'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
+import { useListQuery } from '@/composables/useListQuery'
 
 interface Column { prop: string; label: string; width?: number; minWidth?: number; price?: boolean }
 interface FormField { prop: string; label: string; required?: boolean; type?: string; placeholder?: string }
@@ -97,10 +100,16 @@ const props = defineProps<{
 
 const records = ref<BaseData[]>([])
 const total = ref(0)
-const pageNum = ref(1)
-const pageSize = 20
-const keyword = ref('')
 const loading = ref(false)
+const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = useListQuery({
+  filters: { keyword: 'string' }
+})
+
+/** 保留 keyword 这个名字给模板和导出用，真实值存在 filters 里（与 URL 同步） */
+const keyword = computed<string>({
+  get: () => String(filters.keyword ?? ''),
+  set: value => { filters.keyword = value }
+})
 const formVisible = ref(false)
 const saving = ref(false)
 const exporting = ref(false)
@@ -110,9 +119,14 @@ async function load(page = 1) {
   pageNum.value = page
   loading.value = true
   try {
-    const data = await props.api.list({ pageNum: pageNum.value, pageSize, keyword: keyword.value || undefined }) as any
+    const data = await props.api.list({
+      pageNum: pageNum.value,
+      pageSize: pageSize.value,
+      keyword: keyword.value || undefined
+    }) as any
     records.value = data.records
     total.value = Number(data.total)
+    syncQuery()
   } finally {
     loading.value = false
   }
@@ -185,7 +199,16 @@ async function handleDeleteRaw(row: BaseData) {
 
 const handleDelete = rowLocked<any>('delete', handleDeleteRaw)
 
-onMounted(() => load())
+onMounted(() => {
+  load(pageNum.value)
+  // 浏览器前进/后退时按 URL 还原
+  watchUrl(() => load(pageNum.value))
+})
+
+function onSizeChange(size: number) {
+  changeSize(size)
+  load(1)
+}
 </script>
 
 <style scoped>

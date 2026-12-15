@@ -60,8 +60,9 @@
 
     <el-pagination
       class="pager"
-      layout="total, prev, pager, next"
-      :total="total" :page-size="pageSize" :current-page="pageNum"
+      layout="total, sizes, prev, pager, next"
+      :total="total" :page-sizes="sizes" :page-size="pageSize" :current-page="pageNum"
+      @size-change="onSizeChange"
       @current-change="load"
     />
 
@@ -162,6 +163,7 @@ import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { materialApi, type BaseData } from '@/api/base'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
+import { useListQuery } from '@/composables/useListQuery'
 import {
   warehouseApi, listStocks, listWarnings, listTransactions, adjustStock, setSafetyQty,
   type InvStock, type InvTransaction
@@ -187,13 +189,26 @@ const warehouseMap = computed(() =>
 
 const stocks = ref<InvStock[]>([])
 const total = ref(0)
-const pageNum = ref(1)
-const pageSize = 20
-const materialId = ref<number | undefined>()
-const warehouseId = ref<number | undefined>()
 const loading = ref(false)
 const exporting = ref(false)
-const warningOnly = ref(false)
+const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = useListQuery({
+  // 物料/仓库 ID 是雪花 ID，超过 JS 安全整数，必须按字符串收发
+  filters: { materialId: 'string', warehouseId: 'string', warn: 'boolean' }
+})
+
+/** 筛选控件继续用原有变量名，内部读写 URL 同步的 filters，模板与逻辑都不必改 */
+const materialId = computed<any>({
+  get: () => filters.materialId,
+  set: value => { filters.materialId = value }
+})
+const warehouseId = computed<any>({
+  get: () => filters.warehouseId,
+  set: value => { filters.warehouseId = value }
+})
+const warningOnly = computed<boolean>({
+  get: () => filters.warn === true,
+  set: value => { filters.warn = value }
+})
 
 const safetyVisible = ref(false)
 const safetyForm = ref<{ materialId?: number; warehouseId?: number; safetyQty?: number }>({})
@@ -215,12 +230,18 @@ async function load(page = 1) {
   pageNum.value = page
   loading.value = true
   try {
-    const params = { pageNum: pageNum.value, pageSize, materialId: materialId.value, warehouseId: warehouseId.value }
+    const params = {
+      pageNum: pageNum.value,
+      pageSize: pageSize.value,
+      materialId: materialId.value,
+      warehouseId: warehouseId.value
+    }
     const data = (warningOnly.value
       ? await listWarnings({ pageNum: params.pageNum, pageSize: params.pageSize, warehouseId: params.warehouseId })
       : await listStocks(params)) as any
     stocks.value = data.records
     total.value = Number(data.total)
+    syncQuery()
   } finally {
     loading.value = false
   }
@@ -346,8 +367,15 @@ async function loadTx(page = 1) {
 }
 
 onMounted(async () => {
-  await Promise.all([load(), loadOptions()])
+  await Promise.all([load(pageNum.value), loadOptions()])
+  // 浏览器前进/后退时按 URL 还原
+  watchUrl(() => load(pageNum.value))
 })
+
+function onSizeChange(size: number) {
+  changeSize(size)
+  load(1)
+}
 </script>
 
 <style scoped>
