@@ -154,6 +154,11 @@ mvn test    # H2 内存库，无需 Docker
   - 前端：`api/user.ts`、`views/system/UserList.vue`（筛选/新建/编辑角色多选/重置密码/启停/删除，统一 actionLock 锁与 catch 吞 reject）、路由与侧栏菜单；`store/user.ts` 持久化 `userId`（供判断「当前账号」置灰按钮）
   - 测试坑：测试 schema 需补 `sys_permission`/`sys_role_permission` 种子（sys:manage/sys:user/sys:role 绑角色 1），否则 admin 的 JWT 无权限码导致 403/10003；MockMvc 读中文响应必须 `getContentAsString(StandardCharsets.UTF_8)`；`UserView` 无 password 字段时 `data.get("password")` 为 Java null 需先判空
   - 验收：后端 15 项测试全过（新增 `UserManagementIntegrationTest` 2 项覆盖全生命周期 + 保护/权限/停用登录/防枚举）；浏览器 22 项（菜单/新建弱密码拦截/筛选/编辑/重置密码新旧生效/停用登录 20005/删除防重/无 JS 错误）全过；回归 regress 18 + money 9 + password 13 + submit-lock 37 + stock-snapshot 10 + reopen 16 全过；`vue-tsc` + build 通过
+- **工作台骨架屏**：去掉根节点 `v-loading` 整页遮罩，改为按真实布局占位
+  - 问候条/快捷入口是静态内容不参与加载；4 张统计卡保留卡框与图标，数值/标题/说明/趋势徽标换成 `.dash-skel` 骨架条；经营概览 6 行 + 毛利率条用骨架行占位；最近订单复用 `TableSkeleton`（挂在表格 `#empty` 插槽，5 行 × 4 列，窄屏 3 列），空态 `el-empty` 加 `!loading` 防止加载中闪现
+  - **骨架高度对齐真实卡片**：统计卡骨架值与真实高度实测差 10.6px（字体行高大于骨架条），微调 `skel-value 32px / skel-label 15px / skel-desc margin-top 11px` 后 177 vs 177.6（差 0.6px）
+  - 骨架渐变沿用 `ink-400` 38% 混 `bg-muted`（暗色主题自动可见），`prefers-reduced-motion` 关闭动画
+  - 验收：浏览器 `dashboard-skel.mjs` 13 项（加载中 4 卡骨架/概览 6 行/表格 5 行/无遮罩/不闪空态/问候条常显/数据回来恢复/高度不跳动/暗色渐变/无 JS 异常）全过；regress 18 + money 9 + password 13 + submit-lock 37 + stock-snapshot 10 + reopen 16 + user-manage 22 全过；`vue-tsc` + build 通过
 - 端到端接口测试：`scripts/e2e-test.sh`（采购+库存 35 项）、`scripts/sales-e2e-test.sh`（销售线 24 项）、`scripts/inventory-e2e-test.sh`（库存进阶 34 项）、`scripts/finance-e2e-test.sh`（财务凭证 33 项）、`scripts/arap-e2e-test.sh`（应收应付 31 项）、`scripts/invoice-e2e-test.sh`（发票管理 41 项）、`scripts/openapi-e2e-test.sh`（开放平台 41 项）、`scripts/analysis-e2e-test.sh`（经营分析 34 项）、`scripts/openapi-write-e2e-test.sh`（开放平台写接口 29 项）全通过；凭据运行时从 Login.vue / 环境变量提取，避免明文
 - 基础设施：docker-compose（PG 15432 / Redis 16379 / 后端 18080）、CI、knife4j、H2 冒烟/集成测试
 - **界面美化阶段一+二（沉稳墨绿方案）**：新增 `styles/tokens.css`（墨绿色阶/中性灰/语义色/间距/圆角/阴影/动效令牌）+ `styles/theme.css`（覆盖 Element Plus CSS 变量实现全局换肤 + 全局基础样式/工具类），main.ts 引入；重写 Layout/Index.vue（墨绿侧栏+品牌区+折叠+顶栏用户区）、Login.vue（左品牌墙右表单+响应式）、Dashboard.vue（问候条+数据卡+概览进度条+快捷入口）、public/favicon.svg + index.html 引用；后续阶段三=列表/单据/报表逐页重排，阶段四=动效/空态/响应式打磨。浏览器逐页实测：API 业务错误 0 / JS 错误 0 / 错误提示 0

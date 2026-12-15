@@ -1,5 +1,5 @@
 <template>
-  <div v-loading="loading" class="dashboard">
+  <div class="dashboard">
     <!-- 问候条 -->
     <div class="greeting">
       <div>
@@ -18,11 +18,19 @@
         <div class="stat-card hover-lift" :style="{ '--accent': card.accent, '--accent-soft': card.soft }">
           <div class="stat-top">
             <div class="stat-icon"><el-icon :size="20"><component :is="card.icon" /></el-icon></div>
-            <span class="stat-trend" :class="card.trendType">{{ card.trend }}</span>
+            <span v-if="!loading" class="stat-trend" :class="card.trendType">{{ card.trend }}</span>
+            <span v-else class="dash-skel skel-pill"></span>
           </div>
-          <div class="stat-value">{{ card.value }}</div>
-          <div class="stat-label">{{ card.title }}</div>
-          <div class="stat-desc">{{ card.desc }}</div>
+          <template v-if="loading">
+            <div class="dash-skel skel-value"></div>
+            <div class="dash-skel skel-label"></div>
+            <div class="dash-skel skel-desc"></div>
+          </template>
+          <template v-else>
+            <div class="stat-value">{{ card.value }}</div>
+            <div class="stat-label">{{ card.title }}</div>
+            <div class="stat-desc">{{ card.desc }}</div>
+          </template>
         </div>
       </el-col>
     </el-row>
@@ -48,8 +56,12 @@
                 <el-tag :type="statusTag(row.status)" size="small" effect="light">{{ statusText(row.status) }}</el-tag>
               </template>
             </el-table-column>
+            <template #empty>
+              <TableSkeleton v-if="loading" :rows="5" :cols="narrow ? 3 : 4" />
+              <span v-else>暂无数据</span>
+            </template>
           </el-table>
-          <el-empty v-if="!recentSales.length" description="暂无销售订单" :image-size="64" />
+          <el-empty v-if="!loading && !recentSales.length" description="暂无销售订单" :image-size="64" />
         </div>
       </el-col>
 
@@ -60,7 +72,25 @@
             <div class="panel-title"><span class="title-mark"></span>经营概览</div>
             <el-tag size="small" type="info" effect="plain">累计</el-tag>
           </div>
-          <div class="overview">
+          <div v-if="loading" class="overview overview-skel">
+            <div v-for="i in 3" :key="'ov' + i" class="ov-row">
+              <span class="dash-skel skel-ov-label"></span>
+              <span class="dash-skel skel-ov-val"></span>
+            </div>
+            <div class="margin-block">
+              <div class="margin-head">
+                <span class="dash-skel skel-ov-label"></span>
+                <span class="dash-skel skel-ov-pct"></span>
+              </div>
+              <div class="dash-skel skel-ov-track"></div>
+            </div>
+            <el-divider class="ov-divider" />
+            <div v-for="i in 3" :key="'ov2' + i" class="ov-row">
+              <span class="dash-skel skel-ov-label"></span>
+              <span class="dash-skel skel-ov-val short"></span>
+            </div>
+          </div>
+          <div v-else class="overview">
             <div class="ov-row"><span>营业收入</span><b class="mono">¥ {{ money(profit.revenue) }}</b></div>
             <div class="ov-row"><span>营业成本</span><b class="mono">¥ {{ money(profit.cost) }}</b></div>
             <div class="ov-row"><span>毛利润</span><b class="mono profit">¥ {{ money(profit.grossProfit) }}</b></div>
@@ -291,6 +321,37 @@ onMounted(async () => {
   .stat-desc { display: none; }
   .quick-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
 }
+
+/* 首屏骨架屏：与真实卡片/概览同尺寸，数据回来后不跳动 */
+.dash-skel {
+  display: block;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--bg-muted) 25%,
+    color-mix(in srgb, var(--ink-400) 38%, var(--bg-muted)) 37%,
+    var(--bg-muted) 63%
+  );
+  background-size: 400% 100%;
+  animation: dash-skel-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes dash-skel-shimmer {
+  0% { background-position: 100% 50%; }
+  100% { background-position: 0 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dash-skel { animation: none; }
+}
+.skel-pill { width: 46px; height: 18px; border-radius: var(--radius-pill); }
+.skel-value { width: 58%; height: 32px; margin: 3px 0 2px; }
+.skel-label { width: 42%; height: 15px; margin-top: 10px; }
+.skel-desc { width: 56%; height: 11px; margin-top: 11px; }
+.overview-skel .ov-row { height: 36px; }
+.skel-ov-label { width: 72px; height: 12px; }
+.skel-ov-val { width: 112px; height: 14px; }
+.skel-ov-val.short { width: 84px; }
+.skel-ov-pct { width: 48px; height: 14px; }
+.skel-ov-track { height: 7px; width: 100%; border-radius: var(--radius-pill); }
 .quick-item {
   display: flex; flex-direction: column; align-items: center; gap: 10px;
   padding: 18px 8px;
