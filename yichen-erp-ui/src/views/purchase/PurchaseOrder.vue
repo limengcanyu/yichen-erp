@@ -45,6 +45,10 @@
             link type="warning" :loading="isBusy('order-action:' + row.id)" @click="doAction(submitOrder, row, '已提交')"
           >提交</el-button>
           <el-button
+            v-if="hasPerm('purchase:order:submit') && row.status === 'REJECTED'"
+            link type="info" :loading="isBusy('order-action:' + row.id)" @click="doAction(reopenOrder, row, '已回退草稿')"
+          >回草稿</el-button>
+          <el-button
             v-if="hasPerm('purchase:order:audit') && row.status === 'SUBMITTED'"
             link type="success" :loading="isBusy('order-action:' + row.id)" @click="doAction(approveOrder, row, '已审核')"
           >审核</el-button>
@@ -223,7 +227,7 @@ import { useUserStore } from '@/store/user'
 import { materialApi, supplierApi, type BaseData } from '@/api/base'
 import {
   listOrders, getOrder, createOrder, updateOrder, deleteOrder,
-  submitOrder, approveOrder, rejectOrder, closeOrder,
+  submitOrder, approveOrder, rejectOrder, closeOrder, reopenOrder,
   type PurchaseOrder, type OrderItem
 } from '@/api/purchase'
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'

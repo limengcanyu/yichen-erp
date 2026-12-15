@@ -54,6 +54,11 @@ export function rejectSalesOrder(id: number) {
   return request.post(`/v1/sales/orders/${id}/reject`)
 }
 
+/** 驳回回草稿：便于重新编辑或删除 */
+export function reopenSalesOrder(id: number) {
+  return request.post(`/v1/sales/orders/${id}/reopen`)
+}
+
 export function closeSalesOrder(id: number) {
   return request.post(`/v1/sales/orders/${id}/close`)
 }

@@ -143,6 +143,9 @@ mvn test    # H2 内存库，无需 Docker
   - 报表 `averageStockValue` 对区间内每天**前向填充**（取不晚于该日的最近快照），再按天求均值；无快照物料回退当前库存近似，`snapshotBased=false` 前端标「近似」。DTO 增 `avgStockValue/totalAvgStockValue/snapshotMaterialCount/backfilled`；响应里长整型被 JacksonConfig 序列化成字符串，测试断言要 `Number()`
   - 租户上下文在报表/库存请求路径中天然存在，故**不引入 @Scheduled**——定时任务无请求上下文会把 TenantContext=null 的快照写到 tenant_id=0，反而污染数据；历史靠查询时回补
   - 验收：后端 3 项快照测试（捕获刷新/回补幂等/前向填充）+ 集成测试全过；浏览器 10 项（指标卡/近似标签/费率口径/区间查询）+ 全量回归通过
+- **驳回回草稿接口（采购/销售对称）**：REJECTED 单据原来只能靠 `update`（要完整表单）回 DRAFT，delete 又只允许 DRAFT，测试数据卡死；补 `POST /api/v1/{purchase|sales}/orders/{id}/reopen`（权限 `*:order:submit`），仅 REJECTED→DRAFT，前端在驳回态显示「回草稿」按钮（复用 doAction + `order-action:${row.id}` 锁）
+  - **清空审核痕迹必须用 `LambdaUpdateWrapper` 显式 `.set(..., null)`**：MyBatis-Plus `updateById` 默认 NOT_NULL 策略会忽略 null，`setAuditorId(null)/setAuditTime(null)` 根本写不进库；先用 transition 的 updateById 改状态（保留乐观锁），再单独 UpdateWrapper 清空两列
+  - 验收：后端 4 项集成测试（采购/销售各：REJECTED 回退清痕迹后可删 + 非法状态拒绝）+ 全部 13 项通过；浏览器 16 项（按钮显隐/审核痕迹清空/双击只发一次/非法状态拒绝）通过；遗留 2 张 REJECTED 测试单据已用新接口清理
 - 端到端接口测试：`scripts/e2e-test.sh`（采购+库存 35 项）、`scripts/sales-e2e-test.sh`（销售线 24 项）、`scripts/inventory-e2e-test.sh`（库存进阶 34 项）、`scripts/finance-e2e-test.sh`（财务凭证 33 项）、`scripts/arap-e2e-test.sh`（应收应付 31 项）、`scripts/invoice-e2e-test.sh`（发票管理 41 项）、`scripts/openapi-e2e-test.sh`（开放平台 41 项）、`scripts/analysis-e2e-test.sh`（经营分析 34 项）、`scripts/openapi-write-e2e-test.sh`（开放平台写接口 29 项）全通过；凭据运行时从 Login.vue / 环境变量提取，避免明文
 - 基础设施：docker-compose（PG 15432 / Redis 16379 / 后端 18080）、CI、knife4j、H2 冒烟/集成测试
 - **界面美化阶段一+二（沉稳墨绿方案）**：新增 `styles/tokens.css`（墨绿色阶/中性灰/语义色/间距/圆角/阴影/动效令牌）+ `styles/theme.css`（覆盖 Element Plus CSS 变量实现全局换肤 + 全局基础样式/工具类），main.ts 引入；重写 Layout/Index.vue（墨绿侧栏+品牌区+折叠+顶栏用户区）、Login.vue（左品牌墙右表单+响应式）、Dashboard.vue（问候条+数据卡+概览进度条+快捷入口）、public/favicon.svg + index.html 引用；后续阶段三=列表/单据/报表逐页重排，阶段四=动效/空态/响应式打磨。浏览器逐页实测：API 业务错误 0 / JS 错误 0 / 错误提示 0

@@ -75,6 +75,14 @@ public class PurchaseOrderController {
         return Result.ok();
     }
 
+    /** 驳回回草稿：重新编辑或删除的前置操作 */
+    @PostMapping("/{id}/reopen")
+    @PreAuthorize("hasAuthority('purchase:order:submit')")
+    public Result<Void> reopen(@PathVariable Long id) {
+        orderService.reopenToDraft(id);
+        return Result.ok();
+    }
+
     @PostMapping("/{id}/close")
     @PreAuthorize("hasAuthority('purchase:order:close')")
     public Result<Void> close(@PathVariable Long id) {

@@ -220,3 +220,41 @@ CREATE TABLE IF NOT EXISTS inv_stock_daily (
     created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_inv_stock_daily ON inv_stock_daily (tenant_id, material_id, stat_date);
+
+-- V4/V7 采购与销售订单（驳回回草稿测试用）
+CREATE TABLE IF NOT EXISTS purchase_order (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    version INT DEFAULT 0, supplier_id BIGINT NOT NULL, order_date DATE NOT NULL,
+    total_amount DECIMAL(18,4) DEFAULT 0, status VARCHAR(16) DEFAULT 'DRAFT',
+    auditor_id BIGINT, audit_time TIMESTAMP,
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+CREATE TABLE IF NOT EXISTS purchase_order_item (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    version INT DEFAULT 0, order_id BIGINT NOT NULL, material_id BIGINT NOT NULL,
+    quantity DECIMAL(18,4) NOT NULL, price DECIMAL(18,4) DEFAULT 0, amount DECIMAL(18,4) DEFAULT 0,
+    row_status VARCHAR(16) DEFAULT 'NORMAL', status VARCHAR(16) DEFAULT 'ENABLED',
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+CREATE TABLE IF NOT EXISTS sales_order (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    version INT DEFAULT 0, customer_id BIGINT NOT NULL, order_date DATE NOT NULL,
+    total_amount DECIMAL(18,4) DEFAULT 0, status VARCHAR(16) DEFAULT 'DRAFT',
+    auditor_id BIGINT, audit_time TIMESTAMP,
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+CREATE TABLE IF NOT EXISTS sales_order_item (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    version INT DEFAULT 0, order_id BIGINT NOT NULL, material_id BIGINT NOT NULL,
+    quantity DECIMAL(18,4) NOT NULL, price DECIMAL(18,4) DEFAULT 0, amount DECIMAL(18,4) DEFAULT 0,
+    delivered_qty DECIMAL(18,4) DEFAULT 0, row_status VARCHAR(16) DEFAULT 'NORMAL', status VARCHAR(16) DEFAULT 'ENABLED',
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);

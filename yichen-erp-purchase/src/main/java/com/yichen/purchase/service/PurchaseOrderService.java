@@ -1,6 +1,7 @@
 package com.yichen.purchase.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yichen.base.entity.BaseMaterial;
@@ -139,6 +140,18 @@ public class PurchaseOrderService {
         order.setAuditorId(currentUserId());
         order.setAuditTime(LocalDateTime.now());
         orderMapper.updateById(order);
+    }
+
+    /** 驳回回草稿：仅 REJECTED 可回退，清空审核痕迹，便于重新编辑或删除 */
+    @Transactional
+    public void reopenToDraft(Long id) {
+        PurchaseOrder order = requireOrder(id);
+        transition(order, "REJECTED", "DRAFT");
+        // updateById 会忽略 null，需用 UpdateWrapper 显式清空审核痕迹
+        orderMapper.update(null, new LambdaUpdateWrapper<PurchaseOrder>()
+                .eq(PurchaseOrder::getId, id)
+                .set(PurchaseOrder::getAuditorId, null)
+                .set(PurchaseOrder::getAuditTime, null));
     }
 
     @Transactional
