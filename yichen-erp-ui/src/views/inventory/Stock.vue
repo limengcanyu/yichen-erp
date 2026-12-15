@@ -12,9 +12,10 @@
         {{ warningOnly ? '显示全部' : '只看预警' }}
       </el-button>
       <el-button v-if="hasPerm('inv:stock:safety')" @click="openSafety">安全库存</el-button>
+      <el-button :loading="exporting" style="margin-left: auto" @click="exportCsv">导出 CSV</el-button>
       <el-button
         v-if="hasPerm('inv:stock:adjust')"
-        type="primary" style="margin-left: auto" @click="openAdjust"
+        type="primary" @click="openAdjust"
       >库存调整</el-button>
     </div>
 
@@ -160,6 +161,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { materialApi, type BaseData } from '@/api/base'
+import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
 import {
   warehouseApi, listStocks, listWarnings, listTransactions, adjustStock, setSafetyQty,
   type InvStock, type InvTransaction
@@ -190,6 +192,7 @@ const pageSize = 20
 const materialId = ref<number | undefined>()
 const warehouseId = ref<number | undefined>()
 const loading = ref(false)
+const exporting = ref(false)
 const warningOnly = ref(false)
 
 const safetyVisible = ref(false)
@@ -220,6 +223,36 @@ async function load(page = 1) {
     total.value = Number(data.total)
   } finally {
     loading.value = false
+  }
+}
+
+/** 导出当前筛选条件下的全量库存（含预警模式），成本单价 4 位、库存金额 2 位 */
+async function exportCsv() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const { rows, truncated } = await collectAll<InvStock>((pageNum, pageSize) => {
+      const params = { pageNum, pageSize, materialId: materialId.value, warehouseId: warehouseId.value }
+      return (warningOnly.value
+        ? listWarnings({ pageNum, pageSize, warehouseId: params.warehouseId })
+        : listStocks(params)) as any
+    })
+    const columns: CsvColumn<InvStock>[] = [
+      { title: '物料', value: row => materialMap.value[row.materialId!] || row.materialId },
+      { title: '仓库', value: row => warehouseMap.value[row.warehouseId!] || row.warehouseId },
+      { title: '批次', value: row => row.batchNo || '' },
+      { title: '可用数量', value: row => row.quantity ?? 0, digits: 2 },
+      { title: '锁定数量', value: row => row.lockedQty ?? 0, digits: 2 },
+      { title: '安全库存', value: row => row.safetyQty ?? 0, digits: 2 },
+      { title: '成本单价', value: row => row.costPrice ?? 0, digits: 4 },
+      { title: '库存金额', value: row => Number(row.quantity ?? 0) * Number(row.costPrice ?? 0), digits: 2 }
+    ]
+    downloadCsv(stampedName('库存台账'), toCsv(columns, rows))
+    ElMessage.success(truncated ? `已导出 ${rows.length} 行（超出单次上限，余下未导出）` : `已导出 ${rows.length} 行`)
+  } catch {
+    /* 请求拦截器已统一提示 */
+  } finally {
+    exporting.value = false
   }
 }
 

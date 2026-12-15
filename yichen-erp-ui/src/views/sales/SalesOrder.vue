@@ -13,7 +13,8 @@
         <el-option v-for="(label, key) in STATUS_LABELS" :key="key" :label="label" :value="key" />
       </el-select>
       <el-button @click="load(1)">搜索</el-button>
-      <el-button v-if="hasPerm('sales:order:edit')" type="primary" style="margin-left: auto" @click="openCreate">
+      <el-button :loading="exporting" style="margin-left: auto" @click="exportCsv">导出 CSV</el-button>
+      <el-button v-if="hasPerm('sales:order:edit')" type="primary" @click="openCreate">
         新建销售订单
       </el-button>
     </div>
@@ -233,6 +234,7 @@ import {
   type SalesOrder, type SalesItem
 } from '@/api/sales'
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
+import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
 
 const STATUS_LABELS: Record<string, string> = {
   DRAFT: '草稿', SUBMITTED: '已提交', APPROVED: '已审核', REJECTED: '已驳回', CLOSED: '已关闭'
@@ -253,6 +255,7 @@ const pageSize = 20
 const keyword = ref('')
 const status = ref('')
 const loading = ref(false)
+const exporting = ref(false)
 
 const customers = ref<BaseData[]>([])
 const materials = ref<BaseData[]>([])
@@ -290,6 +293,32 @@ async function load(page = 1) {
     total.value = Number(data.total)
   } finally {
     loading.value = false
+  }
+}
+
+/** 导出当前筛选条件下的全量销售订单（状态转中文，金额两位小数） */
+async function exportCsv() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const { rows, truncated } = await collectAll<SalesOrder>((pageNum, pageSize) =>
+      listSalesOrders({ pageNum, pageSize, keyword: keyword.value || undefined, status: status.value || undefined }) as any
+    )
+    const columns: CsvColumn<SalesOrder>[] = [
+      { title: '单据号', value: row => row.docNo },
+      { title: '订单日期', value: row => row.orderDate },
+      { title: '客户', value: row => customerMap.value[row.customerId!] || row.customerId },
+      { title: '总金额', value: row => row.totalAmount ?? 0, digits: 2 },
+      { title: '状态', value: row => STATUS_LABELS[row.status as string] || row.status },
+      { title: '审核时间', value: row => row.auditTime },
+      { title: '备注', value: row => row.remark }
+    ]
+    downloadCsv(stampedName('销售订单'), toCsv(columns, rows))
+    ElMessage.success(truncated ? `已导出 ${rows.length} 行（超出单次上限，余下未导出）` : `已导出 ${rows.length} 行`)
+  } catch {
+    /* 请求拦截器已统一提示 */
+  } finally {
+    exporting.value = false
   }
 }
 

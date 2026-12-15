@@ -10,7 +10,8 @@
         @clear="load(1)"
       />
       <el-button @click="load(1)">搜索</el-button>
-      <el-button type="primary" style="margin-left: auto" @click="openCreate">新建</el-button>
+      <el-button :loading="exporting" style="margin-left: auto" @click="exportCsv">导出 CSV</el-button>
+      <el-button type="primary" @click="openCreate">新建</el-button>
     </div>
 
     <el-table :data="records" v-loading="loading" border>
@@ -80,6 +81,7 @@ import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { BaseData } from '@/api/base'
 import { isBusy, rowLocked } from '@/utils/actionLock'
+import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
 
 interface Column { prop: string; label: string; width?: number; minWidth?: number; price?: boolean }
 interface FormField { prop: string; label: string; required?: boolean; type?: string; placeholder?: string }
@@ -89,6 +91,8 @@ const props = defineProps<{
   columns: Column[]
   formFields: FormField[]
   emptyForm: Record<string, any>
+  /** 导出文件名（不含时间戳），不传则用「列表」 */
+  name?: string
 }>()
 
 const records = ref<BaseData[]>([])
@@ -99,6 +103,7 @@ const keyword = ref('')
 const loading = ref(false)
 const formVisible = ref(false)
 const saving = ref(false)
+const exporting = ref(false)
 const form = ref<Record<string, any>>({})
 
 async function load(page = 1) {
@@ -110,6 +115,31 @@ async function load(page = 1) {
     total.value = Number(data.total)
   } finally {
     loading.value = false
+  }
+}
+
+/** 导出当前筛选条件下的全量（不是当前页），价格列保留两位小数 */
+async function exportCsv() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const { rows, truncated } = await collectAll<BaseData>((pageNum, pageSize) =>
+      props.api.list({ pageNum, pageSize, keyword: keyword.value || undefined })
+    )
+    const columns: CsvColumn<BaseData>[] = [
+      ...props.columns.map(col => ({
+        title: col.label,
+        value: (row: BaseData) => (row as Record<string, any>)[col.prop],
+        digits: col.price ? 2 : undefined
+      })),
+      { title: '状态', value: (row: BaseData) => (row.status === 'ENABLED' ? '启用' : '停用') }
+    ]
+    downloadCsv(stampedName(props.name || '列表'), toCsv(columns, rows))
+    ElMessage.success(truncated ? `已导出 ${rows.length} 行（超出单次上限，余下未导出）` : `已导出 ${rows.length} 行`)
+  } catch {
+    /* 请求拦截器已统一提示 */
+  } finally {
+    exporting.value = false
   }
 }
 

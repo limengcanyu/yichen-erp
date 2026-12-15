@@ -1,5 +1,5 @@
 <template>
-  <BaseList :api="customerApi" :columns="columns" :form-fields="formFields" :empty-form="emptyForm" />
+  <BaseList :api="customerApi" :columns="columns" :form-fields="formFields" :empty-form="emptyForm" name="客户" />
 </template>
 
 <script setup lang="ts">
