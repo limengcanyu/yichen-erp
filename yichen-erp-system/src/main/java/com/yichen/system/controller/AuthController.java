@@ -4,6 +4,7 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.Result;
 import com.yichen.framework.config.JwtUtil;
+import com.yichen.system.dto.ChangePasswordRequest;
 import com.yichen.system.dto.LoginRequest;
 import com.yichen.system.dto.LoginResponse;
 import com.yichen.system.dto.UserPreferenceRequest;
@@ -39,7 +40,8 @@ public class AuthController {
     public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         SysUser user = userService.getByUsername(request.getUsername());
         if (user == null) {
-            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
+            // 与密码错误返回同一错误，避免通过错误差异枚举用户名
+            throw new BusinessException(ErrorCode.PASSWORD_ERROR);
         }
         if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
             throw new BusinessException(ErrorCode.PASSWORD_ERROR);
@@ -100,6 +102,50 @@ public class AuthController {
             userService.updateById(patch);
         }
         return Result.ok();
+    }
+
+    /**
+     * 修改当前账号密码：校验原密码 → 新密码复杂度 → 新旧不同 → BCrypt 重编码。
+     */
+    @PutMapping("/password")
+    public Result<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !(auth.getPrincipal() instanceof Long userId)) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED);
+        }
+        SysUser user = userService.getById(userId);
+        if (user == null) {
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
+        }
+        if (!passwordEncoder.matches(request.getOldPassword(), user.getPassword())) {
+            throw new BusinessException(ErrorCode.PASSWORD_ERROR, "原密码不正确");
+        }
+        if (passwordEncoder.matches(request.getNewPassword(), user.getPassword())) {
+            throw new BusinessException(ErrorCode.SAME_PASSWORD);
+        }
+        if (!strongEnough(request.getNewPassword())) {
+            throw new BusinessException(ErrorCode.WEAK_PASSWORD);
+        }
+        SysUser patch = new SysUser();
+        patch.setId(userId);
+        patch.setPassword(passwordEncoder.encode(request.getNewPassword()));
+        // MyBatis-Plus 默认 NOT_NULL 策略，只更新密码列，不会覆盖偏好等其它字段
+        userService.updateById(patch);
+        return Result.ok();
+    }
+
+    /** 新密码需同时包含字母与数字（长度由 DTO 的 @Size 约束）。 */
+    private static boolean strongEnough(String password) {
+        boolean letter = false;
+        boolean digit = false;
+        for (char c : password.toCharArray()) {
+            if (Character.isLetter(c)) {
+                letter = true;
+            } else if (Character.isDigit(c)) {
+                digit = true;
+            }
+        }
+        return letter && digit;
     }
 
     /** 主题白名单：与前端 store/theme.ts 保持一致，避免脏值写库 */

@@ -195,7 +195,7 @@
             </div>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="profile">个人设置</el-dropdown-item>
+                <el-dropdown-item command="password">修改密码</el-dropdown-item>
                 <el-dropdown-item command="logout" divided>退出登录</el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -222,6 +222,33 @@
       </el-main>
     </el-container>
   </el-container>
+
+  <!-- 修改密码：顶栏下拉入口；弹窗渲染在 body 下，样式放在非 scoped 块 -->
+  <el-dialog
+    v-model="pwdDialog"
+    title="修改密码"
+    width="440px"
+    class="pwd-dialog"
+    :close-on-click-modal="false"
+    @closed="resetPwdForm"
+  >
+    <el-form ref="pwdFormRef" :model="pwdForm" :rules="pwdRules" label-width="84px" @submit.prevent>
+      <el-form-item label="原密码" prop="oldPassword">
+        <el-input v-model="pwdForm.oldPassword" type="password" show-password autocomplete="current-password" placeholder="请输入当前密码" />
+      </el-form-item>
+      <el-form-item label="新密码" prop="newPassword">
+        <el-input v-model="pwdForm.newPassword" type="password" show-password autocomplete="new-password" placeholder="8-64 位，需含字母和数字" />
+      </el-form-item>
+      <el-form-item label="确认密码" prop="confirmPassword">
+        <el-input v-model="pwdForm.confirmPassword" type="password" show-password autocomplete="new-password" placeholder="再次输入新密码" @keyup.enter="submitPwd" />
+      </el-form-item>
+      <div class="pwd-hint">密码需至少 8 位，且同时包含字母和数字</div>
+    </el-form>
+    <template #footer>
+      <el-button @click="pwdDialog = false">取消</el-button>
+      <el-button type="primary" :loading="pwdSaving" @click="submitPwd">确认修改</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
@@ -229,6 +256,9 @@ import { computed, ref, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { useThemeStore } from '@/store/theme'
+import { ElMessage } from 'element-plus'
+import { changePassword } from '@/api/auth'
+import { runLocked } from '@/utils/actionLock'
 import {
   DataBoard, Setting, Goods, ShoppingCart, Box, Sell, Wallet, Connection, TrendCharts,
   Fold, Expand, ArrowRight, ArrowDown, Brush, Check, Menu, Close, Search
@@ -413,8 +443,66 @@ watch(() => route.path, () => {
   })
 })
 
+/* ---- 修改密码 ---- */
+const pwdDialog = ref(false)
+const pwdSaving = ref(false)
+const pwdForm = ref({ oldPassword: '', newPassword: '', confirmPassword: '' })
+const pwdFormRef = ref<any>()
+const pwdRules = {
+  oldPassword: [{ required: true, message: '请输入原密码', trigger: 'blur' }],
+  newPassword: [
+    { required: true, message: '请输入新密码', trigger: 'blur' },
+    { min: 8, max: 64, message: '长度需为 8-64 位', trigger: 'blur' },
+    { pattern: /[A-Za-z]/, message: '需包含字母', trigger: 'blur' },
+    { pattern: /\d/, message: '需包含数字', trigger: 'blur' }
+  ],
+  confirmPassword: [
+    { required: true, message: '请再次输入新密码', trigger: 'blur' },
+    {
+      validator: (_rule: any, value: string, callback: any) => {
+        if (value === pwdForm.value.newPassword) callback()
+        else callback(new Error('两次输入的密码不一致'))
+      },
+      trigger: 'blur'
+    }
+  ]
+}
+
+function resetPwdForm() {
+  pwdForm.value = { oldPassword: '', newPassword: '', confirmPassword: '' }
+  pwdFormRef.value?.clearValidate()
+}
+
+function openPwdDialog() {
+  resetPwdForm()
+  pwdDialog.value = true
+  nextTick(() => pwdFormRef.value?.clearValidate())
+}
+
+async function submitPwd() {
+  const valid = await pwdFormRef.value?.validate().catch(() => false)
+  if (!valid) return
+  await runLocked('change-password', async () => {
+    pwdSaving.value = true
+    try {
+      await changePassword({
+        oldPassword: pwdForm.value.oldPassword,
+        newPassword: pwdForm.value.newPassword
+      })
+      pwdDialog.value = false
+      ElMessage.success('密码已修改')
+    } catch {
+      // 错误提示已由 request 拦截器统一弹出，这里吞掉避免未处理的 rejection
+    } finally {
+      pwdSaving.value = false
+    }
+  })
+}
+
 function onCommand(cmd: string) {
-  if (cmd === 'logout') {
+  if (cmd === 'password') {
+    openPwdDialog()
+  } else if (cmd === 'logout') {
     userStore.logout()
     router.push('/login')
   }
@@ -1101,4 +1189,13 @@ onUnmounted(() => {
 .seg-preview.rad.sharp { border-radius: 1px; }
 .seg-preview.rad.standard { border-radius: 3.5px; }
 .seg-preview.rad.round { border-radius: 6px; }
+/* 修改密码弹窗：提示行 */
+.pwd-dialog .pwd-hint {
+  margin: -2px 0 4px 84px;
+  font-size: 12px;
+  color: var(--text-secondary, #909399);
+}
+@media (max-width: 640px) {
+  .pwd-dialog .pwd-hint { margin-left: 0; }
+}
 </style>

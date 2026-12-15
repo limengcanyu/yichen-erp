@@ -225,6 +225,13 @@ mvn test    # H2 内存库，无需 Docker
   - 批量替换坑：`\bremaining\.toFixed(2)` 会命中 `item.remaining.toFixed(2)`，把 `item.` 留下来变成 `item.$money(remaining)`（TS 直接报错）。改动态表达式要先确认完整前缀，修完用 `grep -rn '\.\$money'` 复查
   - 单据详情里的「单价」本来就是两位小数（订单口径），四位小数只用于库存成本价列；别拿订单抽屉去断言四位
   - 验收：金额 `¥ 1,088.00`、合计条同口径、右对齐、无裸数字、成本价 `¥ 10.8824`、数量两位小数、21 菜单 21/21 + 9 项金额断言 + 37 项防重回归 + 18 项主题/密度/骨架/窄屏回归、`vue-tsc` + build 通过、0 JS 错误
+- **密码闭环（BCrypt 纠正 + 改密/防枚举）**：
+  - **BCrypt 早已接入，之前记的「明文密码遗留」是误判**：`PasswordConfig` 全局 `BCryptPasswordEncoder` bean，`AuthController.login` 用 `matches()`，`DataInitializer` 用 `encode()` 建 admin，`SysUserController.create` 用 `encode()`、`update` 置 password=null 走独立改密。集成测试日志实测库里是 `$2a$10$...` 60 位哈希
+  - 真正缺口：`SysUserController.update` 注释说"密码走独立修改接口"但该接口不存在。补 `PUT /auth/password`（`ChangePasswordRequest`：oldPassword/newPassword，@Size 8-64 + controller 校验字母+数字复杂度）：校验原密码 → 新旧不同（BCrypt matches 明文）→ 强度 → `encode()` 后 MyBatis-Plus NOT_NULL 只更新密码列（不覆盖偏好）。新增错误码 WEAK_PASSWORD 20003 / SAME_PASSWORD 20004
+  - **登录防枚举**：`user == null` 原来抛 20001「用户不存在」，与密码错误的 20002 有差异可被枚举；统一改为抛 20002，PASSWORD_ERROR 文案改「用户名或密码错误」。`ErrorCode.USER_NOT_FOUND` 保留给 `/me` 等已登录场景
+  - 前端：顶栏下拉原来有「个人设置」command=profile 但 `onCommand` 无分支（点了没反应），改成「修改密码」弹窗（原密码/新密码/确认，前端强度与一致性校验 + `runLocked` 防重）。**调用处必须 catch**：request 拦截器已弹错误提示并 `Promise.reject(body)`，不 catch 会产生未处理的 rejection（浏览器 pageerror，reject 的 body 对象打印成 "Object"）
+  - 验收：后端 6 项集成测试（登录成功/错密/改密全流程/原密码错/弱密码/新旧相同/长度不足/防枚举）全过；浏览器 13 项（弹窗/各校验分支/双击只发 1 次/新密码可登录/偏好未覆盖/还原）全过；回归 18+9+37 项、`vue-tsc` + build 通过、0 JS 错误
+  - 测试坑：浏览器脚本里 `fetch` 用绝对跨端口 URL（`http://127.0.0.1:18080`）会被 CORS 拦成 "Failed to fetch"，必须用相对路径 `/api/v1/...` 走 Vite 代理；改密测试**必须在 finally 还原密码为 admin123**，否则污染后续所有用 admin123 登录的回归脚本
 
 **关键坑（新增）：**
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错

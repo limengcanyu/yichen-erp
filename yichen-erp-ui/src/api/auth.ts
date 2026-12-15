@@ -42,3 +42,13 @@ export function fetchMe(): Promise<MeResult> {
 export function updatePreferences(prefs: UiPrefs): Promise<void> {
   return request.put('/v1/auth/preferences', prefs)
 }
+
+/** 修改当前账号密码 */
+export interface ChangePasswordParams {
+  oldPassword: string
+  newPassword: string
+}
+
+export function changePassword(params: ChangePasswordParams): Promise<void> {
+  return request.put('/v1/auth/password', params)
+}
