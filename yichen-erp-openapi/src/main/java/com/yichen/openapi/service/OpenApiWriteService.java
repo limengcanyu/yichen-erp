@@ -8,6 +8,7 @@ import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.service.InventoryService;
 import com.yichen.openapi.dto.StockWriteRequest;
 import com.yichen.openapi.dto.StockWriteResponse;
@@ -89,7 +90,14 @@ public class OpenApiWriteService {
 
         BigDecimal balance;
         if (API_INBOUND.equals(api)) {
-            BigDecimal price = req.getPrice() == null ? BigDecimal.ZERO : req.getPrice();
+            // 未传价格时沿用当前结存成本：MES 领料红冲只知道数量、不知道成本，
+            // 若按 0 入账会把移动加权成本直接稀释，账面金额凭空变小。
+            BigDecimal price = req.getPrice();
+            if (price == null) {
+                // 该物料在该仓库还没有台账时 getStock 返回 null，此时无从沿用成本，按 0 建账
+                InvStock current = inventoryService.getStock(req.getMaterialId(), req.getWarehouseId());
+                price = current == null || current.getCostPrice() == null ? BigDecimal.ZERO : current.getCostPrice();
+            }
             balance = inventoryService.increase(req.getMaterialId(), req.getWarehouseId(),
                     req.getQuantity(), price, "MES_IN", "MES_WORK_ORDER", record.getId(), sourceNo);
         } else {
