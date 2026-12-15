@@ -228,3 +228,14 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 接入 6 个列表：基础资料（物料/客户/供应商，共用 `BaseList.vue` 加 `name` prop）、库存台账（跟预警/物料/仓库筛选，库存金额=数量×成本单价）、采购订单、销售订单（状态转中文）
 - 验收：浏览器 14 条断言全绿——真实下载、BOM 首字符、表头逐字匹配、含真实数据（10 行物料 / 8 行库存 / 26 行采购 / 21 行销售）、无千分位、采购页筛「已审核」后 26→24 行且状态全为已审核
 - 前端 `npm run build` 通过（新增 1 个 TS 索引报错：`row[col.prop]` 改为 `(row as Record<string, any>)[col.prop]`）
+
+## 2026-12-15 · 列表筛选与分页同步 URL
+
+设计：`docs/list-url-sync-design.md`。
+
+- 新增 `src/composables/useListQuery.ts`：筛选/页码/每页条数 ↔ URL query；默认值不写 URL；变化 push 历史（指纹比较去重）；`watchUrl` 处理前进/后退；`boolean` 的 `false` 不被当空值丢弃
+- 接入 6 类列表：基础资料（`BaseList.vue` 关键字）、库存台账（物料/仓库/只看预警）、采购订单、销售订单（关键字+状态）、操作日志（用户名/模块/结果/关键字/时间范围）
+- 分页统一 `total, sizes, prev, pager, next` + `[10,20,50,100]`，换条数回第 1 页
+- 页面保留原有变量名（`materialId` 等用 `computed` 读写 `filters`），业务与模板零改动
+- 复发了老坑：URL 里的雪花 ID 被 `Number()` 截成 `…8600`，下拉选不中、刷新丢筛选；`useListQuery` 对 16 位以上数字保留字符串，库存页 ID 筛选按字符串收发
+- 验收：浏览器 21 条断言全绿（默认 URL 干净、筛「已审核」刷新还原、换 50 条/页、后退两跳再前进、直开 `?size=10`、`?success=false`、`?keyword=`）；CSV 导出 14 条与操作日志 14 条回归仍全绿

@@ -148,6 +148,7 @@ mvn test    # H2 内存库，无需 Docker
 - **测试脚本单号断言不要写死 `00` 前缀流水**：`^XX[0-9]{8}-00[0-9]+$` 在流水到 010 后必然失配，统一用 `-[0-9]{3,}$`
 - **新增权限种子的 id 必须先查真库**：V19 想用 114 给 `sys:operlog`，但 V15 已把 114 给了 `report:analysis`，启动即 `duplicate key value violates unique constraint "sys_permission_pkey"`；写迁移前先 `select max(id) from sys_permission`，并用 `WHERE NOT EXISTS (id / code)` 兜住重复执行
 - **审计日志的租户与操作人必须在业务执行之后取**：`AuthController.login()` 是在方法体内才 `TenantContext.setTenantId(user.getTenantId())`，切面在建入口时就取值只会拿到 null（落到哨兵租户 0，查询页看不到）；同理失败登录没有 SecurityContext，用户名只能反射从请求体取
+- **URL 里同样不能把雪花 ID 转成 Number**：`Number("2132780654155288577")` → `…8600`，筛选条件一刷新就指向不存在的记录；`useListQuery` 对 16 位以上的数字型参数保留字符串
 - **CSV 导出不要给数字加千分位**：展示层 `utils/format.ts` 的 `money/qty/price` 是给人看的，导出必须走裸数字，否则 Excel 拆列且无法求和；转义按 RFC 4180，备注里一个逗号就能让整表错列
 - **测 `sys_oper_log` 要用 JdbcTemplate 直查**：Mapper 查询会被租户拦截器加 `tenant_id` 条件，而测试线程没有租户上下文（拦截器兜底成 `tenant_id=0`），断言会全部查空；断言租户值也顺带覆盖了登录设租户这段逻辑
 
@@ -156,7 +157,7 @@ mvn test    # H2 内存库，无需 Docker
 - [x] 工作台骨架屏 —— 去掉整页遮罩，按真实布局占位（提交 `cde924f`）
 - [x] 表单校验样式统一 —— `theme.css` 静态占位 + 警示色分主题（提交 `e1f2b4f`）
 - [x] 列表导出 CSV：`utils/csv.ts`（UTF-8 BOM + RFC 4180 转义 + 裸数字 + 翻页聚合 1 万行上限）+ 基础资料/库存/采购/销售六类列表导出（提交 `b7df373`）
-- [ ] 分页与筛选同步：`page-sizes=[10,20,50,100]`，筛选条件与页码同步到 URL query，刷新 / 后退可还原（小到中）
+- [x] 分页与筛选同步：`src/composables/useListQuery.ts`（筛选/页码/每页条数 ↔ URL query，push 历史可后退）+ 6 类列表接入、`page-sizes=[10,20,50,100]`（提交 `36f321b`）
 - [ ] 核心业务集成测试：采购订单状态机 / 库存增减 / 凭证借贷平衡（中）
 - [x] 操作审计日志：`sys_oper_log` 表（V19）+ 控制器层切面自动记录写操作 + 查询页 `/system/oper-logs`——脱敏、失败留痕、5 个用例 + 14 条浏览器断言（提交 `4d5686c`）
 - [ ] 组织架构页（sys:org）：V1 已有 `sys_org` 表且用户带 `orgId`、V2 有 `sys:org` 权限种子，但缺后端 CRUD 与前端页（中）
