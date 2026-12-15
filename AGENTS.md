@@ -159,6 +159,13 @@ mvn test    # H2 内存库，无需 Docker
   - **骨架高度对齐真实卡片**：统计卡骨架值与真实高度实测差 10.6px（字体行高大于骨架条），微调 `skel-value 32px / skel-label 15px / skel-desc margin-top 11px` 后 177 vs 177.6（差 0.6px）
   - 骨架渐变沿用 `ink-400` 38% 混 `bg-muted`（暗色主题自动可见），`prefers-reduced-motion` 关闭动画
   - 验收：浏览器 `dashboard-skel.mjs` 13 项（加载中 4 卡骨架/概览 6 行/表格 5 行/无遮罩/不闪空态/问候条常显/数据回来恢复/高度不跳动/暗色渐变/无 JS 异常）全过；regress 18 + money 9 + password 13 + submit-lock 37 + stock-snapshot 10 + reopen 16 + user-manage 22 全过；`vue-tsc` + build 通过
+- **表单校验样式统一**：全局只在 `theme.css` 处理，三条表单（新建/编辑用户、重置密码、修改密码）自动生效
+  - 新增 `--form-error` 令牌（浅色 = `--el-color-danger` #c0392b，暗色单独提亮 #f08b7e）——不动全局 `--el-color-danger`，避免暗色下 danger 按钮白字对比度被拉低
+  - `.el-form-item__error` 由 Element 默认的绝对定位改为静态占位（`flex: 0 0 100%` + 12px/1.45 行高 + 4px 上内边距）：长文案折行自然撑高，不再压住下一项；错误间距随 `--d-form-mb` 密度令牌变化（标准 16 / 紧凑 12 / 宽松 22）
+  - 错误描边选择器必须带 `.el-form-item__content`（`.el-form-item.is-error .el-form-item__content .el-input__wrapper` 等）才能压过 Element 自带错误规则（后者权重 0,4,0）；聚焦时保留 1px 警示描边并叠加 3px 16% 警示环；textarea / select / input-number 同步
+  - 对比度：浅色 5.44:1，暗色由原 #c0392b 的 2.99:1 提升到 6.73:1
+  - 测试坑：主题切换时输入框 `box-shadow` 有 0.2s 过渡，暗色断言需等 ≥600ms；隐藏的旧弹窗仍在 DOM 内，`document.querySelector` 会取到旧节点，测量必须限定在当前弹窗作用域；校验错误离场带过渡动画，断言消失需等 `detached`
+  - 验收：浏览器 `form-validation.mjs` 18 项（浅/暗色文案与描边、静态占位与留白、长文案折行不重叠、聚焦警示环、修正恢复、紧凑密度 12px、修改密码弹窗一致、无 JS 异常）连续 3 次全过；回归 regress 18 + money 9 + password 13 + submit-lock 37 + stock-snapshot 10 + reopen 16 + user-manage 22 + dashboard-skel 13 全过；`vue-tsc` + build 通过
 - 端到端接口测试：`scripts/e2e-test.sh`（采购+库存 35 项）、`scripts/sales-e2e-test.sh`（销售线 24 项）、`scripts/inventory-e2e-test.sh`（库存进阶 34 项）、`scripts/finance-e2e-test.sh`（财务凭证 33 项）、`scripts/arap-e2e-test.sh`（应收应付 31 项）、`scripts/invoice-e2e-test.sh`（发票管理 41 项）、`scripts/openapi-e2e-test.sh`（开放平台 41 项）、`scripts/analysis-e2e-test.sh`（经营分析 34 项）、`scripts/openapi-write-e2e-test.sh`（开放平台写接口 29 项）全通过；凭据运行时从 Login.vue / 环境变量提取，避免明文
 - 基础设施：docker-compose（PG 15432 / Redis 16379 / 后端 18080）、CI、knife4j、H2 冒烟/集成测试
 - **界面美化阶段一+二（沉稳墨绿方案）**：新增 `styles/tokens.css`（墨绿色阶/中性灰/语义色/间距/圆角/阴影/动效令牌）+ `styles/theme.css`（覆盖 Element Plus CSS 变量实现全局换肤 + 全局基础样式/工具类），main.ts 引入；重写 Layout/Index.vue（墨绿侧栏+品牌区+折叠+顶栏用户区）、Login.vue（左品牌墙右表单+响应式）、Dashboard.vue（问候条+数据卡+概览进度条+快捷入口）、public/favicon.svg + index.html 引用；后续阶段三=列表/单据/报表逐页重排，阶段四=动效/空态/响应式打磨。浏览器逐页实测：API 业务错误 0 / JS 错误 0 / 错误提示 0

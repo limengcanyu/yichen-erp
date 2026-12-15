@@ -38,6 +38,9 @@
   --el-color-info-light-9: #eef3f9;
   --el-color-info-dark-2: #2f5885;
 
+  /* 表单校验色：与全局 danger 解耦，暗色下单独提亮保证对比度 */
+  --form-error: var(--el-color-danger);
+
   /* ---- Element Plus 表面 / 文字 / 边框（跟随主题） ---- */
   --el-bg-color: var(--bg-surface);
   --el-bg-color-page: var(--bg-page);
@@ -203,6 +206,9 @@ a { color: var(--el-color-primary); text-decoration: none; }
   --el-color-warning: #e0a94a;
 
   --el-color-primary-light-9: var(--brand-950);
+
+  /* 暗色下错误文案与描边提亮（#c0392b 在深底上对比度不足 3:1） */
+  --form-error: #f08b7e;
 }
 
 /* ============================================================
@@ -496,6 +502,33 @@ a { color: var(--el-color-primary); text-decoration: none; }
   box-shadow: 0 0 0 1px var(--brand-500) inset,
               0 0 0 3px color-mix(in srgb, var(--brand-500) 12%, transparent);
 }
+/* 校验态：文案随内容占位（不再绝对定位压住下一项），描边/聚焦环同步转警示色 */
+.el-form-item__error {
+  position: static;
+  flex: 0 0 100%;
+  width: 100%;
+  padding-top: 4px;
+  color: var(--form-error);
+  font-size: 12px;
+  line-height: 1.45;
+  letter-spacing: .1px;
+}
+.el-form-item.is-error .el-form-item__content .el-input__wrapper,
+.el-form-item.is-error .el-form-item__content .el-input__wrapper:hover,
+.el-form-item.is-error .el-form-item__content .el-textarea__inner,
+.el-form-item.is-error .el-form-item__content .el-select__wrapper,
+.el-form-item.is-error .el-form-item__content .el-select__wrapper:hover {
+  box-shadow: 0 0 0 1px var(--form-error) inset;
+}
+.el-form-item.is-error .el-form-item__content .el-input__wrapper.is-focus,
+.el-form-item.is-error .el-form-item__content .el-select__wrapper.is-focused,
+.el-form-item.is-error .el-form-item__content .el-textarea__inner:focus {
+  box-shadow: 0 0 0 1px var(--form-error) inset,
+              0 0 0 3px color-mix(in srgb, var(--form-error) 16%, transparent);
+}
+.el-form-item.is-error .el-form-item__content .el-input__wrapper .el-input__suffix,
+.el-form-item.is-error .el-form-item__content .el-input__wrapper .el-input__prefix,
+.el-form-item.is-error .el-form-item__content .el-input__validateIcon { color: var(--form-error); }
 
 /* ---- 4. 内容分节：小标题 + 顶部细线，替代裸 h4 ---- */
 .doc-section { margin-bottom: 18px; }
