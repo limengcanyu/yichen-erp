@@ -252,3 +252,17 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 测试：`OrgIntegrationTest` 6 用例（嵌套树与排序 / 编码重复·空名·父不存在 / 防成环两次 / 改名改序清父 / 删除保护三级 / 匿名拦截）；测试 `schema.sql` 补 `sys_org` 建表与 `sys:org` 权限种子（id 13，role 1 授权）
 - 验收：后端 26 个 `@Test` 全绿；真库 Flyway 到 V20，`sys_org` 有 `doc_no`；浏览器 20 条断言全绿（菜单可见、建根、新增下级有缩进、编码重复报错、改名停用、有下级拒删、用户设组织成功、组织下有用户拒删、零 JS 报错）；审计 14 条 / CSV 14 条 / URL 同步 21 条回归仍全绿
 - 顺手修：组织页 `save`/`handleDelete` 缺 `catch`，会抛 unhandledrejection（MES 侧踩过的同一个坑）
+
+## 2026-12-15 · 核心业务链路集成测试（无生产代码改动）
+
+设计：`docs/core-flow-test-design.md`。
+
+- 测试库 `schema.sql` 补齐 6 张表/列（对齐真库）：`base_warehouse`、`purchase_order_item.received_qty`（V5 的列一直缺）、`purchase_receive` / `purchase_receive_item`、`fin_account` / `fin_voucher` / `fin_voucher_line`；并 MERGE 4 个科目种子（1405/2202/6001/6401）
+- 之前**财务凭证零测试**：借贷平衡这条最该守住的规则在 Maven 里完全没有断言
+- 新增 `CoreBusinessFlowTest` 5 个用例，走真实 Service（不起 MockMvc）：
+  1. 采购订单状态机：`DRAFT→SUBMITTED→REJECTED→DRAFT→SUBMITTED→APPROVED→CLOSED` 全流转 + 非法流转 `30002` + 回草稿清审核痕迹 + 非草稿禁删
+  2. 未审核订单不能开入库单；入库 10@10 库存 `10/成本 10`，再入 10@20 移动加权成本变 `15`；流水 `biz_no` 可反查入库单号
+  3. 超收双保险：订单 10、两张草稿各 6，先审先得——第二张审核抛 `10001`，库存只 +6，被拒单仍是草稿
+  4. 出库：正常扣减，超可用量抛 `30001` 且库存不变，流水数量为负、成本金额按移动平均
+  5. 凭证：入库自动记账借贷平衡（借 1405 / 贷 2202 各 100）、同业务单据幂等返回原凭证、不平账抛 `30003` 不落库、应付 `fin_payable` 金额与状态正确
+- 验收：后端 31 个 `@Test` 全绿（原 26 个无回归）；真库体检：`fin_voucher` 30 张 POSTED 凭证 `total_debit <> total_credit` 为 0，`PURCHASE_RECEIVE 20 张 / SALES_DELIVERY 17 张`

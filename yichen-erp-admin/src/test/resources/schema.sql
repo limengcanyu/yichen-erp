@@ -265,6 +265,7 @@ CREATE TABLE IF NOT EXISTS purchase_order_item (
     id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
     version INT DEFAULT 0, order_id BIGINT NOT NULL, material_id BIGINT NOT NULL,
     quantity DECIMAL(18,4) NOT NULL, price DECIMAL(18,4) DEFAULT 0, amount DECIMAL(18,4) DEFAULT 0,
+    received_qty DECIMAL(18,4) DEFAULT 0,
     row_status VARCHAR(16) DEFAULT 'NORMAL', status VARCHAR(16) DEFAULT 'ENABLED',
     created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -303,3 +304,83 @@ CREATE TABLE IF NOT EXISTS sys_oper_log (
 MERGE INTO sys_permission (id, parent_id, name, code, type, path, sort_no) KEY (id)
 VALUES (115, 10, '操作日志', 'sys:operlog', 'MENU', '/system/oper-logs', 5);
 MERGE INTO sys_role_permission (id, role_id, permission_id) KEY (id) VALUES (1115, 1, 115);
+
+
+-- 核心链路测试（采购入库 → 库存 → 凭证）所需的仓库、入库单、财务凭证（字段与真库对齐）
+CREATE TABLE IF NOT EXISTS base_warehouse (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL DEFAULT 0,
+    doc_no VARCHAR(32),
+    version INT DEFAULT 0,
+    code VARCHAR(64) NOT NULL,
+    name VARCHAR(128) NOT NULL,
+    address VARCHAR(256),
+    manager VARCHAR(64),
+    phone VARCHAR(32),
+    status VARCHAR(16) DEFAULT 'ENABLED',
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE,
+    remark VARCHAR(500)
+);
+
+CREATE TABLE IF NOT EXISTS purchase_receive (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    version INT DEFAULT 0, order_id BIGINT NOT NULL, supplier_id BIGINT NOT NULL,
+    warehouse_id BIGINT NOT NULL, receive_date DATE NOT NULL,
+    total_qty DECIMAL(18,4) DEFAULT 0, status VARCHAR(16) DEFAULT 'DRAFT',
+    auditor_id BIGINT, audit_time TIMESTAMP,
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+CREATE TABLE IF NOT EXISTS purchase_receive_item (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    version INT DEFAULT 0, receive_id BIGINT NOT NULL, order_item_id BIGINT NOT NULL,
+    material_id BIGINT NOT NULL, quantity DECIMAL(18,4) NOT NULL,
+    price DECIMAL(18,4) DEFAULT 0, amount DECIMAL(18,4) DEFAULT 0,
+    row_status VARCHAR(16) DEFAULT 'NORMAL', status VARCHAR(16) DEFAULT 'ENABLED',
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+
+CREATE TABLE IF NOT EXISTS fin_account (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    code VARCHAR(32) NOT NULL, name VARCHAR(100) NOT NULL, category VARCHAR(20) NOT NULL,
+    status VARCHAR(16) DEFAULT 'ENABLED', version INT DEFAULT 0,
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+
+CREATE TABLE IF NOT EXISTS fin_voucher (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32) NOT NULL,
+    voucher_date DATE NOT NULL, biz_type VARCHAR(40) NOT NULL, biz_id BIGINT NOT NULL, biz_no VARCHAR(32),
+    total_debit DECIMAL(18,4) DEFAULT 0, total_credit DECIMAL(18,4) DEFAULT 0,
+    auditor_id BIGINT, audit_time TIMESTAMP, status VARCHAR(16) DEFAULT 'POSTED', version INT DEFAULT 0,
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+
+CREATE TABLE IF NOT EXISTS fin_voucher_line (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    voucher_id BIGINT NOT NULL, line_no INT NOT NULL, summary VARCHAR(200),
+    subject_code VARCHAR(32) NOT NULL, subject_name VARCHAR(100) NOT NULL,
+    debit_amount DECIMAL(18,4) DEFAULT 0, credit_amount DECIMAL(18,4) DEFAULT 0,
+    status VARCHAR(16) DEFAULT 'NORMAL', version INT DEFAULT 0,
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+
+-- 会计科目种子（与真库一致的常用 4 个科目）
+MERGE INTO fin_account (id, tenant_id, code, name, category, status) KEY (id)
+VALUES (1405, 1, '1405', '库存商品', 'ASSET', 'ENABLED');
+MERGE INTO fin_account (id, tenant_id, code, name, category, status) KEY (id)
+VALUES (2202, 1, '2202', '应付账款', 'LIABILITY', 'ENABLED');
+MERGE INTO fin_account (id, tenant_id, code, name, category, status) KEY (id)
+VALUES (6001, 1, '6001', '主营业务收入', 'INCOME', 'ENABLED');
+MERGE INTO fin_account (id, tenant_id, code, name, category, status) KEY (id)
+VALUES (6401, 1, '6401', '主营业务成本', 'EXPENSE', 'ENABLED');
