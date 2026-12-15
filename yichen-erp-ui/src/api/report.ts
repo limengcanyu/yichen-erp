@@ -57,6 +57,8 @@ export interface TurnoverRow {
   outboundCost?: number
   stockQty?: number
   stockValue?: number
+  avgStockValue?: number
+  snapshotBased?: boolean
   turnoverRate?: number | null
   turnoverDays?: number | null
 }
@@ -67,6 +69,9 @@ export interface TurnoverResponse {
   periodDays?: number
   totalOutboundCost?: number
   totalStockValue?: number
+  totalAvgStockValue?: number
+  snapshotMaterialCount?: number
+  backfilled?: number
   materialCount?: number
   slowMovingCount?: number
   rows?: TurnoverRow[]

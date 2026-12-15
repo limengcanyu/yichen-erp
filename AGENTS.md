@@ -137,6 +137,12 @@ mvn test    # H2 内存库，无需 Docker
 - **开放平台（V14）：sys_open_app 应用凭据（AppSecret AES-GCM 加密、仅创建/重置返回一次）；独立安全链 + HMAC-SHA256 签名（X-App-Key/X-Timestamp/X-Nonce/X-Signature，±5 分钟、Redis nonce 10 分钟防重放）；scope 控制基础资料/库存/采购/销售只读增量接口；管理端应用启停与重置密钥；前端开放平台页；对接文档 `docs/openapi-integration.md`**
 - **经营分析（V15）：report 模块从空壳启用，聚合应收应付账龄（截止日分 5 桶）、采购价格月度趋势（加权均价）、库存周转（出库成本/当前库存金额与周转天数）；前端三标签页（SVG 折线图，无新增图表依赖）；口径文档 `docs/analysis-report.md`**
 - **开放平台写接口（V16）：新增 `inventory:write` scope + `POST /inventory/inbound`(MI)/`outbound`(MO)；请求体带 `idempotencyKey`（已被 bodyHash 覆盖进签名），sys_open_idempotency 唯一键(app_key,idem_key) 保证只处理一次；幂等记录与 InventoryService 增减库存在同一事务（不足 30001 整单回滚、可同键重试）；命中 SUCCESS 返回缓存不重复变动，同键不同内容 40001、并发 40002；对接文档 `docs/openapi-integration.md` 增写接口章节**
+- **库存日结快照 + 标准周转（V18）**：周转率分母从"当前库存金额"升级为"期间平均库存金额"
+  - `inv_stock_daily`（物料+跨仓+日期 唯一键）存日终结存数量/金额；`StockDailyService.capture(date, materialId)` 在 InventoryService 的 increase/decrease/adjustQty 调用方事务内捕获当天结存（同一天覆盖为最新），失败静默不影响库存业务
+  - 历史回补 `backfill(from, to)`：按 `inv_transaction` 时间顺序累加 quantity（出库为负）与带符号 cost_amount，只写有变动的日期 + 区间期初（from 日），幂等不覆盖精确值；快照表不继承 BaseEntity（统计表无单据/版本/软删语义）
+  - 报表 `averageStockValue` 对区间内每天**前向填充**（取不晚于该日的最近快照），再按天求均值；无快照物料回退当前库存近似，`snapshotBased=false` 前端标「近似」。DTO 增 `avgStockValue/totalAvgStockValue/snapshotMaterialCount/backfilled`；响应里长整型被 JacksonConfig 序列化成字符串，测试断言要 `Number()`
+  - 租户上下文在报表/库存请求路径中天然存在，故**不引入 @Scheduled**——定时任务无请求上下文会把 TenantContext=null 的快照写到 tenant_id=0，反而污染数据；历史靠查询时回补
+  - 验收：后端 3 项快照测试（捕获刷新/回补幂等/前向填充）+ 集成测试全过；浏览器 10 项（指标卡/近似标签/费率口径/区间查询）+ 全量回归通过
 - 端到端接口测试：`scripts/e2e-test.sh`（采购+库存 35 项）、`scripts/sales-e2e-test.sh`（销售线 24 项）、`scripts/inventory-e2e-test.sh`（库存进阶 34 项）、`scripts/finance-e2e-test.sh`（财务凭证 33 项）、`scripts/arap-e2e-test.sh`（应收应付 31 项）、`scripts/invoice-e2e-test.sh`（发票管理 41 项）、`scripts/openapi-e2e-test.sh`（开放平台 41 项）、`scripts/analysis-e2e-test.sh`（经营分析 34 项）、`scripts/openapi-write-e2e-test.sh`（开放平台写接口 29 项）全通过；凭据运行时从 Login.vue / 环境变量提取，避免明文
 - 基础设施：docker-compose（PG 15432 / Redis 16379 / 后端 18080）、CI、knife4j、H2 冒烟/集成测试
 - **界面美化阶段一+二（沉稳墨绿方案）**：新增 `styles/tokens.css`（墨绿色阶/中性灰/语义色/间距/圆角/阴影/动效令牌）+ `styles/theme.css`（覆盖 Element Plus CSS 变量实现全局换肤 + 全局基础样式/工具类），main.ts 引入；重写 Layout/Index.vue（墨绿侧栏+品牌区+折叠+顶栏用户区）、Login.vue（左品牌墙右表单+响应式）、Dashboard.vue（问候条+数据卡+概览进度条+快捷入口）、public/favicon.svg + index.html 引用；后续阶段三=列表/单据/报表逐页重排，阶段四=动效/空态/响应式打磨。浏览器逐页实测：API 业务错误 0 / JS 错误 0 / 错误提示 0
@@ -243,15 +249,15 @@ mvn test    # H2 内存库，无需 Docker
 - **sys_open_app 是全局表，必须加入租户忽略清单**：签名认证阶段尚未有租户上下文，只能先按 app_key 跨租户查应用，再显式设置 `TenantContext`；管理端所有查询必须手动校验 tenant_id
 - **签名 PATH 含 `/api/v1`，且时间戳是毫秒**：客户端易把 BASE_URL 与 PATH 重复拼接或误用秒级时间戳；联调先用 `/ping` 排查
 - **AppSecret 不可哈希存储**：HMAC 校验需要原文，因此使用 AES-GCM 加密落库；生产必须设置 `YICHEN_OPENAPI_MASTER_SECRET`，更换主密钥后需重置全部应用密钥
-- **库存周转是近似口径**：当前未保存每日库存快照，周转率使用「期间出库成本 / 当前库存金额」，不能当作标准财务报表；如要严格计算，需新增库存日结快照表
+- **库存周转已不是近似口径（V18 起）**：新增 `inv_stock_daily` 日结快照，周转率分母用期间平均库存（前向填充按天求均值）；仅区间内无快照的物料回退期末库存近似并标「近似」。快照是统计表，捕获/回补失败静默，绝不能影响库存业务；定时任务因无租户上下文被刻意排除
 - **幂等键放请求体不放 header**：写接口把 `idempotencyKey` 放进 body，使其天然被 `SHA256(BODY)` 纳入签名防篡改；签名过滤器把 bodyHash 通过 request attribute 透传给 service 作为幂等指纹。幂等（业务语义，长期）与 nonce（传输层，10 分钟）职责分离
 - **写接口幂等记录必须和业务同事务**：库存不足时整单回滚，幂等记录一并回滚，客户端可用同键同内容重试；否则会留下 PROCESSING 死锁记录
 - **测试脚本单号断言不要写死 `00` 前缀流水**：`^XX[0-9]{8}-00[0-9]+$` 在流水到 010 后必然失配，统一用 `-[0-9]{3,}$`
 
 **下一步（按顺序）：**
-1. 库存日结快照 + 标准周转天数（为经营分析提供准确平均库存）
-2. 税务集成（电子发票平台对接与税费凭证，需确认服务商接口）
-3. MES 二期扩展：工单完工回传增加质检状态、BOM 倒冲领料（复用写接口 + 新单据类型）
+1. 税务集成（电子发票平台对接与税费凭证，需确认服务商接口）
+2. MES 二期扩展：工单完工回传增加质检状态、BOM 倒冲领料（复用写接口 + 新单据类型）
+3. 快照按仓库/批次维度细化（当前只按物料跨仓汇总）；大表场景考虑日报汇总表替代查询时回补
 
 **MVP 验收标准**：跑通「销售下单 → 采购入库 → 开票 → 自动记账 → 出报表」。
 

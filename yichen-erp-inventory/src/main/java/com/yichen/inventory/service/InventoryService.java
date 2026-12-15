@@ -8,6 +8,8 @@ import com.yichen.inventory.entity.InvTransaction;
 import com.yichen.inventory.mapper.InvStockMapper;
 import com.yichen.inventory.mapper.InvTransactionMapper;
 import lombok.RequiredArgsConstructor;
+
+import java.time.LocalDate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,6 +29,7 @@ public class InventoryService {
 
     private final InvStockMapper stockMapper;
     private final InvTransactionMapper transactionMapper;
+    private final StockDailyService stockDailyService;
 
     /**
      * 入库：增加库存 + 重算移动加权成本 + 写流水
@@ -65,6 +68,7 @@ public class InventoryService {
 
         writeTransaction(materialId, warehouseId, transType, bizType, bizId, bizNo,
                 quantity, costAmount, newQty);
+        stockDailyService.capture(LocalDate.now(), materialId);
         return newQty;
     }
 
@@ -91,6 +95,7 @@ public class InventoryService {
         BigDecimal cost = stock.getCostPrice() == null ? BigDecimal.ZERO : stock.getCostPrice();
         writeTransaction(materialId, warehouseId, transType, bizType, bizId, bizNo,
                 quantity.negate(), quantity.multiply(cost), newQty);
+        stockDailyService.capture(LocalDate.now(), materialId);
         return newQty;
     }
 
@@ -125,6 +130,7 @@ public class InventoryService {
 
         writeTransaction(materialId, warehouseId, transType, bizType, bizId, bizNo,
                 diffQty, diffQty.abs().multiply(price == null ? oldCost : price), newQty);
+        stockDailyService.capture(LocalDate.now(), materialId);
         return newQty;
     }
 

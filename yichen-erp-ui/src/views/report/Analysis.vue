@@ -105,13 +105,13 @@
             start-placeholder="开始日期" end-placeholder="结束日期" style="width: 260px; margin-right: 12px" />
           <el-button @click="loadTurnover">查询</el-button>
           <el-button @click="resetTurnoverRange">近 90 天</el-button>
-          <span class="hint">周转率 = 期间销售出库成本 / 当前库存金额</span>
+          <span class="hint">周转率 = 期间销售出库成本 / 期间平均库存金额（日结快照均值）</span>
         </div>
 
         <el-row :gutter="16" class="metrics">
           <el-col :span="6"><el-card shadow="never"><div class="label">期间出库成本</div><div class="value">¥ {{ money(turnover.totalOutboundCost) }}</div></el-card></el-col>
-          <el-col :span="6"><el-card shadow="never"><div class="label">当前库存金额</div><div class="value">¥ {{ money(turnover.totalStockValue) }}</div></el-card></el-col>
-          <el-col :span="6"><el-card shadow="never"><div class="label">物料数</div><div class="value">{{ turnover.materialCount || 0 }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">平均库存金额</div><div class="value">¥ {{ money(turnover.totalAvgStockValue) }}</div><div class="sub">期末 ¥ {{ money(turnover.totalStockValue) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">物料数</div><div class="value">{{ turnover.materialCount || 0 }}</div><div class="sub">{{ turnover.snapshotMaterialCount || 0 }} 个有日结快照</div></el-card></el-col>
           <el-col :span="6"><el-card shadow="never"><div class="label">慢周转物料</div><div class="value warn">{{ turnover.slowMovingCount || 0 }}</div></el-card></el-col>
         </el-row>
 
@@ -127,8 +127,11 @@
           <el-table-column label="当前库存" width="120" align="right">
             <template #default="{ row }">{{ money(row.stockQty) }} {{ row.unit || '' }}</template>
           </el-table-column>
-          <el-table-column label="库存金额" width="130" align="right">
-            <template #default="{ row }">¥ {{ money(row.stockValue) }}</template>
+          <el-table-column label="平均库存金额" width="140" align="right">
+            <template #default="{ row }">
+              <span>¥ {{ money(row.avgStockValue) }}</span>
+              <el-tag v-if="!row.snapshotBased" size="small" type="warning" class="approx-tag" title="区间内无日结快照，回退为当前库存近似">近似</el-tag>
+            </template>
           </el-table-column>
           <el-table-column label="周转率" width="110" align="right">
             <template #default="{ row }">{{ row.turnoverRate == null ? '-' : $qty(row.turnoverRate) }}</template>
@@ -145,7 +148,10 @@
             <span v-else>暂无数据</span>
           </template>
         </el-table>
-        <div class="note">当前库存金额按最新移动加权成本估算；无出库但有库存的物料周转率记为 0，用于识别呆滞库存。</div>
+        <div class="note">
+          平均库存金额取区间内各日结快照均值（非变动日沿用前一日结存），比用期末库存更贴近真实周转；
+          标记「近似」的物料区间内无快照，已回退为期末库存口径。无出库但有库存的物料周转率记为 0，用于识别呆滞库存。
+        </div>
       </el-tab-pane>
     </el-tabs>
   </el-card>
@@ -302,6 +308,8 @@ onMounted(async () => {
 .value.ok { color: #67c23a; }
 .value.danger { color: #f56c6c; }
 .value.warn { color: #e6a23c; }
+.metrics .sub { margin-top: 4px; font-size: 11px; color: var(--text-secondary, #909399); }
+.approx-tag { margin-left: 6px; transform: scale(.9); }
 .danger { color: #f56c6c; }
 .warn { color: #e6a23c; font-weight: 600; }
 .report-table { width: 100%; }

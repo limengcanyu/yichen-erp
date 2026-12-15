@@ -17,6 +17,8 @@ import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.entity.InvTransaction;
 import com.yichen.inventory.mapper.InvStockMapper;
 import com.yichen.inventory.mapper.InvTransactionMapper;
+import com.yichen.inventory.entity.InvStockDaily;
+import com.yichen.inventory.service.StockDailyService;
 import com.yichen.purchase.entity.PurchaseReceive;
 import com.yichen.purchase.entity.PurchaseReceiveItem;
 import com.yichen.purchase.mapper.PurchaseReceiveItemMapper;
@@ -55,6 +57,7 @@ public class AnalysisService {
     private final PurchaseReceiveItemMapper receiveItemMapper;
     private final InvTransactionMapper transactionMapper;
     private final InvStockMapper stockMapper;
+    private final StockDailyService stockDailyService;
 
     // ---------------- 账龄 ----------------
 
@@ -245,6 +248,10 @@ public class AnalysisService {
         }
         long periodDays = Math.max(1, ChronoUnit.DAYS.between(start, end) + 1);
 
+        // 先用流水回补区间历史快照（幂等，不覆盖变动时写入的精确值），让首次查询也有真实快照可用
+        int backfilled = stockDailyService.backfill(start, end);
+        Map<Long, List<InvStockDaily>> snapshots = stockDailyService.snapshots(start, end);
+
         List<InvTransaction> txs = transactionMapper.selectList(new LambdaQueryWrapper<InvTransaction>()
                 .eq(InvTransaction::getTransType, "SALE_OUT")
                 .ge(InvTransaction::getTransTime, start.atStartOfDay())
@@ -276,8 +283,10 @@ public class AnalysisService {
         resp.setFrom(start);
         resp.setTo(end);
         resp.setPeriodDays(periodDays);
+        resp.setBackfilled(backfilled);
         List<TurnoverRow> rows = new ArrayList<>();
         long slow = 0;
+        long snapshotMaterials = 0;
         for (Long id : materialIds) {
             QtyCost out = outbound.getOrDefault(id, new QtyCost());
             QtyCost stock = stockMap.getOrDefault(id, new QtyCost());
@@ -292,8 +301,18 @@ public class AnalysisService {
             row.setOutboundCost(out.cost.setScale(4, RoundingMode.HALF_UP));
             row.setStockQty(stock.qty);
             row.setStockValue(stock.cost.setScale(4, RoundingMode.HALF_UP));
-            if (stock.cost.signum() > 0) {
-                BigDecimal rate = out.cost.divide(stock.cost, 4, RoundingMode.HALF_UP);
+
+            // 标准口径：区间内每日快照的均值做分母；没有快照则回退到当前库存金额
+            BigDecimal avg = averageStockValue(snapshots.get(id), start, end, periodDays);
+            boolean snapBased = avg != null;
+            if (!snapBased) avg = stock.cost; // 回退：保持与原"当前库存近似"口径一致
+            row.setSnapshotBased(snapBased);
+            BigDecimal avgScaled = avg.setScale(4, RoundingMode.HALF_UP);
+            row.setAvgStockValue(avgScaled);
+            if (snapBased) snapshotMaterials++;
+
+            if (avg.signum() > 0) {
+                BigDecimal rate = out.cost.divide(avg, 4, RoundingMode.HALF_UP);
                 row.setTurnoverRate(rate);
                 if (rate.signum() > 0) {
                     row.setTurnoverDays(BigDecimal.valueOf(periodDays)
@@ -306,15 +325,37 @@ public class AnalysisService {
             rows.add(row);
         }
         rows.sort(Comparator.comparing(TurnoverRow::getOutboundCost).reversed()
-                .thenComparing(Comparator.comparing(TurnoverRow::getStockValue).reversed()));
+                .thenComparing(Comparator.comparing(TurnoverRow::getAvgStockValue).reversed()));
         resp.setRows(rows);
         resp.setMaterialCount(rows.size());
         resp.setSlowMovingCount(slow);
+        resp.setSnapshotMaterialCount(snapshotMaterials);
         resp.setTotalOutboundCost(rows.stream().map(TurnoverRow::getOutboundCost)
                 .reduce(BigDecimal.ZERO, BigDecimal::add));
         resp.setTotalStockValue(rows.stream().map(TurnoverRow::getStockValue)
                 .reduce(BigDecimal.ZERO, BigDecimal::add));
+        resp.setTotalAvgStockValue(rows.stream().map(TurnoverRow::getAvgStockValue)
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
         return resp;
+    }
+
+    /**
+     * 按日结快照求区间平均库存金额：对区间内每一天做前向填充（取不晚于该日的最近快照值），
+     * 再按天数求平均。快照只覆盖有库存变动的日期，非变动日沿用前一结存。
+     * @return null 表示该物料在区间内没有任何快照（调用方回退到当前库存）
+     */
+    private BigDecimal averageStockValue(List<InvStockDaily> rows, LocalDate from, LocalDate to, long periodDays) {
+        if (rows == null || rows.isEmpty()) return null;
+        BigDecimal sum = BigDecimal.ZERO;
+        int counted = 0;
+        for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
+            BigDecimal v = StockDailyService.valueAt(rows, d);
+            if (v == null) continue; // 区间开始前也无快照，该日不计入
+            sum = sum.add(v);
+            counted++;
+        }
+        if (counted == 0) return null;
+        return sum.divide(BigDecimal.valueOf(counted), 4, RoundingMode.HALF_UP);
     }
 
     private static class QtyCost {

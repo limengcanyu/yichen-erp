@@ -191,3 +191,32 @@ CREATE TABLE IF NOT EXISTS sys_open_idempotency (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uk_open_idem ON sys_open_idempotency (app_key, idem_key);
 CREATE INDEX IF NOT EXISTS idx_open_idem_created ON sys_open_idempotency (tenant_id, created_time);
+
+-- V5/V18 库存台账、流水与日结快照（库存/报表相关测试用）
+CREATE TABLE IF NOT EXISTS inv_stock (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    status VARCHAR(16) DEFAULT 'ENABLED', version INT DEFAULT 0,
+    material_id BIGINT NOT NULL, warehouse_id BIGINT NOT NULL, batch_no VARCHAR(64) DEFAULT 'DEFAULT',
+    quantity DECIMAL(18,4) DEFAULT 0, locked_qty DECIMAL(18,4) DEFAULT 0,
+    cost_price DECIMAL(18,4) DEFAULT 0, safety_qty DECIMAL(18,4) DEFAULT 0,
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+CREATE TABLE IF NOT EXISTS inv_transaction (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    status VARCHAR(16) DEFAULT 'ENABLED', version INT DEFAULT 0,
+    material_id BIGINT NOT NULL, warehouse_id BIGINT NOT NULL, batch_no VARCHAR(64) DEFAULT 'DEFAULT',
+    trans_type VARCHAR(16) NOT NULL, biz_type VARCHAR(32), biz_id BIGINT, biz_no VARCHAR(32),
+    quantity DECIMAL(18,4) NOT NULL, cost_amount DECIMAL(18,4) DEFAULT 0, balance_qty DECIMAL(18,4) DEFAULT 0,
+    trans_time TIMESTAMP, created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+CREATE TABLE IF NOT EXISTS inv_stock_daily (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0,
+    material_id BIGINT NOT NULL, stat_date DATE NOT NULL,
+    quantity DECIMAL(18,4) NOT NULL DEFAULT 0, stock_value DECIMAL(18,4) NOT NULL DEFAULT 0,
+    created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_inv_stock_daily ON inv_stock_daily (tenant_id, material_id, stat_date);
