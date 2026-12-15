@@ -24,7 +24,7 @@
         <template #default="{ row }">{{ warehouseMap[row.toWarehouseId] || row.toWarehouseId }}</template>
       </el-table-column>
       <el-table-column label="总数量" width="110" align="right">
-        <template #default="{ row }">{{ Number(row.totalQty || 0).toFixed(2) }}</template>
+        <template #default="{ row }">{{ $money(row.totalQty || 0) }}</template>
       </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
@@ -99,7 +99,7 @@
         </el-table-column>
         <el-table-column label="调出仓可用" width="120" align="right">
           <template #default="{ row }">
-            {{ Number(stockMap[`${form.fromWarehouseId}-${row.materialId}`] || 0).toFixed(2) }}
+            {{ $qty(stockMap[`${form.fromWarehouseId}-${row.materialId}`] || 0) }}
           </template>
         </el-table-column>
         <el-table-column label="调拨数量" width="150">
@@ -141,7 +141,7 @@
         <el-descriptions-item label="调出仓">{{ warehouseMap[detail?.transfer?.fromWarehouseId!] || detail?.transfer?.fromWarehouseId }}</el-descriptions-item>
         <el-descriptions-item label="调入仓">{{ warehouseMap[detail?.transfer?.toWarehouseId!] || detail?.transfer?.toWarehouseId }}</el-descriptions-item>
         <el-descriptions-item label="调拨日期">{{ detail?.transfer?.transferDate }}</el-descriptions-item>
-        <el-descriptions-item label="总数量">{{ Number(detail?.transfer?.totalQty || 0).toFixed(2) }}</el-descriptions-item>
+        <el-descriptions-item label="总数量">{{ $money(detail?.transfer?.totalQty || 0) }}</el-descriptions-item>
         <el-descriptions-item label="备注" :span="2">{{ detail?.transfer?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
@@ -151,10 +151,10 @@
           <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
         </el-table-column>
         <el-table-column label="数量" width="100" align="right">
-          <template #default="{ row }">{{ Number(row.quantity).toFixed(2) }}</template>
+          <template #default="{ row }">{{ $qty(row.quantity) }}</template>
         </el-table-column>
         <el-table-column label="结转成本" width="110" align="right">
-          <template #default="{ row }">{{ Number(row.price || 0).toFixed(4) }}</template>
+          <template #default="{ row }">{{ $price(row.price || 0) }}</template>
         </el-table-column>
       </el-table>
     </el-drawer>

@@ -17,13 +17,13 @@
         <template #default="{ row }">{{ CATEGORY[row.category] || row.category || '-' }}</template>
       </el-table-column>
       <el-table-column label="借方发生额" width="150" align="right">
-        <template #default="{ row }">¥ {{ Number(row.debitTotal || 0).toFixed(2) }}</template>
+        <template #default="{ row }">¥ {{ $money(row.debitTotal || 0) }}</template>
       </el-table-column>
       <el-table-column label="贷方发生额" width="150" align="right">
-        <template #default="{ row }">¥ {{ Number(row.creditTotal || 0).toFixed(2) }}</template>
+        <template #default="{ row }">¥ {{ $money(row.creditTotal || 0) }}</template>
       </el-table-column>
       <el-table-column label="余额" width="150" align="right">
-        <template #default="{ row }">¥ {{ Number(row.balance || 0).toFixed(2) }}</template>
+        <template #default="{ row }">¥ {{ $money(row.balance || 0) }}</template>
       </el-table-column>
       <template #empty>
         <TableSkeleton v-if="loading" />

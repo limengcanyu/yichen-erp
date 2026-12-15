@@ -25,10 +25,10 @@
       </el-table-column>
       <el-table-column prop="bizNo" label="来源单号" min-width="150" />
       <el-table-column label="借方合计" width="130" align="right">
-        <template #default="{ row }">¥ {{ Number(row.totalDebit || 0).toFixed(2) }}</template>
+        <template #default="{ row }">¥ {{ $money(row.totalDebit || 0) }}</template>
       </el-table-column>
       <el-table-column label="贷方合计" width="130" align="right">
-        <template #default="{ row }">¥ {{ Number(row.totalCredit || 0).toFixed(2) }}</template>
+        <template #default="{ row }">¥ {{ $money(row.totalCredit || 0) }}</template>
       </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
@@ -71,8 +71,8 @@
             {{ detail?.voucher?.status === 'POSTED' ? '已记账' : '已冲销' }}
           </el-tag>
         </el-descriptions-item>
-        <el-descriptions-item label="借方合计">¥ {{ Number(detail?.voucher?.totalDebit || 0).toFixed(2) }}</el-descriptions-item>
-        <el-descriptions-item label="贷方合计">¥ {{ Number(detail?.voucher?.totalCredit || 0).toFixed(2) }}</el-descriptions-item>
+        <el-descriptions-item label="借方合计">¥ {{ $money(detail?.voucher?.totalDebit || 0) }}</el-descriptions-item>
+        <el-descriptions-item label="贷方合计">¥ {{ $money(detail?.voucher?.totalCredit || 0) }}</el-descriptions-item>
         <el-descriptions-item label="备注" :span="2">{{ detail?.voucher?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
@@ -83,10 +83,10 @@
         <el-table-column prop="subjectName" label="科目名称" min-width="130" />
         <el-table-column prop="summary" label="摘要" min-width="160" />
         <el-table-column label="借方" width="120" align="right">
-          <template #default="{ row }">{{ Number(row.debitAmount || 0) > 0 ? Number(row.debitAmount).toFixed(2) : '-' }}</template>
+          <template #default="{ row }">{{ Number(row.debitAmount || 0) > 0 ? $money(row.debitAmount) : '-' }}</template>
         </el-table-column>
         <el-table-column label="贷方" width="120" align="right">
-          <template #default="{ row }">{{ Number(row.creditAmount || 0) > 0 ? Number(row.creditAmount).toFixed(2) : '-' }}</template>
+          <template #default="{ row }">{{ Number(row.creditAmount || 0) > 0 ? $money(row.creditAmount) : '-' }}</template>
         </el-table-column>
       </el-table>
     </el-drawer>

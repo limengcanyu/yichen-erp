@@ -25,7 +25,7 @@
         <template #default="{ row }">{{ supplierNameMap[row.supplierId] || row.supplierId }}</template>
       </el-table-column>
       <el-table-column label="总金额" width="130" align="right">
-        <template #default="{ row }">¥ {{ Number(row.totalAmount || 0).toFixed(2) }}</template>
+        <template #default="{ row }">¥ {{ $money(row.totalAmount || 0) }}</template>
       </el-table-column>
       <el-table-column prop="status" label="状态" width="100">
         <template #default="{ row }">
@@ -137,7 +137,7 @@
               </template>
             </el-table-column>
             <el-table-column label="金额" width="120" align="right" class-name="amount">
-              <template #default="{ row }">¥ {{ ((row.quantity || 0) * (row.price || 0)).toFixed(2) }}</template>
+              <template #default="{ row }">¥ {{ $money((row.quantity || 0) * (row.price || 0)) }}</template>
             </el-table-column>
             <el-table-column label="操作" width="62" align="center">
               <template #default="{ $index }">
@@ -152,7 +152,7 @@
         </div>
         <div class="doc-total">
           <span class="doc-total__label">合计金额</span>
-          <span class="doc-total__value"><span class="cur">¥</span>{{ formTotal.toFixed(2) }}</span>
+          <span class="doc-total__value"><span class="cur">¥</span>{{ $money(formTotal) }}</span>
         </div>
       </div>
 
@@ -183,7 +183,7 @@
         <el-descriptions-item label="供应商">{{ supplierNameMap[detail?.supplierId!] || detail?.supplierId }}</el-descriptions-item>
         <el-descriptions-item label="订单日期">{{ detail?.orderDate }}</el-descriptions-item>
         <el-descriptions-item label="审核时间">{{ detail?.auditTime || '-' }}</el-descriptions-item>
-        <el-descriptions-item label="总金额">¥ {{ Number(detail?.totalAmount || 0).toFixed(2) }}</el-descriptions-item>
+        <el-descriptions-item label="总金额">¥ {{ $money(detail?.totalAmount || 0) }}</el-descriptions-item>
         <el-descriptions-item label="备注" :span="2">{{ detail?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
@@ -199,16 +199,16 @@
             </el-table-column>
             <el-table-column prop="quantity" label="数量" width="86" align="right" />
             <el-table-column label="单价" width="90" align="right">
-              <template #default="{ row }">{{ Number(row.price).toFixed(2) }}</template>
+              <template #default="{ row }">{{ $money(row.price) }}</template>
             </el-table-column>
             <el-table-column label="金额" width="104" align="right" class-name="amount">
-              <template #default="{ row }">¥ {{ Number(row.amount).toFixed(2) }}</template>
+              <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
             </el-table-column>
           </el-table>
         </div>
         <div class="doc-total">
           <span class="doc-total__label">合计金额</span>
-          <span class="doc-total__value"><span class="cur">¥</span>{{ Number(detail?.totalAmount || 0).toFixed(2) }}</span>
+          <span class="doc-total__value"><span class="cur">¥</span>{{ $money(detail?.totalAmount || 0) }}</span>
         </div>
       </div>
     </el-drawer>

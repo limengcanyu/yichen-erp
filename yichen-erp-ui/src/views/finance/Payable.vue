@@ -18,17 +18,17 @@
         <template #default="{ row }">{{ supplierMap[row.supplierId] || row.supplierId }}</template>
       </el-table-column>
       <el-table-column label="应付金额" width="130" align="right">
-        <template #default="{ row }">¥ {{ Number(row.amount || 0).toFixed(2) }}</template>
+        <template #default="{ row }">¥ {{ $money(row.amount || 0) }}</template>
       </el-table-column>
       <el-table-column label="已核销" width="120" align="right">
-        <template #default="{ row }">¥ {{ Number(row.settledAmount || 0).toFixed(2) }}</template>
+        <template #default="{ row }">¥ {{ $money(row.settledAmount || 0) }}</template>
       </el-table-column>
       <el-table-column label="已开票" width="120" align="right">
-        <template #default="{ row }">¥ {{ Number(row.invoicedAmount || 0).toFixed(2) }}</template>
+        <template #default="{ row }">¥ {{ $money(row.invoicedAmount || 0) }}</template>
       </el-table-column>
       <el-table-column label="未结金额" width="130" align="right">
         <template #default="{ row }">
-          <span class="due">¥ {{ (Number(row.amount || 0) - Number(row.settledAmount || 0)).toFixed(2) }}</span>
+          <span class="due">¥ {{ $money((Number(row.amount || 0) - Number(row.settledAmount || 0))) }}</span>
         </template>
       </el-table-column>
       <el-table-column prop="dueDate" label="到期日" width="120" />
@@ -57,7 +57,7 @@
     <el-dialog v-model="settleVisible" title="付款核销" width="460px">
       <el-form :model="form" label-width="90px">
         <el-form-item label="应付单号">{{ current?.docNo }}</el-form-item>
-        <el-form-item label="未结金额">¥ {{ remaining.toFixed(2) }}</el-form-item>
+        <el-form-item label="未结金额">¥ {{ $money(remaining) }}</el-form-item>
         <el-form-item label="本次付款" required>
           <el-input-number v-model="form.amount" :min="0.01" :max="remaining" :precision="2" :controls="false" style="width: 100%" />
         </el-form-item>
@@ -84,7 +84,7 @@
         <el-table-column prop="docNo" label="核销单号" min-width="140" />
         <el-table-column prop="settleDate" label="日期" width="120" />
         <el-table-column label="金额" width="120" align="right">
-          <template #default="{ row }">¥ {{ Number(row.amount).toFixed(2) }}</template>
+          <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
         </el-table-column>
         <el-table-column prop="method" label="方式" width="90" />
         <el-table-column prop="remark" label="备注" min-width="140" />

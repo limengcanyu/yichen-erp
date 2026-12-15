@@ -26,7 +26,7 @@
         <template #default="{ row }">{{ warehouseMap[row.warehouseId] || row.warehouseId }}</template>
       </el-table-column>
       <el-table-column label="总数量" width="110" align="right">
-        <template #default="{ row }">{{ Number(row.totalQty || 0).toFixed(2) }}</template>
+        <template #default="{ row }">{{ $money(row.totalQty || 0) }}</template>
       </el-table-column>
       <el-table-column prop="status" label="状态" width="100">
         <template #default="{ row }">
@@ -71,7 +71,7 @@
           <el-col :span="12">
             <el-form-item label="采购订单" required>
               <el-select v-model="form.orderId" placeholder="选择已审核的采购订单" filterable style="width: 100%" @change="loadOrderItems">
-                <el-option v-for="o in approvedOrders" :key="o.id" :label="`${o.docNo}（¥${Number(o.totalAmount).toFixed(2)}）`" :value="o.id!" />
+                <el-option v-for="o in approvedOrders" :key="o.id" :label="`${o.docNo}（¥${$money(o.totalAmount)}）`" :value="o.id!" />
               </el-select>
             </el-form-item>
           </el-col>
@@ -91,13 +91,13 @@
           <template #default="{ row }">{{ materialMap[row.materialId!] || row.materialId }}</template>
         </el-table-column>
         <el-table-column label="订单数量" width="100" align="right">
-          <template #default="{ row }">{{ Number(row.orderQty).toFixed(2) }}</template>
+          <template #default="{ row }">{{ $qty(row.orderQty) }}</template>
         </el-table-column>
         <el-table-column label="已收" width="100" align="right">
-          <template #default="{ row }">{{ Number(row.receivedQty || 0).toFixed(2) }}</template>
+          <template #default="{ row }">{{ $qty(row.receivedQty || 0) }}</template>
         </el-table-column>
         <el-table-column label="可收" width="100" align="right">
-          <template #default="{ row }">{{ Number(row.orderQty - (row.receivedQty || 0)).toFixed(2) }}</template>
+          <template #default="{ row }">{{ $qty(row.orderQty - (row.receivedQty || 0)) }}</template>
         </el-table-column>
         <el-table-column label="本次入库" width="150">
           <template #default="{ row }">
@@ -110,7 +110,7 @@
       </el-table>
       <div class="doc-total">
         <span class="doc-total__label">本次入库总数量</span>
-        <span class="doc-total__value">{{ formTotal.toFixed(2) }}</span>
+        <span class="doc-total__value">{{ $money(formTotal) }}</span>
       </div>
 
       <el-form label-width="90px" style="margin-top: 8px">
@@ -136,7 +136,7 @@
         <el-descriptions-item label="供应商">{{ supplierMap[detail?.supplierId!] || detail?.supplierId }}</el-descriptions-item>
         <el-descriptions-item label="仓库">{{ warehouseMap[detail?.warehouseId!] || detail?.warehouseId }}</el-descriptions-item>
         <el-descriptions-item label="入库日期">{{ detail?.receiveDate }}</el-descriptions-item>
-        <el-descriptions-item label="总数量">{{ Number(detail?.totalQty || 0).toFixed(2) }}</el-descriptions-item>
+        <el-descriptions-item label="总数量">{{ $money(detail?.totalQty || 0) }}</el-descriptions-item>
         <el-descriptions-item label="备注" :span="2">{{ detail?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
@@ -146,13 +146,13 @@
           <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
         </el-table-column>
         <el-table-column label="数量" width="90" align="right">
-          <template #default="{ row }">{{ Number(row.quantity).toFixed(2) }}</template>
+          <template #default="{ row }">{{ $qty(row.quantity) }}</template>
         </el-table-column>
         <el-table-column label="单价" width="90" align="right">
-          <template #default="{ row }">{{ Number(row.price).toFixed(2) }}</template>
+          <template #default="{ row }">{{ $money(row.price) }}</template>
         </el-table-column>
         <el-table-column label="金额" width="100" align="right">
-          <template #default="{ row }">¥ {{ Number(row.amount).toFixed(2) }}</template>
+          <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
         </el-table-column>
       </el-table>
     </el-drawer>

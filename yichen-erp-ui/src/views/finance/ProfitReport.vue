@@ -43,12 +43,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { profitReport, type ProfitReport } from '@/api/finance'
+import { money as num } from '@/utils/format'
 
 const range = ref<string[]>([])
 const report = ref<ProfitReport>({})
 const loading = ref(false)
-
-function num(v?: number) { return Number(v || 0).toFixed(2) }
 
 async function load() {
   loading.value = true

@@ -28,7 +28,7 @@
         <template #default="{ row }">{{ partnerName(row) }}</template>
       </el-table-column>
       <el-table-column label="价税合计" width="130" align="right">
-        <template #default="{ row }">¥ {{ Number(row.amount || 0).toFixed(2) }}</template>
+        <template #default="{ row }">¥ {{ $money(row.amount || 0) }}</template>
       </el-table-column>
       <el-table-column prop="invoiceNo" label="税局发票号码" min-width="170" />
       <el-table-column prop="invoiceDate" label="开票日期" width="120" />
@@ -66,11 +66,11 @@
         <el-form-item label="关联单据" required>
           <el-select v-model="createForm.targetId" filterable style="width: 100%" placeholder="选择应收单/应付单">
             <el-option v-for="item in targetOptions" :key="item.id" :value="item.id"
-              :label="`${item.docNo} / ${item.partnerName} / 可开 ¥${item.remaining.toFixed(2)}`" />
+              :label="`${item.docNo} / ${item.partnerName} / 可开 ¥${$money(item.remaining)}`" />
           </el-select>
         </el-form-item>
         <el-form-item label="可开额度">
-          <span class="amount">¥ {{ selectedRemaining.toFixed(2) }}</span>
+          <span class="amount">¥ {{ $money(selectedRemaining) }}</span>
         </el-form-item>
         <el-form-item label="发票金额" required>
           <el-input-number v-model="createForm.amount" :min="0.01" :max="selectedRemaining" :precision="2"
@@ -89,7 +89,7 @@
     <el-dialog v-model="issueVisible" title="发票开票" width="520px">
       <el-form :model="issueForm" label-width="110px">
         <el-form-item label="发票单号">{{ current?.docNo }}</el-form-item>
-        <el-form-item label="价税合计">¥ {{ Number(current?.amount || 0).toFixed(2) }}</el-form-item>
+        <el-form-item label="价税合计">¥ {{ $money(current?.amount || 0) }}</el-form-item>
         <el-form-item label="税局发票号码" required>
           <el-input v-model="issueForm.invoiceNo" maxlength="64" placeholder="请输入真实发票号码" />
         </el-form-item>
@@ -110,7 +110,7 @@
         <el-descriptions-item label="发票类型">{{ current?.invoiceType === 'OUTPUT' ? '销项发票' : '进项发票' }}</el-descriptions-item>
         <el-descriptions-item label="来源单据">{{ current?.sourceNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="往来单位">{{ current ? partnerName(current) : '-' }}</el-descriptions-item>
-        <el-descriptions-item label="价税合计">¥ {{ Number(current?.amount || 0).toFixed(2) }}</el-descriptions-item>
+        <el-descriptions-item label="价税合计">¥ {{ $money(current?.amount || 0) }}</el-descriptions-item>
         <el-descriptions-item label="税局发票号码">{{ current?.invoiceNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="发票抬头">{{ current?.invoiceTitle || '-' }}</el-descriptions-item>
         <el-descriptions-item label="纳税人识别号">{{ current?.taxNo || '-' }}</el-descriptions-item>

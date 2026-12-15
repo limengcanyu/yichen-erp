@@ -384,6 +384,9 @@ a { color: var(--el-color-primary); text-decoration: none; }
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
+/* 工作台数字同样等宽，避免金额变化时左右跳动（不覆盖页面自身字号/颜色） */
+.dashboard .stat-value,
+.dashboard .ov-row b { font-variant-numeric: tabular-nums; }
 
 /* ---- 分页：统一右对齐与上间距 ---- */
 .el-main .el-pagination {

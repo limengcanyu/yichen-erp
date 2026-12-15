@@ -219,6 +219,12 @@ mvn test    # H2 内存库，无需 Docker
   - 保存后统一 `await load(pageNum.value)`：盘点/调拨/入库/出库原来写死 `load(1)`，在第 N 页编辑保存后会跳回第一页
   - 验收：21 菜单 21/21（0 业务错误/0 JS 错误）、表单保存/订单提交/删除各双击只发 1 次请求且按钮显示 loading、8 主题 8/8、密度三档行高 41/49/57、圆角、骨架、单据弹窗分节合计、窄屏 390px 无溢出 + 固定列静态，`vue-tsc` + build 通过
   - 测试坑：`page.route` 延迟 handler 未全部结算时 `browser.close()` 可能挂住，脚本最后直接 `process.exit()`；密度行高要在采购订单页测（49/41/57），BaseList 行内容更高（65/57/73）是历史内容撑高，不是密度令牌失效
+- **数字与金额显示规范**：
+  - 新增 `src/utils/format.ts`：`money/qty/price` 统一用 `Intl.NumberFormat('zh-CN')` + `minimumFractionDigits === maximumFractionDigits` 产出千分位和固定小数；`Number.isFinite` 兜底 null/NaN。`main.ts` 全局挂 `$money/$qty/$price`，`env.d.ts` 里补 `ComponentCustomProperties` 声明，模板直接用，不用 20 个页面逐个 import
+  - 金额与两位小数量走 `$money`，成本单价等四位精度走 `$price`；各页 local `money()/num()` 改为 import 工具函数。表格数字列补 `align="right"`，`.el-table .cell` 与指标卡已有 `tabular-nums`，新增 `.dashboard .stat-value/.ov-row b` 只补等宽字体，**不要**并进 `.metrics .value` 规则（那条会覆盖字号/颜色）
+  - 批量替换坑：`\bremaining\.toFixed(2)` 会命中 `item.remaining.toFixed(2)`，把 `item.` 留下来变成 `item.$money(remaining)`（TS 直接报错）。改动态表达式要先确认完整前缀，修完用 `grep -rn '\.\$money'` 复查
+  - 单据详情里的「单价」本来就是两位小数（订单口径），四位小数只用于库存成本价列；别拿订单抽屉去断言四位
+  - 验收：金额 `¥ 1,088.00`、合计条同口径、右对齐、无裸数字、成本价 `¥ 10.8824`、数量两位小数、21 菜单 21/21 + 9 项金额断言 + 37 项防重回归 + 18 项主题/密度/骨架/窄屏回归、`vue-tsc` + build 通过、0 JS 错误
 
 **关键坑（新增）：**
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错

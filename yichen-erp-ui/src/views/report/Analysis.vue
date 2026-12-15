@@ -131,7 +131,7 @@
             <template #default="{ row }">¥ {{ money(row.stockValue) }}</template>
           </el-table-column>
           <el-table-column label="周转率" width="110" align="right">
-            <template #default="{ row }">{{ row.turnoverRate == null ? '-' : Number(row.turnoverRate).toFixed(2) }}</template>
+            <template #default="{ row }">{{ row.turnoverRate == null ? '-' : $qty(row.turnoverRate) }}</template>
           </el-table-column>
           <el-table-column label="周转天数" width="110" align="right">
             <template #default="{ row }">
@@ -155,6 +155,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { materialApi, type BaseData } from '@/api/base'
+import { money, price } from '@/utils/format'
 import {
   agingReport, purchasePriceReport, turnoverReport,
   type AgingResponse, type PriceTrendResponse, type TurnoverResponse
@@ -176,9 +177,6 @@ const priceData = ref<PriceTrendResponse>({})
 
 const turnoverRange = ref<string[]>([])
 const turnover = ref<TurnoverResponse>({})
-
-function money(v?: number) { return Number(v || 0).toFixed(2) }
-function price(v?: number) { return Number(v || 0).toFixed(4) }
 
 function defaultRange(days: number) {
   const end = new Date()

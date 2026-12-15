@@ -23,7 +23,7 @@
         :min-width="col.minWidth"
       >
         <template v-if="col.price" #default="{ row }">
-          ¥ {{ Number(row[col.prop] || 0).toFixed(2) }}
+          ¥ {{ $money(row[col.prop] || 0) }}
         </template>
       </el-table-column>
       <el-table-column prop="status" label="状态" width="90">

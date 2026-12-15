@@ -21,15 +21,15 @@
         <template #default="{ row }">{{ warehouseMap[row.warehouseId] || row.warehouseId }}</template>
       </el-table-column>
       <el-table-column label="账面合计" width="110" align="right">
-        <template #default="{ row }">{{ Number(row.totalBookQty || 0).toFixed(2) }}</template>
+        <template #default="{ row }">{{ $qty(row.totalBookQty || 0) }}</template>
       </el-table-column>
       <el-table-column label="实盘合计" width="110" align="right">
-        <template #default="{ row }">{{ Number(row.totalRealQty || 0).toFixed(2) }}</template>
+        <template #default="{ row }">{{ $qty(row.totalRealQty || 0) }}</template>
       </el-table-column>
       <el-table-column label="差异合计" width="110" align="right">
         <template #default="{ row }">
           <span :style="{ color: Number(row.totalDiffQty) > 0 ? '#67c23a' : Number(row.totalDiffQty) < 0 ? '#f56c6c' : '' }">
-            {{ Number(row.totalDiffQty || 0) > 0 ? '+' : '' }}{{ Number(row.totalDiffQty || 0).toFixed(2) }}
+            {{ Number(row.totalDiffQty || 0) > 0 ? '+' : '' }}{{ $qty(row.totalDiffQty || 0) }}
           </span>
         </template>
       </el-table-column>
@@ -98,7 +98,7 @@
           </template>
         </el-table-column>
         <el-table-column label="账面数量" width="110" align="right">
-          <template #default="{ row }">{{ Number(bookMap[row.materialId] || 0).toFixed(2) }}</template>
+          <template #default="{ row }">{{ $qty(bookMap[row.materialId] || 0) }}</template>
         </el-table-column>
         <el-table-column label="实盘数量" width="150">
           <template #default="{ row }">
@@ -108,7 +108,7 @@
         <el-table-column label="差异" width="100" align="right">
           <template #default="{ row }">
             {{ Number(row.realQty || 0) > Number(bookMap[row.materialId] || 0) ? '+' : '' }}
-            {{ (Number(row.realQty || 0) - Number(bookMap[row.materialId] || 0)).toFixed(2) }}
+            {{ $qty((row.realQty || 0) - Number(bookMap[row.materialId] || 0)) }}
           </template>
         </el-table-column>
         <el-table-column label="操作" width="64" align="center">
@@ -144,9 +144,9 @@
         </el-descriptions-item>
         <el-descriptions-item label="仓库">{{ warehouseMap[detail?.check?.warehouseId!] || detail?.check?.warehouseId }}</el-descriptions-item>
         <el-descriptions-item label="盘点日期">{{ detail?.check?.checkDate }}</el-descriptions-item>
-        <el-descriptions-item label="账面合计">{{ Number(detail?.check?.totalBookQty || 0).toFixed(2) }}</el-descriptions-item>
-        <el-descriptions-item label="实盘合计">{{ Number(detail?.check?.totalRealQty || 0).toFixed(2) }}</el-descriptions-item>
-        <el-descriptions-item label="差异合计" :span="2">{{ Number(detail?.check?.totalDiffQty || 0).toFixed(2) }}</el-descriptions-item>
+        <el-descriptions-item label="账面合计">{{ $qty(detail?.check?.totalBookQty || 0) }}</el-descriptions-item>
+        <el-descriptions-item label="实盘合计">{{ $qty(detail?.check?.totalRealQty || 0) }}</el-descriptions-item>
+        <el-descriptions-item label="差异合计" :span="2">{{ $qty(detail?.check?.totalDiffQty || 0) }}</el-descriptions-item>
         <el-descriptions-item label="备注" :span="2">{{ detail?.check?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
@@ -156,19 +156,19 @@
           <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
         </el-table-column>
         <el-table-column label="账面" width="90" align="right">
-          <template #default="{ row }">{{ Number(row.bookQty).toFixed(2) }}</template>
+          <template #default="{ row }">{{ $qty(row.bookQty) }}</template>
         </el-table-column>
         <el-table-column label="实盘" width="90" align="right">
-          <template #default="{ row }">{{ Number(row.realQty).toFixed(2) }}</template>
+          <template #default="{ row }">{{ $qty(row.realQty) }}</template>
         </el-table-column>
         <el-table-column label="差异" width="90" align="right">
-          <template #default="{ row }">{{ Number(row.diffQty) > 0 ? '+' : '' }}{{ Number(row.diffQty).toFixed(2) }}</template>
+          <template #default="{ row }">{{ Number(row.diffQty) > 0 ? '+' : '' }}{{ $qty(row.diffQty) }}</template>
         </el-table-column>
         <el-table-column label="成本单价" width="100" align="right">
-          <template #default="{ row }">{{ Number(row.price).toFixed(4) }}</template>
+          <template #default="{ row }">{{ $price(row.price) }}</template>
         </el-table-column>
         <el-table-column label="差异金额" width="110" align="right">
-          <template #default="{ row }">¥ {{ Number(row.amount).toFixed(2) }}</template>
+          <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
         </el-table-column>
       </el-table>
     </el-drawer>

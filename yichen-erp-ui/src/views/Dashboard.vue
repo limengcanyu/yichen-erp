@@ -101,6 +101,7 @@ import { listStocks, listWarnings } from '@/api/inventory'
 import { listReceivables, profitReport } from '@/api/finance'
 import { customerApi, supplierApi } from '@/api/base'
 import { useUserStore } from '@/store/user'
+import { money } from '@/utils/format'
 
 const userStore = useUserStore()
 const loading = ref(true)
@@ -127,7 +128,6 @@ const today = `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}�
 const hour = now.getHours()
 const greeting = hour < 6 ? '夜深了' : hour < 11 ? '早上好' : hour < 14 ? '中午好' : hour < 18 ? '下午好' : '晚上好'
 
-const money = (v: any) => Number(v || 0).toFixed(2)
 const statusText = (s: string) => ({ DRAFT: '草稿', SUBMITTED: '待审批', APPROVED: '已审批', POSTED: '已过账', VOID: '已作废', CLOSED: '已关闭' }[s] || s)
 const statusTag = (s: string) => ({ APPROVED: 'success', POSTED: 'success', DRAFT: 'info', SUBMITTED: 'warning', VOID: 'danger', CLOSED: 'info' }[s] || 'info')
 const marginWidth = computed(() => `${Math.max(0, Math.min(100, Number(profit.value.margin || 0)))}%`)

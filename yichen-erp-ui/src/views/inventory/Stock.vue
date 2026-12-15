@@ -29,22 +29,22 @@
       <el-table-column label="可用数量" width="120" align="right">
         <template #default="{ row }">
           <span :style="{ color: isWarning(row) ? '#f56c6c' : '' , fontWeight: isWarning(row) ? 600 : 400 }">
-            {{ Number(row.quantity || 0).toFixed(2) }}
+            {{ $qty(row.quantity || 0) }}
           </span>
           <el-tag v-if="isWarning(row)" type="danger" size="small" style="margin-left: 4px">低库存</el-tag>
         </template>
       </el-table-column>
       <el-table-column label="安全库存" width="110" align="right">
-        <template #default="{ row }">{{ Number(row.safetyQty || 0).toFixed(2) }}</template>
+        <template #default="{ row }">{{ $qty(row.safetyQty || 0) }}</template>
       </el-table-column>
       <el-table-column label="锁定数量" width="110" align="right">
-        <template #default="{ row }">{{ Number(row.lockedQty || 0).toFixed(2) }}</template>
+        <template #default="{ row }">{{ $qty(row.lockedQty || 0) }}</template>
       </el-table-column>
       <el-table-column label="成本单价" width="120" align="right">
-        <template #default="{ row }">¥ {{ Number(row.costPrice || 0).toFixed(4) }}</template>
+        <template #default="{ row }">¥ {{ $price(row.costPrice || 0) }}</template>
       </el-table-column>
       <el-table-column label="库存金额" width="130" align="right">
-        <template #default="{ row }">¥ {{ (Number(row.quantity || 0) * Number(row.costPrice || 0)).toFixed(2) }}</template>
+        <template #default="{ row }">¥ {{ $money((Number(row.quantity || 0) * Number(row.costPrice || 0))) }}</template>
       </el-table-column>
       <el-table-column label="操作" width="100" fixed="right">
         <template #default="{ row }">
@@ -137,12 +137,12 @@
         <el-table-column label="数量" width="110" align="right">
           <template #default="{ row }">
             <span :style="{ color: Number(row.quantity) > 0 ? '#67c23a' : '#f56c6c' }">
-              {{ Number(row.quantity) > 0 ? '+' : '' }}{{ Number(row.quantity).toFixed(2) }}
+              {{ Number(row.quantity) > 0 ? '+' : '' }}{{ $qty(row.quantity) }}
             </span>
           </template>
         </el-table-column>
         <el-table-column label="结存" width="110" align="right">
-          <template #default="{ row }">{{ Number(row.balanceQty).toFixed(2) }}</template>
+          <template #default="{ row }">{{ $money(row.balanceQty) }}</template>
         </el-table-column>
       </el-table>
       <el-pagination
