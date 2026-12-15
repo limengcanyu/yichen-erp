@@ -15,6 +15,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '工作台', hideHeader: true } },
       { path: 'system/users', component: () => import('@/views/system/UserList.vue'), meta: { title: '用户管理', permission: 'sys:user', desc: '管理系统账号、角色分配与密码重置' } },
       { path: 'system/roles', component: () => import('@/views/system/RoleList.vue'), meta: { title: '角色管理', permission: 'sys:role', desc: '管理系统角色与权限分配' } },
+      { path: 'system/orgs', component: () => import('@/views/system/OrgList.vue'), meta: { title: '组织架构', permission: 'sys:org', desc: '维护公司/部门树，供用户归属使用' } },
       { path: 'system/oper-logs', component: () => import('@/views/system/OperLog.vue'), meta: { title: '操作日志', permission: 'sys:operlog', desc: '写操作审计：谁在什么时候做了什么、成功与否' } },
       { path: 'system/open-apps', component: () => import('@/views/system/OpenApp.vue'), meta: { title: '开放平台', permission: 'openapi:app', desc: '配置开放平台应用与 API 密钥' } },
       { path: 'base/materials', component: () => import('@/views/base/Material.vue'), meta: { title: '物料管理', permission: 'biz:base', desc: '维护物料编码、规格与价格体系' } },

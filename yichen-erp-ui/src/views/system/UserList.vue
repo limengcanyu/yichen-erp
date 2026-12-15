@@ -38,6 +38,9 @@
           <span v-else class="muted">未分配</span>
         </template>
       </el-table-column>
+      <el-table-column label="所属组织" min-width="130">
+        <template #default="{ row }">{{ orgNameOf(row) }}</template>
+      </el-table-column>
       <el-table-column prop="status" label="状态" width="90">
         <template #default="{ row }">
           <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'">
@@ -117,6 +120,11 @@
             <el-option v-for="r in roleOptions" :key="r.value" :label="r.label" :value="r.value" />
           </el-select>
         </el-form-item>
+        <el-form-item label="所属组织" prop="orgId">
+          <el-select v-model="form.orgId" placeholder="选择组织（可留空）" clearable filterable style="width: 100%">
+            <el-option v-for="o in orgOptions" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
+        </el-form-item>
         <el-form-item label="备注" prop="remark">
           <el-input v-model="form.remark" type="textarea" :rows="2" maxlength="500" />
         </el-form-item>
@@ -167,6 +175,7 @@ import {
   type UserItem
 } from '@/api/user'
 import { listAllRoles, type Role } from '@/api/role'
+import { allOrgs, type OrgNode } from '@/api/org'
 import { useUserStore } from '@/store/user'
 import { isBusy, rowLocked } from '@/utils/actionLock'
 
@@ -180,6 +189,8 @@ const loading = ref(false)
 const query = reactive({ keyword: '', status: '' })
 
 const roleOptions = ref<{ value: string; label: string }[]>([])
+const orgOptions = ref<{ value: string; label: string }[]>([])
+const orgNameMap = ref<Record<string, string>>({})
 
 const formVisible = ref(false)
 const saving = ref(false)
@@ -193,7 +204,8 @@ const form = ref<{
   password: string
   remark: string
   roleIds: string[]
-}>({ username: '', realName: '', mobile: '', email: '', password: '', remark: '', roleIds: [] })
+  orgId: string | null
+}>({ username: '', realName: '', mobile: '', email: '', password: '', remark: '', roleIds: [], orgId: null })
 
 const pwdVisible = ref(false)
 const resetting = ref(false)
@@ -260,6 +272,7 @@ function isProtected(row: UserItem) {
 }
 
 async function load(page = 1) {
+  if (!orgOptions.value.length) loadOrgs()
   pageNum.value = page
   loading.value = true
   try {
@@ -299,10 +312,29 @@ async function loadRoles() {
   }
 }
 
+async function loadOrgs() {
+  if (orgOptions.value.length) return
+  try {
+    const list = await allOrgs() as unknown as OrgNode[]
+    orgOptions.value = (list || []).map(o => ({ value: String(o.id), label: o.name }))
+    const map: Record<string, string> = {}
+    ;(list || []).forEach(o => { map[String(o.id)] = o.name })
+    orgNameMap.value = map
+  } catch {
+    // 拦截器已提示
+  }
+}
+
+function orgNameOf(row: UserItem) {
+  if (!row.orgId) return '-'
+  return orgNameMap.value[String(row.orgId)] || '-'
+}
+
 function openCreate() {
-  form.value = { username: '', realName: '', mobile: '', email: '', password: '', remark: '', roleIds: [] }
+  form.value = { username: '', realName: '', mobile: '', email: '', password: '', remark: '', roleIds: [], orgId: null }
   formVisible.value = true
   loadRoles()
+  loadOrgs()
   nextTick(() => formRef.value?.clearValidate())
 }
 
@@ -315,10 +347,12 @@ function openEdit(row: UserItem) {
     email: row.email || '',
     password: '',
     remark: row.remark || '',
-    roleIds: (row.roleIds || []).map(String)
+    roleIds: (row.roleIds || []).map(String),
+    orgId: row.orgId ? String(row.orgId) : null
   }
   formVisible.value = true
   loadRoles()
+  loadOrgs()
   nextTick(() => formRef.value?.clearValidate())
 }
 
@@ -333,6 +367,7 @@ async function save() {
         realName: form.value.realName,
         mobile: form.value.mobile,
         email: form.value.email,
+        orgId: form.value.orgId || null,
         remark: form.value.remark,
         roleIds: form.value.roleIds
       })
@@ -344,6 +379,7 @@ async function save() {
         realName: form.value.realName,
         mobile: form.value.mobile,
         email: form.value.email,
+        orgId: form.value.orgId || null,
         remark: form.value.remark,
         roleIds: form.value.roleIds
       })

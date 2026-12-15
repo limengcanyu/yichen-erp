@@ -28,6 +28,7 @@ export interface UserCreatePayload {
   realName?: string
   mobile?: string
   email?: string
+  orgId?: string | null
   remark?: string
   roleIds?: string[]
 }
@@ -36,6 +37,7 @@ export interface UserUpdatePayload {
   realName?: string
   mobile?: string
   email?: string
+  orgId?: string | null
   remark?: string
   roleIds?: string[]
 }

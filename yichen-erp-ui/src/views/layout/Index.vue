@@ -381,6 +381,7 @@ const menus: MenuNode[] = [
     children: [
       { path: '/system/users', title: '用户管理', permission: 'sys:user', keywords: 'yhgl user' },
       { path: '/system/roles', title: '角色管理', permission: 'sys:role', keywords: 'jsgl role' },
+      { path: '/system/orgs', title: '组织架构', permission: 'sys:org', keywords: 'zzjg org department dept' },
       { path: '/system/oper-logs', title: '操作日志', permission: 'sys:operlog', keywords: 'czrz oper log audit' }
     ]
   }

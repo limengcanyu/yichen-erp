@@ -239,3 +239,16 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 页面保留原有变量名（`materialId` 等用 `computed` 读写 `filters`），业务与模板零改动
 - 复发了老坑：URL 里的雪花 ID 被 `Number()` 截成 `…8600`，下拉选不中、刷新丢筛选；`useListQuery` 对 16 位以上数字保留字符串，库存页 ID 筛选按字符串收发
 - 验收：浏览器 21 条断言全绿（默认 URL 干净、筛「已审核」刷新还原、换 50 条/页、后退两跳再前进、直开 `?size=10`、`?success=false`、`?keyword=`）；CSV 导出 14 条与操作日志 14 条回归仍全绿
+
+## 2026-12-15 · 组织架构页（sys:org）
+
+设计：`docs/org-design.md`。
+
+- 后端新增 `SysOrg` 实体 + `SysOrgMapper` + `SysOrgService(Impl)` + `SysOrgController`：`GET /api/v1/system/orgs/tree`（服务端组装 children）、`/all`（用户弹窗选组织）、`POST`/`PUT`/`DELETE`
+- 业务规则：名称必填、编码租户内唯一（可空）、父节点必须存在、防成环（从新父节点向上走 100 层，遇到自身即拒绝）、删除保护（有下级或 `sys_user.org_id` 仍挂靠则拒绝）、停用不级联
+- 坑 1：V1 的 `sys_org` 没有 `doc_no`，而 `BaseEntity` 有该字段 → 默认查询 SELECT 到不存在的列，直接 10005；新增 **V20 补 `doc_no`**，与 V2 给 `sys_role` 补列同因
+- 坑 2：`updateById` 跳过 null 字段，把子组织改成根组织（`parentId=null`）静默不生效 → 更新后再补一次 `lambdaUpdate().set(列, null)`
+- 前端：`api/org.ts` + `views/system/OrgList.vue`（`el-table` 树形 + `el-tree-select` 选上级 + 新增下级/编辑/删除），路由 `/system/orgs` 与「系统管理」菜单项；用户管理页新增「所属组织」列与弹窗下拉（`orgId` 一直有字段没入口，这次打通）
+- 测试：`OrgIntegrationTest` 6 用例（嵌套树与排序 / 编码重复·空名·父不存在 / 防成环两次 / 改名改序清父 / 删除保护三级 / 匿名拦截）；测试 `schema.sql` 补 `sys_org` 建表与 `sys:org` 权限种子（id 13，role 1 授权）
+- 验收：后端 26 个 `@Test` 全绿；真库 Flyway 到 V20，`sys_org` 有 `doc_no`；浏览器 20 条断言全绿（菜单可见、建根、新增下级有缩进、编码重复报错、改名停用、有下级拒删、用户设组织成功、组织下有用户拒删、零 JS 报错）；审计 14 条 / CSV 14 条 / URL 同步 21 条回归仍全绿
+- 顺手修：组织页 `save`/`handleDelete` 缺 `catch`，会抛 unhandledrejection（MES 侧踩过的同一个坑）

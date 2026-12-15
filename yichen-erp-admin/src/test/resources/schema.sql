@@ -45,6 +45,22 @@ CREATE TABLE IF NOT EXISTS sys_role (
     remark VARCHAR(500)
 );
 
+CREATE TABLE IF NOT EXISTS sys_org (
+    id BIGINT PRIMARY KEY,
+    tenant_id BIGINT NOT NULL DEFAULT 0,
+    doc_no VARCHAR(32),
+    version INT DEFAULT 0,
+    parent_id BIGINT,
+    name VARCHAR(128) NOT NULL,
+    code VARCHAR(64),
+    sort_no INT DEFAULT 0,
+    status VARCHAR(16) DEFAULT 'ENABLED',
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE,
+    remark VARCHAR(500)
+);
+
 CREATE TABLE IF NOT EXISTS sys_permission (
     id BIGINT PRIMARY KEY,
     parent_id BIGINT DEFAULT 0,
@@ -84,9 +100,12 @@ MERGE INTO sys_permission (id, parent_id, name, code, type, path, sort_no) KEY (
 VALUES (11, 10, '用户管理', 'sys:user', 'MENU', '/system/users', 1);
 MERGE INTO sys_permission (id, parent_id, name, code, type, path, sort_no) KEY (id)
 VALUES (12, 10, '角色管理', 'sys:role', 'MENU', '/system/roles', 2);
+MERGE INTO sys_permission (id, parent_id, name, code, type, path, sort_no) KEY (id)
+VALUES (13, 10, '组织架构', 'sys:org', 'MENU', '/system/orgs', 3);
 MERGE INTO sys_role_permission (id, role_id, permission_id) KEY (id) VALUES (1010, 1, 10);
 MERGE INTO sys_role_permission (id, role_id, permission_id) KEY (id) VALUES (1011, 1, 11);
 MERGE INTO sys_role_permission (id, role_id, permission_id) KEY (id) VALUES (1012, 1, 12);
+MERGE INTO sys_role_permission (id, role_id, permission_id) KEY (id) VALUES (1013, 1, 13);
 
 CREATE TABLE IF NOT EXISTS base_material (
     id BIGINT PRIMARY KEY,

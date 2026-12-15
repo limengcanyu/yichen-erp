@@ -118,16 +118,18 @@ mvn test    # H2 内存库，无需 Docker
 12. **Element Plus 换肤靠覆盖 CSS 变量，不要逐页改组件**：在 theme.css 里覆盖 `--el-color-primary` 及其 light-3/5/7/8/9、dark-2 全套梯度（还有 success/warning/danger/info、--el-bg-color、--el-text-color-*、--el-border-color-*、--el-border-radius-*、--el-font-family），原生组件自动换肤。引入顺序必须是 `element-plus/dist/index.css` → tokens.css → theme.css，否则覆盖不生效。页面只引用语义令牌，禁止写死色值，否则换肤时漏改
 13. **`<component :is="'写法字符串'">` 会静默失败**：项目没有全局注册 Element Plus 图标（未 `app.component` 循环注册），所以 `:is="'Fold'"` 这种字符串写法渲染不出图标（顶栏折叠按钮曾因此变成空白按钮，看起来像没有功能）。必须 `import { Fold } from '@element-plus/icons-vue'` 后直接 `<Fold />`
 14. **scoped 样式里覆盖 el-menu 折叠态要写 `.side-menu.el-menu--collapse :deep(...)`**：`el-menu` 同时带 `side-menu` 和 `el-menu--collapse` 两个类，写成 `.side-menu :deep(.el-menu--collapse .el-menu-item)` 是后代选择器，永远匹配不到
+15. **`sys_org` 必须补 `doc_no`**：实体继承 `BaseEntity` 后 MyBatis-Plus 的默认查询会 SELECT 全部映射列，V1 的 `sys_org` 没有 `doc_no` 直接 500（`Unknown column`）。V20 已补列，与 V2 给 `sys_role` 补 `doc_no` 同因——**新建继承 BaseEntity 的实体前，先对一遍 DDL 列**
+16. **`updateById` 会跳过 null，清空字段要显式 set**：组织页把子节点改成根节点（`parentId=null`）时 `updateById` 静默不生效，必须再补一次 `lambdaUpdate().set(列, null)`；备注同理
 
 ## 7. 当前进度（2026-12-15）
 
 **已闭环的业务链路**：销售下单 → 采购入库 → 开票 → 自动记账 → 应收应付核销 → 经营报表。库存侧含安全库存预警、盘点、调拨、日结快照与标准周转；对外有开放平台读接口（基础资料/库存/采购/销售增量）与写接口（完工入库/领料出库，HMAC 签名 + 请求体幂等键）。
 
-**基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、22 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
+**基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、23 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
 **验证手段**：20 个后端 `@Test`（H2 冒烟/集成）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
-**空壳或未做**：`yichen-erp-workflow`（Flowable 未引入）、税务电子发票对接、组织架构页（有 `sys_org` 表与权限种子，缺接口与页面）。
+**空壳或未做**：`yichen-erp-workflow`（Flowable 未引入）、税务电子发票对接。
 
 **阶段明细**：每次改动的范围、验收口径与踩坑已拆到 `docs/progress-log.md`，需要追溯时再查。
 
@@ -160,7 +162,7 @@ mvn test    # H2 内存库，无需 Docker
 - [x] 分页与筛选同步：`src/composables/useListQuery.ts`（筛选/页码/每页条数 ↔ URL query，push 历史可后退）+ 6 类列表接入、`page-sizes=[10,20,50,100]`（提交 `36f321b`）
 - [ ] 核心业务集成测试：采购订单状态机 / 库存增减 / 凭证借贷平衡（中）
 - [x] 操作审计日志：`sys_oper_log` 表（V19）+ 控制器层切面自动记录写操作 + 查询页 `/system/oper-logs`——脱敏、失败留痕、5 个用例 + 14 条浏览器断言（提交 `4d5686c`）
-- [ ] 组织架构页（sys:org）：V1 已有 `sys_org` 表且用户带 `orgId`、V2 有 `sys:org` 权限种子，但缺后端 CRUD 与前端页（中）
+- [x] 组织架构页（sys:org）：组织树 CRUD（防成环 / 删除保护）+ 用户「所属组织」下拉（提交 `ed21d3d`）
 
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
