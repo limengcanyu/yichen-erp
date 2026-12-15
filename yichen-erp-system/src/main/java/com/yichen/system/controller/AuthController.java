@@ -4,6 +4,7 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.Result;
 import com.yichen.framework.config.JwtUtil;
+import com.yichen.framework.config.TenantContext;
 import com.yichen.system.dto.ChangePasswordRequest;
 import com.yichen.system.dto.LoginRequest;
 import com.yichen.system.dto.LoginResponse;
@@ -39,6 +40,10 @@ public class AuthController {
     @PostMapping("/login")
     public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         SysUser user = userService.getByUsername(request.getUsername());
+        if (user != null) {
+            // 登录前带上用户租户：后续查询与（成功/失败）审计日志都落在正确租户下
+            TenantContext.setTenantId(user.getTenantId());
+        }
         if (user == null) {
             // 与密码错误返回同一错误，避免通过错误差异枚举用户名
             throw new BusinessException(ErrorCode.PASSWORD_ERROR);

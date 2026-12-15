@@ -54,6 +54,12 @@ public class JwtUtil {
     }
 
     @SuppressWarnings("unchecked")
+    public String getUsername(String token) {
+        Object username = parseToken(token).get("username");
+        return username == null ? null : username.toString();
+    }
+
+    @SuppressWarnings("unchecked")
     public java.util.List<String> getPermissions(String token) {
         Object perms = parseToken(token).get("perms");
         return perms instanceof java.util.List<?> list ? (java.util.List<String>) list : java.util.List.of();

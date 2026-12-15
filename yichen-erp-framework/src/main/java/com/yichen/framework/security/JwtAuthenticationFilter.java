@@ -39,6 +39,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         .collect(java.util.stream.Collectors.toList());
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(userId, null, authorities);
+                // details 放用户名：操作审计日志直接用，不必每条写操作再查一次 sys_user
+                authentication.setDetails(jwtUtil.getUsername(token));
                 SecurityContextHolder.getContext().setAuthentication(authentication);
             } catch (Exception e) {
                 response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);

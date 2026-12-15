@@ -269,3 +269,18 @@ CREATE TABLE IF NOT EXISTS sales_order_item (
     updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
 );
+
+-- V19 操作审计日志
+CREATE TABLE IF NOT EXISTS sys_oper_log (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0,
+    user_id BIGINT, username VARCHAR(64), module VARCHAR(32), action VARCHAR(16),
+    http_method VARCHAR(8), uri VARCHAR(255), handler VARCHAR(128), request_params TEXT,
+    result_code INT, success BOOLEAN DEFAULT TRUE, error_msg VARCHAR(1000),
+    client_ip VARCHAR(64), user_agent VARCHAR(255), duration_ms INT,
+    created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- V19 操作日志菜单权限（测试种子）
+MERGE INTO sys_permission (id, parent_id, name, code, type, path, sort_no) KEY (id)
+VALUES (115, 10, '操作日志', 'sys:operlog', 'MENU', '/system/oper-logs', 5);
+MERGE INTO sys_role_permission (id, role_id, permission_id) KEY (id) VALUES (1115, 1, 115);

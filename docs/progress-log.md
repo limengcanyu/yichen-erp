@@ -193,3 +193,28 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 领料发料仍走 `inventory/outbound`：`MR202612150008` → ERP 流水 `biz_no=MR202612150008`、`biz_type=MES_ISSUE`、`quantity=-3`
 
 **提示**：开放平台应用的 scope 是数据（`sys_open_app.scopes`，逗号分隔），新增集成方向时先确认 scope 再排查签名问题——401 与 403 的区分就在这里。
+
+## 2026-12-15 · M8 操作审计日志（`sys_oper_log`）
+
+设计文档：`docs/oper-log-design.md`。取舍写在文档里，这里只记实现与验收证据。
+
+**实现**
+
+- V19 建表 `sys_oper_log`（17 列 + 3 个 `(tenant_id, ...)` 索引），**不继承 BaseEntity**：审计只追加、不改不删，不需要 version/deleted/doc_no
+- `OperLogAspect` 切 `com.yichen..controller..*` 上的 POST/PUT/DELETE/PATCH：控制器层切入，业务事务此时已提交，日志写失败只 WARN，不影响业务返回；业务异常照样留痕（`success=false` + 错误码 + 错误信息）
+- 操作人：JWT 请求取 `Authentication` 的 `principal`(userId) + `details`(username，由 `JwtAuthenticationFilter` 写入，避免每条日志查库)；开放平台请求记 `open:<appKey>`；登录接口还没有安全上下文，用反射从请求体读 `username`
+- 脱敏：JSON 参数里 `password/pwd/oldPassword/newPassword/appSecret/secret/token/authorization` 一率替换为 `***`，整体截断 2000 字符
+- 查询：`GET /api/v1/system/oper-logs`（`sys:operlog`），支持用户名/模块/结果/关键字/时间范围 + 分页；前端页 `/system/oper-logs` 带行展开看参数与失败原因
+
+**两个必须踩了才知道的点**
+
+1. `sys_permission` 的 id 号段不能凭记忆挑：本打算用 114，但 V15 已把 114 给了 `report:analysis`，启动直接 `duplicate key value violates unique constraint`。改成 115，并给两条 INSERT 加 `WHERE NOT EXISTS`（按 id 与 code 双重判断）；`sys_role_permission` 主键在真库是雪花 ID，改成 `MAX(id)+1` 取号，不假设号段
+2. 切面里租户与操作人**必须在 `pjp.proceed()` 之后取**：`AuthController.login()` 是在方法体内才 `TenantContext.setTenantId(...)`，入口处取值只能拿到 null，日志会落到哨兵租户 0，查询页（租户 1）一条也看不见
+
+**验收证据**（真实 PG + 真实浏览器）
+
+- `mvn test` 全绿：20 个用例（新增 `OperLogTest` 5 个：登录成功/登录失败/GET 不记/业务失败留痕/查询过滤）
+- 真库三条记录：登录成功（`success=t`，`request_params` 里 `"password":"***"`）、密码错（`code=20002`）、缺物料编码（`code=10001`，`error_msg=物料编码不能为空`），`tenant_id` 均为 1，`duration_ms` 分别 341/75/6
+- 前端构建通过；浏览器 14 条断言全绿：菜单出现「操作日志」、列表能看登录与失败记录、展开行参数已脱敏、结果筛选/模块筛选/重置均生效、无 pageerror 与 4xx/5xx
+
+**已知取舍**：未知用户名的登录尝试没有租户，落 `tenant_id=0`（系统级哨兵），租户内查询页看不到——真要做安全监控应另开系统级视图，而不是放松租户隔离。
