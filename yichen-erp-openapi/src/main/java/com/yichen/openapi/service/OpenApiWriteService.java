@@ -83,14 +83,18 @@ public class OpenApiWriteService {
             throw new BusinessException(ErrorCode.IDEMPOTENCY_PROCESSING, "相同幂等键请求正在处理中，请稍后重试");
         }
 
+        // 库存流水的来源单号优先用调用方外部单号（如 MES 工单号），便于跨系统反查；
+        // 没有外部单号时退回内部单号。响应里的 bizNo 仍是 ERP 内部单号。
+        String sourceNo = StringUtils.hasText(req.getExternalNo()) ? req.getExternalNo() : bizNo;
+
         BigDecimal balance;
         if (API_INBOUND.equals(api)) {
             BigDecimal price = req.getPrice() == null ? BigDecimal.ZERO : req.getPrice();
             balance = inventoryService.increase(req.getMaterialId(), req.getWarehouseId(),
-                    req.getQuantity(), price, "MES_IN", "MES_WORK_ORDER", record.getId(), bizNo);
+                    req.getQuantity(), price, "MES_IN", "MES_WORK_ORDER", record.getId(), sourceNo);
         } else {
             balance = inventoryService.decrease(req.getMaterialId(), req.getWarehouseId(),
-                    req.getQuantity(), "MES_OUT", "MES_ISSUE", record.getId(), bizNo);
+                    req.getQuantity(), "MES_OUT", "MES_ISSUE", record.getId(), sourceNo);
         }
 
         StockWriteResponse response = new StockWriteResponse();
