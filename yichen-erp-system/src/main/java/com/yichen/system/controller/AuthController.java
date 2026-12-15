@@ -46,6 +46,10 @@ public class AuthController {
         if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
             throw new BusinessException(ErrorCode.PASSWORD_ERROR);
         }
+        // 停用账号在密码校验通过后再拒绝，避免无密码也能枚举账号状态
+        if ("DISABLED".equals(user.getStatus())) {
+            throw new BusinessException(ErrorCode.USER_DISABLED);
+        }
 
         // 权限码写入 JWT，供 @PreAuthorize 方法级校验
         java.util.List<String> perms = permissionService.getUserPermissionCodes(user.getId());
@@ -123,29 +127,13 @@ public class AuthController {
         if (passwordEncoder.matches(request.getNewPassword(), user.getPassword())) {
             throw new BusinessException(ErrorCode.SAME_PASSWORD);
         }
-        if (!strongEnough(request.getNewPassword())) {
-            throw new BusinessException(ErrorCode.WEAK_PASSWORD);
-        }
+        com.yichen.system.util.PasswordPolicy.requireStrong(request.getNewPassword());
         SysUser patch = new SysUser();
         patch.setId(userId);
         patch.setPassword(passwordEncoder.encode(request.getNewPassword()));
         // MyBatis-Plus 默认 NOT_NULL 策略，只更新密码列，不会覆盖偏好等其它字段
         userService.updateById(patch);
         return Result.ok();
-    }
-
-    /** 新密码需同时包含字母与数字（长度由 DTO 的 @Size 约束）。 */
-    private static boolean strongEnough(String password) {
-        boolean letter = false;
-        boolean digit = false;
-        for (char c : password.toCharArray()) {
-            if (Character.isLetter(c)) {
-                letter = true;
-            } else if (Character.isDigit(c)) {
-                digit = true;
-            }
-        }
-        return letter && digit;
     }
 
     /** 主题白名单：与前端 store/theme.ts 保持一致，避免脏值写库 */

@@ -379,6 +379,7 @@ const menus: MenuNode[] = [
   {
     path: '/system', title: '系统管理', icon: Setting, permission: 'sys:manage', keywords: 'xtgl system', group: 'sys',
     children: [
+      { path: '/system/users', title: '用户管理', permission: 'sys:user', keywords: 'yhgl user' },
       { path: '/system/roles', title: '角色管理', permission: 'sys:role', keywords: 'jsgl role' }
     ]
   }

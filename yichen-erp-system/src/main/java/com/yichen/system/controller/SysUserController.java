@@ -1,18 +1,26 @@
 package com.yichen.system.controller;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
-import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.Result;
-import com.yichen.system.entity.SysUser;
+import com.yichen.system.dto.ResetPasswordRequest;
+import com.yichen.system.dto.UserCreateRequest;
+import com.yichen.system.dto.UserUpdateRequest;
+import com.yichen.system.dto.UserView;
 import com.yichen.system.service.SysUserService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
+
 /**
- * 用户管理（示例 CRUD，展示多租户 + 分页如何自动生效）
+ * 用户管理：分页筛选、新建、编辑（含角色）、启停、重置密码、删除。
+ * 全部接口要求 sys:user 权限；返回结构不含密码。
  */
 @RestController
 @RequestMapping("/api/v1/system/users")
@@ -20,63 +28,63 @@ import org.springframework.web.bind.annotation.*;
 public class SysUserController {
 
     private final SysUserService userService;
-    private final PasswordEncoder passwordEncoder;
 
     @GetMapping
-    public Result<IPage<SysUser>> list(@RequestParam(defaultValue = "1") long pageNum,
-                                       @RequestParam(defaultValue = "20") long pageSize) {
-        IPage<SysUser> page = userService.page(new Page<>(pageNum, pageSize));
-        page.getRecords().forEach(u -> u.setPassword(null));
-        return Result.ok(page);
+    @PreAuthorize("hasAuthority('sys:user')")
+    public Result<IPage<UserView>> list(@RequestParam(defaultValue = "1") long pageNum,
+                                        @RequestParam(defaultValue = "20") long pageSize,
+                                        @RequestParam(required = false) String keyword,
+                                        @RequestParam(required = false) String status) {
+        return Result.ok(userService.pageUsers(pageNum, pageSize, keyword, status));
     }
 
     @GetMapping("/{id}")
-    public Result<SysUser> get(@PathVariable Long id) {
-        SysUser user = userService.getById(id);
-        if (user != null) {
-            user.setPassword(null);
-        }
-        return Result.ok(user);
+    @PreAuthorize("hasAuthority('sys:user')")
+    public Result<UserView> get(@PathVariable Long id) {
+        return Result.ok(userService.getUserView(id));
     }
 
     @PostMapping
-    public Result<SysUser> create(@RequestBody SysUser user) {
-        if (user.getUsername() == null || user.getUsername().isBlank()) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "用户名不能为空");
-        }
-        if (user.getPassword() == null || user.getPassword().isBlank()) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "密码不能为空");
-        }
-        if (userService.getByUsername(user.getUsername()) != null) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "用户名已存在");
-        }
-        user.setId(null);
-        user.setPassword(passwordEncoder.encode(user.getPassword()));
-        if (user.getStatus() == null) {
-            user.setStatus("ENABLED");
-        }
-        if (user.getTenantId() == null) {
-            user.setTenantId(1L);
-        }
-        user.setDeleted(false);
-        user.setVersion(0);
-        userService.save(user);
-        user.setPassword(null);
-        return Result.ok(user);
+    @PreAuthorize("hasAuthority('sys:user')")
+    public Result<UserView> create(@Valid @RequestBody UserCreateRequest request) {
+        return Result.ok(userService.createUser(request));
     }
 
     @PutMapping("/{id}")
-    public Result<Void> update(@PathVariable Long id, @RequestBody SysUser user) {
-        user.setId(id);
-        // 密码走独立的修改接口，防止误把哈希覆盖
-        user.setPassword(null);
-        userService.updateById(user);
+    @PreAuthorize("hasAuthority('sys:user')")
+    public Result<Void> update(@PathVariable Long id, @Valid @RequestBody UserUpdateRequest request) {
+        userService.updateUser(id, request, currentUserId());
+        return Result.ok();
+    }
+
+    /** 管理员重置指定用户密码 */
+    @PutMapping("/{id}/password")
+    @PreAuthorize("hasAuthority('sys:user')")
+    public Result<Void> resetPassword(@PathVariable Long id, @Valid @RequestBody ResetPasswordRequest request) {
+        userService.resetPassword(id, request.getNewPassword());
+        return Result.ok();
+    }
+
+    /** 启用 / 停用 */
+    @PutMapping("/{id}/status")
+    @PreAuthorize("hasAuthority('sys:user')")
+    public Result<Void> updateStatus(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        userService.updateStatus(id, body.get("status"), currentUserId());
         return Result.ok();
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('sys:user')")
     public Result<Void> delete(@PathVariable Long id) {
-        userService.removeById(id);
+        userService.deleteUser(id, currentUserId());
         return Result.ok();
+    }
+
+    private Long currentUserId() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof Long userId) {
+            return userId;
+        }
+        throw new BusinessException(ErrorCode.UNAUTHORIZED);
     }
 }

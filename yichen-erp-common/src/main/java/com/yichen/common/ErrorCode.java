@@ -22,6 +22,7 @@ public enum ErrorCode {
     PASSWORD_ERROR(20002, "用户名或密码错误"),
     WEAK_PASSWORD(20003, "密码需至少 8 位，且同时包含字母和数字"),
     SAME_PASSWORD(20004, "新密码不能与原密码相同"),
+    USER_DISABLED(20005, "账号已停用，请联系管理员"),
 
     STOCK_NOT_ENOUGH(30001, "库存不足"),
     INVALID_DOC_STATUS(30002, "单据状态不允许此操作"),

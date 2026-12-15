@@ -23,6 +23,11 @@ export function listRoles(pageNum = 1, pageSize = 20) {
   return request.get('/v1/system/roles', { params: { pageNum, pageSize } })
 }
 
+/** 全部角色（用户管理页角色多选等下拉场景） */
+export function listAllRoles() {
+  return request.get('/v1/system/roles/all')
+}
+
 export function createRole(data: Role) {
   return request.post('/v1/system/roles', data)
 }

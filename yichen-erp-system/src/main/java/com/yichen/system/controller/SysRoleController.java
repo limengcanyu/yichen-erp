@@ -10,6 +10,7 @@ import com.yichen.system.entity.SysRole;
 import com.yichen.system.service.SysPermissionService;
 import com.yichen.system.service.SysRoleService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -27,6 +28,7 @@ public class SysRoleController {
     private final SysPermissionService permissionService;
 
     @GetMapping
+    @PreAuthorize("hasAuthority('sys:role')")
     public Result<IPage<SysRole>> list(@RequestParam(defaultValue = "1") long pageNum,
                                        @RequestParam(defaultValue = "20") long pageSize) {
         return Result.ok(roleService.page(new Page<>(pageNum, pageSize)));
@@ -34,11 +36,13 @@ public class SysRoleController {
 
     /** 全部角色（下拉选择用） */
     @GetMapping("/all")
+    @PreAuthorize("hasAnyAuthority('sys:role', 'sys:user')")
     public Result<List<SysRole>> all() {
         return Result.ok(roleService.list());
     }
 
     @PostMapping
+    @PreAuthorize("hasAuthority('sys:role')")
     public Result<SysRole> create(@RequestBody SysRole role) {
         if (role.getName() == null || role.getName().isBlank()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "角色名称不能为空");
@@ -60,6 +64,7 @@ public class SysRoleController {
     }
 
     @PutMapping("/{id}")
+    @PreAuthorize("hasAuthority('sys:role')")
     public Result<Void> update(@PathVariable Long id, @RequestBody SysRole role) {
         role.setId(id);
         role.setCode(null); // 编码创建后不允许修改，防止权限错乱
@@ -68,6 +73,7 @@ public class SysRoleController {
     }
 
     @DeleteMapping("/{id}")
+    @PreAuthorize("hasAuthority('sys:role')")
     public Result<Void> delete(@PathVariable Long id) {
         if (id == 1L) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "内置超级管理员角色不允许删除");
@@ -78,12 +84,14 @@ public class SysRoleController {
 
     /** 查询角色已绑定的权限 ID */
     @GetMapping("/{id}/permissionIds")
+    @PreAuthorize("hasAuthority('sys:role')")
     public Result<List<Long>> permissionIds(@PathVariable Long id) {
         return Result.ok(roleService.getPermissionIds(id));
     }
 
     /** 给角色分配权限（全量覆盖） */
     @PutMapping("/{id}/permissions")
+    @PreAuthorize("hasAuthority('sys:role')")
     public Result<Void> assignPermissions(@PathVariable Long id, @RequestBody Map<String, List<Long>> body) {
         roleService.assignPermissions(id, body.get("permissionIds"));
         return Result.ok();
@@ -91,6 +99,7 @@ public class SysRoleController {
 
     /** 给用户分配角色（全量覆盖） */
     @PutMapping("/assign-user/{userId}")
+    @PreAuthorize("hasAnyAuthority('sys:role', 'sys:user')")
     public Result<Void> assignUserRoles(@PathVariable Long userId, @RequestBody Map<String, List<Long>> body) {
         permissionService.assignUserRoles(userId, body.get("roleIds"));
         return Result.ok();
@@ -98,6 +107,7 @@ public class SysRoleController {
 
     /** 查询用户已绑定的角色 ID */
     @GetMapping("/user/{userId}/roleIds")
+    @PreAuthorize("hasAnyAuthority('sys:role', 'sys:user')")
     public Result<List<Long>> userRoleIds(@PathVariable Long userId) {
         return Result.ok(permissionService.getUserRoleIds(userId));
     }

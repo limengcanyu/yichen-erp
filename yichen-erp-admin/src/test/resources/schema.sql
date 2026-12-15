@@ -77,6 +77,17 @@ CREATE TABLE IF NOT EXISTS sys_role_permission (
 MERGE INTO sys_role (id, tenant_id, name, code, status, remark)
 KEY (id) VALUES (1, 1, '超级管理员', 'ADMIN', 'ENABLED', '内置超级管理员角色');
 
+-- 系统管理权限种子：测试用 admin 绑定角色 1 后需能拿到 sys:* 权限码
+MERGE INTO sys_permission (id, parent_id, name, code, type, path, sort_no) KEY (id)
+VALUES (10, 0, '系统管理', 'sys:manage', 'MENU', '/system', 1);
+MERGE INTO sys_permission (id, parent_id, name, code, type, path, sort_no) KEY (id)
+VALUES (11, 10, '用户管理', 'sys:user', 'MENU', '/system/users', 1);
+MERGE INTO sys_permission (id, parent_id, name, code, type, path, sort_no) KEY (id)
+VALUES (12, 10, '角色管理', 'sys:role', 'MENU', '/system/roles', 2);
+MERGE INTO sys_role_permission (id, role_id, permission_id) KEY (id) VALUES (1010, 1, 10);
+MERGE INTO sys_role_permission (id, role_id, permission_id) KEY (id) VALUES (1011, 1, 11);
+MERGE INTO sys_role_permission (id, role_id, permission_id) KEY (id) VALUES (1012, 1, 12);
+
 CREATE TABLE IF NOT EXISTS base_material (
     id BIGINT PRIMARY KEY,
     tenant_id BIGINT NOT NULL DEFAULT 0,

@@ -146,6 +146,14 @@ mvn test    # H2 内存库，无需 Docker
 - **驳回回草稿接口（采购/销售对称）**：REJECTED 单据原来只能靠 `update`（要完整表单）回 DRAFT，delete 又只允许 DRAFT，测试数据卡死；补 `POST /api/v1/{purchase|sales}/orders/{id}/reopen`（权限 `*:order:submit`），仅 REJECTED→DRAFT，前端在驳回态显示「回草稿」按钮（复用 doAction + `order-action:${row.id}` 锁）
   - **清空审核痕迹必须用 `LambdaUpdateWrapper` 显式 `.set(..., null)`**：MyBatis-Plus `updateById` 默认 NOT_NULL 策略会忽略 null，`setAuditorId(null)/setAuditTime(null)` 根本写不进库；先用 transition 的 updateById 改状态（保留乐观锁），再单独 UpdateWrapper 清空两列
   - 验收：后端 4 项集成测试（采购/销售各：REJECTED 回退清痕迹后可删 + 非法状态拒绝）+ 全部 13 项通过；浏览器 16 项（按钮显隐/审核痕迹清空/双击只发一次/非法状态拒绝）通过；遗留 2 张 REJECTED 测试单据已用新接口清理
+- **用户管理页（sys:user）**：V2 早有 `sys:user` 菜单种子，但只有示例 CRUD 且前端无页；补全为可用管理页
+  - 后端 `SysUserController` 全部方法加 `@PreAuthorize("hasAuthority('sys:user')")`；角色管理接口同步补权限（`/roles/all`、`assign-user`、`user/{id}/roleIds` 允许 `sys:role` 或 `sys:user`，其余 `sys:role`；权限树 `sys:role|sys:user`）
+  - `SysUserServiceImpl`：分页 `keyword` 匹配用户名/姓名/手机号 + `status` 精确筛选；返回 `UserView`（无 password，角色名批量查询）；新建/编辑事务内通过 `SysPermissionService.assignUserRoles` 全量覆盖角色，先校验角色 ID 在当前租户存在；`sys_org` 仍无前端页
+  - 密码规则收敛到 `util/PasswordPolicy.requireStrong`（8-64 位+字母数字），改密 / 新建 / 管理员重置共用；重置密码走独立 `PUT /system/users/{id}/password`，只更新 password 列不碰偏好
+  - 保护：内置 `admin` 不可停用/删除/移除超管角色；不可停用/删除当前登录账号（operatorId 从 SecurityContext 取）；停用账号登录返回新错误码 `USER_DISABLED(20005)`，且在校验密码通过后再判状态避免枚举
+  - 前端：`api/user.ts`、`views/system/UserList.vue`（筛选/新建/编辑角色多选/重置密码/启停/删除，统一 actionLock 锁与 catch 吞 reject）、路由与侧栏菜单；`store/user.ts` 持久化 `userId`（供判断「当前账号」置灰按钮）
+  - 测试坑：测试 schema 需补 `sys_permission`/`sys_role_permission` 种子（sys:manage/sys:user/sys:role 绑角色 1），否则 admin 的 JWT 无权限码导致 403/10003；MockMvc 读中文响应必须 `getContentAsString(StandardCharsets.UTF_8)`；`UserView` 无 password 字段时 `data.get("password")` 为 Java null 需先判空
+  - 验收：后端 15 项测试全过（新增 `UserManagementIntegrationTest` 2 项覆盖全生命周期 + 保护/权限/停用登录/防枚举）；浏览器 22 项（菜单/新建弱密码拦截/筛选/编辑/重置密码新旧生效/停用登录 20005/删除防重/无 JS 错误）全过；回归 regress 18 + money 9 + password 13 + submit-lock 37 + stock-snapshot 10 + reopen 16 全过；`vue-tsc` + build 通过
 - 端到端接口测试：`scripts/e2e-test.sh`（采购+库存 35 项）、`scripts/sales-e2e-test.sh`（销售线 24 项）、`scripts/inventory-e2e-test.sh`（库存进阶 34 项）、`scripts/finance-e2e-test.sh`（财务凭证 33 项）、`scripts/arap-e2e-test.sh`（应收应付 31 项）、`scripts/invoice-e2e-test.sh`（发票管理 41 项）、`scripts/openapi-e2e-test.sh`（开放平台 41 项）、`scripts/analysis-e2e-test.sh`（经营分析 34 项）、`scripts/openapi-write-e2e-test.sh`（开放平台写接口 29 项）全通过；凭据运行时从 Login.vue / 环境变量提取，避免明文
 - 基础设施：docker-compose（PG 15432 / Redis 16379 / 后端 18080）、CI、knife4j、H2 冒烟/集成测试
 - **界面美化阶段一+二（沉稳墨绿方案）**：新增 `styles/tokens.css`（墨绿色阶/中性灰/语义色/间距/圆角/阴影/动效令牌）+ `styles/theme.css`（覆盖 Element Plus CSS 变量实现全局换肤 + 全局基础样式/工具类），main.ts 引入；重写 Layout/Index.vue（墨绿侧栏+品牌区+折叠+顶栏用户区）、Login.vue（左品牌墙右表单+响应式）、Dashboard.vue（问候条+数据卡+概览进度条+快捷入口）、public/favicon.svg + index.html 引用；后续阶段三=列表/单据/报表逐页重排，阶段四=动效/空态/响应式打磨。浏览器逐页实测：API 业务错误 0 / JS 错误 0 / 错误提示 0
