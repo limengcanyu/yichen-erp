@@ -175,3 +175,21 @@ MES 补了领料发料单（`MR` 单号）后，复用现有 `POST /api/v1/open/
 - 仓库按业务拆开：`default-warehouse-id` = 成品仓，`default-issue-warehouse-id` = 原料仓，同一物料两仓互不影响
 
 **MES 侧**（提交见 yichen-mes）：`wo_material_issue` 头行 + V12 迁移 + `MATERIAL_ISSUED` 投递器分支 + 领料发料页；MES 61 个测试通过。
+
+## 2026-12-15 · M7-C 物料主数据拉取联调（ERP 侧仅开放应用 scope）
+
+MES 新增物料缓存表后，首次消费 ERP 的只读接口 `GET /api/v1/open/v1/base/materials`。ERP 侧**未改代码**，只给联调应用补了 `base:read`：
+
+```sql
+UPDATE sys_open_app SET scopes = 'inventory:write,base:read'
+WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
+```
+
+**联调证据**
+
+- ERP `base_material` 现存 10 条存活（另有 13 条逻辑删除，接口按 `deleted` 过滤不外发）
+- MES 定时同步（启动后 20s）+ 手动 `POST /api/v1/base/materials/sync` 均成功，MES `md_material` 正好 10 条，`watermark=2026-12-15T18:11:47.75914`
+- 增量验证：改一条物料后再次同步返回 `fetched=1, updated=1`，条数不变
+- 领料发料仍走 `inventory/outbound`：`MR202612150008` → ERP 流水 `biz_no=MR202612150008`、`biz_type=MES_ISSUE`、`quantity=-3`
+
+**提示**：开放平台应用的 scope 是数据（`sys_open_app.scopes`，逗号分隔），新增集成方向时先确认 scope 再排查签名问题——401 与 403 的区分就在这里。
