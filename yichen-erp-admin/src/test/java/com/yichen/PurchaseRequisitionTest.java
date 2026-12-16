@@ -285,6 +285,57 @@ class PurchaseRequisitionTest {
                 () -> openApiService.write(APP_KEY, noKey, "hash-x")).getCode());
     }
 
+    @Test
+    @DisplayName("M11-D 未提交的请购单可作废：关闭后不能再转单，重复关闭被拦")
+    void closeSubmittedRequisition() {
+        RequisitionWriteRequest req = new RequisitionWriteRequest();
+        req.setIdempotencyKey("MES-REQ-CLOSE");
+        req.setExternalNo("MES-BATCH-CLOSE");
+        req.setLines(openApiLines(new BigDecimal("12"), new BigDecimal("3")));
+        RequisitionWriteResponse response = openApiService.write(APP_KEY, req, "hash-close");
+
+        Long id = jdbc.queryForObject("SELECT id FROM pur_requisition WHERE doc_no = ?",
+                Long.class, response.getBizNo());
+        service.close(id);
+        assertEquals("CLOSED", jdbc.queryForObject(
+                "SELECT status FROM pur_requisition WHERE id = ?", String.class, id));
+
+        // 作废后不能再形成采购承诺
+        BusinessException convert = assertThrows(BusinessException.class,
+                () -> service.convert(id, SUPPLIER));
+        assertEquals(30002, convert.getCode());
+        // 重复作废要有明确提示，不能静默成功
+        BusinessException again = assertThrows(BusinessException.class, () -> service.close(id));
+        assertEquals(30002, again.getCode());
+        assertTrue(again.getMessage().contains("已关闭"));
+    }
+
+    @Test
+    @DisplayName("M11-D 驳回单可直接删除（明细一并删），草稿仍可删、已提交不可删")
+    void deleteRejectedRequisition() {
+        PurchaseRequisition rejected = service.create(
+                request(new BigDecimal("4"), BigDecimal.ONE, null, null));
+        service.submit(rejected.getId());
+        service.reject(rejected.getId());
+        service.delete(rejected.getId());
+        // 删后按 id 查不到（10004 不存在）
+        assertEquals(10004, assertThrows(BusinessException.class,
+                () -> service.detail(rejected.getId())).getCode());
+
+        Integer items = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM pur_requisition_item WHERE requisition_id = ? AND deleted = false",
+                Integer.class, rejected.getId());
+        assertEquals(0, items, "明细行必须一并删掉，不能留孤儿");
+
+        // 草稿照常可删（回归验证没有收紧）
+        PurchaseRequisition draft = service.create(
+                request(new BigDecimal("4"), BigDecimal.ONE, null, null));
+        service.delete(draft.getId());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM pur_requisition WHERE id = ? AND deleted = false",
+                Integer.class, draft.getId()));
+    }
+
     private List<RequisitionWriteRequest.Line> openApiLines(BigDecimal qty, BigDecimal price) {
         RequisitionWriteRequest.Line line = new RequisitionWriteRequest.Line();
         line.setMaterialId(MATERIAL_A);

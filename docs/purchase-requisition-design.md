@@ -40,15 +40,18 @@ Odoo 把 RFQ 当 `purchase.order` 的草稿态，是简化做法；SAP/用友/�
 ## 3. 状态机
 
 ```
-DRAFT ──submit──> SUBMITTED ──approve──> APPROVED ──convert──> CONVERTED ──close──> CLOSED
-  ↑                    │                     │
-  └──reopen── REJECTED <┘ reject              └──close──> CLOSED
+DRAFT ──submit──> SUBMITTED ──approve──> APPROVED ──convert──> CONVERTED
+  ↑                    │                     │                    │
+  └──reopen── REJECTED <┘ reject              │                    │
+                     │                        │                    │
+                     └────────close───────────┴────────close───────┴──> CLOSED
 ```
 
-- `DRAFT / REJECTED` 可改（改完回 `DRAFT`）、可删；
-- `SUBMITTED` 只能审批（批/驳）；
-- `APPROVED` 才能转采购订单；
-- `CONVERTED / CLOSED` 为终态（`CONVERTED` 仍可 `close` 表示业务结束）；
+- `DRAFT / REJECTED` 可改（改完回 `DRAFT`）、**可删**（M11-D：驳回单不用先回草稿也能删）；
+- `SUBMITTED` 可审批（批/驳）、**可作废**（M11-D：未转单也能关闭，对标 SAP PR 删除标记、用友/金蝶关闭）；
+- `APPROVED` 才能转采购订单；`SUBMITTED / APPROVED / CONVERTED` 均可 `close`；
+- `CLOSED` 为终态，再关闭提示「已关闭」；
+- `DRAFT` 不走关闭（直接删）、`REJECTED` 要求先回草稿或删除——避免「关掉的驳回单」这种无意义状态；
 - **MES 推送直接落 `SUBMITTED`**：调用方是系统不是人，草稿没有意义，直接进审批队列。
 
 ## 4. 转采购订单规则
@@ -108,10 +111,10 @@ DRAFT ──submit──> SUBMITTED ──approve──> APPROVED ──convert�
 - 列表：单号 / 来源（人工/ MES）/ 外部单号 / 需求日期 / 金额 / 状态 / 创建时间；
 - 筛选：关键字（单号、外部单号）、状态、来源；
 - 新建/编辑抽屉：需求日期、备注、明细行（选物料带名称单位，数量、建议单价、自动算金额）；
-- 操作：提交、审批、驳回、回草稿、转采购订单（弹窗选供应商）、关闭、删除；
+- 操作：提交、审批、驳回、回草稿、转采购订单（弹窗选供应商）、作废/关闭、删除；`SUBMITTED` 行按钮文案是「作废」并带二次确认（说明作废后不能再转单），`REJECTED` 行可直接删除；
 - 转单成功后用 `ElMessage` 提示带出 PO 单号，列表状态变 `CONVERTED`。
 
-## 8. 测试（`PurchaseRequisitionTest`，号段 `88_0*`，7 例）
+## 8. 测试（`PurchaseRequisitionTest`，号段 `88_0*`，9 例）
 
 | 用例 | 断言 |
 |---|---|

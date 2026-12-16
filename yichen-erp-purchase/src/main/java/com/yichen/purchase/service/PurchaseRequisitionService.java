@@ -152,8 +152,10 @@ public class PurchaseRequisitionService {
     @Transactional
     public void delete(Long id) {
         PurchaseRequisition requisition = requireRequisition(id);
-        if (!DRAFT.equals(requisition.getStatus())) {
-            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的请购单才能删除");
+        // 未进入流程的脏单才允许物理删除：草稿，或已驳回（尚未回草稿重新编辑）
+        if (!DRAFT.equals(requisition.getStatus()) && !REJECTED.equals(requisition.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "单据状态为 " + requisition.getStatus() + "，只有草稿/被驳回的请购单才能删除");
         }
         itemMapper.delete(new LambdaQueryWrapper<PurchaseRequisitionItem>()
                 .eq(PurchaseRequisitionItem::getRequisitionId, id));
@@ -249,12 +251,26 @@ public class PurchaseRequisitionService {
         return order;
     }
 
+    /**
+     * 作废/关闭：对标 SAP PR 的删除标记与用友/金蝶的关闭——只要没形成采购承诺或已转单，
+     * 都允许关闭；草稿直接删除、驳回单先回草稿或直接删除，不做「关闭」这个中间态。
+     */
     @Transactional
     public void close(Long id) {
         PurchaseRequisition requisition = requireRequisition(id);
-        if (!APPROVED.equals(requisition.getStatus()) && !CONVERTED.equals(requisition.getStatus())) {
+        String status = requisition.getStatus();
+        if (CLOSED.equals(status)) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "该请购单已关闭，无需重复操作");
+        }
+        if (DRAFT.equals(status)) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "草稿状态的请购单请直接删除");
+        }
+        if (REJECTED.equals(status)) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "被驳回的请购单请先回草稿或直接删除");
+        }
+        if (!SUBMITTED.equals(status) && !APPROVED.equals(status) && !CONVERTED.equals(status)) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
-                    "单据状态为 " + requisition.getStatus() + "，不允许关闭");
+                    "单据状态为 " + status + "，不允许关闭");
         }
         requisition.setStatus(CLOSED);
         requisitionMapper.updateById(requisition);
@@ -381,14 +397,12 @@ public class PurchaseRequisitionService {
     /** 单号：PR + yyyyMMdd + 3 位流水（与 PO 一致） */
     private String generateDocNo() {
         String prefix = "PR" + LocalDate.now().format(DOC_DATE_FMT) + "-";
-        PurchaseRequisition max = requisitionMapper.selectOne(new LambdaQueryWrapper<PurchaseRequisition>()
-                .likeRight(PurchaseRequisition::getDocNo, prefix)
-                .orderByDesc(PurchaseRequisition::getDocNo)
-                .last("LIMIT 1"));
+        // 必须含已逻辑删除的单据：唯一索引 (tenant_id, doc_no) 不区分 deleted
+        String maxDocNo = requisitionMapper.selectMaxDocNoIncludeDeleted(prefix);
         int seq = 1;
-        if (max != null && max.getDocNo() != null) {
+        if (maxDocNo != null) {
             try {
-                seq = Integer.parseInt(max.getDocNo().substring(prefix.length())) + 1;
+                seq = Integer.parseInt(maxDocNo.substring(prefix.length())) + 1;
             } catch (NumberFormatException ignored) {
             }
         }

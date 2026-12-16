@@ -76,11 +76,12 @@
             link type="success" @click="openConvert(row)"
           >转采购订单</el-button>
           <el-button
-            v-if="hasPerm('purchase:requisition:convert') && (row.status === 'APPROVED' || row.status === 'CONVERTED')"
-            link type="info" :loading="isBusy('req-action:' + row.id)" @click="doAction(closeRequisition, row, '已关闭')"
-          >关闭</el-button>
+            v-if="hasPerm('purchase:requisition:convert')
+              && (row.status === 'SUBMITTED' || row.status === 'APPROVED' || row.status === 'CONVERTED')"
+            link type="info" :loading="isBusy('req-action:' + row.id)" @click="handleClose(row)"
+          >{{ row.status === 'SUBMITTED' ? '作废' : '关闭' }}</el-button>
           <el-button
-            v-if="hasPerm('purchase:requisition:delete') && row.status === 'DRAFT'"
+            v-if="hasPerm('purchase:requisition:delete') && (row.status === 'DRAFT' || row.status === 'REJECTED')"
             link type="danger" :loading="isBusy('delete:' + row.id)" @click="handleDelete(row)"
           >删除</el-button>
         </template>
@@ -434,6 +435,23 @@ async function doActionRaw(fn: (id: number) => Promise<any>, row: PurchaseRequis
 
 const doAction = (fn: (id: number) => Promise<any>, row: any, successMsg: string) =>
   runLocked('req-action:' + row.id, () => doActionRaw(fn, row, successMsg))
+
+/** 作废/关闭要先确认：已提交的单据作废后不能再转采购订单 */
+async function handleClose(row: PurchaseRequisition) {
+  const isVoid = row.status === 'SUBMITTED'
+  try {
+    await ElMessageBox.confirm(
+      isVoid
+        ? `作废后「${row.docNo}」不能再转采购订单，确认作废？`
+        : `关闭「${row.docNo}」后将不再参与后续采购，确认关闭？`,
+      isVoid ? '作废请购单' : '关闭请购单',
+      { type: 'warning' }
+    )
+  } catch {
+    return
+  }
+  await doAction(closeRequisition, row, isVoid ? '已作废' : '已关闭')
+}
 
 function openConvert(row: PurchaseRequisition) {
   convertTarget.value = row

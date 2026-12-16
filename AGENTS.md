@@ -121,6 +121,8 @@ mvn test    # H2 内存库，无需 Docker
 14. **scoped 样式里覆盖 el-menu 折叠态要写 `.side-menu.el-menu--collapse :deep(...)`**：`el-menu` 同时带 `side-menu` 和 `el-menu--collapse` 两个类，写成 `.side-menu :deep(.el-menu--collapse .el-menu-item)` 是后代选择器，永远匹配不到
 15. **`sys_org` 必须补 `doc_no`**：实体继承 `BaseEntity` 后 MyBatis-Plus 的默认查询会 SELECT 全部映射列，V1 的 `sys_org` 没有 `doc_no` 直接 500（`Unknown column`）。V20 已补列，与 V2 给 `sys_role` 补 `doc_no` 同因——**新建继承 BaseEntity 的实体前，先对一遍 DDL 列**
 16. **`updateById` 会跳过 null，清空字段要显式 set**：组织页把子节点改成根节点（`parentId=null`）时 `updateById` 静默不生效，必须再补一次 `lambdaUpdate().set(列, null)`；备注同理
+17. **逻辑删除会让「当天单号最大值」回退，下一张单直接撞唯一索引**：`BaseMapper` 查询带 `deleted = false`，删掉当天最后一张 `PR` 后 `max(doc_no)` 又指回上一条，而 `uk_pur_requisition_doc_no` 不区分 `deleted`，insert 直接 `DuplicateKeyException`（M11-D 加「驳回单可删」后第一次踩到）。单号生成必须走自定义 `@Select`（如 `PurchaseRequisitionMapper.selectMaxDocNoIncludeDeleted`）把已删行算进去；其它按 max 生成的单据（PO/MI/MO…）同样有此隐患，改到哪张查哪张
+18. **作废（关闭）与删除是两个层次，别混着放开**：`close` 放开到 `SUBMITTED/APPROVED/CONVERTED`，`delete` 只放开到 `DRAFT/REJECTED`——已提交的单据必须在台账里留痕，否则审计追不到。状态守卫的报错文案要按状态分开写（草稿请直接删除 / 已关闭请勿重复），统一一句「不允许关闭」会让用户没法处理
 
 ## 7. 当前进度（2026-12-16）
 
@@ -128,7 +130,7 @@ mvn test    # H2 内存库，无需 Docker
 
 **基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、24 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
-**验证手段**：49 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：51 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -172,6 +174,7 @@ mvn test    # H2 内存库，无需 Docker
 - [x] 核心业务集成测试：`CoreBusinessFlowTest` 5 用例——订单状态机全流转、入库移动加权成本、超收先审先得、出库不足、凭证借贷平衡/幂等/应付联动（提交 `c3ea6fb`）
 - [x] 操作审计日志：`sys_oper_log` 表（V19）+ 控制器层切面自动记录写操作 + 查询页 `/system/oper-logs`——脱敏、失败留痕、5 个用例 + 14 条浏览器断言（提交 `4d5686c`）
 - [x] 采购申请（请购单 pur_requisition）：状态机 + 转采购订单 + 开放平台 MES 推送（V22 + 权限 116–121，49 tests）
+- [x] 请购单作废口径（M11-D，无迁移）：`close` 放开到 `SUBMITTED/APPROVED/CONVERTED`（未转单也能作废，对标 SAP PR 删除标记与用友/金蝶关闭）、`delete` 放开到 `DRAFT/REJECTED`；`SUBMITTED` 行按钮文案「作废」+ 二次确认说明不可再转单，`REJECTED` 行可直接删；顺带修掉「逻辑删除后单号回退撞唯一索引」（`selectMaxDocNoIncludeDeleted`，51 tests）
 - [x] 组织架构页（sys:org）：组织树 CRUD（防成环 / 删除保护）+ 用户「所属组织」下拉（提交 `ed21d3d`）
 
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
