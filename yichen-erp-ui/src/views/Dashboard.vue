@@ -107,6 +107,48 @@
       </el-col>
     </el-row>
 
+
+    <!-- 采购到货提醒：直接吃 M12-D 的 delivery-alerts，口径只有一处实现 -->
+    <div class="panel delivery-panel">
+      <div class="panel-head">
+        <div class="panel-title">
+          <span class="title-mark"></span>采购到货提醒
+          <template v-if="!loading">
+            <el-tag v-if="overdueLines" type="danger" size="small" effect="light" class="dl-tag">逾期 {{ overdueLines }} 行</el-tag>
+            <el-tag v-if="dueSoonLines" type="warning" size="small" effect="light" class="dl-tag">{{ dueSoonLines }} 行 7 日内到期</el-tag>
+          </template>
+        </div>
+        <el-button link type="primary" @click="$router.push('/purchase/orders?deliveryStatus=OVERDUE')">查看全部 →</el-button>
+      </div>
+      <el-table :data="deliveryAlerts" :size="narrow ? 'small' : 'large'" border class="order-table">
+        <el-table-column label="单号" min-width="150">
+          <template #default="{ row }">
+            <el-button link type="primary" class="mono doc-no" @click="$router.push('/purchase/orders?keyword=' + row.orderNo)">
+              {{ row.orderNo }}
+            </el-button>
+          </template>
+        </el-table-column>
+        <el-table-column v-if="!narrow" prop="supplierName" label="供应商" min-width="130" show-overflow-tooltip />
+        <el-table-column label="物料" min-width="150">
+          <template #default="{ row }">{{ row.materialCode }} - {{ row.materialName }}</template>
+        </el-table-column>
+        <el-table-column label="未收" width="100" align="right">
+          <template #default="{ row }"><span class="mono">{{ qty(row.openQty) }}</span></template>
+        </el-table-column>
+        <el-table-column prop="deliveryDate" label="交期" width="120" />
+        <el-table-column label="提醒" width="120" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.alertStatus === 'OVERDUE'" type="danger" size="small" effect="light">逾期 {{ row.daysDiff }} 天</el-tag>
+            <el-tag v-else type="warning" size="small" effect="light">{{ -row.daysDiff }} 天后到期</el-tag>
+          </template>
+        </el-table-column>
+        <template #empty>
+          <TableSkeleton v-if="loading" :rows="3" :cols="narrow ? 3 : 6" />
+          <span v-else class="dl-empty">近期没有到货提醒</span>
+        </template>
+      </el-table>
+    </div>
+
     <!-- 快捷入口 -->
     <div class="quick-panel">
       <div class="panel-head"><div class="panel-title"><span class="title-mark"></span>快捷入口</div></div>
@@ -130,6 +172,7 @@ import { listSalesOrders } from '@/api/sales'
 import { listStocks, listWarnings } from '@/api/inventory'
 import { listReceivables, profitReport } from '@/api/finance'
 import { customerApi, supplierApi } from '@/api/base'
+import { listDeliveryAlerts } from '@/api/purchase'
 import { useUserStore } from '@/store/user'
 import { money } from '@/utils/format'
 
@@ -143,6 +186,10 @@ syncNarrow()
 mq.addEventListener('change', syncNarrow)
 onUnmounted(() => mq.removeEventListener('change', syncNarrow))
 const recentSales = ref<any[]>([])
+const deliveryAlerts = ref<any[]>([])
+const overdueLines = ref(0)
+const dueSoonLines = ref(0)
+const qty = (v: any) => Number(v || 0).toLocaleString('zh-CN', { maximumFractionDigits: 4 })
 const profit = ref<any>({ revenue: 0, cost: 0, grossProfit: 0, margin: 0 })
 const warningCount = ref(0)
 const receivableTotal = ref(0)
@@ -205,6 +252,12 @@ onMounted(async () => {
   stockSku.value = stocks.length
   stockQty.value = stocks.reduce((sum: number, r: any) => sum + Number(r.quantity || 0), 0)
 
+  // 到货提醒独立降级：接口挂了不拖垮工作台其余部分
+  const alerts = (await safe(() => listDeliveryAlerts(7), [])) as any[]
+  deliveryAlerts.value = alerts.slice(0, 6)
+  overdueLines.value = alerts.filter(a => a.alertStatus === 'OVERDUE').length
+  dueSoonLines.value = alerts.filter(a => a.alertStatus === 'DUE_SOON').length
+
   const [po, ro, ic, it] = await Promise.all([
     safe(() => import('@/api/purchase').then(m => m.listOrders({ pageNum: 1, pageSize: 100 })), emptyPage),
     safe(() => listSalesOrders({ pageNum: 1, pageSize: 100 }), emptyPage),
@@ -224,6 +277,11 @@ onMounted(async () => {
 
 <style scoped>
 .dashboard { max-width: 1500px; }
+
+/* 采购到货提醒 */
+.delivery-panel { margin-top: var(--space-4); }
+.dl-tag { margin-left: 8px; }
+.dl-empty { color: var(--text-secondary); font-size: 13px; }
 
 /* 问候条 */
 .greeting { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--space-6); }

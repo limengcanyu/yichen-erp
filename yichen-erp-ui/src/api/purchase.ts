@@ -40,6 +40,27 @@ export interface OrderPageParams {
   status?: string
 }
 
+/** 到货提醒（工作台/催货清单）：逾期 + N 日内到期，行级 */
+export interface DeliveryAlert {
+  orderId: number
+  orderNo: string
+  supplierId?: number
+  supplierName?: string
+  deliveryDate?: string
+  alertStatus?: 'OVERDUE' | 'DUE_SOON'
+  daysDiff?: number
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  quantity?: number
+  receivedQty?: number
+  openQty?: number
+}
+
+export function listDeliveryAlerts(days = 7) {
+  return request.get('/v1/purchase/orders/delivery-alerts', { params: { days } })
+}
+
 export function listOrders(params: OrderPageParams) {
   return request.get('/v1/purchase/orders', { params })
 }

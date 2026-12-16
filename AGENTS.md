@@ -185,6 +185,7 @@ mvn test    # H2 内存库，无需 Docker
 - [x] 开放平台采购在途回读（M12-B，无迁移）：`GET /api/v1/open/v1/purchase/in-transit?materialIds=`（`SCOPE_purchase:read`，最多 50 个）返回「已审核 PO 未收货差额 + 未转单 PR 量」，只回有在途的物料；MES 用它扣减建议采购量，避免隔天重复下采购单（55 tests）
 - [x] 请购单按默认供应商拆单转单（M12-C，V23）：物料 `default_supplier_id` + PR `converted_order_nos`；`POST /purchase/requisitions/{id}/convert-auto` 按供应商拆成多张 PO，缺默认供应商整体拒绝并点名物料；进度回查按 `converted_order_nos` 聚合全部关联 PO（58 tests）
 - [x] 采购交期与到货逾期提醒（M12-D，V24）：物料 `lead_time_days` + 行级 `delivery_date`（头级冗余取最早）+ `GET /purchase/orders/delivery-alerts`；列表 `deliveryStatus=OVERDUE|DUE_SOON`，逾期只算已审批且未收完（61 tests）
+- [x] 工作台「采购到货提醒」面板（M12-E，无迁移）：复用 `delivery-alerts`，汇总逾期/临期行数 + 前 6 行明细（单号可跳列表）+「查看全部」带 `deliveryStatus=OVERDUE`；接口失败静默降级
 - [x] 组织架构页（sys:org）：组织树 CRUD（防成环 / 删除保护）+ 用户「所属组织」下拉（提交 `ed21d3d`）
 
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。

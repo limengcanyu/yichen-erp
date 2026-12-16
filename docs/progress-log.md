@@ -332,3 +332,14 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 前端：列表加「到货状态」筛选与「交期」列（逾期显示红色标签）、明细行加交期日期选择、详情明细加「已收/交期」
 - 坑：只改头表 `delivery_date` 不改行会自相矛盾（真机验收时踩到，改数据要两头一起改）；Element Plus 日期选择器的 placeholder 在 input 属性里，`innerText` 读不到
 - 验收：ERP 61 个 `@Test` 全绿（新增 `PurchaseDeliveryTest` 3 例）；真机 MAT-002 提前期 7 → 建单 `PO20261216-009` 交期 2026-12-23；`PO20261216-002` 交期改昨天后 `deliveryStatus=OVERDUE` 命中 `overdueDays=1 / openQty=314`，`delivery-alerts` 返回 `OVERDUE / MAT-002 / 314`；浏览器 13 条断言全 PASS
+
+## 2026-12-16 · 工作台「采购到货提醒」面板（M12-E）
+
+设计：`docs/dashboard-delivery-card-design.md`。M12-D 有了逾期数据，但要点进采购订单页才看得到；工作台此前只有「最近销售订单 / 经营概览」，采购侧没人盯。
+
+- 零新接口：面板直接吃 `GET /purchase/orders/delivery-alerts?days=7`，逾期口径只有一处实现，不在前端重算
+- 位置：放在「最近销售订单 / 经营概览」之后、快捷入口之前，全宽通栏；标题右侧汇总 chips（逾期 N 行 / M 行 7 日内到期）+「查看全部 →」跳 `/purchase/orders?deliveryStatus=OVERDUE`
+- 明细：单号（点击跳 `?keyword=<单号>`）/ 供应商 / 物料 / 未收 / 交期 / 提醒（逾期红色「逾期 N 天」、临期橙色「N 天后到期」），只显示前 6 行；空态「近期没有到货提醒」
+- 降级：走现有 `safe()`，接口失败静默成 `[]`，不拖垮工作台其余卡片；窄屏隐藏供应商列
+- 验收：前端 `npm run build` 通过；浏览器 12 条断言全 PASS（面板存在、汇总「逾期 1 行」、明细 `PO20261216-002 / MAT-002 / 314 / 逾期 1 天`、「查看全部」跳转带 `deliveryStatus=OVERDUE` 且筛出该单、点单号跳 `?keyword=`、0 pageerror）；清空 PO 交期后空态文案出现，验完已恢复数据
+
