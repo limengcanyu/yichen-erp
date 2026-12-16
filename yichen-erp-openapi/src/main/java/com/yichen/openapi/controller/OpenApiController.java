@@ -8,6 +8,7 @@ import com.yichen.common.Result;
 import com.yichen.framework.config.TenantContext;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.openapi.dto.OpenPage;
+import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.openapi.service.OpenApiQueryService;
 import com.yichen.purchase.entity.PurchaseOrder;
@@ -119,6 +120,19 @@ public class OpenApiController {
             @RequestParam(defaultValue = "") String docNos) {
         List<String> wanted = docNos.isBlank() ? List.of() : List.of(docNos.split(","));
         return Result.ok(queryService.requisitionProgress(wanted));
+    }
+
+    /**
+     * 采购在途（MES 算建议采购量）：按物料批量，最多 50 个；只返回有在途的物料。
+     */
+    @GetMapping("/purchase/in-transit")
+    @PreAuthorize("hasAuthority('SCOPE_purchase:read')")
+    public Result<List<PurchaseInTransitView>> purchaseInTransit(
+            @RequestParam(defaultValue = "") String materialIds) {
+        List<Long> wanted = materialIds.isBlank() ? List.of()
+                : java.util.Arrays.stream(materialIds.split(",")).map(String::trim)
+                        .filter(s -> !s.isEmpty()).map(Long::valueOf).toList();
+        return Result.ok(queryService.purchaseInTransit(wanted));
     }
 
     @GetMapping("/sales/orders")

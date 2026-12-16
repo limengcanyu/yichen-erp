@@ -178,3 +178,20 @@ MES 推完请购单后要回看进展，ERP 增加一个只读批量接口（不
 **为什么按物料对齐**：一张 PR 未来可能部分转多张 PO，用 PO 总量会错配；按物料取交集，多转一张也不虚增。
 
 测试（`PurchaseRequisitionTest` +2，共 11 例）：状态流转（SUBMITTED → CONVERTED 带 PO 号、MISSING）与按物料对齐（干扰物料入库 100 不计入）。真机：`PR20261216-006` 审核转单得 `PO20261216-002`，真实部分收货 100 件后接口回 `CONVERTED / PO20261216-002 / 100.0000`。
+
+## 13. 采购在途回读（M12-B，只读）
+
+MES 算建议采购量要扣「已下单未到货」，ERP 提供按物料批量查在途：
+
+`GET /api/v1/open/v1/purchase/in-transit?materialIds=…`，`SCOPE_purchase:read`，最多 50 个物料，只返回有在途的物料。
+
+| 字段 | 口径 |
+|---|---|
+| `purchaseOrderQty` | `purchase_order.status=APPROVED` 且行 `quantity > received_qty` 的差额合计（草稿/驳回/关闭不算） |
+| `requisitionQty` | `pur_requisition.status ∈ (SUBMITTED, APPROVED)` 的行数量（已转单交给 PO，不重复） |
+| `inTransitQty` | 两者相加 |
+| `openOrderCount` | 涉及采购订单张数 |
+
+实现细节：先按状态取 PO/PR 头 id，再按行 `in(orderId) + in(materialId) + apply("quantity > COALESCE(received_qty,0)")` 聚合——不手写 join SQL，租户拦截器照常生效。
+
+测试（`PurchaseInTransitTest` 2 例，号段 `88040*`）：PO 部分收货 414/100 → 314、第二张 PO 再 6 → 320 且张数 2；SUBMITTED PR 12、APPROVED PR 7 各算一次；草稿 PO、CLOSED/CONVERTED PR、已收满行都不算；无在途物料不返回。真机：`PO20261216-002` 订 414 收 100 → `purchaseOrderQty=314.0000`。

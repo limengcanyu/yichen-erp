@@ -15,6 +15,7 @@ import com.yichen.common.ErrorCode;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.mapper.InvStockMapper;
 import com.yichen.openapi.dto.OpenPage;
+import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.purchase.entity.PurchaseOrderItem;
@@ -35,6 +36,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -231,6 +233,78 @@ public class OpenApiQueryService {
             result.put(docNo, view);
         }
         return new ArrayList<>(result.values());
+    }
+
+    /**
+     * 采购在途：已审核未收货的 PO 差额 + 未转单的 PR 量，按物料聚合。
+     *
+     * <p>只回有在途的物料——「没返回」比「返回 0」更能表达「不需要看这一行」，
+     * 但也意味着调用方必须把接口失败与真正无在途分开处理（MES 侧用 inTransitUnknown 标记）。
+     */
+    public List<PurchaseInTransitView> purchaseInTransit(List<Long> materialIds) {
+        List<Long> wanted = materialIds == null ? List.of() : materialIds.stream()
+                .filter(java.util.Objects::nonNull)
+                .distinct()
+                .limit(50)
+                .toList();
+        if (wanted.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, BigDecimal> orderQty = new HashMap<>();
+        Map<Long, Set<Long>> orderIdsByMaterial = new HashMap<>();
+
+        // PO：已审核且行未收满，差额即未到货量
+        List<Long> approvedOrderIds = purchaseOrderMapper.selectList(
+                        new LambdaQueryWrapper<PurchaseOrder>().eq(PurchaseOrder::getStatus, "APPROVED")
+                                .select(PurchaseOrder::getId))
+                .stream().map(PurchaseOrder::getId).toList();
+        if (!approvedOrderIds.isEmpty()) {
+            for (PurchaseOrderItem item : purchaseOrderItemMapper.selectList(
+                    new LambdaQueryWrapper<PurchaseOrderItem>()
+                            .in(PurchaseOrderItem::getOrderId, approvedOrderIds)
+                            .in(PurchaseOrderItem::getMaterialId, wanted)
+                            .apply("quantity > COALESCE(received_qty, 0)"))) {
+                BigDecimal diff = item.getQuantity()
+                        .subtract(item.getReceivedQty() == null ? BigDecimal.ZERO : item.getReceivedQty());
+                orderQty.merge(item.getMaterialId(), diff, BigDecimal::add);
+                orderIdsByMaterial.computeIfAbsent(item.getMaterialId(), k -> new HashSet<>()).add(item.getOrderId());
+            }
+        }
+
+        // PR：待审批/已审批都还没变成 PO，按全量算；已转单的交给 PO，不重复
+        Map<Long, BigDecimal> requisitionQty = new HashMap<>();
+        List<Long> openRequisitionIds = requisitionMapper.selectList(
+                        new LambdaQueryWrapper<PurchaseRequisition>()
+                                .in(PurchaseRequisition::getStatus, List.of("SUBMITTED", "APPROVED"))
+                                .select(PurchaseRequisition::getId))
+                .stream().map(PurchaseRequisition::getId).toList();
+        if (!openRequisitionIds.isEmpty()) {
+            for (PurchaseRequisitionItem item : requisitionItemMapper.selectList(
+                    new LambdaQueryWrapper<PurchaseRequisitionItem>()
+                            .in(PurchaseRequisitionItem::getRequisitionId, openRequisitionIds)
+                            .in(PurchaseRequisitionItem::getMaterialId, wanted))) {
+                requisitionQty.merge(item.getMaterialId(),
+                        item.getQuantity() == null ? BigDecimal.ZERO : item.getQuantity(), BigDecimal::add);
+            }
+        }
+
+        List<PurchaseInTransitView> result = new ArrayList<>();
+        for (Long materialId : wanted) {
+            BigDecimal po = orderQty.getOrDefault(materialId, BigDecimal.ZERO);
+            BigDecimal pr = requisitionQty.getOrDefault(materialId, BigDecimal.ZERO);
+            BigDecimal total = po.add(pr);
+            if (total.compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            PurchaseInTransitView view = new PurchaseInTransitView();
+            view.setMaterialId(materialId);
+            view.setPurchaseOrderQty(po);
+            view.setRequisitionQty(pr);
+            view.setInTransitQty(total);
+            view.setOpenOrderCount(orderIdsByMaterial.getOrDefault(materialId, Set.of()).size());
+            result.add(view);
+        }
+        return result;
     }
 
     private RequisitionProgressView missing(String docNo) {
