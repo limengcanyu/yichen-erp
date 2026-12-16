@@ -357,4 +357,25 @@ class CoreBusinessFlowTest {
         assertEquals(0, new BigDecimal(expected).compareTo(actual),
                 "期望 " + expected + "，实际 " + actual.toPlainString());
     }
+
+    @Test
+    @DisplayName("M12-I 入库单列表回填来源采购订单号，可按订单号筛选，查不到返回空页")
+    void receiveListShowsSourceOrder() {
+        PurchaseOrder order = approvedOrder("10", "10");
+        PurchaseReceive receive = newReceive(order.getId(), "4");
+
+        List<PurchaseReceive> rows = receiveService.page(1, 20, null, null, null).getRecords();
+        PurchaseReceive hit = rows.stream().filter(r -> r.getId().equals(receive.getId())).findFirst().orElse(null);
+        assertNotNull(hit, "新建的入库单应在列表里");
+        assertEquals(order.getDocNo(), hit.getOrderNo(), "列表要回填来源采购订单号");
+        assertEquals(order.getDocNo(), receiveService.detail(receive.getId()).getReceive().getOrderNo(),
+                "详情也要带来源订单号");
+
+        List<Long> byOrder = receiveService.page(1, 20, null, null, order.getDocNo()).getRecords()
+                .stream().map(PurchaseReceive::getId).toList();
+        assertTrue(byOrder.contains(receive.getId()), "按采购订单号应筛到该入库单");
+
+        assertTrue(receiveService.page(1, 20, null, null, "PO-不存在").getRecords().isEmpty(),
+                "订单号查不到时返回空页，不能退化成不筛");
+    }
 }

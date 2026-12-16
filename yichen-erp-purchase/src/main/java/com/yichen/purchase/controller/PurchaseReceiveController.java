@@ -25,8 +25,9 @@ public class PurchaseReceiveController {
     public Result<IPage<PurchaseReceive>> list(@RequestParam(defaultValue = "1") long pageNum,
                                                @RequestParam(defaultValue = "20") long pageSize,
                                                @RequestParam(required = false) String keyword,
-                                               @RequestParam(required = false) String status) {
-        return Result.ok(receiveService.page(pageNum, pageSize, keyword, status));
+                                               @RequestParam(required = false) String status,
+                                               @RequestParam(required = false) String orderNo) {
+        return Result.ok(receiveService.page(pageNum, pageSize, keyword, status, orderNo));
     }
 
     @GetMapping("/{id}")

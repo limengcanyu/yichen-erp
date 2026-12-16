@@ -367,3 +367,12 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 前端：工具栏「来源请购单」筛选（入 `useListQuery`，刷新可保持）、表格「来源请购单」列（有值成链接，点击跳 `/purchase/requisitions?keyword=<单号>`；无值显示 `-`）、CSV 加同名列
 - 坑：「来源」这类关系字段塞进创建 DTO 等于开放伪造入口；靠 remark 传语义的历史数据一旦改文案就断链，新功能一律落列
 - 验收：ERP 67 个 `@Test` 全绿（`PurchaseRequisitionTest` +1 覆盖来源写入/手工单为空/按来源筛选/拆单全指向同一请购单）、前端 `npm run build` 通过；真机 `PR20261216-016` 剩余 54 里再转 7 → `PO20261216-019` 直接带 `sourcePrNo=PR20261216-016`，按该单号筛出 2 张单、手工单 `PO20261216-009` 来源为空；浏览器 9 条断言全 PASS
+## 2026-12-16 · 采购入库单可回溯采购订单（M12-I）
+
+设计：`docs/receive-source-order-design.md`。M12-H 补上 PO→PR 之后，链条最后一环仍断：入库单列表看不出这批货是哪张 PO 来的，只能点开详情再人工去订单页搜。
+
+- 零迁移：`purchase_receive.order_id`（头）/ `order_item_id`（行）从 V5 就在，审核回写 `received_qty` 也靠它，缺的只是展示
+- 为什么不加 `source_order_no` 冗余列：入库单与订单 1:1，加冗余只多一个同步点；用 `@TableField(exist=false)` 展示字段 + 一次 `selectBatchIds` 批量回填（不 N+1）
+- 筛选 `GET /purchase/receives?orderNo=`：两跳（先按 `doc_no like` 查订单拿 id，再 `in`）；**订单号查不到直接返回空页**，不退化成不筛
+- 前端：工具栏「来源采购订单」输入、「入库单号」后加「采购订单」列（链接跳 `/purchase/orders?keyword=`）、详情抽屉补「采购订单」描述项
+- 验收：ERP 68 个 `@Test` 全绿（`CoreBusinessFlowTest` +1：列表/详情回填 orderNo、按订单号筛到、不存在单号返回空页）、前端 `npm run build` 通过；真机 `RK20261216-001 → PO20261216-002`、`PO20261214-013` 一单两批（`RK-012/013`）都能筛到、`PO-NOPE` 返回 total 0；浏览器 10 条断言全 PASS

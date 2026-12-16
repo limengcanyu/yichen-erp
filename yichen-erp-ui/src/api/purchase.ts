@@ -122,6 +122,8 @@ export interface PurchaseReceive {
   id?: number
   docNo?: string
   orderId?: number
+  /** 来源采购订单号（后端回填，展示用） */
+  orderNo?: string
   supplierId?: number
   warehouseId?: number
   receiveDate?: string
@@ -132,7 +134,7 @@ export interface PurchaseReceive {
   items?: ReceiveItem[]
 }
 
-export function listReceives(params: { pageNum: number; pageSize: number; keyword?: string; status?: string }) {
+export function listReceives(params: { pageNum: number; pageSize: number; keyword?: string; status?: string; orderNo?: string }) {
   return request.get('/v1/purchase/receives', { params })
 }
 

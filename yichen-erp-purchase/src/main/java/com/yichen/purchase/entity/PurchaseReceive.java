@@ -17,6 +17,10 @@ import java.time.LocalDateTime;
 @TableName("purchase_receive")
 public class PurchaseReceive extends BaseEntity {
     private Long orderId;
+
+    /** 展示字段：来源采购订单号（列表/详情回填，不落库） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String orderNo;
     private Long supplierId;
     private Long warehouseId;
     private LocalDate receiveDate;
