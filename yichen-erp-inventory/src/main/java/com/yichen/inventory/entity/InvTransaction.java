@@ -25,5 +25,11 @@ public class InvTransaction extends BaseEntity {
     private BigDecimal quantity;
     private BigDecimal costAmount;
     private BigDecimal balanceQty;
+
+    /** 质量结论：QUALIFIED 合格 / CONCESSION 让步接收 / UNQUALIFIED 不合格 / UNINSPECTED 未检验 */
+    private String qualityStatus;
+
+    /** 来源系统检验单号 */
+    private String inspectionNo;
     private LocalDateTime transTime;
 }

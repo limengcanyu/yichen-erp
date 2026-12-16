@@ -43,6 +43,9 @@ export interface InvTransaction {
   quantity?: number
   costAmount?: number
   balanceQty?: number
+  /** 质量结论（MES 完工回写）：QUALIFIED / CONCESSION / UNQUALIFIED / UNINSPECTED */
+  qualityStatus?: string
+  inspectionNo?: string
   transTime?: string
   createdTime?: string
 }

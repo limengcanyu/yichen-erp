@@ -136,6 +136,16 @@
         <el-table-column label="来源" min-width="140">
           <template #default="{ row }">{{ row.bizNo || row.bizType || '-' }}</template>
         </el-table-column>
+        <el-table-column label="质量" width="110">
+          <template #default="{ row }">
+            <el-tooltip v-if="row.qualityStatus" :content="row.inspectionNo ? `检验单 ${row.inspectionNo}` : '无检验单'">
+              <el-tag size="small" :type="QUALITY_TAGS[row.qualityStatus]?.type || 'info'">
+                {{ QUALITY_TAGS[row.qualityStatus]?.label || row.qualityStatus }}
+              </el-tag>
+            </el-tooltip>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
         <el-table-column label="数量" width="110" align="right">
           <template #default="{ row }">
             <span :style="{ color: Number(row.quantity) > 0 ? '#67c23a' : '#f56c6c' }">
@@ -172,7 +182,16 @@ import {
 const TRANS_LABELS: Record<string, string> = {
   PUR_IN: '采购入库', PUR_RETURN: '采购退货', SALE_OUT: '销售出库',
   OTHER_IN: '其他入库', OTHER_OUT: '其他出库',
-  CHECK_IN: '盘盈', CHECK_OUT: '盘亏', TRANSFER_IN: '调拨入库', TRANSFER_OUT: '调拨出库'
+  CHECK_IN: '盘盈', CHECK_OUT: '盘亏', TRANSFER_IN: '调拨入库', TRANSFER_OUT: '调拨出库',
+  MES_IN: 'MES 完工入库', MES_OUT: 'MES 领料出库'
+}
+
+/** 质量结论：只对 MES 完工入库有意义，其它流水为空 */
+const QUALITY_TAGS: Record<string, { label: string; type: 'success' | 'warning' | 'danger' | 'info' }> = {
+  QUALIFIED: { label: '合格', type: 'success' },
+  CONCESSION: { label: '让步接收', type: 'warning' },
+  UNQUALIFIED: { label: '不合格', type: 'danger' },
+  UNINSPECTED: { label: '未检验', type: 'info' }
 }
 
 const userStore = useUserStore()

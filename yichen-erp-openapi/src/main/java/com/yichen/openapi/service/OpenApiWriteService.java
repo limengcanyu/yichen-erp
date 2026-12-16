@@ -8,6 +8,7 @@ import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.inventory.dto.QualityTag;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.service.InventoryService;
 import com.yichen.openapi.dto.StockWriteRequest;
@@ -23,6 +24,7 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
@@ -103,8 +105,11 @@ public class OpenApiWriteService {
                 InvStock current = inventoryService.getStock(req.getMaterialId(), req.getWarehouseId());
                 price = current == null || current.getCostPrice() == null ? BigDecimal.ZERO : current.getCostPrice();
             }
+            // 质量结论只做流水标记：不合格品也照常入库，账实先对上，处置走 MES 的 NCR
+            QualityTag qualityTag = new QualityTag(req.getQualityStatus(), req.getInspectionNo());
             balance = inventoryService.increase(req.getMaterialId(), req.getWarehouseId(),
-                    req.getQuantity(), price, "MES_IN", "MES_WORK_ORDER", record.getId(), sourceNo);
+                    req.getQuantity(), price, "MES_IN", "MES_WORK_ORDER", record.getId(), sourceNo,
+                    qualityTag);
         } else {
             balance = inventoryService.decrease(req.getMaterialId(), req.getWarehouseId(),
                     req.getQuantity(), "MES_OUT", "MES_ISSUE", record.getId(), sourceNo);
@@ -143,6 +148,11 @@ public class OpenApiWriteService {
                 || req.getQuantity() == null || req.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "物料、仓库、数量（>0）为必填");
         }
+        if (API_INBOUND.equals(api) && StringUtils.hasText(req.getQualityStatus())
+                && !QUALITY_STATUSES.contains(req.getQualityStatus())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "质量结论不合法（QUALIFIED/CONCESSION/UNQUALIFIED/UNINSPECTED）");
+        }
         if (materialMapper.selectById(req.getMaterialId()) == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "物料不存在");
         }
@@ -165,6 +175,13 @@ public class OpenApiWriteService {
         StringBuilder sb = new StringBuilder();
         if (StringUtils.hasText(req.getExternalNo())) {
             sb.append("外部单号:").append(req.getExternalNo());
+        }
+        if (StringUtils.hasText(req.getQualityStatus())) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append("质量:").append(qualityLabel(req.getQualityStatus()));
+            if (StringUtils.hasText(req.getInspectionNo())) {
+                sb.append('(').append(req.getInspectionNo()).append(')');
+            }
         }
         if (StringUtils.hasText(req.getRemark())) {
             if (sb.length() > 0) sb.append(' ');
@@ -189,6 +206,23 @@ public class OpenApiWriteService {
             }
         }
         return prefix + String.format("%03d", seq);
+    }
+
+    /** 允许的质量结论取值 */
+    private static final List<String> QUALITY_STATUSES =
+            List.of("QUALIFIED", "CONCESSION", "UNQUALIFIED", "UNINSPECTED");
+
+    private static String qualityLabel(String status) {
+        switch (status) {
+            case "QUALIFIED":
+                return "合格";
+            case "CONCESSION":
+                return "让步接收";
+            case "UNQUALIFIED":
+                return "不合格";
+            default:
+                return "未检验";
+        }
     }
 
     private static final class SysOpenIdempotencyStatus {

@@ -3,6 +3,7 @@ package com.yichen.inventory.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.inventory.dto.QualityTag;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.entity.InvTransaction;
 import com.yichen.inventory.mapper.InvStockMapper;
@@ -47,6 +48,17 @@ public class InventoryService {
     @Transactional
     public BigDecimal increase(Long materialId, Long warehouseId, BigDecimal quantity, BigDecimal price,
                                String transType, String bizType, Long bizId, String bizNo) {
+        return increase(materialId, warehouseId, quantity, price, transType, bizType, bizId, bizNo, null);
+    }
+
+    /**
+     * 入库重载：带质量标签（MES 完工入库回写检验结论）。
+     * 质量结论只落流水标记，不改变数量与成本计算。
+     */
+    @Transactional
+    public BigDecimal increase(Long materialId, Long warehouseId, BigDecimal quantity, BigDecimal price,
+                               String transType, String bizType, Long bizId, String bizNo,
+                               QualityTag qualityTag) {
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "入库数量必须大于 0");
         }
@@ -67,7 +79,7 @@ public class InventoryService {
         stockMapper.updateById(stock); // @Version 乐观锁自动生效
 
         writeTransaction(materialId, warehouseId, transType, bizType, bizId, bizNo,
-                quantity, costAmount, newQty);
+                quantity, costAmount, newQty, qualityTag);
         stockDailyService.capture(LocalDate.now(), materialId);
         return newQty;
     }
@@ -94,7 +106,7 @@ public class InventoryService {
 
         BigDecimal cost = stock.getCostPrice() == null ? BigDecimal.ZERO : stock.getCostPrice();
         writeTransaction(materialId, warehouseId, transType, bizType, bizId, bizNo,
-                quantity.negate(), quantity.multiply(cost), newQty);
+                quantity.negate(), quantity.multiply(cost), newQty, null);
         stockDailyService.capture(LocalDate.now(), materialId);
         return newQty;
     }
@@ -157,7 +169,7 @@ public class InventoryService {
         stockMapper.updateById(stock); // @Version 乐观锁自动生效
 
         writeTransaction(materialId, warehouseId, transType, bizType, bizId, bizNo,
-                diffQty, diffQty.abs().multiply(price == null ? oldCost : price), newQty);
+                diffQty, diffQty.abs().multiply(price == null ? oldCost : price), newQty, null);
         stockDailyService.capture(LocalDate.now(), materialId);
         return newQty;
     }
@@ -215,7 +227,7 @@ public class InventoryService {
 
     private void writeTransaction(Long materialId, Long warehouseId, String transType, String bizType,
                                   Long bizId, String bizNo, BigDecimal quantity, BigDecimal costAmount,
-                                  BigDecimal balanceQty) {
+                                  BigDecimal balanceQty, QualityTag qualityTag) {
         InvTransaction tx = new InvTransaction();
         tx.setMaterialId(materialId);
         tx.setWarehouseId(warehouseId);
@@ -227,6 +239,10 @@ public class InventoryService {
         tx.setQuantity(quantity);
         tx.setCostAmount(costAmount);
         tx.setBalanceQty(balanceQty);
+        if (!QualityTag.isEmpty(qualityTag)) {
+            tx.setQualityStatus(qualityTag.getStatus());
+            tx.setInspectionNo(qualityTag.getInspectionNo());
+        }
         tx.setTransTime(LocalDateTime.now());
         transactionMapper.insert(tx);
     }

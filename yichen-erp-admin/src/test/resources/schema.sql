@@ -239,6 +239,7 @@ CREATE TABLE IF NOT EXISTS inv_transaction (
     material_id BIGINT NOT NULL, warehouse_id BIGINT NOT NULL, batch_no VARCHAR(64) DEFAULT 'DEFAULT',
     trans_type VARCHAR(16) NOT NULL, biz_type VARCHAR(32), biz_id BIGINT, biz_no VARCHAR(32),
     quantity DECIMAL(18,4) NOT NULL, cost_amount DECIMAL(18,4) DEFAULT 0, balance_qty DECIMAL(18,4) DEFAULT 0,
+    quality_status VARCHAR(16), inspection_no VARCHAR(64),
     trans_time TIMESTAMP, created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)

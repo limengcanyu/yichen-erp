@@ -24,6 +24,10 @@ public class StockWriteRequest {
     private String sourceBizNo;
     /** 外部业务单号（工单号/领料单号），写入库存流水 biz_no */
     private String externalNo;
+    /** 质量结论（入库用，可选）：QUALIFIED 合格 / CONCESSION 让步接收 / UNQUALIFIED 不合格 / UNINSPECTED 未检验 */
+    private String qualityStatus;
+    /** 来源系统检验单号（入库用，可选） */
+    private String inspectionNo;
     /** 备注 */
     private String remark;
 }

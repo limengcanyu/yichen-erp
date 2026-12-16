@@ -284,3 +284,15 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - MES：`MaterialReturnedPayload.sourceIssueDocNo`；红冲填原单号、退料填被退 MR 单号；`MaterialReturnHandler` 传 `sourceBizNo` 并按下同号/不同号区分备注；`issueDocNo` 与幂等键语义不动（红冲与退料不撞键）
 - 坑：`inv_transaction` 出库行 `cost_amount` 正、`quantity` 负，算单价必须取绝对值；两仓同名 DTO 必须同步字段，否则 Jackson 静默丢字段（签名通过、测试全绿、真机不生效）
 - 验收：ERP 39 个 `@Test`（新增 `OpenApiReturnCostTest` 4 例）、MES 107 个全绿；真机抬价到 13.3333 后退 1 件入账 10、结存回 13.3058（= (1600+10)/121 手算一致）；红冲 3 件按原出库价 39.9174 回冲；浏览器 9 条断言全绿
+
+## 2026-12-16 · 完工回写带质检状态（M8-F）
+
+设计：`docs/finished-goods-quality-design.md`。跨两仓：MES 判结论，ERP 落流水标记。
+
+- 问题：MES 有完整检验闭环（检验单 + NCR），但 `WO_COMPLETED` 只推数量与批次，ERP 分不清这批货是合格、让步接收、不合格还是未检验
+- ERP：`V21__trans_quality.sql` 给 `inv_transaction` 加 `quality_status` / `inspection_no`；`InventoryService.increase` 加重载接收 `QualityTag`（旧签名委托空标签，出库/盘点传空）；`OpenApiWriteService` 白名单校验四个取值（非法报 `10001`）并把中文结论拼进单据备注；库存流水抽屉新增「质量」列，补齐 `MES_IN/MES_OUT` 类型名
+- MES：execution 新增 `FinishedGoodsQualityPort` + `NoopFinishedGoodsQualityPort`（`UNINSPECTED` 兜底），quality 用 `QualityFinishedGoodsPort` 实现（优先 `FINAL`、否则最新 `CONFIRMED` 检验单）；`WO_COMPLETED` 载荷与 handler 透传 `qualityStatus/inspectionNo`
+- 口径：不合格也照常入库（实物已产出，账先对上），质量结论只做标记；质检库存/冻结库存维度单独立项
+- 顺带修复 `InspectionServiceImpl.create` 不写 `inspectionType`：改为从计划继承，否则终检优先永远不生效
+- 坑：共享 H2 内存库下，自己造的检验单若不清表且单号落在「当日序号」区间，会让后续 `QualityFlowTest` 按 count 取号撞唯一索引——测试必须 `@AfterEach` 清 `qa_inspection_order` 并用不会撞号的单号
+- 验收：ERP 42 个 `@Test`（新增 `OpenApiQualityTagTest` 3 例）、MES 116 个全绿（新增 `FinishedGoodsQualityTest` 5 例 + `QualityFlowTest` 1 例）；真机与浏览器见设计文档第 8 节
