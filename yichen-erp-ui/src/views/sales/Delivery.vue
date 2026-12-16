@@ -10,6 +10,11 @@
         <el-option label="草稿" value="DRAFT" />
         <el-option label="已审核" value="APPROVED" />
       </el-select>
+      <el-input
+        v-model="orderNo" placeholder="来源销售订单..." clearable
+        style="width: 180px; margin-right: 12px"
+        @keyup.enter="load(1)" @clear="load(1)"
+      />
       <el-button @click="load(1)">搜索</el-button>
       <el-button v-if="hasPerm('sales:delivery:edit')" type="primary" style="margin-left: auto" @click="openCreate">
         生成出库单
@@ -18,6 +23,12 @@
 
     <el-table :data="records" v-loading="loading" border>
       <el-table-column prop="docNo" label="出库单号" min-width="150" />
+      <el-table-column label="销售订单" width="150">
+        <template #default="{ row }">
+          <el-button v-if="row.orderNo" link type="primary" @click="gotoOrder(row)">{{ row.orderNo }}</el-button>
+          <span v-else class="muted">-</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="deliveryDate" label="出库日期" width="120" />
       <el-table-column label="客户" min-width="140">
         <template #default="{ row }">{{ customerMap[row.customerId] || row.customerId }}</template>
@@ -133,6 +144,7 @@
             {{ detail?.status === 'APPROVED' ? '已审核' : '草稿' }}
           </el-tag>
         </el-descriptions-item>
+        <el-descriptions-item label="销售订单">{{ detail?.orderNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="客户">{{ customerMap[detail?.customerId!] || detail?.customerId }}</el-descriptions-item>
         <el-descriptions-item label="仓库">{{ warehouseMap[detail?.warehouseId!] || detail?.warehouseId }}</el-descriptions-item>
         <el-descriptions-item label="出库日期">{{ detail?.deliveryDate }}</el-descriptions-item>
@@ -162,6 +174,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { materialApi, customerApi, type BaseData } from '@/api/base'
 import { warehouseApi } from '@/api/inventory'
@@ -174,7 +187,14 @@ import { isBusy, rowLocked } from '@/utils/actionLock'
 interface OrderRow { id?: number; docNo?: string; totalAmount?: number; status?: string }
 interface DraftItem { orderItemId?: number; materialId?: number; orderQty: number; deliveredQty?: number; quantity?: number }
 
+const router = useRouter()
 const userStore = useUserStore()
+
+/** 来源列点击：跳销售订单列表并带上关键字 */
+function gotoOrder(row: SalesDelivery) {
+  if (!row.orderNo) return
+  router.push({ path: '/sales/orders', query: { keyword: row.orderNo } })
+}
 function hasPerm(code?: string) {
   return userStore.hasPermission(code!)
 }
@@ -185,6 +205,7 @@ const pageNum = ref(1)
 const pageSize = 20
 const keyword = ref('')
 const status = ref('')
+const orderNo = ref('')
 const loading = ref(false)
 
 const customers = ref<BaseData[]>([])
@@ -209,7 +230,8 @@ async function load(page = 1) {
   try {
     const data = await listDeliveries({
       pageNum: pageNum.value, pageSize,
-      keyword: keyword.value || undefined, status: status.value || undefined
+      keyword: keyword.value || undefined, status: status.value || undefined,
+      orderNo: orderNo.value || undefined
     }) as any
     records.value = data.records
     total.value = Number(data.total)

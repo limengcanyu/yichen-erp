@@ -316,6 +316,27 @@ CREATE TABLE IF NOT EXISTS sales_order_item (
     updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
 );
+-- V7 销售出库单（头 + 行）：M12-J 前测试库缺这两张表，销售出库链路从未被 @Test 覆盖
+CREATE TABLE IF NOT EXISTS sales_delivery (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    version INT DEFAULT 0, order_id BIGINT NOT NULL, customer_id BIGINT NOT NULL,
+    warehouse_id BIGINT NOT NULL, delivery_date DATE NOT NULL,
+    total_qty DECIMAL(18,4) DEFAULT 0, status VARCHAR(16) DEFAULT 'DRAFT',
+    auditor_id BIGINT, audit_time TIMESTAMP,
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+CREATE TABLE IF NOT EXISTS sales_delivery_item (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    version INT DEFAULT 0, delivery_id BIGINT NOT NULL, order_item_id BIGINT NOT NULL,
+    material_id BIGINT NOT NULL, quantity DECIMAL(18,4) NOT NULL,
+    price DECIMAL(18,4) DEFAULT 0, amount DECIMAL(18,4) DEFAULT 0,
+    row_status VARCHAR(16) DEFAULT 'NORMAL', status VARCHAR(16) DEFAULT 'ENABLED',
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
 
 -- V19 操作审计日志
 CREATE TABLE IF NOT EXISTS sys_oper_log (
@@ -402,9 +423,11 @@ CREATE TABLE IF NOT EXISTS fin_voucher_line (
     deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
 );
 
--- 会计科目种子（与真库一致的常用 4 个科目）
+-- 会计科目种子（与真库一致的常用科目；1122 供销售出库自动记账用）
 MERGE INTO fin_account (id, tenant_id, code, name, category, status) KEY (id)
 VALUES (1405, 1, '1405', '库存商品', 'ASSET', 'ENABLED');
+MERGE INTO fin_account (id, tenant_id, code, name, category, status) KEY (id)
+VALUES (1122, 1, '1122', '应收账款', 'ASSET', 'ENABLED');
 MERGE INTO fin_account (id, tenant_id, code, name, category, status) KEY (id)
 VALUES (2202, 1, '2202', '应付账款', 'LIABILITY', 'ENABLED');
 MERGE INTO fin_account (id, tenant_id, code, name, category, status) KEY (id)

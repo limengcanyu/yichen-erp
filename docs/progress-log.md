@@ -376,3 +376,13 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 筛选 `GET /purchase/receives?orderNo=`：两跳（先按 `doc_no like` 查订单拿 id，再 `in`）；**订单号查不到直接返回空页**，不退化成不筛
 - 前端：工具栏「来源采购订单」输入、「入库单号」后加「采购订单」列（链接跳 `/purchase/orders?keyword=`）、详情抽屉补「采购订单」描述项
 - 验收：ERP 68 个 `@Test` 全绿（`CoreBusinessFlowTest` +1：列表/详情回填 orderNo、按订单号筛到、不存在单号返回空页）、前端 `npm run build` 通过；真机 `RK20261216-001 → PO20261216-002`、`PO20261214-013` 一单两批（`RK-012/013`）都能筛到、`PO-NOPE` 返回 total 0；浏览器 10 条断言全 PASS
+## 2026-12-16 · 销售出库单可回溯销售订单（M12-J）
+
+设计：`docs/sales-delivery-source-order-design.md`。M12-H/I 把采购链打通后，销售侧是同一个形状的缺口：`sales_delivery.order_id` 从 V7 就有（审核回写 `delivered_qty` 靠它），但列表看不出这批货是哪张销售订单出的；再往下一环的发票反而是通的（`fin_invoice.source_no` 已展示）。
+
+- 后端：`SalesDelivery` 加 `@TableField(exist=false) orderNo`；`page` 加 5 参重载（4 参委托），`orderNo` 两跳筛选（先 `like` 查 `sales_order` 拿 id，命中为空返回空页）；分页后一次 `selectBatchIds` 回填；`detail` 同填
+- 前端：工具栏「来源销售订单」、出库单号后加「销售订单」列（链 `/sales/orders?keyword=`）、详情抽屉补描述项
+- 顺带补齐测试底座：`schema.sql` 缺 `sales_delivery/sales_delivery_item`（V7 建的表）与 1122 应收账款科目——**销售出库链路此前完全没有 `@Test` 覆盖**，只有 shell e2e
+- 测试：新增 `SalesTraceabilityTest`（建单→审核→分批出库 4/6，断言列表/详情回填、按订单号筛到两张、不存在单号空页）；ERP 69 个 `@Test` 全绿
+- 真机：19 张历史出库单全部回填出 `SO20261214-xxx`；按 `SO20261214-003` 筛出 `SD20261214-003`、`SO-NOPE` 返回 total 0；详情带来源
+- 浏览器 8 条断言全 PASS（列存在、行值、筛选、空态、详情、跳转带 keyword 并筛到、0 pageerror）

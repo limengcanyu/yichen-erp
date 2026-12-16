@@ -131,7 +131,7 @@ mvn test    # H2 内存库，无需 Docker
 
 **基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、24 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
-**验证手段**：68 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：69 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -140,6 +140,7 @@ mvn test    # H2 内存库，无需 Docker
 **阶段明细**：每次改动的范围、验收口径与踩坑已拆到 `docs/progress-log.md`，需要追溯时再查。
 
 **关键坑（新增）：**
+- **测试库 schema 会滞后于 Flyway**：`schema.sql` 里长期没有 `sales_delivery/sales_delivery_item`（V7 就有），导致销售出库链路一个 `@Test` 都没有；写跨模块测试前先 grep schema.sql 确认表在，缺了就按迁移脚本补齐（含科目种子，销售出库记账要 1122 应收账款）
 - **已在表里的关系不要为「展示」再加冗余列**：入库单与采购订单是 1:1 且 `order_id` 从 V5 就在，加 `source_order_no` 只会多一个同步点；用 `@TableField(exist=false)` 展示字段 + 批量回填即可，代价是一次 `in` 查询
 - **两跳筛选（按关联单号筛）查不到时必须返回空页**：先查订单拿 id 命中为空就直接返回空页，不能跳过 `in` 条件——否则用户以为筛了其实全量，比筛不出来更糟
 - **「来源」这类关系字段不要塞进创建请求 DTO**：`PurchaseOrderRequest` 直接映射 POST body，把 `sourcePrNo` 放进去就等于允许调用方伪造来源；改成 service 内部重载 `create(req, sourcePrId, sourcePrNo)`，手工单走空值重载
@@ -194,6 +195,7 @@ mvn test    # H2 内存库，无需 Docker
 - [x] 请购单部分转单（M12-F，V25）：行级 `converted_qty` + 转单可传 `items[{itemId,quantity}]`（不传 = 各行剩余全转）；未转满留 `APPROVED` 可再转、转满才 `CONVERTED`，`converted_order_nos` 追加去重；开放平台进度增 `convertedQty/remainingQty`（66 tests）
 - [x] 采购订单记来源请购单（M12-H，V26）：`purchase_order` 加 `source_pr_id/source_pr_no`，转单生成时由 service 内部写入（**不放进请求 DTO，防伪造**），V26 按 remark「由请购单 X 转入」精确匹配回填老单；列表加 `sourcePrNo` 模糊筛选 + 「来源请购单」列（点击跳请购单并带 keyword）+ CSV 列（67 tests）
 - [x] 采购入库单可回溯采购订单（M12-I，无迁移）：`purchase_receive.order_id` 早已存在，缺的只是展示——列表回填 `orderNo`（`@TableField(exist=false)` + 一次 `selectBatchIds` 批量填，不做 N+1）、增 `orderNo` 模糊筛选（两跳：先按单号查订单拿 id，再 `in`；**查不到返回空页，不退化成不筛**）；页面加「采购订单」列（点击跳订单页带 keyword）+「来源采购订单」筛选 + 详情的来源描述项（68 tests）
+- [x] 销售出库单可回溯销售订单（M12-J，无迁移）：与 M12-I 同构——`sales_delivery.order_id` 已有，补列表 `orderNo` 回填（批量 `selectBatchIds`）+ `orderNo` 两跳筛选（查不到返回空页）+ 页面「销售订单」列（跳 `/sales/orders?keyword=`）/筛选/详情；顺带补测试库缺失的 `sales_delivery(_item)` 表与 1122 科目（销售出库链路此前无 `@Test` 覆盖），新增 `SalesTraceabilityTest`（69 tests）
 - [x] 工作台「采购到货提醒」面板（M12-E，无迁移）：复用 `delivery-alerts`，汇总逾期/临期行数 + 前 6 行明细（单号可跳列表）+「查看全部」带 `deliveryStatus=OVERDUE`；接口失败静默降级
 - [x] 组织架构页（sys:org）：组织树 CRUD（防成环 / 删除保护）+ 用户「所属组织」下拉（提交 `ed21d3d`）
 

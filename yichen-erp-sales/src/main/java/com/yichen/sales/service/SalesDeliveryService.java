@@ -54,6 +54,15 @@ public class SalesDeliveryService {
     private final ArapService arapService;
 
     public IPage<SalesDelivery> page(long pageNum, long pageSize, String keyword, String status) {
+        return page(pageNum, pageSize, keyword, status, null);
+    }
+
+    /**
+     * 列表：可按来源销售订单号筛（两跳：先模糊查订单拿 id，再 in 到出库单）。
+     * 订单号查不到时直接返回空页——不能退化成「不筛」，否则用户以为筛了其实全量。
+     */
+    public IPage<SalesDelivery> page(long pageNum, long pageSize, String keyword, String status,
+                                     String orderNo) {
         LambdaQueryWrapper<SalesDelivery> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(keyword)) {
             wrapper.like(SalesDelivery::getDocNo, keyword);
@@ -61,8 +70,36 @@ public class SalesDeliveryService {
         if (StringUtils.hasText(status)) {
             wrapper.eq(SalesDelivery::getStatus, status);
         }
+        if (StringUtils.hasText(orderNo)) {
+            List<Long> orderIds = orderMapper.selectList(new LambdaQueryWrapper<SalesOrder>()
+                            .select(SalesOrder::getId)
+                            .like(SalesOrder::getDocNo, orderNo))
+                    .stream().map(SalesOrder::getId).toList();
+            if (orderIds.isEmpty()) {
+                return new Page<>(pageNum, pageSize);
+            }
+            wrapper.in(SalesDelivery::getOrderId, orderIds);
+        }
         wrapper.orderByDesc(SalesDelivery::getCreatedTime);
-        return deliveryMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        IPage<SalesDelivery> page = deliveryMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        fillOrderNo(page.getRecords());
+        return page;
+    }
+
+    /** 一次 in 查回订单号，避免按行 N+1 */
+    private void fillOrderNo(List<SalesDelivery> records) {
+        if (records == null || records.isEmpty()) {
+            return;
+        }
+        List<Long> orderIds = records.stream().map(SalesDelivery::getOrderId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (orderIds.isEmpty()) {
+            return;
+        }
+        java.util.Map<Long, String> noById = orderMapper.selectBatchIds(orderIds).stream()
+                .collect(java.util.stream.Collectors.toMap(SalesOrder::getId, SalesOrder::getDocNo,
+                        (a, b) -> a));
+        records.forEach(r -> r.setOrderNo(noById.get(r.getOrderId())));
     }
 
     public DeliveryResponse detail(Long id) {
@@ -73,6 +110,7 @@ public class SalesDeliveryService {
         List<SalesDeliveryItem> items = deliveryItemMapper.selectList(
                 new LambdaQueryWrapper<SalesDeliveryItem>().eq(SalesDeliveryItem::getDeliveryId, id)
                         .orderByAsc(SalesDeliveryItem::getId));
+        fillOrderNo(List.of(delivery));
         return DeliveryResponse.of(delivery, items);
     }
 

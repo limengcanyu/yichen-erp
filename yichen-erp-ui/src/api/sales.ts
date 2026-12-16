@@ -79,6 +79,8 @@ export interface SalesDelivery {
   id?: number
   docNo?: string
   orderId?: number
+  /** 来源销售订单号（后端回填，展示用） */
+  orderNo?: string
   customerId?: number
   warehouseId?: number
   deliveryDate?: string
@@ -89,7 +91,7 @@ export interface SalesDelivery {
   items?: DeliveryItem[]
 }
 
-export function listDeliveries(params: { pageNum: number; pageSize: number; keyword?: string; status?: string }) {
+export function listDeliveries(params: { pageNum: number; pageSize: number; keyword?: string; status?: string; orderNo?: string }) {
   return request.get('/v1/sales/deliveries', { params })
 }
 
