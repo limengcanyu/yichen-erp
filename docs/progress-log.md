@@ -320,3 +320,15 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 前端：APPROVED 行加「按默认供应商转单」（二次确认写明拆单与拒绝规则），转单列/详情改显示 `convertedOrderNos`
 - 坑：Element Plus 2.x `filterable` 下拉的已选值不在 `input.value` 里，浏览器断言要读文本而不是输入框值，否则会误判「没回显」
 - 验收：ERP 58 个 `@Test` 全绿（`PurchaseRequisitionTest` 14 例）、前端 `npm run build` 通过；真机 `PR20261216-008` 拆 `PO20261216-003/004`，各收 12/4 后进度 `16/30`；浏览器 11 条断言全 PASS；MES「最近的推送」回查兼容
+
+## 2026-12-16 · 采购交期与到货逾期提醒（M12-D）
+
+设计：`docs/purchase-delivery-design.md`。解决「买完就断线」：采购订单此前只有订单日期，没人知道哪张单该到了。
+
+- 主数据：`base_material.lead_time_days`（采购提前期，天，对标 SAP 计划交货时间/用友存货档案采购提前期）；物料表单加字段，通用表单的 `number` 支持 `precision`（天数不要 2 位小数）
+- 单据：`purchase_order_item.delivery_date`（行级交期，对标 SAP `EINDT`）+ `purchase_order.delivery_date`（头级冗余取最早行）；建单/改单时行交期 = 显式传值 → 订单日期 + 物料提前期 → 留空
+- 口径：逾期只算 `status=APPROVED` 且还有未收行（`quantity > received_qty`）；草稿/已关闭/收满的不算；列表补 `overdueDays` / `openQty` 两个展示字段
+- 接口：`GET /purchase/orders?deliveryStatus=OVERDUE|DUE_SOON&dueSoonDays=7`；`GET /purchase/orders/delivery-alerts?days=7` 行级返回（`DeliveryAlertView`）
+- 前端：列表加「到货状态」筛选与「交期」列（逾期显示红色标签）、明细行加交期日期选择、详情明细加「已收/交期」
+- 坑：只改头表 `delivery_date` 不改行会自相矛盾（真机验收时踩到，改数据要两头一起改）；Element Plus 日期选择器的 placeholder 在 input 属性里，`innerText` 读不到
+- 验收：ERP 61 个 `@Test` 全绿（新增 `PurchaseDeliveryTest` 3 例）；真机 MAT-002 提前期 7 → 建单 `PO20261216-009` 交期 2026-12-23；`PO20261216-002` 交期改昨天后 `deliveryStatus=OVERDUE` 命中 `overdueDays=1 / openQty=314`，`delivery-alerts` 返回 `OVERDUE / MAT-002 / 314`；浏览器 13 条断言全 PASS

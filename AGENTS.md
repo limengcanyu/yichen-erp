@@ -131,7 +131,7 @@ mvn test    # H2 内存库，无需 Docker
 
 **基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、24 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
-**验证手段**：58 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：61 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -167,6 +167,8 @@ mvn test    # H2 内存库，无需 Docker
 - **测 `sys_oper_log` 要用 JdbcTemplate 直查**：Mapper 查询会被租户拦截器加 `tenant_id` 条件，而测试线程没有租户上下文（拦截器兜底成 `tenant_id=0`），断言会全部查空；断言租户值也顺带覆盖了登录设租户这段逻辑
 
 - **一张采购订单只能有一个供应商，「转单」必须能拆单**：M12-C 前 `convert(id, supplierId)` 整单一个供应商，多物料多供应商时只能强行塞一张单（对不上账）。现在 `convertAuto` 按供应商分组拆单，回链用 `converted_order_nos` 逗号串（`converted_order_id/no` 记首张兼容旧数据），凡是读转单结果的地方都要按串拆开——进度回查就漏算过一次
+- **交期这类「行级字段 + 头级冗余」必须两头一起写**：头 `delivery_date` 只做筛选冗余，真值在行；直接 UPDATE 头会把数据改出自相矛盾的状态（验收时踩到）。改单要走 service，由 `earliestDelivery` 重算
+- **Element Plus 日期选择器的 placeholder 在 `input` 属性上**，`innerText` 读不到；浏览器断言占位文案要用 `input[placeholder="…"]`
 - **Element Plus 2.x 的 `filterable` 下拉，已选值不在 `input.value`**：值渲染在 `.el-select__selected-item`，浏览器断言读输入框会得到空串，误判成「没回显」。断言改读弹窗文本
 
 **待办清单（体验 / 工程加固，2026-12-15）：**
@@ -182,6 +184,7 @@ mvn test    # H2 内存库，无需 Docker
 - [x] 开放平台采购执行进度回查（M12-A，无迁移）：`GET /api/v1/open/v1/purchase/requisitions/status?docNos=`（`SCOPE_purchase:read`，最多 20 个）返回 PR 状态 / 转出的 PO / 请购量 / **按物料对齐**的已入库量；查不到的给 `MISSING` 与「未转单」区分；MES 需求汇总页据此显示「ERP 状态 / 采购订单 / 入库进度」（53 tests）
 - [x] 开放平台采购在途回读（M12-B，无迁移）：`GET /api/v1/open/v1/purchase/in-transit?materialIds=`（`SCOPE_purchase:read`，最多 50 个）返回「已审核 PO 未收货差额 + 未转单 PR 量」，只回有在途的物料；MES 用它扣减建议采购量，避免隔天重复下采购单（55 tests）
 - [x] 请购单按默认供应商拆单转单（M12-C，V23）：物料 `default_supplier_id` + PR `converted_order_nos`；`POST /purchase/requisitions/{id}/convert-auto` 按供应商拆成多张 PO，缺默认供应商整体拒绝并点名物料；进度回查按 `converted_order_nos` 聚合全部关联 PO（58 tests）
+- [x] 采购交期与到货逾期提醒（M12-D，V24）：物料 `lead_time_days` + 行级 `delivery_date`（头级冗余取最早）+ `GET /purchase/orders/delivery-alerts`；列表 `deliveryStatus=OVERDUE|DUE_SOON`，逾期只算已审批且未收完（61 tests）
 - [x] 组织架构页（sys:org）：组织树 CRUD（防成环 / 删除保护）+ 用户「所属组织」下拉（提交 `ed21d3d`）
 
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。

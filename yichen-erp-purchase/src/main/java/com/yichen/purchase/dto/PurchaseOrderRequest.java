@@ -21,6 +21,8 @@ public class PurchaseOrderRequest {
         private Long materialId;
         private BigDecimal quantity;
         private BigDecimal price;
+        /** 行交期（可空，留空按物料采购提前期推算） */
+        private LocalDate deliveryDate;
         private String remark;
     }
 }

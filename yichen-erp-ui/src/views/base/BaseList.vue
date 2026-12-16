@@ -63,7 +63,7 @@
           <el-input-number
             v-if="f.type === 'number'"
             v-model="form[f.prop]"
-            :precision="2"
+            :precision="f.precision ?? 2"
             :min="0"
             style="width: 100%"
           />
@@ -97,7 +97,7 @@ import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/u
 import { useListQuery } from '@/composables/useListQuery'
 
 interface Column { prop: string; label: string; width?: number; minWidth?: number; price?: boolean }
-interface FormField { prop: string; label: string; required?: boolean; type?: string; placeholder?: string; options?: { label: string; value: any }[] }
+interface FormField { prop: string; label: string; required?: boolean; type?: string; placeholder?: string; precision?: number; options?: { label: string; value: any }[] }
 
 const props = defineProps<{
   api: { list: any; create: any; update: any; remove: any }

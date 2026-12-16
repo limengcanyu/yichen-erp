@@ -25,8 +25,18 @@ public class PurchaseOrderController {
     public Result<IPage<PurchaseOrder>> list(@RequestParam(defaultValue = "1") long pageNum,
                                              @RequestParam(defaultValue = "20") long pageSize,
                                              @RequestParam(required = false) String keyword,
-                                             @RequestParam(required = false) String status) {
-        return Result.ok(orderService.page(pageNum, pageSize, keyword, status));
+                                             @RequestParam(required = false) String status,
+                                             @RequestParam(required = false) String deliveryStatus,
+                                             @RequestParam(defaultValue = "7") int dueSoonDays) {
+        return Result.ok(orderService.page(pageNum, pageSize, keyword, status, deliveryStatus, dueSoonDays));
+    }
+
+    /** 到货提醒：逾期未到 + N 日内到期（行级），工作台卡片与催货清单共用 */
+    @GetMapping("/delivery-alerts")
+    @PreAuthorize("hasAuthority('purchase:order')")
+    public Result<java.util.List<com.yichen.purchase.dto.DeliveryAlertView>> deliveryAlerts(
+            @RequestParam(defaultValue = "7") int days) {
+        return Result.ok(orderService.deliveryAlerts(days));
     }
 
     @GetMapping("/{id}")

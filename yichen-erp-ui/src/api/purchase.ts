@@ -10,6 +10,7 @@ export interface OrderItem {
   amount?: number
   receivedQty?: number
   remark?: string
+  deliveryDate?: string
 }
 
 export interface PurchaseOrder {
@@ -18,6 +19,12 @@ export interface PurchaseOrder {
   supplierId?: number
   supplierName?: string
   orderDate?: string
+  /** 头级交期（明细最早） */
+  deliveryDate?: string
+  /** 逾期天数（列表展示字段） */
+  overdueDays?: number
+  /** 未收数量合计（列表展示字段） */
+  openQty?: number
   totalAmount?: number
   status?: string
   auditTime?: string
@@ -29,6 +36,7 @@ export interface OrderPageParams {
   pageNum: number
   pageSize: number
   keyword?: string
+  deliveryStatus?: string
   status?: string
 }
 

@@ -18,6 +18,17 @@ import java.time.LocalDateTime;
 public class PurchaseOrder extends BaseEntity {
     private Long supplierId;
     private LocalDate orderDate;
+
+    /** 头级冗余：明细最早交期（列表筛选逾期用） */
+    private LocalDate deliveryDate;
+
+    /** 展示字段：逾期天数（仅已审批未收完且交期已过为正） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private Integer overdueDays;
+
+    /** 展示字段：未收数量合计 */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private BigDecimal openQty;
     private BigDecimal totalAmount;
     /** DRAFT / SUBMITTED / APPROVED / REJECTED / CLOSED */
     private Long auditorId;

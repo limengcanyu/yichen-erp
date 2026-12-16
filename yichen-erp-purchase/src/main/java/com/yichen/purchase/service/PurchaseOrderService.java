@@ -8,6 +8,7 @@ import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.purchase.dto.DeliveryAlertView;
 import com.yichen.purchase.dto.PurchaseOrderRequest;
 import com.yichen.purchase.dto.PurchaseOrderResponse;
 import com.yichen.purchase.entity.PurchaseOrder;
@@ -25,9 +26,13 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 采购订单服务：单据号生成、明细校验、状态机流转
@@ -38,12 +43,22 @@ public class PurchaseOrderService {
 
     private static final DateTimeFormatter DOC_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
 
+    /** 到货状态：逾期未到 */
+    public static final String DELIVERY_OVERDUE = "OVERDUE";
+    /** 到货状态：N 日内到期 */
+    public static final String DELIVERY_DUE_SOON = "DUE_SOON";
+
     private final PurchaseOrderMapper orderMapper;
     private final PurchaseOrderItemMapper itemMapper;
     private final BaseMaterialMapper materialMapper;
     private final com.yichen.base.mapper.BaseSupplierMapper supplierMapper;
 
-    public IPage<PurchaseOrder> page(long pageNum, long pageSize, String keyword, String status) {
+    /**
+     * 列表：可按到货状态筛「逾期未到 / N 日内到期」。
+     * 逾期只算已审批且还有未收数量的单——草稿还没形成采购承诺，收完的也不再是问题。
+     */
+    public IPage<PurchaseOrder> page(long pageNum, long pageSize, String keyword, String status,
+                                     String deliveryStatus, int dueSoonDays) {
         LambdaQueryWrapper<PurchaseOrder> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(keyword)) {
             wrapper.like(PurchaseOrder::getDocNo, keyword);
@@ -51,8 +66,116 @@ public class PurchaseOrderService {
         if (StringUtils.hasText(status)) {
             wrapper.eq(PurchaseOrder::getStatus, status);
         }
+        LocalDate today = LocalDate.now();
+        if (DELIVERY_OVERDUE.equals(deliveryStatus)) {
+            wrapper.eq(PurchaseOrder::getStatus, "APPROVED").lt(PurchaseOrder::getDeliveryDate, today);
+        } else if (DELIVERY_DUE_SOON.equals(deliveryStatus)) {
+            wrapper.eq(PurchaseOrder::getStatus, "APPROVED")
+                    .ge(PurchaseOrder::getDeliveryDate, today)
+                    .le(PurchaseOrder::getDeliveryDate, today.plusDays(Math.max(dueSoonDays, 0)));
+        }
+        if (DELIVERY_OVERDUE.equals(deliveryStatus) || DELIVERY_DUE_SOON.equals(deliveryStatus)) {
+            Set<Long> openOrderIds = openOrderIds(wrapper);
+            if (openOrderIds.isEmpty()) {
+                return new Page<>(pageNum, pageSize);
+            }
+            wrapper.in(PurchaseOrder::getId, openOrderIds);
+        }
         wrapper.orderByDesc(PurchaseOrder::getCreatedTime);
-        return orderMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        IPage<PurchaseOrder> page = orderMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        fillDeliveryFields(page.getRecords(), today);
+        return page;
+    }
+
+    /** 候选单里还有未收完行的订单 id（交期筛选的第二跳，避免手写 join） */
+    private Set<Long> openOrderIds(LambdaQueryWrapper<PurchaseOrder> wrapper) {
+        List<PurchaseOrder> candidates = orderMapper.selectList(wrapper);
+        if (candidates.isEmpty()) {
+            return Set.of();
+        }
+        List<Long> ids = candidates.stream().map(PurchaseOrder::getId).toList();
+        return itemMapper.selectList(new LambdaQueryWrapper<PurchaseOrderItem>()
+                        .in(PurchaseOrderItem::getOrderId, ids)
+                        .apply("quantity > COALESCE(received_qty, 0)"))
+                .stream().map(PurchaseOrderItem::getOrderId).collect(Collectors.toSet());
+    }
+
+    /** 列表展示字段：逾期天数与未收数量 */
+    private void fillDeliveryFields(List<PurchaseOrder> orders, LocalDate today) {
+        if (orders.isEmpty()) {
+            return;
+        }
+        List<Long> ids = orders.stream().map(PurchaseOrder::getId).toList();
+        Map<Long, BigDecimal> openByOrder = new HashMap<>();
+        for (PurchaseOrderItem item : itemMapper.selectList(new LambdaQueryWrapper<PurchaseOrderItem>()
+                .in(PurchaseOrderItem::getOrderId, ids))) {
+            BigDecimal open = nvl(item.getQuantity()).subtract(nvl(item.getReceivedQty()));
+            if (open.signum() > 0) {
+                openByOrder.merge(item.getOrderId(), open, BigDecimal::add);
+            }
+        }
+        for (PurchaseOrder order : orders) {
+            BigDecimal openQty = openByOrder.getOrDefault(order.getId(), BigDecimal.ZERO);
+            order.setOpenQty(openQty);
+            if (order.getDeliveryDate() != null && openQty.signum() > 0
+                    && "APPROVED".equals(order.getStatus()) && order.getDeliveryDate().isBefore(today)) {
+                order.setOverdueDays((int) java.time.temporal.ChronoUnit.DAYS.between(order.getDeliveryDate(), today));
+            }
+        }
+    }
+
+    /** 到货提醒（工作台/催货清单）：逾期 + N 日内到期，按交期升序，行级返回 */
+    public List<DeliveryAlertView> deliveryAlerts(int days) {
+        LocalDate today = LocalDate.now();
+        LocalDate horizon = today.plusDays(Math.max(days, 0));
+        List<PurchaseOrder> orders = orderMapper.selectList(new LambdaQueryWrapper<PurchaseOrder>()
+                .eq(PurchaseOrder::getStatus, "APPROVED")
+                .le(PurchaseOrder::getDeliveryDate, horizon));
+        if (orders.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, PurchaseOrder> byId = new HashMap<>();
+        orders.forEach(o -> byId.put(o.getId(), o));
+        Map<Long, String> supplierNames = new HashMap<>();
+        List<PurchaseOrderItem> items = itemMapper.selectList(new LambdaQueryWrapper<PurchaseOrderItem>()
+                .in(PurchaseOrderItem::getOrderId, byId.keySet())
+                .apply("quantity > COALESCE(received_qty, 0)"));
+        Map<Long, BaseMaterial> materials = materialMapper.selectBatchIds(
+                        items.stream().map(PurchaseOrderItem::getMaterialId).distinct().toList())
+                .stream().collect(Collectors.toMap(BaseMaterial::getId, m -> m));
+
+        List<DeliveryAlertView> views = new ArrayList<>();
+        for (PurchaseOrderItem item : items) {
+            PurchaseOrder order = byId.get(item.getOrderId());
+            if (order == null || order.getDeliveryDate() == null) {
+                continue;
+            }
+            DeliveryAlertView view = new DeliveryAlertView();
+            view.setOrderId(order.getId());
+            view.setOrderNo(order.getDocNo());
+            view.setSupplierId(order.getSupplierId());
+            view.setSupplierName(supplierNames.computeIfAbsent(order.getSupplierId(), sid -> {
+                var supplier = supplierMapper.selectById(sid);
+                return supplier == null ? null : supplier.getName();
+            }));
+            view.setDeliveryDate(order.getDeliveryDate());
+            view.setAlertStatus(order.getDeliveryDate().isBefore(today) ? DELIVERY_OVERDUE : DELIVERY_DUE_SOON);
+            view.setDaysDiff((int) java.time.temporal.ChronoUnit.DAYS.between(order.getDeliveryDate(), today));
+            view.setMaterialId(item.getMaterialId());
+            BaseMaterial material = materials.get(item.getMaterialId());
+            view.setMaterialCode(material == null ? null : material.getCode());
+            view.setMaterialName(material == null ? null : material.getName());
+            view.setQuantity(nvl(item.getQuantity()));
+            view.setReceivedQty(nvl(item.getReceivedQty()));
+            view.setOpenQty(nvl(item.getQuantity()).subtract(nvl(item.getReceivedQty())));
+            views.add(view);
+        }
+        views.sort(java.util.Comparator.comparing(DeliveryAlertView::getDeliveryDate));
+        return views;
+    }
+
+    private BigDecimal nvl(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
     }
 
     public PurchaseOrderResponse detail(Long id) {
@@ -78,6 +201,7 @@ public class PurchaseOrderService {
 
         BigDecimal total = saveItems(order.getId(), tenantId, req.getItems());
         order.setTotalAmount(total);
+        order.setDeliveryDate(earliestDelivery(order.getId()));
         orderMapper.updateById(order);
         return order;
     }
@@ -104,7 +228,15 @@ public class PurchaseOrderService {
         Long tenantId = order.getTenantId() != null ? order.getTenantId() : 1L;
         BigDecimal total = saveItems(id, tenantId, req.getItems());
         order.setTotalAmount(total);
+        // updateById 跳 null：清空交期要显式 set
+        LocalDate earliest = earliestDelivery(id);
+        order.setDeliveryDate(earliest);
         orderMapper.updateById(order);
+        if (earliest == null) {
+            orderMapper.update(null, new LambdaUpdateWrapper<PurchaseOrder>()
+                    .eq(PurchaseOrder::getId, id)
+                    .set(PurchaseOrder::getDeliveryDate, null));
+        }
         return detail(id);
     }
 
@@ -228,8 +360,11 @@ public class PurchaseOrderService {
     /** 保存明细并计算总金额（数量*单价，4 位小数） */
     private BigDecimal saveItems(Long orderId, Long tenantId, List<PurchaseOrderRequest.Item> items) {
         BigDecimal total = BigDecimal.ZERO;
+        PurchaseOrder order = orderMapper.selectById(orderId);
+        LocalDate baseDate = order != null && order.getOrderDate() != null ? order.getOrderDate() : LocalDate.now();
         for (PurchaseOrderRequest.Item req : items) {
             PurchaseOrderItem item = new PurchaseOrderItem();
+            item.setDeliveryDate(resolveDeliveryDate(req, baseDate));
             item.setOrderId(orderId);
             item.setMaterialId(req.getMaterialId());
             item.setQuantity(req.getQuantity());
@@ -241,6 +376,24 @@ public class PurchaseOrderService {
             total = total.add(item.getAmount());
         }
         return total;
+    }
+
+    /** 行交期：显式优先，否则订单日期 + 物料采购提前期（未维护则留空，不造假） */
+    private LocalDate resolveDeliveryDate(PurchaseOrderRequest.Item req, LocalDate baseDate) {
+        if (req.getDeliveryDate() != null) {
+            return req.getDeliveryDate();
+        }
+        BaseMaterial material = materialMapper.selectById(req.getMaterialId());
+        if (material != null && material.getLeadTimeDays() != null && material.getLeadTimeDays() > 0) {
+            return baseDate.plusDays(material.getLeadTimeDays());
+        }
+        return null;
+    }
+
+    /** 头级交期 = 明细最早非空交期 */
+    private LocalDate earliestDelivery(Long orderId) {
+        return listItems(orderId).stream().map(PurchaseOrderItem::getDeliveryDate)
+                .filter(java.util.Objects::nonNull).min(LocalDate::compareTo).orElse(null);
     }
 
     /** 单据号：PO + yyyyMMdd + 3 位流水，按租户隔离取当日最大号 +1 */

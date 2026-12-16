@@ -20,5 +20,8 @@ public class PurchaseOrderItem extends BaseEntity {
     private BigDecimal price;
     private BigDecimal amount;
     private BigDecimal receivedQty;
+
+    /** 行级预计到货日（对标 SAP EINDT） */
+    private java.time.LocalDate deliveryDate;
     private String rowStatus;
 }

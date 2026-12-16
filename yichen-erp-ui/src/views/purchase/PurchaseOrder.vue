@@ -12,6 +12,10 @@
       <el-select v-model="filters.status" placeholder="全部状态" clearable style="width: 140px; margin-right: 12px" @change="load(1)">
         <el-option v-for="(label, key) in STATUS_LABELS" :key="key" :label="label" :value="key" />
       </el-select>
+      <el-select v-model="filters.deliveryStatus" placeholder="全部到货状态" clearable style="width: 150px; margin-right: 12px" @change="load(1)">
+        <el-option label="逾期未到" value="OVERDUE" />
+        <el-option label="7 日内到期" value="DUE_SOON" />
+      </el-select>
       <el-button @click="load(1)">搜索</el-button>
       <el-button :loading="exporting" style="margin-left: auto" @click="exportCsv">导出 CSV</el-button>
       <el-button v-if="hasPerm('purchase:order:edit')" type="primary" @click="openCreate">
@@ -31,6 +35,15 @@
       <el-table-column prop="status" label="状态" width="100">
         <template #default="{ row }">
           <el-tag :type="STATUS_TAGS[row.status] || 'info'">{{ STATUS_LABELS[row.status] || row.status }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="交期" width="130">
+        <template #default="{ row }">
+          <template v-if="row.deliveryDate">
+            <el-tag v-if="row.overdueDays > 0" type="danger" size="small" effect="light">逾期 {{ row.overdueDays }} 天</el-tag>
+            <span v-else>{{ row.deliveryDate }}</span>
+          </template>
+          <span v-else class="muted">-</span>
         </template>
       </el-table-column>
       <el-table-column prop="remark" label="备注" min-width="120" show-overflow-tooltip />
@@ -143,6 +156,12 @@
                 <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false" style="width: 100%" />
               </template>
             </el-table-column>
+            <el-table-column label="交期" width="150">
+              <template #default="{ row }">
+                <el-date-picker v-model="row.deliveryDate" type="date" value-format="YYYY-MM-DD"
+                  placeholder="留空按提前期" size="small" style="width: 100%" />
+              </template>
+            </el-table-column>
             <el-table-column label="金额" width="120" align="right" class-name="amount">
               <template #default="{ row }">¥ {{ $money((row.quantity || 0) * (row.price || 0)) }}</template>
             </el-table-column>
@@ -205,6 +224,12 @@
               <template #default="{ row }">{{ materialNameMap[row.materialId] || row.materialId }}</template>
             </el-table-column>
             <el-table-column prop="quantity" label="数量" width="86" align="right" />
+            <el-table-column label="已收" width="86" align="right">
+              <template #default="{ row }">{{ row.receivedQty ?? 0 }}</template>
+            </el-table-column>
+            <el-table-column label="交期" width="110">
+              <template #default="{ row }">{{ row.deliveryDate || '-' }}</template>
+            </el-table-column>
             <el-table-column label="单价" width="90" align="right">
               <template #default="{ row }">{{ $money(row.price) }}</template>
             </el-table-column>
@@ -254,7 +279,7 @@ const total = ref(0)
 const loading = ref(false)
 const exporting = ref(false)
 const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = useListQuery({
-  filters: { keyword: 'string', status: 'string' }
+  filters: { keyword: 'string', status: 'string', deliveryStatus: 'string' }
 })
 
 const suppliers = ref<BaseData[]>([])
@@ -282,7 +307,8 @@ async function load(page = 1) {
       pageNum: pageNum.value,
       pageSize: pageSize.value,
       keyword: filters.keyword ? String(filters.keyword) : undefined,
-      status: filters.status ? String(filters.status) : undefined
+      status: filters.status ? String(filters.status) : undefined,
+      deliveryStatus: filters.deliveryStatus ? String(filters.deliveryStatus) : undefined
     }) as any
     records.value = data.records
     total.value = Number(data.total)

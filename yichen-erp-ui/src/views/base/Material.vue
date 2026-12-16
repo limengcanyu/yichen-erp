@@ -28,6 +28,7 @@ const formFields = computed(() => [
   { prop: 'unit', label: '计量单位', placeholder: '如 个/kg' },
   { prop: 'purchasePrice', label: '采购价', type: 'number' },
   { prop: 'salePrice', label: '销售价', type: 'number' },
+  { prop: 'leadTimeDays', label: '采购提前期', type: 'number', precision: 0, placeholder: '天，下单时据此推算交期' },
   {
     prop: 'defaultSupplierId',
     label: '默认供应商',
@@ -40,7 +41,7 @@ const formFields = computed(() => [
 
 const emptyForm = {
   code: '', name: '', category: '', spec: '', unit: '',
-  purchasePrice: 0, salePrice: 0, defaultSupplierId: undefined, remark: ''
+  purchasePrice: 0, salePrice: 0, leadTimeDays: 0, defaultSupplierId: undefined, remark: ''
 }
 
 onMounted(async () => {

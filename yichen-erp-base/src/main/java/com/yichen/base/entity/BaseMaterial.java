@@ -24,4 +24,7 @@ public class BaseMaterial extends BaseEntity {
 
     /** 默认供应商：请购单按默认供应商自动转采购订单时使用 */
     private Long defaultSupplierId;
+
+    /** 采购提前期（天）：下单时据此推算预计到货日，0/空 = 不推算 */
+    private Integer leadTimeDays;
 }
