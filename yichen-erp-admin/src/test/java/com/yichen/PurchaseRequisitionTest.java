@@ -46,6 +46,7 @@ class PurchaseRequisitionTest {
     private static final Long MATERIAL_A = 880301L;
     private static final Long MATERIAL_B = 880302L;
     private static final Long SUPPLIER = 880303L;
+    private static final Long SUPPLIER_2 = 880304L;
     private static final String APP_KEY = "ak_requisition_test";
 
     @Autowired private PurchaseRequisitionService service;
@@ -62,7 +63,9 @@ class PurchaseRequisitionTest {
         jdbc.update("DELETE FROM pur_requisition_item WHERE material_id IN (?,?)", MATERIAL_A, MATERIAL_B);
         jdbc.update("DELETE FROM pur_requisition WHERE doc_no LIKE 'PR%'");
         jdbc.update("DELETE FROM purchase_order_item WHERE material_id IN (?,?)", MATERIAL_A, MATERIAL_B);
-        jdbc.update("DELETE FROM purchase_order WHERE supplier_id = ?", SUPPLIER);
+        jdbc.update("DELETE FROM purchase_order WHERE supplier_id IN (?,?)", SUPPLIER, SUPPLIER_2);
+        // 默认供应商按用例设置，先清空保证隔离
+        jdbc.update("UPDATE base_material SET default_supplier_id = NULL WHERE id IN (?,?)", MATERIAL_A, MATERIAL_B);
         jdbc.update("DELETE FROM sys_open_idempotency WHERE app_key = ?", APP_KEY);
 
         // A 主数据价 9.90（转单时行价 2 应优先），B 主数据价 3.20（行价为空时兜底）
@@ -73,6 +76,15 @@ class PurchaseRequisitionTest {
             supplier.setId(SUPPLIER);
             supplier.setCode("REQ-SUP");
             supplier.setName("请购测试供应商");
+            supplier.setStatus("ENABLED");
+            supplier.setDeleted(false);
+            supplierMapper.insert(supplier);
+        }
+        if (supplierMapper.selectById(SUPPLIER_2) == null) {
+            BaseSupplier supplier = new BaseSupplier();
+            supplier.setId(SUPPLIER_2);
+            supplier.setCode("REQ-SUP2");
+            supplier.setName("请购测试供应商2");
             supplier.setStatus("ENABLED");
             supplier.setDeleted(false);
             supplierMapper.insert(supplier);
@@ -391,6 +403,80 @@ class PurchaseRequisitionTest {
                 List.of(requisition.getDocNo())).get(0);
         assertEquals(0, new BigDecimal("17").compareTo(view.getRequestedQty()));
         assertEquals(0, new BigDecimal("15").compareTo(view.getReceivedQty()));
+    }
+
+    @Test
+    @DisplayName("M12-C 按默认供应商自动转单：两个供应商拆成两张采购订单")
+    void convertAutoSplitsBySupplier() {
+        jdbc.update("UPDATE base_material SET default_supplier_id = ? WHERE id = ?", SUPPLIER, MATERIAL_A);
+        jdbc.update("UPDATE base_material SET default_supplier_id = ? WHERE id = ?", SUPPLIER_2, MATERIAL_B);
+
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("10"), new BigDecimal("2"), new BigDecimal("4"), new BigDecimal("5")));
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+
+        List<PurchaseOrder> orders = service.convertAuto(requisition.getId());
+        assertEquals(2, orders.size(), "一张采购订单只能有一个供应商，必须拆单");
+        assertEquals(SUPPLIER, orders.get(0).getSupplierId(), "分组保持请购行顺序");
+        assertEquals(SUPPLIER_2, orders.get(1).getSupplierId());
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM purchase_order_item WHERE order_id = ?", Integer.class, orders.get(0).getId()));
+        assertEquals(0, new BigDecimal("10").compareTo(jdbc.queryForObject(
+                "SELECT quantity FROM purchase_order_item WHERE order_id = ?", BigDecimal.class, orders.get(0).getId())));
+
+        Map<String, Object> pr = jdbc.queryForMap(
+                "SELECT status, converted_order_id, converted_order_no, converted_order_nos "
+                        + "FROM pur_requisition WHERE id = ?", requisition.getId());
+        assertEquals("CONVERTED", pr.get("status"));
+        assertEquals(orders.get(0).getId(), ((Number) pr.get("converted_order_id")).longValue());
+        assertEquals(orders.get(0).getDocNo(), pr.get("converted_order_no"));
+        assertEquals(orders.get(0).getDocNo() + "," + orders.get(1).getDocNo(), pr.get("converted_order_nos"));
+    }
+
+    @Test
+    @DisplayName("M12-C 缺默认供应商：整体拒绝并点名物料，不静默少买")
+    void convertAutoRequiresDefaultSupplier() {
+        jdbc.update("UPDATE base_material SET default_supplier_id = ? WHERE id = ?", SUPPLIER, MATERIAL_A);
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("10"), new BigDecimal("2"), new BigDecimal("4"), new BigDecimal("5")));
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.convertAuto(requisition.getId()));
+        assertEquals(10001, ex.getCode());
+        assertTrue(ex.getMessage().contains("REQ-MAT-B"), "报错要点名缺默认供应商的物料编码：" + ex.getMessage());
+
+        assertEquals("APPROVED", jdbc.queryForObject(
+                "SELECT status FROM pur_requisition WHERE id = ?", String.class, requisition.getId()));
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM purchase_order WHERE remark LIKE CONCAT('%', ?, '%')", Integer.class,
+                requisition.getDocNo()), "拒绝后不能留下半截采购订单");
+    }
+
+    @Test
+    @DisplayName("M12-C 拆单后进度按全部关联采购订单聚合")
+    void progressSumsSplitOrders() {
+        jdbc.update("UPDATE base_material SET default_supplier_id = ? WHERE id = ?", SUPPLIER, MATERIAL_A);
+        jdbc.update("UPDATE base_material SET default_supplier_id = ? WHERE id = ?", SUPPLIER_2, MATERIAL_B);
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("10"), new BigDecimal("2"), new BigDecimal("4"), new BigDecimal("5")));
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+        List<PurchaseOrder> orders = service.convertAuto(requisition.getId());
+
+        jdbc.update("UPDATE purchase_order_item SET received_qty = ? WHERE order_id = ?",
+                new BigDecimal("6"), orders.get(0).getId());
+        jdbc.update("UPDATE purchase_order_item SET received_qty = ? WHERE order_id = ?",
+                new BigDecimal("3"), orders.get(1).getId());
+
+        RequisitionProgressView view = queryService.requisitionProgress(
+                List.of(requisition.getDocNo())).get(0);
+        assertEquals(0, new BigDecimal("14").compareTo(view.getRequestedQty()));
+        assertEquals(0, new BigDecimal("9").compareTo(view.getReceivedQty()), "两张单的入库量都要算进来");
+        assertTrue(view.getOrderNo().contains(orders.get(0).getDocNo()));
+        assertTrue(view.getOrderNo().contains(orders.get(1).getDocNo()));
     }
 
     private List<RequisitionWriteRequest.Line> openApiLines(BigDecimal qty, BigDecimal price) {

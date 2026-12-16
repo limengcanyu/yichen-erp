@@ -21,4 +21,7 @@ public class BaseMaterial extends BaseEntity {
     private String spec;
     private BigDecimal purchasePrice;
     private BigDecimal salePrice;
+
+    /** 默认供应商：请购单按默认供应商自动转采购订单时使用 */
+    private Long defaultSupplierId;
 }

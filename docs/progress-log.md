@@ -309,3 +309,14 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 坑：`pur_requisition_item` 继承 `BaseEntity` 却漏了 `status` 列，真机转单直接 `column "status" does not exist`（H2 测试因 `schema.sql` 有该列所以全绿）——再次印证「继承 BaseEntity 的实体，DDL 必须逐列对照」，测试 schema 与迁移必须同源
 - 坑：清本地 V22 时用 `DELETE FROM sys_role_permission rp USING sys_permission p WHERE rp.permission_id = p.id` 写漏了过滤条件，把 ADMIN 全部权限关联删光（66 条）——回填按 `MAX(id) + row_number()` 重建，并按 V5 口径恢复 `MES_INTEGRATION` 的 `inv:manage/stock/transaction`
 - 验收：ERP 49 个 `@Test`（新增 `PurchaseRequisitionTest` 7 例）全绿、前端 `npm run build` 通过；真机 MES 应用补 `purchase:write` 后推送 414 → `PR20261216-001` 金额 1324.8、重放 `idempotent=true`、审批后转 `PO20261216-001`（DRAFT、明细 414@3.2）；浏览器 21 条断言全 PASS
+
+## 2026-12-16 · 请购单按默认供应商拆单转单（M12-C）
+
+设计：`docs/requisition-auto-convert-design.md`。只动 ERP：MES 推送的请购单审批后不再必须人手选供应商。
+
+- 主数据补口：`base_material.default_supplier_id`（`V23__material_default_supplier.sql`），物料表单加「默认供应商」下拉；通用列表组件 `BaseList` 支持 `type: 'select'` 字段
+- 转单：`convertAuto(id)` 按默认供应商分组、每组一张 PO（复用 `PurchaseOrderService.create`，单价口径不变）；缺默认供应商整体拒绝并点名物料编码；`markConverted` 统一回链首张 + `converted_order_nos`
+- 进度回查跟着改：`converted_order_nos` 拆单号后批量查 PO，入库量在多单上按物料聚合；老单只有 `converted_order_no` 也能读
+- 前端：APPROVED 行加「按默认供应商转单」（二次确认写明拆单与拒绝规则），转单列/详情改显示 `convertedOrderNos`
+- 坑：Element Plus 2.x `filterable` 下拉的已选值不在 `input.value` 里，浏览器断言要读文本而不是输入框值，否则会误判「没回显」
+- 验收：ERP 58 个 `@Test` 全绿（`PurchaseRequisitionTest` 14 例）、前端 `npm run build` 通过；真机 `PR20261216-008` 拆 `PO20261216-003/004`，各收 12/4 后进度 `16/30`；浏览器 11 条断言全 PASS；MES「最近的推送」回查兼容

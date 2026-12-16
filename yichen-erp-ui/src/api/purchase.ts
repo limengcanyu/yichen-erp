@@ -143,6 +143,8 @@ export interface PurchaseRequisition {
   auditTime?: string
   convertedOrderId?: number
   convertedOrderNo?: string
+  /** 拆单后的全部采购订单号（逗号分隔），convertedOrderNo 是首张 */
+  convertedOrderNos?: string
   convertTime?: string
   remark?: string
   items?: RequisitionItem[]
@@ -195,6 +197,11 @@ export function reopenRequisition(id: number) {
 /** 转采购订单：请购单不带供应商，这一步指定 */
 export function convertRequisition(id: number, supplierId: number) {
   return request.post(`/v1/purchase/requisitions/${id}/convert`, null, { params: { supplierId } })
+}
+
+/** 按物料默认供应商自动转单：多供应商会拆成多张采购订单，返回订单列表 */
+export function convertRequisitionAuto(id: number) {
+  return request.post(`/v1/purchase/requisitions/${id}/convert-auto`)
 }
 
 export function closeRequisition(id: number) {

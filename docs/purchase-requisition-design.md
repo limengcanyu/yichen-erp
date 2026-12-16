@@ -195,3 +195,12 @@ MES 算建议采购量要扣「已下单未到货」，ERP 提供按物料批量
 实现细节：先按状态取 PO/PR 头 id，再按行 `in(orderId) + in(materialId) + apply("quantity > COALESCE(received_qty,0)")` 聚合——不手写 join SQL，租户拦截器照常生效。
 
 测试（`PurchaseInTransitTest` 2 例，号段 `88040*`）：PO 部分收货 414/100 → 314、第二张 PO 再 6 → 320 且张数 2；SUBMITTED PR 12、APPROVED PR 7 各算一次；草稿 PO、CLOSED/CONVERTED PR、已收满行都不算；无在途物料不返回。真机：`PO20261216-002` 订 414 收 100 → `purchaseOrderQty=314.0000`。
+
+## 14. 按默认供应商拆单转单（M12-C）
+
+详细设计见 `docs/requisition-auto-convert-design.md`。要点：
+
+- 物料档案加 `default_supplier_id`（`V23`）；请购单加 `converted_order_nos` 记拆单后的全部 PO 号，`converted_order_id/no` 记首张（兼容旧数据与旧查询）
+- `POST /api/v1/purchase/requisitions/{id}/convert-auto`（权限同 `convert`）：按物料默认供应商分组，一张 PO 一个供应商；任一行没有默认供应商就整体拒绝并点名物料编码——少买比报错更难发现
+- 进度回查（第 12 章）改为按 `converted_order_nos` 聚合全部关联 PO 的入库量，多单不丢量
+- 测试：`PurchaseRequisitionTest` +3（拆单 / 缺默认供应商拒绝 / 进度多单聚合），共 14 例；真机 `PR20261216-008` 拆成 `PO20261216-003`（20@0.5）+ `PO20261216-004`（10@3.2），各收 12 / 4 后进度回 `16 / 30`、`orderNo="PO20261216-003,PO20261216-004"`

@@ -93,6 +93,13 @@ public class PurchaseRequisitionController {
         return Result.ok(service.convert(id, supplierId));
     }
 
+    /** 按物料默认供应商自动转单：多供应商会拆成多张采购订单 */
+    @PostMapping("/{id}/convert-auto")
+    @PreAuthorize("hasAuthority('purchase:requisition:convert')")
+    public Result<java.util.List<PurchaseOrder>> convertAuto(@PathVariable Long id) {
+        return Result.ok(service.convertAuto(id));
+    }
+
     @PostMapping("/{id}/close")
     @PreAuthorize("hasAuthority('purchase:requisition:convert')")
     public Result<Void> close(@PathVariable Long id) {

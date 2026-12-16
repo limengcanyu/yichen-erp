@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS base_material (
     spec VARCHAR(128),
     purchase_price DECIMAL(18,4) DEFAULT 0,
     sale_price DECIMAL(18,4) DEFAULT 0,
+    default_supplier_id BIGINT,
     status VARCHAR(16) DEFAULT 'ENABLED',
     created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -278,7 +279,7 @@ CREATE TABLE IF NOT EXISTS pur_requisition (
     source_type VARCHAR(16) DEFAULT 'MANUAL', external_no VARCHAR(64), request_date DATE,
     requested_by BIGINT, total_amount DECIMAL(18,4) DEFAULT 0,
     auditor_id BIGINT, audit_time TIMESTAMP,
-    converted_order_id BIGINT, converted_order_no VARCHAR(32), convert_time TIMESTAMP,
+    converted_order_id BIGINT, converted_order_no VARCHAR(32), converted_order_nos VARCHAR(500), convert_time TIMESTAMP,
     created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)

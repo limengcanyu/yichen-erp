@@ -41,7 +41,9 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 开放平台只读同步查询：统一分页上限与增量更新时间过滤
@@ -175,14 +177,25 @@ public class OpenApiQueryService {
             }
         }
 
-        // PO 行：按 orderId 聚已入库量（material → receivedQty）
+        // PO 行：按 orderId 聚已入库量（material → receivedQty）。
+        // 转单可能按供应商拆成多张（converted_order_nos），全部算进来，否则拆单后入库进度会少算。
         Set<Long> orderIds = new LinkedHashSet<>();
+        Set<String> orderDocNos = new LinkedHashSet<>();
         for (PurchaseRequisition r : requisitions) {
+            orderDocNos.addAll(relatedOrderDocNos(r));
             if (r.getConvertedOrderId() != null) {
                 orderIds.add(r.getConvertedOrderId());
             }
         }
         Map<Long, PurchaseOrder> orderById = new HashMap<>();
+        Map<String, PurchaseOrder> orderByDocNo = new HashMap<>();
+        if (!orderDocNos.isEmpty()) {
+            for (PurchaseOrder order : purchaseOrderMapper.selectList(
+                    new LambdaQueryWrapper<PurchaseOrder>().in(PurchaseOrder::getDocNo, orderDocNos))) {
+                orderByDocNo.put(order.getDocNo(), order);
+                orderIds.add(order.getId());
+            }
+        }
         Map<Long, Map<Long, BigDecimal>> receivedByOrderMaterial = new HashMap<>();
         if (!orderIds.isEmpty()) {
             for (PurchaseOrder order : purchaseOrderMapper.selectBatchIds(orderIds)) {
@@ -218,21 +231,56 @@ public class OpenApiQueryService {
             }
             view.setRequestedQty(requested);
 
-            BigDecimal received = BigDecimal.ZERO;
-            if (r.getConvertedOrderId() != null) {
-                PurchaseOrder order = orderById.get(r.getConvertedOrderId());
-                view.setOrderNo(order == null ? r.getConvertedOrderNo() : order.getDocNo());
-                view.setOrderStatus(order == null ? null : order.getStatus());
-                Map<Long, BigDecimal> byMaterial =
-                        receivedByOrderMaterial.getOrDefault(r.getConvertedOrderId(), Map.of());
-                for (Long materialId : materials) {
-                    received = received.add(byMaterial.getOrDefault(materialId, BigDecimal.ZERO));
+            // 关联 PO：docNo 全量（拆单）→ 订单 id；没有任何单号时退回 convertedOrderId
+            List<PurchaseOrder> relatedOrders = new ArrayList<>();
+            Set<Long> seenIds = new LinkedHashSet<>();
+            for (String orderDocNo : relatedOrderDocNos(r)) {
+                PurchaseOrder order = orderByDocNo.get(orderDocNo);
+                if (order != null && seenIds.add(order.getId())) {
+                    relatedOrders.add(order);
                 }
             }
-            view.setReceivedQty(received);
+            if (r.getConvertedOrderId() != null) {
+                PurchaseOrder order = orderById.get(r.getConvertedOrderId());
+                if (order != null && seenIds.add(order.getId())) {
+                    relatedOrders.add(order);
+                }
+            }
+            if (!relatedOrders.isEmpty()) {
+                view.setOrderNo(relatedOrders.stream().map(PurchaseOrder::getDocNo)
+                        .collect(Collectors.joining(",")));
+                view.setOrderStatus(relatedOrders.stream().map(PurchaseOrder::getStatus)
+                        .filter(Objects::nonNull).distinct().collect(Collectors.joining("/")));
+                BigDecimal received = BigDecimal.ZERO;
+                for (PurchaseOrder order : relatedOrders) {
+                    Map<Long, BigDecimal> byMaterial =
+                            receivedByOrderMaterial.getOrDefault(order.getId(), Map.of());
+                    for (Long materialId : materials) {
+                        received = received.add(byMaterial.getOrDefault(materialId, BigDecimal.ZERO));
+                    }
+                }
+                view.setReceivedQty(received);
+            } else {
+                view.setReceivedQty(BigDecimal.ZERO);
+            }
             result.put(docNo, view);
         }
         return new ArrayList<>(result.values());
+    }
+
+    /** PR 关联的采购订单号：拆分 converted_order_nos（拆单），空则回退 converted_order_no */
+    private List<String> relatedOrderDocNos(PurchaseRequisition r) {
+        List<String> docNos = new ArrayList<>();
+        if (StringUtils.hasText(r.getConvertedOrderNos())) {
+            for (String docNo : r.getConvertedOrderNos().split(",")) {
+                if (StringUtils.hasText(docNo)) {
+                    docNos.add(docNo.trim());
+                }
+            }
+        } else if (StringUtils.hasText(r.getConvertedOrderNo())) {
+            docNos.add(r.getConvertedOrderNo().trim());
+        }
+        return docNos;
     }
 
     /**

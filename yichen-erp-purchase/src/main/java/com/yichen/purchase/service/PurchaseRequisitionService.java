@@ -30,6 +30,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -216,23 +217,75 @@ public class PurchaseRequisitionService {
     public PurchaseOrder convert(Long id, Long supplierId) {
         PurchaseRequisition requisition = requireRequisition(id);
         requireStatus(requisition, APPROVED);
+        List<PurchaseRequisitionItem> items = requireItems(id);
+        PurchaseOrder order = createOrder(requisition, supplierId, items);
+        markConverted(requisition, List.of(order));
+        return order;
+    }
+
+    /**
+     * 按物料默认供应商自动转单（对标 SAP ME59N）：一张采购订单只能有一个供应商，
+     * 因此按默认供应商分组拆成多张 PO。任一行没有默认供应商就整体拒绝——
+     * 少买比报错更难发现，宁可让采购先补主数据。
+     */
+    @Transactional
+    public List<PurchaseOrder> convertAuto(Long id) {
+        PurchaseRequisition requisition = requireRequisition(id);
+        requireStatus(requisition, APPROVED);
+        List<PurchaseRequisitionItem> items = requireItems(id);
+
+        Map<Long, BaseMaterial> materials = items.stream()
+                .map(PurchaseRequisitionItem::getMaterialId)
+                .distinct()
+                .map(materialMapper::selectById)
+                .filter(m -> m != null)
+                .collect(Collectors.toMap(BaseMaterial::getId, Function.identity()));
+
+        Map<Long, List<PurchaseRequisitionItem>> groups = new LinkedHashMap<>();
+        for (PurchaseRequisitionItem line : items) {
+            BaseMaterial material = materials.get(line.getMaterialId());
+            if (material == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "物料 " + line.getMaterialId() + " 不存在，无法自动转单");
+            }
+            if (material.getDefaultSupplierId() == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "物料 " + material.getCode() + " 未维护默认供应商，请先在物料档案维护，或用「转采购订单」指定供应商");
+            }
+            groups.computeIfAbsent(material.getDefaultSupplierId(), k -> new ArrayList<>()).add(line);
+        }
+
+        List<PurchaseOrder> orders = new ArrayList<>();
+        for (Map.Entry<Long, List<PurchaseRequisitionItem>> entry : groups.entrySet()) {
+            orders.add(createOrder(requisition, entry.getKey(), entry.getValue()));
+        }
+        markConverted(requisition, orders);
+        return orders;
+    }
+
+    private List<PurchaseRequisitionItem> requireItems(Long id) {
+        List<PurchaseRequisitionItem> items = listItems(id);
+        if (items.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "请购明细不能为空");
+        }
+        return items;
+    }
+
+    /** 一张 PO 一个供应商：单价 行上建议单价 → 物料采购价 → 0，数量全量转（部分转单不做） */
+    private PurchaseOrder createOrder(PurchaseRequisition requisition, Long supplierId,
+                                      List<PurchaseRequisitionItem> lines) {
         if (supplierId == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "转采购订单必须指定供应商");
         }
         if (supplierMapper.selectById(supplierId) == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商不存在或未启用");
         }
-        List<PurchaseRequisitionItem> items = listItems(id);
-        if (items.isEmpty()) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "请购明细不能为空");
-        }
-
         PurchaseOrderRequest orderReq = new PurchaseOrderRequest();
         orderReq.setSupplierId(supplierId);
         orderReq.setOrderDate(LocalDate.now());
         orderReq.setRemark("由请购单 " + requisition.getDocNo() + " 转入");
         List<PurchaseOrderRequest.Item> orderItems = new ArrayList<>();
-        for (PurchaseRequisitionItem line : items) {
+        for (PurchaseRequisitionItem line : lines) {
             PurchaseOrderRequest.Item orderItem = new PurchaseOrderRequest.Item();
             orderItem.setMaterialId(line.getMaterialId());
             orderItem.setQuantity(line.getQuantity());
@@ -241,14 +294,18 @@ public class PurchaseRequisitionService {
             orderItems.add(orderItem);
         }
         orderReq.setItems(orderItems);
-        PurchaseOrder order = purchaseOrderService.create(orderReq);
+        return purchaseOrderService.create(orderReq);
+    }
 
+    /** 回链：主单记首张（兼容既有查询），converted_order_nos 记全部单号 */
+    private void markConverted(PurchaseRequisition requisition, List<PurchaseOrder> orders) {
         requisition.setStatus(CONVERTED);
-        requisition.setConvertedOrderId(order.getId());
-        requisition.setConvertedOrderNo(order.getDocNo());
+        requisition.setConvertedOrderId(orders.get(0).getId());
+        requisition.setConvertedOrderNo(orders.get(0).getDocNo());
+        requisition.setConvertedOrderNos(orders.stream().map(PurchaseOrder::getDocNo)
+                .collect(Collectors.joining(",")));
         requisition.setConvertTime(LocalDateTime.now());
         requisitionMapper.updateById(requisition);
-        return order;
     }
 
     /**

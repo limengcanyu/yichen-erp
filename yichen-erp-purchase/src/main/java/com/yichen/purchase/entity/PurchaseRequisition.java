@@ -39,5 +39,8 @@ public class PurchaseRequisition extends BaseEntity {
 
     private String convertedOrderNo;
 
+    /** 按供应商拆单生成的全部采购订单号（逗号分隔），convertedOrderId/No 记首张 */
+    private String convertedOrderNos;
+
     private LocalDateTime convertTime;
 }

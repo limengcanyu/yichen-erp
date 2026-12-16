@@ -45,7 +45,7 @@
         </template>
       </el-table-column>
       <el-table-column label="转单" min-width="140" show-overflow-tooltip>
-        <template #default="{ row }">{{ row.convertedOrderNo || '-' }}</template>
+        <template #default="{ row }">{{ row.convertedOrderNos || row.convertedOrderNo || '-' }}</template>
       </el-table-column>
       <el-table-column prop="remark" label="备注" min-width="140" show-overflow-tooltip />
       <el-table-column label="操作" width="300" fixed="right">
@@ -75,6 +75,10 @@
             v-if="hasPerm('purchase:requisition:convert') && row.status === 'APPROVED'"
             link type="success" @click="openConvert(row)"
           >转采购订单</el-button>
+          <el-button
+            v-if="hasPerm('purchase:requisition:convert') && row.status === 'APPROVED'"
+            link type="primary" :loading="autoConvertingId === row.id" @click="handleConvertAuto(row)"
+          >按默认供应商转单</el-button>
           <el-button
             v-if="hasPerm('purchase:requisition:convert')
               && (row.status === 'SUBMITTED' || row.status === 'APPROVED' || row.status === 'CONVERTED')"
@@ -224,7 +228,7 @@
         <el-descriptions-item label="建议金额">¥ {{ $money(detail?.totalAmount || 0) }}</el-descriptions-item>
         <el-descriptions-item label="审核时间">{{ detail?.auditTime || '-' }}</el-descriptions-item>
         <el-descriptions-item label="转单">
-          {{ detail?.convertedOrderNo || '-' }}
+          {{ detail?.convertedOrderNos || detail?.convertedOrderNo || '-' }}
         </el-descriptions-item>
         <el-descriptions-item label="备注" :span="2">{{ detail?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
@@ -266,7 +270,7 @@ import { materialApi, supplierApi, type BaseData } from '@/api/base'
 import {
   listRequisitions, getRequisition, createRequisition, updateRequisition, deleteRequisition,
   submitRequisition, approveRequisition, rejectRequisition, reopenRequisition,
-  convertRequisition, closeRequisition,
+  convertRequisition, convertRequisitionAuto, closeRequisition,
   type PurchaseRequisition, type RequisitionItem
 } from '@/api/purchase'
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
@@ -312,6 +316,7 @@ const convertVisible = ref(false)
 const converting = ref(false)
 const convertTarget = ref<PurchaseRequisition | null>(null)
 const convertSupplierId = ref<number>()
+const autoConvertingId = ref<number | null>(null)
 
 const formTotal = computed(() =>
   (form.value.items || []).reduce((sum, it) => sum + (it.quantity || 0) * (it.price || 0), 0))
@@ -473,6 +478,28 @@ async function doConvert() {
     await load(pageNum.value)
   } finally {
     converting.value = false
+  }
+}
+
+/** 按物料默认供应商拆单转单：未维护默认供应商会被后端拒绝，这里只是提前把规则讲清楚 */
+async function handleConvertAuto(row: PurchaseRequisition) {
+  if (autoConvertingId.value) return
+  try {
+    await ElMessageBox.confirm(
+      `按物料默认供应商为「${row.docNo}」生成采购订单？\n不同供应商会拆成多张单；有物料未维护默认供应商时会被拒绝。`,
+      '按默认供应商转单', { type: 'warning' })
+  } catch {
+    return
+  }
+  autoConvertingId.value = row.id!
+  try {
+    const orders = await convertRequisitionAuto(row.id!) as unknown as any[]
+    ElMessage.success(orders.length > 1
+      ? `已生成 ${orders.length} 张采购订单：${orders.map(o => o.docNo).join('、')}`
+      : `已生成采购订单 ${orders[0]?.docNo || ''}`)
+    await load(pageNum.value)
+  } finally {
+    autoConvertingId.value = null
   }
 }
 

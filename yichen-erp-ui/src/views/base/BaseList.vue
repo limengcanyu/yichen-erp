@@ -67,6 +67,16 @@
             :min="0"
             style="width: 100%"
           />
+          <el-select
+            v-else-if="f.type === 'select'"
+            v-model="form[f.prop]"
+            clearable
+            filterable
+            style="width: 100%"
+            :placeholder="f.placeholder || '请选择'"
+          >
+            <el-option v-for="o in f.options || []" :key="o.value" :label="o.label" :value="o.value" />
+          </el-select>
           <el-input v-else v-model="form[f.prop]" :disabled="f.prop === 'code' && !!form.id" :placeholder="f.placeholder" />
         </el-form-item>
       </el-form>
@@ -87,7 +97,7 @@ import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/u
 import { useListQuery } from '@/composables/useListQuery'
 
 interface Column { prop: string; label: string; width?: number; minWidth?: number; price?: boolean }
-interface FormField { prop: string; label: string; required?: boolean; type?: string; placeholder?: string }
+interface FormField { prop: string; label: string; required?: boolean; type?: string; placeholder?: string; options?: { label: string; value: any }[] }
 
 const props = defineProps<{
   api: { list: any; create: any; update: any; remove: any }

@@ -3,8 +3,9 @@
 </template>
 
 <script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
 import BaseList from './BaseList.vue'
-import { materialApi } from '@/api/base'
+import { materialApi, supplierApi, type BaseData } from '@/api/base'
 
 const columns = [
   { prop: 'code', label: '物料编码', width: 140 },
@@ -16,7 +17,10 @@ const columns = [
   { prop: 'salePrice', label: '销售价', width: 110, price: true }
 ]
 
-const formFields = [
+const suppliers = ref<BaseData[]>([])
+
+/** 默认供应商供请购单「按默认供应商转单」使用；留空则只能在转单时手工指定供应商 */
+const formFields = computed(() => [
   { prop: 'code', label: '物料编码', required: true, placeholder: '如 MAT-001' },
   { prop: 'name', label: '物料名称', required: true },
   { prop: 'category', label: '分类', placeholder: '如 原材料/成品' },
@@ -24,8 +28,23 @@ const formFields = [
   { prop: 'unit', label: '计量单位', placeholder: '如 个/kg' },
   { prop: 'purchasePrice', label: '采购价', type: 'number' },
   { prop: 'salePrice', label: '销售价', type: 'number' },
+  {
+    prop: 'defaultSupplierId',
+    label: '默认供应商',
+    type: 'select',
+    placeholder: '不填则转单时手工指定',
+    options: suppliers.value.map(s => ({ label: `${s.code} - ${s.name}`, value: s.id }))
+  },
   { prop: 'remark', label: '备注' }
-]
+])
 
-const emptyForm = { code: '', name: '', category: '', spec: '', unit: '', purchasePrice: 0, salePrice: 0, remark: '' }
+const emptyForm = {
+  code: '', name: '', category: '', spec: '', unit: '',
+  purchasePrice: 0, salePrice: 0, defaultSupplierId: undefined, remark: ''
+}
+
+onMounted(async () => {
+  const res = await supplierApi.list({ pageNum: 1, pageSize: 200 }) as any
+  suppliers.value = res.records
+})
 </script>
