@@ -123,6 +123,7 @@ mvn test    # H2 内存库，无需 Docker
 16. **`updateById` 会跳过 null，清空字段要显式 set**：组织页把子节点改成根节点（`parentId=null`）时 `updateById` 静默不生效，必须再补一次 `lambdaUpdate().set(列, null)`；备注同理
 17. **逻辑删除会让「当天单号最大值」回退，下一张单直接撞唯一索引**：`BaseMapper` 查询带 `deleted = false`，删掉当天最后一张 `PR` 后 `max(doc_no)` 又指回上一条，而 `uk_pur_requisition_doc_no` 不区分 `deleted`，insert 直接 `DuplicateKeyException`（M11-D 加「驳回单可删」后第一次踩到）。单号生成必须走自定义 `@Select`（如 `PurchaseRequisitionMapper.selectMaxDocNoIncludeDeleted`）把已删行算进去；其它按 max 生成的单据（PO/MI/MO…）同样有此隐患，改到哪张查哪张
 18. **作废（关闭）与删除是两个层次，别混着放开**：`close` 放开到 `SUBMITTED/APPROVED/CONVERTED`，`delete` 只放开到 `DRAFT/REJECTED`——已提交的单据必须在台账里留痕，否则审计追不到。状态守卫的报错文案要按状态分开写（草稿请直接删除 / 已关闭请勿重复），统一一句「不允许关闭」会让用户没法处理
+19. **开放平台 GET 的 query 值在签名串里要 URL 编码（逗号 → `%2C`）**：`OpenApiSignatureFilter.canonicalQuery` 对 key/value 做 `URLEncoder.encode` 后按 key 排序。手工脚本调 `docNos=A,B` 若传裸逗号，服务端按 `docNos=A%2CB` 算签名，必然 401「签名不匹配」——先怀疑编码，别急着换密钥。MES 客户端 `ErpOpenApiClient.canonicalQuery` 已自动编码
 
 ## 7. 当前进度（2026-12-16）
 
@@ -130,7 +131,7 @@ mvn test    # H2 内存库，无需 Docker
 
 **基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、24 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
-**验证手段**：51 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：53 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -175,6 +176,7 @@ mvn test    # H2 内存库，无需 Docker
 - [x] 操作审计日志：`sys_oper_log` 表（V19）+ 控制器层切面自动记录写操作 + 查询页 `/system/oper-logs`——脱敏、失败留痕、5 个用例 + 14 条浏览器断言（提交 `4d5686c`）
 - [x] 采购申请（请购单 pur_requisition）：状态机 + 转采购订单 + 开放平台 MES 推送（V22 + 权限 116–121，49 tests）
 - [x] 请购单作废口径（M11-D，无迁移）：`close` 放开到 `SUBMITTED/APPROVED/CONVERTED`（未转单也能作废，对标 SAP PR 删除标记与用友/金蝶关闭）、`delete` 放开到 `DRAFT/REJECTED`；`SUBMITTED` 行按钮文案「作废」+ 二次确认说明不可再转单，`REJECTED` 行可直接删；顺带修掉「逻辑删除后单号回退撞唯一索引」（`selectMaxDocNoIncludeDeleted`，51 tests）
+- [x] 开放平台采购执行进度回查（M12-A，无迁移）：`GET /api/v1/open/v1/purchase/requisitions/status?docNos=`（`SCOPE_purchase:read`，最多 20 个）返回 PR 状态 / 转出的 PO / 请购量 / **按物料对齐**的已入库量；查不到的给 `MISSING` 与「未转单」区分；MES 需求汇总页据此显示「ERP 状态 / 采购订单 / 入库进度」（53 tests）
 - [x] 组织架构页（sys:org）：组织树 CRUD（防成环 / 删除保护）+ 用户「所属组织」下拉（提交 `ed21d3d`）
 
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。

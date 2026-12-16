@@ -8,6 +8,7 @@ import com.yichen.common.Result;
 import com.yichen.framework.config.TenantContext;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.openapi.dto.OpenPage;
+import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.openapi.service.OpenApiQueryService;
 import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.sales.entity.SalesOrder;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -105,6 +107,18 @@ public class OpenApiController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime updatedTimeAfter) {
         return Result.ok(queryService.purchaseOrders(pageNum, pageSize, keyword, status, updatedTimeAfter));
+    }
+
+    /**
+     * 采购申请执行进度（MES 回查）：一次最多 20 个 PR 单号，逗号分隔。
+     * 查不到的单号返回 status = MISSING，与「未转单」区分开。
+     */
+    @GetMapping("/purchase/requisitions/status")
+    @PreAuthorize("hasAuthority('SCOPE_purchase:read')")
+    public Result<List<RequisitionProgressView>> requisitionStatus(
+            @RequestParam(defaultValue = "") String docNos) {
+        List<String> wanted = docNos.isBlank() ? List.of() : List.of(docNos.split(","));
+        return Result.ok(queryService.requisitionProgress(wanted));
     }
 
     @GetMapping("/sales/orders")

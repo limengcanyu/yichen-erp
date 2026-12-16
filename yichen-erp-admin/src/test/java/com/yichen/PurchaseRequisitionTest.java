@@ -6,8 +6,10 @@ import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.mapper.BaseSupplierMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.framework.config.TenantContext;
+import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.openapi.dto.RequisitionWriteRequest;
 import com.yichen.openapi.dto.RequisitionWriteResponse;
+import com.yichen.openapi.service.OpenApiQueryService;
 import com.yichen.openapi.service.OpenApiRequisitionService;
 import com.yichen.purchase.dto.PurchaseRequisitionRequest;
 import com.yichen.purchase.dto.PurchaseRequisitionResponse;
@@ -48,6 +50,7 @@ class PurchaseRequisitionTest {
 
     @Autowired private PurchaseRequisitionService service;
     @Autowired private OpenApiRequisitionService openApiService;
+    @Autowired private OpenApiQueryService queryService;
     @Autowired private BaseMaterialMapper materialMapper;
     @Autowired private BaseSupplierMapper supplierMapper;
     @Autowired private PurchaseRequisitionItemMapper itemMapper;
@@ -334,6 +337,60 @@ class PurchaseRequisitionTest {
         assertEquals(0, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM pur_requisition WHERE id = ? AND deleted = false",
                 Integer.class, draft.getId()));
+    }
+
+    @Test
+    @DisplayName("M12-A 进度查询：待审批 → 已转单带 PO 号，查无此单标 MISSING")
+    void openApiProgress() {
+        RequisitionWriteRequest req = new RequisitionWriteRequest();
+        req.setIdempotencyKey("MES-REQ-PROG");
+        req.setLines(openApiLines(new BigDecimal("12"), new BigDecimal("3")));
+        String docNo = openApiService.write(APP_KEY, req, "hash-prog").getBizNo();
+
+        List<RequisitionProgressView> before = queryService.requisitionProgress(
+                List.of(docNo, "PR-UNKNOWN-0001"));
+        assertEquals(2, before.size());
+        RequisitionProgressView submitted = before.get(0);
+        assertEquals("SUBMITTED", submitted.getStatus());
+        assertEquals(0, new BigDecimal("12").compareTo(submitted.getRequestedQty()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(submitted.getReceivedQty()));
+        assertNull(submitted.getOrderNo());
+        assertFalse(submitted.getClosed());
+        assertEquals("MISSING", before.get(1).getStatus(), "不存在的单号要能和「未转单」区分开");
+
+        Long id = jdbc.queryForObject("SELECT id FROM pur_requisition WHERE doc_no = ?", Long.class, docNo);
+        service.approve(id);
+        PurchaseOrder order = service.convert(id, SUPPLIER);
+
+        RequisitionProgressView converted = queryService.requisitionProgress(List.of(docNo)).get(0);
+        assertEquals("CONVERTED", converted.getStatus());
+        assertEquals(order.getDocNo(), converted.getOrderNo());
+        assertEquals("DRAFT", converted.getOrderStatus());
+        assertEquals(0, new BigDecimal("12").compareTo(converted.getRequestedQty()));
+    }
+
+    @Test
+    @DisplayName("M12-A 入库进度按物料对齐：非本单物料的入库量不计入")
+    void progressReceivedQtyByMaterial() {
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("12"), new BigDecimal("3"), new BigDecimal("5"), BigDecimal.ONE));
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+        PurchaseOrder order = service.convert(requisition.getId(), SUPPLIER);
+
+        jdbc.update("UPDATE purchase_order_item SET received_qty = ? WHERE order_id = ? AND material_id = ?",
+                new BigDecimal("10"), order.getId(), MATERIAL_A);
+        jdbc.update("UPDATE purchase_order_item SET received_qty = ? WHERE order_id = ? AND material_id = ?",
+                new BigDecimal("5"), order.getId(), MATERIAL_B);
+        // 干扰行：不在 PR 里的物料入库 100，不能算进这张 PR 的进度
+        jdbc.update("INSERT INTO purchase_order_item (id, tenant_id, order_id, material_id, quantity, received_qty) "
+                + "VALUES (?, 1, ?, ?, ?, ?)", 880399L, order.getId(), 880399L,
+                new BigDecimal("100"), new BigDecimal("100"));
+
+        RequisitionProgressView view = queryService.requisitionProgress(
+                List.of(requisition.getDocNo())).get(0);
+        assertEquals(0, new BigDecimal("17").compareTo(view.getRequestedQty()));
+        assertEquals(0, new BigDecimal("15").compareTo(view.getReceivedQty()));
     }
 
     private List<RequisitionWriteRequest.Line> openApiLines(BigDecimal qty, BigDecimal price) {

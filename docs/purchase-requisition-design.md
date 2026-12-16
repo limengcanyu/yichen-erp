@@ -160,3 +160,21 @@ DRAFT ──submit──> SUBMITTED ──approve──> APPROVED ──convert�
 
 1. `pur_requisition_item` 迁移漏 `status` 列 —— 该实体继承 `BaseEntity`，MyBatis-Plus 默认查询会 SELECT 全列，真机转单报 `column "status" does not exist`；H2 测试因为 `schema.sql` 手写了该列而全绿，属于典型的「测试 schema 与迁移不同源」。
 2. 修 V22 需要在本地回滚重放：`DROP TABLE` + `DELETE flyway_schema_history WHERE version='22'`。清理权限关联时 `DELETE ... USING sys_permission p` 漏写 `p.id BETWEEN 116 AND 121`，把 ADMIN 66 条权限关联全清空，已按 `MAX(id) + row_number()` 回填，并恢复 `MES_INTEGRATION` 的 3 条库存权限。
+
+## 12. 执行进度回查（M12-A，只读）
+
+MES 推完请购单后要回看进展，ERP 增加一个只读批量接口（不改表、不改状态机）：
+
+`GET /api/v1/open/v1/purchase/requisitions/status?docNos=PR…,PR…`，`SCOPE_purchase:read`，最多 20 个单号。
+
+| 字段 | 口径 |
+|---|---|
+| `status` | PR 状态；查不到（已删/跨租户）给 `MISSING`，与「未转单」区分 |
+| `orderNo` / `orderStatus` | `converted_order_id` 反查 PO，未转单为 null |
+| `requestedQty` | PR 全部行 `quantity` 合计 |
+| `receivedQty` | 对应 PO 中**与 PR 行同物料**的 `received_qty` 合计 |
+| `closed` | `status == CLOSED` |
+
+**为什么按物料对齐**：一张 PR 未来可能部分转多张 PO，用 PO 总量会错配；按物料取交集，多转一张也不虚增。
+
+测试（`PurchaseRequisitionTest` +2，共 11 例）：状态流转（SUBMITTED → CONVERTED 带 PO 号、MISSING）与按物料对齐（干扰物料入库 100 不计入）。真机：`PR20261216-006` 审核转单得 `PO20261216-002`，真实部分收货 100 件后接口回 `CONVERTED / PO20261216-002 / 100.0000`。
