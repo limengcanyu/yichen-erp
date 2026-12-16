@@ -272,6 +272,28 @@ CREATE TABLE IF NOT EXISTS purchase_order_item (
     updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
 );
+CREATE TABLE IF NOT EXISTS pur_requisition (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    version INT DEFAULT 0, status VARCHAR(16) DEFAULT 'DRAFT',
+    source_type VARCHAR(16) DEFAULT 'MANUAL', external_no VARCHAR(64), request_date DATE,
+    requested_by BIGINT, total_amount DECIMAL(18,4) DEFAULT 0,
+    auditor_id BIGINT, audit_time TIMESTAMP,
+    converted_order_id BIGINT, converted_order_no VARCHAR(32), convert_time TIMESTAMP,
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_pur_requisition_doc_no ON pur_requisition (tenant_id, doc_no);
+CREATE TABLE IF NOT EXISTS pur_requisition_item (
+    id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
+    version INT DEFAULT 0, requisition_id BIGINT NOT NULL, line_no INT NOT NULL,
+    material_id BIGINT NOT NULL, quantity DECIMAL(18,4) NOT NULL,
+    price DECIMAL(18,4) DEFAULT 0, amount DECIMAL(18,4) DEFAULT 0,
+    status VARCHAR(16) DEFAULT 'ENABLED',
+    created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)
+);
 CREATE TABLE IF NOT EXISTS sales_order (
     id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
     version INT DEFAULT 0, customer_id BIGINT NOT NULL, order_date DATE NOT NULL,

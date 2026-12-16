@@ -1,0 +1,397 @@
+package com.yichen.purchase.service;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yichen.base.entity.BaseMaterial;
+import com.yichen.base.mapper.BaseMaterialMapper;
+import com.yichen.base.mapper.BaseSupplierMapper;
+import com.yichen.common.BusinessException;
+import com.yichen.common.ErrorCode;
+import com.yichen.framework.config.TenantContext;
+import com.yichen.purchase.dto.PurchaseOrderRequest;
+import com.yichen.purchase.dto.PurchaseRequisitionRequest;
+import com.yichen.purchase.dto.PurchaseRequisitionResponse;
+import com.yichen.purchase.entity.PurchaseOrder;
+import com.yichen.purchase.entity.PurchaseRequisition;
+import com.yichen.purchase.entity.PurchaseRequisitionItem;
+import com.yichen.purchase.mapper.PurchaseRequisitionItemMapper;
+import com.yichen.purchase.mapper.PurchaseRequisitionMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * 采购申请（请购单）服务：对标 SAP 采购申请 EBAN。
+ *
+ * <p>和采购订单的分工：请购回答「要不要买、要多少」（需求方提、生产/部门经理批），
+ * 采购订单回答「向谁买、什么价」（采购提、采购经理批）。请购单本身不带供应商，
+ * 转采购订单时才指定。
+ */
+@Service
+@RequiredArgsConstructor
+public class PurchaseRequisitionService {
+
+    private static final DateTimeFormatter DOC_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
+
+    private static final String DRAFT = "DRAFT";
+    private static final String SUBMITTED = "SUBMITTED";
+    private static final String APPROVED = "APPROVED";
+    private static final String REJECTED = "REJECTED";
+    private static final String CONVERTED = "CONVERTED";
+    private static final String CLOSED = "CLOSED";
+
+    private final PurchaseRequisitionMapper requisitionMapper;
+    private final PurchaseRequisitionItemMapper itemMapper;
+    private final BaseMaterialMapper materialMapper;
+    private final BaseSupplierMapper supplierMapper;
+    private final PurchaseOrderService purchaseOrderService;
+
+    public IPage<PurchaseRequisition> page(long pageNum, long pageSize, String keyword,
+                                           String status, String sourceType) {
+        LambdaQueryWrapper<PurchaseRequisition> wrapper = new LambdaQueryWrapper<>();
+        if (StringUtils.hasText(keyword)) {
+            wrapper.and(w -> w.like(PurchaseRequisition::getDocNo, keyword)
+                    .or().like(PurchaseRequisition::getExternalNo, keyword));
+        }
+        if (StringUtils.hasText(status)) {
+            wrapper.eq(PurchaseRequisition::getStatus, status);
+        }
+        if (StringUtils.hasText(sourceType)) {
+            wrapper.eq(PurchaseRequisition::getSourceType, sourceType);
+        }
+        wrapper.orderByDesc(PurchaseRequisition::getCreatedTime).orderByDesc(PurchaseRequisition::getId);
+        return requisitionMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+    }
+
+    public PurchaseRequisitionResponse detail(Long id) {
+        PurchaseRequisition requisition = requireRequisition(id);
+        List<PurchaseRequisitionItem> items = listItems(id);
+        return PurchaseRequisitionResponse.of(requisition, items, loadMaterials(items));
+    }
+
+    /** 人工建单：草稿，记录请购人 */
+    @Transactional
+    public PurchaseRequisition create(PurchaseRequisitionRequest req) {
+        return createInternal(req, "MANUAL", null, DRAFT);
+    }
+
+    /** 开放平台 / 系统推送：直接进审批队列（调用方是系统不是人，草稿没有意义） */
+    @Transactional
+    public PurchaseRequisition createFromSystem(PurchaseRequisitionRequest req, String externalNo) {
+        return createInternal(req, "MES", externalNo, SUBMITTED);
+    }
+
+    private PurchaseRequisition createInternal(PurchaseRequisitionRequest req, String sourceType,
+                                               String externalNo, String status) {
+        validateRequest(req);
+        Long tenantId = TenantContext.getTenantId() == null ? 1L : TenantContext.getTenantId();
+
+        PurchaseRequisition requisition = new PurchaseRequisition();
+        requisition.setSourceType(sourceType);
+        requisition.setExternalNo(externalNo);
+        requisition.setRequestDate(req.getRequestDate() == null ? LocalDate.now() : req.getRequestDate());
+        requisition.setRequestedBy("MANUAL".equals(sourceType) ? currentUserId() : null);
+        requisition.setRemark(req.getRemark());
+        requisition.setStatus(status);
+        requisition.setDocNo(generateDocNo());
+        requisition.setTotalAmount(BigDecimal.ZERO);
+        requisitionMapper.insert(requisition);
+
+        BigDecimal total = saveItems(requisition, req.getItems());
+        requisition.setTotalAmount(total);
+        requisitionMapper.updateById(requisition);
+        return requisition;
+    }
+
+    @Transactional
+    public PurchaseRequisitionResponse update(Long id, PurchaseRequisitionRequest req) {
+        validateRequest(req);
+        PurchaseRequisition requisition = requireRequisition(id);
+        if (!DRAFT.equals(requisition.getStatus()) && !REJECTED.equals(requisition.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿/被驳回的请购单才能修改");
+        }
+        requisition.setRequestDate(req.getRequestDate() == null
+                ? requisition.getRequestDate() : req.getRequestDate());
+        requisition.setRemark(req.getRemark());
+        if (REJECTED.equals(requisition.getStatus())) {
+            // 驳回单改完回草稿，并清掉上次的审核痕迹
+            requisition.setStatus(DRAFT);
+            requisition.setAuditorId(null);
+            requisition.setAuditTime(null);
+        }
+        requisitionMapper.updateById(requisition);
+        requisitionMapper.update(null, new LambdaUpdateWrapper<PurchaseRequisition>()
+                .eq(PurchaseRequisition::getId, id)
+                .set(PurchaseRequisition::getAuditorId, null)
+                .set(PurchaseRequisition::getAuditTime, null));
+
+        itemMapper.delete(new LambdaQueryWrapper<PurchaseRequisitionItem>()
+                .eq(PurchaseRequisitionItem::getRequisitionId, id));
+        BigDecimal total = saveItems(requisition, req.getItems());
+        requisition.setTotalAmount(total);
+        requisitionMapper.updateById(requisition);
+        return detail(id);
+    }
+
+    @Transactional
+    public void delete(Long id) {
+        PurchaseRequisition requisition = requireRequisition(id);
+        if (!DRAFT.equals(requisition.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的请购单才能删除");
+        }
+        itemMapper.delete(new LambdaQueryWrapper<PurchaseRequisitionItem>()
+                .eq(PurchaseRequisitionItem::getRequisitionId, id));
+        requisitionMapper.deleteById(id);
+    }
+
+    @Transactional
+    public void submit(Long id) {
+        PurchaseRequisition requisition = requireRequisition(id);
+        if (!DRAFT.equals(requisition.getStatus()) && !REJECTED.equals(requisition.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "单据状态为 " + requisition.getStatus() + "，不允许提交");
+        }
+        if (listItems(id).isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "请购明细不能为空");
+        }
+        requisition.setStatus(SUBMITTED);
+        requisitionMapper.updateById(requisition);
+    }
+
+    @Transactional
+    public void approve(Long id) {
+        PurchaseRequisition requisition = requireRequisition(id);
+        requireStatus(requisition, SUBMITTED);
+        requisition.setStatus(APPROVED);
+        requisition.setAuditorId(currentUserId());
+        requisition.setAuditTime(LocalDateTime.now());
+        requisitionMapper.updateById(requisition);
+    }
+
+    @Transactional
+    public void reject(Long id) {
+        PurchaseRequisition requisition = requireRequisition(id);
+        requireStatus(requisition, SUBMITTED);
+        requisition.setStatus(REJECTED);
+        requisition.setAuditorId(currentUserId());
+        requisition.setAuditTime(LocalDateTime.now());
+        requisitionMapper.updateById(requisition);
+    }
+
+    /** 驳回回草稿：清空审核痕迹，便于重新编辑 */
+    @Transactional
+    public void reopen(Long id) {
+        PurchaseRequisition requisition = requireRequisition(id);
+        requireStatus(requisition, REJECTED);
+        requisitionMapper.update(null, new LambdaUpdateWrapper<PurchaseRequisition>()
+                .eq(PurchaseRequisition::getId, id)
+                .set(PurchaseRequisition::getStatus, DRAFT)
+                .set(PurchaseRequisition::getAuditorId, null)
+                .set(PurchaseRequisition::getAuditTime, null));
+    }
+
+    /**
+     * 转采购订单：请购单不带供应商，这里才指定。
+     * 单价：行上建议单价 → 物料采购价 → 0；数量全量转（部分转单不做）。
+     */
+    @Transactional
+    public PurchaseOrder convert(Long id, Long supplierId) {
+        PurchaseRequisition requisition = requireRequisition(id);
+        requireStatus(requisition, APPROVED);
+        if (supplierId == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "转采购订单必须指定供应商");
+        }
+        if (supplierMapper.selectById(supplierId) == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商不存在或未启用");
+        }
+        List<PurchaseRequisitionItem> items = listItems(id);
+        if (items.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "请购明细不能为空");
+        }
+
+        PurchaseOrderRequest orderReq = new PurchaseOrderRequest();
+        orderReq.setSupplierId(supplierId);
+        orderReq.setOrderDate(LocalDate.now());
+        orderReq.setRemark("由请购单 " + requisition.getDocNo() + " 转入");
+        List<PurchaseOrderRequest.Item> orderItems = new ArrayList<>();
+        for (PurchaseRequisitionItem line : items) {
+            PurchaseOrderRequest.Item orderItem = new PurchaseOrderRequest.Item();
+            orderItem.setMaterialId(line.getMaterialId());
+            orderItem.setQuantity(line.getQuantity());
+            orderItem.setPrice(resolvePrice(line));
+            orderItem.setRemark(line.getRemark());
+            orderItems.add(orderItem);
+        }
+        orderReq.setItems(orderItems);
+        PurchaseOrder order = purchaseOrderService.create(orderReq);
+
+        requisition.setStatus(CONVERTED);
+        requisition.setConvertedOrderId(order.getId());
+        requisition.setConvertedOrderNo(order.getDocNo());
+        requisition.setConvertTime(LocalDateTime.now());
+        requisitionMapper.updateById(requisition);
+        return order;
+    }
+
+    @Transactional
+    public void close(Long id) {
+        PurchaseRequisition requisition = requireRequisition(id);
+        if (!APPROVED.equals(requisition.getStatus()) && !CONVERTED.equals(requisition.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "单据状态为 " + requisition.getStatus() + "，不允许关闭");
+        }
+        requisition.setStatus(CLOSED);
+        requisitionMapper.updateById(requisition);
+    }
+
+    // ---------------------------------------------------------------- 内部
+
+    private BigDecimal resolvePrice(PurchaseRequisitionItem line) {
+        if (line.getPrice() != null && line.getPrice().compareTo(BigDecimal.ZERO) > 0) {
+            return line.getPrice();
+        }
+        BaseMaterial material = materialMapper.selectById(line.getMaterialId());
+        if (material != null && material.getPurchasePrice() != null
+                && material.getPurchasePrice().compareTo(BigDecimal.ZERO) > 0) {
+            return material.getPurchasePrice();
+        }
+        return BigDecimal.ZERO;
+    }
+
+    private void validateRequest(PurchaseRequisitionRequest req) {
+        if (req == null || req.getItems() == null || req.getItems().isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "请购明细不能为空");
+        }
+        Set<Long> seen = new HashSet<>();
+        for (PurchaseRequisitionRequest.Item item : req.getItems()) {
+            if (item.getMaterialId() == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "明细物料不能为空");
+            }
+            if (materialMapper.selectById(item.getMaterialId()) == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "物料不存在: " + item.getMaterialId());
+            }
+            if (item.getQuantity() == null || item.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "明细数量必须大于 0");
+            }
+            if (item.getPrice() != null && item.getPrice().compareTo(BigDecimal.ZERO) < 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "明细单价不能为负数");
+            }
+            if (!seen.add(item.getMaterialId())) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "同一物料不能重复出现多条明细");
+            }
+        }
+    }
+
+    private BigDecimal saveItems(PurchaseRequisition requisition, List<PurchaseRequisitionRequest.Item> items) {
+        BigDecimal total = BigDecimal.ZERO;
+        int lineNo = 1;
+        for (PurchaseRequisitionRequest.Item req : items) {
+            BigDecimal price = req.getPrice() == null ? BigDecimal.ZERO : req.getPrice();
+            PurchaseRequisitionItem item = new PurchaseRequisitionItem();
+            item.setRequisitionId(requisition.getId());
+            item.setLineNo(lineNo++);
+            item.setMaterialId(req.getMaterialId());
+            item.setQuantity(req.getQuantity());
+            item.setPrice(price);
+            item.setAmount(req.getQuantity().multiply(price));
+            item.setRemark(req.getRemark());
+            itemMapper.insert(item);
+            total = total.add(item.getAmount());
+        }
+        return total;
+    }
+
+    private List<PurchaseRequisitionItem> listItems(Long requisitionId) {
+        return itemMapper.selectList(new LambdaQueryWrapper<PurchaseRequisitionItem>()
+                .eq(PurchaseRequisitionItem::getRequisitionId, requisitionId)
+                .orderByAsc(PurchaseRequisitionItem::getLineNo));
+    }
+
+    private List<PurchaseRequisitionResponse.MaterialView> loadMaterials(List<PurchaseRequisitionItem> items) {
+        if (items.isEmpty()) {
+            return List.of();
+        }
+        Set<Long> ids = items.stream().map(PurchaseRequisitionItem::getMaterialId)
+                .collect(Collectors.toSet());
+        Map<Long, BaseMaterial> byId = materialMapper.selectBatchIds(ids).stream()
+                .collect(Collectors.toMap(BaseMaterial::getId, Function.identity(), (a, b) -> a));
+        List<PurchaseRequisitionResponse.MaterialView> views = new ArrayList<>();
+        for (Long id : ids) {
+            BaseMaterial material = byId.get(id);
+            if (material == null) {
+                continue;
+            }
+            PurchaseRequisitionResponse.MaterialView view = new PurchaseRequisitionResponse.MaterialView();
+            view.setId(id);
+            view.setCode(material.getCode());
+            view.setName(material.getName());
+            view.setUnit(material.getUnit());
+            views.add(view);
+        }
+        return views;
+    }
+
+    private PurchaseRequisition requireRequisition(Long id) {
+        PurchaseRequisition requisition = id == null ? null : requisitionMapper.selectById(id);
+        if (requisition == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "请购单不存在");
+        }
+        return requisition;
+    }
+
+    private void requireStatus(PurchaseRequisition requisition, String expected) {
+        if (!expected.equals(requisition.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "单据状态为 " + requisition.getStatus() + "，当前操作要求 " + expected);
+        }
+    }
+
+    private Long currentUserId() {
+        try {
+            Object principal = SecurityContextHolder.getContext().getAuthentication() == null
+                    ? null : SecurityContextHolder.getContext().getAuthentication().getPrincipal();
+            if (principal instanceof Long value) {
+                return value;
+            }
+            if (principal instanceof String text && StringUtils.hasText(text)) {
+                return Long.valueOf(text);
+            }
+        } catch (Exception ignored) {
+            // 开放平台调用没有登录态：请购人留空，来源用 source_type 区分
+        }
+        return null;
+    }
+
+    /** 单号：PR + yyyyMMdd + 3 位流水（与 PO 一致） */
+    private String generateDocNo() {
+        String prefix = "PR" + LocalDate.now().format(DOC_DATE_FMT) + "-";
+        PurchaseRequisition max = requisitionMapper.selectOne(new LambdaQueryWrapper<PurchaseRequisition>()
+                .likeRight(PurchaseRequisition::getDocNo, prefix)
+                .orderByDesc(PurchaseRequisition::getDocNo)
+                .last("LIMIT 1"));
+        int seq = 1;
+        if (max != null && max.getDocNo() != null) {
+            try {
+                seq = Integer.parseInt(max.getDocNo().substring(prefix.length())) + 1;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return prefix + String.format("%03d", seq);
+    }
+}

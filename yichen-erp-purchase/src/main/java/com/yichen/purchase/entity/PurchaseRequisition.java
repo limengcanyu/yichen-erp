@@ -1,0 +1,43 @@
+package com.yichen.purchase.entity;
+
+import com.baomidou.mybatisplus.annotation.TableName;
+import com.yichen.common.BaseEntity;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+
+/**
+ * 采购申请（请购单）头，对标 SAP EBAN。
+ * 状态：DRAFT / SUBMITTED / APPROVED / REJECTED / CONVERTED / CLOSED
+ */
+@Data
+@EqualsAndHashCode(callSuper = true)
+@TableName("pur_requisition")
+public class PurchaseRequisition extends BaseEntity {
+
+    /** MANUAL 人工 / MES 系统推送（MES 单直接落 SUBMITTED） */
+    private String sourceType;
+
+    /** 外部单号：MES 的需求批次号，跨系统反查用 */
+    private String externalNo;
+
+    private LocalDate requestDate;
+
+    private Long requestedBy;
+
+    private BigDecimal totalAmount;
+
+    private Long auditorId;
+
+    private LocalDateTime auditTime;
+
+    /** 转采购订单后的回链 */
+    private Long convertedOrderId;
+
+    private String convertedOrderNo;
+
+    private LocalDateTime convertTime;
+}

@@ -1,0 +1,295 @@
+package com.yichen;
+
+import com.yichen.base.entity.BaseMaterial;
+import com.yichen.base.entity.BaseSupplier;
+import com.yichen.base.mapper.BaseMaterialMapper;
+import com.yichen.base.mapper.BaseSupplierMapper;
+import com.yichen.common.BusinessException;
+import com.yichen.framework.config.TenantContext;
+import com.yichen.openapi.dto.RequisitionWriteRequest;
+import com.yichen.openapi.dto.RequisitionWriteResponse;
+import com.yichen.openapi.service.OpenApiRequisitionService;
+import com.yichen.purchase.dto.PurchaseRequisitionRequest;
+import com.yichen.purchase.dto.PurchaseRequisitionResponse;
+import com.yichen.purchase.entity.PurchaseOrder;
+import com.yichen.purchase.entity.PurchaseRequisition;
+import com.yichen.purchase.entity.PurchaseRequisitionItem;
+import com.yichen.purchase.mapper.PurchaseRequisitionItemMapper;
+import com.yichen.purchase.service.PurchaseRequisitionService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * M11-B 采购申请（请购单）：状态机、转采购订单、开放平台推送与幂等。
+ *
+ * <p>口径：请购单回答「要不要买、要多少」，不带供应商；转 PO 时才指定供应商；
+ * MES 推送的系统单直接落 SUBMITTED（系统提的单不需要人再点一次提交）。
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+class PurchaseRequisitionTest {
+
+    private static final Long MATERIAL_A = 880301L;
+    private static final Long MATERIAL_B = 880302L;
+    private static final Long SUPPLIER = 880303L;
+    private static final String APP_KEY = "ak_requisition_test";
+
+    @Autowired private PurchaseRequisitionService service;
+    @Autowired private OpenApiRequisitionService openApiService;
+    @Autowired private BaseMaterialMapper materialMapper;
+    @Autowired private BaseSupplierMapper supplierMapper;
+    @Autowired private PurchaseRequisitionItemMapper itemMapper;
+    @Autowired private JdbcTemplate jdbc;
+
+    @BeforeEach
+    void setUp() {
+        TenantContext.setTenantId(1L);
+        jdbc.update("DELETE FROM pur_requisition_item WHERE material_id IN (?,?)", MATERIAL_A, MATERIAL_B);
+        jdbc.update("DELETE FROM pur_requisition WHERE doc_no LIKE 'PR%'");
+        jdbc.update("DELETE FROM purchase_order_item WHERE material_id IN (?,?)", MATERIAL_A, MATERIAL_B);
+        jdbc.update("DELETE FROM purchase_order WHERE supplier_id = ?", SUPPLIER);
+        jdbc.update("DELETE FROM sys_open_idempotency WHERE app_key = ?", APP_KEY);
+
+        // A 主数据价 9.90（转单时行价 2 应优先），B 主数据价 3.20（行价为空时兜底）
+        upsertMaterial(MATERIAL_A, "REQ-MAT-A", "请购测试物料A", new BigDecimal("9.90"));
+        upsertMaterial(MATERIAL_B, "REQ-MAT-B", "请购测试物料B", new BigDecimal("3.20"));
+        if (supplierMapper.selectById(SUPPLIER) == null) {
+            BaseSupplier supplier = new BaseSupplier();
+            supplier.setId(SUPPLIER);
+            supplier.setCode("REQ-SUP");
+            supplier.setName("请购测试供应商");
+            supplier.setStatus("ENABLED");
+            supplier.setDeleted(false);
+            supplierMapper.insert(supplier);
+        }
+    }
+
+    private void upsertMaterial(Long id, String code, String name, BigDecimal purchasePrice) {
+        if (materialMapper.selectById(id) != null) {
+            return;
+        }
+        BaseMaterial material = new BaseMaterial();
+        material.setId(id);
+        material.setCode(code);
+        material.setName(name);
+        material.setUnit("PCS");
+        material.setPurchasePrice(purchasePrice);
+        material.setStatus("ENABLED");
+        material.setDeleted(false);
+        materialMapper.insert(material);
+    }
+
+    private PurchaseRequisitionRequest request(BigDecimal qtyA, BigDecimal priceA,
+                                               BigDecimal qtyB, BigDecimal priceB) {
+        PurchaseRequisitionRequest req = new PurchaseRequisitionRequest();
+        req.setRemark("测试请购");
+        List<PurchaseRequisitionRequest.Item> items = new ArrayList<>();
+        items.add(line(MATERIAL_A, qtyA, priceA));
+        if (qtyB != null) {
+            items.add(line(MATERIAL_B, qtyB, priceB));
+        }
+        req.setItems(items);
+        return req;
+    }
+
+    private PurchaseRequisitionRequest.Item line(Long materialId, BigDecimal qty, BigDecimal price) {
+        PurchaseRequisitionRequest.Item item = new PurchaseRequisitionRequest.Item();
+        item.setMaterialId(materialId);
+        item.setQuantity(qty);
+        item.setPrice(price);
+        return item;
+    }
+
+    @Test
+    @DisplayName("人工建单：草稿 + PR 单号 + 行金额与合计")
+    void createDraft() {
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("10"), new BigDecimal("2"), new BigDecimal("5"), null));
+
+        assertEquals("DRAFT", requisition.getStatus());
+        assertEquals("MANUAL", requisition.getSourceType());
+        assertTrue(requisition.getDocNo().startsWith("PR"));
+        assertEquals(0, new BigDecimal("20").compareTo(requisition.getTotalAmount()));
+
+        PurchaseRequisitionResponse detail = service.detail(requisition.getId());
+        assertEquals(2, detail.getItems().size());
+        assertEquals(2, detail.getMaterials().size());
+        assertEquals(0, new BigDecimal("20").compareTo(detail.getItems().get(0).getAmount()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(detail.getItems().get(1).getAmount()));
+    }
+
+    @Test
+    @DisplayName("状态机：必须提交后才能审批，审批后转采购订单并回链")
+    void approveAndConvert() {
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("10"), new BigDecimal("2"), new BigDecimal("5"), new BigDecimal("1")));
+
+        BusinessException early = assertThrows(BusinessException.class, () -> service.approve(requisition.getId()));
+        assertEquals(30002, early.getCode());
+
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+        PurchaseRequisition approved = service.detail(requisition.getId()).getRequisition();
+        assertEquals("APPROVED", approved.getStatus());
+        assertNotNull(approved.getAuditTime());
+
+        PurchaseOrder order = service.convert(requisition.getId(), SUPPLIER);
+        assertEquals(SUPPLIER, order.getSupplierId());
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM purchase_order_item WHERE order_id = ?", Integer.class, order.getId()));
+
+        PurchaseRequisition converted = service.detail(requisition.getId()).getRequisition();
+        assertEquals("CONVERTED", converted.getStatus());
+        assertEquals(order.getId(), converted.getConvertedOrderId());
+        assertEquals(order.getDocNo(), converted.getConvertedOrderNo());
+        assertNotNull(converted.getConvertTime());
+
+        // 重复转单必须拦住，否则一次请购会生成两张订单
+        BusinessException again = assertThrows(BusinessException.class,
+                () -> service.convert(requisition.getId(), SUPPLIER));
+        assertEquals(30002, again.getCode());
+    }
+
+    @Test
+    @DisplayName("转单单价：行价优先，缺失回退物料采购价，再无则 0")
+    void convertPriceFallback() {
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("10"), new BigDecimal("2"), new BigDecimal("5"), null));
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+        PurchaseOrder order = service.convert(requisition.getId(), SUPPLIER);
+
+        Map<Long, BigDecimal> prices = jdbc.query(
+                "SELECT material_id, price FROM purchase_order_item WHERE order_id = ?",
+                rs -> {
+                    Map<Long, BigDecimal> map = new java.util.HashMap<>();
+                    while (rs.next()) {
+                        map.put(rs.getLong("material_id"), rs.getBigDecimal("price"));
+                    }
+                    return map;
+                }, order.getId());
+        assertEquals(0, new BigDecimal("2").compareTo(prices.get(MATERIAL_A)));
+        assertEquals(0, new BigDecimal("3.20").compareTo(prices.get(MATERIAL_B)));
+    }
+
+    @Test
+    @DisplayName("驳回后改单回草稿并清审核痕迹，重新提交可再审批")
+    void rejectThenReopen() {
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("4"), new BigDecimal("1"), null, null));
+        service.submit(requisition.getId());
+        service.reject(requisition.getId());
+
+        PurchaseRequisition rejected = service.detail(requisition.getId()).getRequisition();
+        assertEquals("REJECTED", rejected.getStatus());
+
+        service.update(requisition.getId(),
+                request(new BigDecimal("6"), new BigDecimal("1"), null, null));
+        PurchaseRequisition draft = service.detail(requisition.getId()).getRequisition();
+        assertEquals("DRAFT", draft.getStatus());
+        assertNull(draft.getAuditTime());
+        assertEquals(0, new BigDecimal("6").compareTo(draft.getTotalAmount()));
+
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+        assertEquals("APPROVED", service.detail(requisition.getId()).getRequisition().getStatus());
+    }
+
+    @Test
+    @DisplayName("非法操作：非草稿不能删、明细为空/数量为 0/物料重复都要拦")
+    void invalidOperations() {
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("4"), new BigDecimal("1"), null, null));
+        service.submit(requisition.getId());
+        BusinessException delete = assertThrows(BusinessException.class,
+                () -> service.delete(requisition.getId()));
+        assertEquals(30002, delete.getCode());
+
+        PurchaseRequisitionRequest empty = new PurchaseRequisitionRequest();
+        empty.setItems(List.of());
+        assertEquals(10001, assertThrows(BusinessException.class, () -> service.create(empty)).getCode());
+
+        PurchaseRequisitionRequest zeroQty = request(new BigDecimal("0"), BigDecimal.ONE, null, null);
+        assertEquals(10001, assertThrows(BusinessException.class, () -> service.create(zeroQty)).getCode());
+
+        PurchaseRequisitionRequest duplicated = new PurchaseRequisitionRequest();
+        duplicated.setItems(List.of(line(MATERIAL_A, BigDecimal.ONE, BigDecimal.ONE),
+                line(MATERIAL_A, BigDecimal.TEN, BigDecimal.ONE)));
+        assertEquals(10001, assertThrows(BusinessException.class, () -> service.create(duplicated)).getCode());
+
+        PurchaseRequisitionRequest missing = new PurchaseRequisitionRequest();
+        missing.setItems(List.of(line(880399L, BigDecimal.ONE, BigDecimal.ONE)));
+        assertEquals(10001, assertThrows(BusinessException.class, () -> service.create(missing)).getCode());
+    }
+
+    @Test
+    @DisplayName("开放平台推送：直接落 SUBMITTED + source_type=MES + 外部单号入库")
+    void openApiPush() {
+        RequisitionWriteRequest req = new RequisitionWriteRequest();
+        req.setIdempotencyKey("MES-REQ-0001");
+        req.setExternalNo("MES-BATCH-20261216");
+        req.setRemark("MES 净需求 414");
+        req.setLines(openApiLines(new BigDecimal("414"), new BigDecimal("3.2")));
+
+        RequisitionWriteResponse response = openApiService.write(APP_KEY, req, "hash-0001");
+        assertFalse(response.getIdempotent());
+        assertTrue(response.getBizNo().startsWith("PR"));
+        assertEquals("SUBMITTED", response.getStatus());
+        assertEquals(1, response.getLineCount());
+        assertEquals(0, new BigDecimal("1324.8").compareTo(response.getTotalAmount()));
+
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT id, status, source_type, external_no FROM pur_requisition WHERE doc_no = ?",
+                response.getBizNo());
+        assertEquals("SUBMITTED", row.get("status"));
+        assertEquals("MES", row.get("source_type"));
+        assertEquals("MES-BATCH-20261216", row.get("external_no"));
+    }
+
+    @Test
+    @DisplayName("开放平台幂等：同键同内容回缓存不新建，同键异内容 40001")
+    void openApiIdempotency() {
+        RequisitionWriteRequest req = new RequisitionWriteRequest();
+        req.setIdempotencyKey("MES-REQ-0002");
+        req.setExternalNo("MES-BATCH-0002");
+        req.setLines(openApiLines(new BigDecimal("10"), new BigDecimal("3")));
+
+        RequisitionWriteResponse first = openApiService.write(APP_KEY, req, "hash-0002");
+        RequisitionWriteResponse second = openApiService.write(APP_KEY, req, "hash-0002");
+        assertTrue(second.getIdempotent());
+        assertEquals(first.getBizNo(), second.getBizNo());
+
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM pur_requisition WHERE external_no = 'MES-BATCH-0002'", Integer.class);
+        assertEquals(1, count);
+
+        BusinessException conflict = assertThrows(BusinessException.class,
+                () -> openApiService.write(APP_KEY, req, "hash-different"));
+        assertEquals(40001, conflict.getCode());
+
+        RequisitionWriteRequest noKey = new RequisitionWriteRequest();
+        noKey.setLines(openApiLines(BigDecimal.ONE, BigDecimal.ONE));
+        assertEquals(10001, assertThrows(BusinessException.class,
+                () -> openApiService.write(APP_KEY, noKey, "hash-x")).getCode());
+    }
+
+    private List<RequisitionWriteRequest.Line> openApiLines(BigDecimal qty, BigDecimal price) {
+        RequisitionWriteRequest.Line line = new RequisitionWriteRequest.Line();
+        line.setMaterialId(MATERIAL_A);
+        line.setQuantity(qty);
+        line.setPrice(price);
+        return List.of(line);
+    }
+}

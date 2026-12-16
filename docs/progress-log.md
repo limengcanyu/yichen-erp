@@ -296,3 +296,16 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 顺带修复 `InspectionServiceImpl.create` 不写 `inspectionType`：改为从计划继承，否则终检优先永远不生效
 - 坑：共享 H2 内存库下，自己造的检验单若不清表且单号落在「当日序号」区间，会让后续 `QualityFlowTest` 按 count 取号撞唯一索引——测试必须 `@AfterEach` 清 `qa_inspection_order` 并用不会撞号的单号
 - 验收：ERP 42 个 `@Test`（新增 `OpenApiQualityTagTest` 3 例）、MES 116 个全绿（新增 `FinishedGoodsQualityTest` 5 例 + `QualityFlowTest` 1 例）；真机与浏览器见设计文档第 8 节
+
+## 2026-12-16 · 采购申请（请购单）与 MES 净需求推送（M11-B）
+
+设计：`docs/purchase-requisition-design.md`。跨两仓：MES 出净需求，ERP 落请购单并转采购订单。
+
+- 问题：M11-A 把跨工单净需求算出来了，但 ERP 没有承接「要买什么、要多少」的单据——只能人工照着报表敲采购订单，审批人（生产/部门经理）和采购员是同一个人，缺可追溯的需求来源
+- ERP 新增 `pur_requisition` / `pur_requisition_item`（`V22__purchase_requisition.sql`）+ 权限 116–121：`DRAFT → SUBMITTED → APPROVED/REJECTED`，`REJECTED → DRAFT`，`APPROVED → CONVERTED → CLOSED`；请购单不带供应商，转单时才指定
+- 转单规则：整单全量转、复用 `PurchaseOrderService.create`、单价取行建议价 → 物料 `purchase_price` → 0、回链 `converted_order_id/no/time`、重复转单 `30002`
+- 开放平台 `POST /api/v1/open/v1/purchase/requisitions`（scope `purchase:write`）：系统单直接落 `SUBMITTED`、`source_type=MES`、`external_no` 存 MES 需求批次号；幂等复用 `sys_open_idempotency`（`purchase:requisition` api），同键同内容 `idempotent=true` 回缓存、同键异内容 `40001`、处理中 `40002`
+- 前端 `采购管理 → 采购申请`：列表（关键字/状态/来源筛选 + CSV 导出）、新建/编辑、提交/审核/驳回/回草稿、转采购订单（选供应商）、关闭、详情抽屉
+- 坑：`pur_requisition_item` 继承 `BaseEntity` 却漏了 `status` 列，真机转单直接 `column "status" does not exist`（H2 测试因 `schema.sql` 有该列所以全绿）——再次印证「继承 BaseEntity 的实体，DDL 必须逐列对照」，测试 schema 与迁移必须同源
+- 坑：清本地 V22 时用 `DELETE FROM sys_role_permission rp USING sys_permission p WHERE rp.permission_id = p.id` 写漏了过滤条件，把 ADMIN 全部权限关联删光（66 条）——回填按 `MAX(id) + row_number()` 重建，并按 V5 口径恢复 `MES_INTEGRATION` 的 `inv:manage/stock/transaction`
+- 验收：ERP 49 个 `@Test`（新增 `PurchaseRequisitionTest` 7 例）全绿、前端 `npm run build` 通过；真机 MES 应用补 `purchase:write` 后推送 414 → `PR20261216-001` 金额 1324.8、重放 `idempotent=true`、审批后转 `PO20261216-001`（DRAFT、明细 414@3.2）；浏览器 21 条断言全 PASS

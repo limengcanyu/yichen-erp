@@ -118,3 +118,85 @@ export function approveReceive(id: number) {
 export function deleteReceive(id: number) {
   return request.delete(`/v1/purchase/receives/${id}`)
 }
+
+// ---------------- 采购申请（请购单） ----------------
+
+export interface RequisitionItem {
+  id?: number
+  lineNo?: number
+  materialId?: number
+  quantity?: number
+  price?: number
+  amount?: number
+  remark?: string
+}
+
+export interface PurchaseRequisition {
+  id?: number
+  docNo?: string
+  sourceType?: string
+  externalNo?: string
+  requestDate?: string
+  requestedBy?: number
+  totalAmount?: number
+  status?: string
+  auditTime?: string
+  convertedOrderId?: number
+  convertedOrderNo?: string
+  convertTime?: string
+  remark?: string
+  items?: RequisitionItem[]
+}
+
+export interface RequisitionPageParams {
+  pageNum: number
+  pageSize: number
+  keyword?: string
+  status?: string
+  sourceType?: string
+}
+
+export function listRequisitions(params: RequisitionPageParams) {
+  return request.get('/v1/purchase/requisitions', { params })
+}
+
+export function getRequisition(id: number) {
+  return request.get(`/v1/purchase/requisitions/${id}`)
+}
+
+export function createRequisition(data: PurchaseRequisition) {
+  return request.post('/v1/purchase/requisitions', data)
+}
+
+export function updateRequisition(id: number, data: PurchaseRequisition) {
+  return request.put(`/v1/purchase/requisitions/${id}`, data)
+}
+
+export function deleteRequisition(id: number) {
+  return request.delete(`/v1/purchase/requisitions/${id}`)
+}
+
+export function submitRequisition(id: number) {
+  return request.post(`/v1/purchase/requisitions/${id}/submit`)
+}
+
+export function approveRequisition(id: number) {
+  return request.post(`/v1/purchase/requisitions/${id}/approve`)
+}
+
+export function rejectRequisition(id: number) {
+  return request.post(`/v1/purchase/requisitions/${id}/reject`)
+}
+
+export function reopenRequisition(id: number) {
+  return request.post(`/v1/purchase/requisitions/${id}/reopen`)
+}
+
+/** 转采购订单：请购单不带供应商，这一步指定 */
+export function convertRequisition(id: number, supplierId: number) {
+  return request.post(`/v1/purchase/requisitions/${id}/convert`, null, { params: { supplierId } })
+}
+
+export function closeRequisition(id: number) {
+  return request.post(`/v1/purchase/requisitions/${id}/close`)
+}
