@@ -100,6 +100,34 @@ public class InventoryService {
     }
 
     /**
+     * 按业务单号反查出库单价（退料/红冲按原发料成本回冲）。
+     * 单价由流水还原：出库行 cost_amount 与 quantity 同为负数，商即单价。
+     *
+     * @return 找不到返回 null —— 历史数据缺流水时退料不能让整笔业务失败
+     */
+    public BigDecimal findOutboundUnitCost(String bizNo, Long materialId, Long warehouseId) {
+        if (bizNo == null || materialId == null) {
+            return null;
+        }
+        LambdaQueryWrapper<InvTransaction> query = new LambdaQueryWrapper<InvTransaction>()
+                .eq(InvTransaction::getBizNo, bizNo)
+                .eq(InvTransaction::getMaterialId, materialId)
+                .lt(InvTransaction::getQuantity, BigDecimal.ZERO)
+                .orderByDesc(InvTransaction::getId)
+                .last("LIMIT 1");
+        if (warehouseId != null) {
+            query.eq(InvTransaction::getWarehouseId, warehouseId);
+        }
+        InvTransaction tx = transactionMapper.selectOne(query);
+        if (tx == null || tx.getQuantity() == null || tx.getQuantity().compareTo(BigDecimal.ZERO) == 0) {
+            return null;
+        }
+        // 出库流水的数量为负、成本金额按正数记（writeTransaction 里 cost 不取负），所以两边都取绝对值
+        BigDecimal costAmount = tx.getCostAmount() == null ? BigDecimal.ZERO : tx.getCostAmount().abs();
+        return costAmount.divide(tx.getQuantity().abs(), 4, RoundingMode.HALF_UP);
+    }
+
+    /**
      * 账实修正（盘点等）：diffQty 可正可负，直接修正台账数量
      * 盘盈按给定单价重算移动加权成本；盘亏按当前成本出账
      * 与 decrease 不同：不受锁定数量限制（锁定仅是业务占用语义，账面本身就要修正）

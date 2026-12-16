@@ -274,3 +274,13 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 新增 `OpenApiInboundPriceTest` 4 用例：空台账不抛 NPE、未传价成本不变、显式价生效（15→22.5）、同幂等键重放不二次变动
 - 验收：后端 35 个 `@Test` 全绿；真机 65→70 且 `cost_price` 保持 10
 
+
+## 2026-12-16 · 退料/红冲按原发料成本回冲（M7-D 成本口径补全）
+
+设计：`docs/material-return-cost-design.md`。跨两仓，ERP 提供能力、MES 带原单号。
+
+- 问题：MES 退料/红冲只推数量，ERP 入库按「当前结存成本」定价；只要领用与退回之间发生过入库，结存价已变，退料金额就把价差凭空灌进存货（真机 10→13.33），SAP 261/262 口径要求退料跟原发料走
+- ERP：`StockWriteRequest.sourceBizNo`；`InventoryService.findOutboundUnitCost(bizNo, materialId, warehouseId)` 反查 `quantity < 0` 的最近出库行，查不到返回 `null` 不抛；`OpenApiWriteService` 入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0
+- MES：`MaterialReturnedPayload.sourceIssueDocNo`；红冲填原单号、退料填被退 MR 单号；`MaterialReturnHandler` 传 `sourceBizNo` 并按下同号/不同号区分备注；`issueDocNo` 与幂等键语义不动（红冲与退料不撞键）
+- 坑：`inv_transaction` 出库行 `cost_amount` 正、`quantity` 负，算单价必须取绝对值；两仓同名 DTO 必须同步字段，否则 Jackson 静默丢字段（签名通过、测试全绿、真机不生效）
+- 验收：ERP 39 个 `@Test`（新增 `OpenApiReturnCostTest` 4 例）、MES 107 个全绿；真机抬价到 13.3333 后退 1 件入账 10、结存回 13.3058（= (1600+10)/121 手算一致）；红冲 3 件按原出库价 39.9174 回冲；浏览器 9 条断言全绿

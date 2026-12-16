@@ -93,6 +93,11 @@ public class OpenApiWriteService {
             // 未传价格时沿用当前结存成本：MES 领料红冲只知道数量、不知道成本，
             // 若按 0 入账会把移动加权成本直接稀释，账面金额凭空变小。
             BigDecimal price = req.getPrice();
+            // 退料/红冲带原出库单号时按原发料成本回冲，避免结存成本在这期间变过而把价差灌进存货金额
+            if (price == null && StringUtils.hasText(req.getSourceBizNo())) {
+                price = inventoryService.findOutboundUnitCost(req.getSourceBizNo(), req.getMaterialId(),
+                        req.getWarehouseId());
+            }
             if (price == null) {
                 // 该物料在该仓库还没有台账时 getStock 返回 null，此时无从沿用成本，按 0 建账
                 InvStock current = inventoryService.getStock(req.getMaterialId(), req.getWarehouseId());

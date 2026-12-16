@@ -20,6 +20,8 @@ public class StockWriteRequest {
     private BigDecimal quantity;
     /** 入库成本单价（入库必填或沿用物料采购价；出库忽略） */
     private BigDecimal price;
+    /** 本次入库冲销的原出库业务单号（退料/红冲用），有值时按原出库成本入账 */
+    private String sourceBizNo;
     /** 外部业务单号（工单号/领料单号），写入库存流水 biz_no */
     private String externalNo;
     /** 备注 */
