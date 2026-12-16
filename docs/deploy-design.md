@@ -100,3 +100,16 @@ docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env 
 - **首次构建要下依赖**：maven 依赖 + npm 包，本机网络下 3~6 分钟；之后靠 cache mount 复用。
 - **内存**：本机已跑 18 个容器，再起 4 个（app/web/pg/redis）需留意；`deploy.sh up` 前后会打印 `docker stats` 快照提示。
 - **密钥**：`.env` 不提交仓库（已加入 `.gitignore`），示例值仅占位。
+
+## 5. 后续可做（M13-D 候选，暂缓）
+
+**ERP + MES 合并部署（一套 compose 起两系统）** —— 2026-12-16 讨论后决定暂缓，等有「交给别人安装」的真实需求再做。
+
+- 触发条件：要把 ERP+MES 打包交付给客户/他人安装，或换机器复现整套联动。
+- 最小形态（三件事，约半天）：
+  1. 两仓 compose 声明共享 external network（`yichen-net`），MES 的 `YICHEN_MES_ERP_BASE_URL` 改指 `http://yichen-erp-app:18080`，不再走 `host.docker.internal`；
+  2. 顶层 `deploy-all.sh`：起 ERP → 等健康 → 调 ERP 接口建开放平台应用拿 `app_key/app_secret` → 生成 MES 的 `.env` → 起 MES；
+  3. ERP 加「演示应用种子」（`sys_open_app` 预置一条 MES 应用，scopes 齐全），免去每次手点页面。
+- 暂缓理由：真正的联调成本在开放平台应用注册与领料仓 ID 配置，纯编排只能省两条命令；且共享 network 会让两个 compose 项目的启动顺序、网络名、容器名互相牵扯，为演示收益换来长期约束。
+- 现状仍可用：MES 生产栈已 `extra_hosts: host.docker.internal`，`.env` 填 `YICHEN_MES_ERP_ENABLED=true` + key/secret 即可连宿主上的 ERP。
+
