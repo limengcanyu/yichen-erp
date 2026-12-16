@@ -382,7 +382,7 @@ public class PurchaseRequisitionService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "本次没有可转的明细行");
         }
         orderReq.setItems(orderItems);
-        return purchaseOrderService.create(orderReq);
+        return purchaseOrderService.create(orderReq, requisition.getId(), requisition.getDocNo());
     }
 
     /**

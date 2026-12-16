@@ -18,6 +18,8 @@ import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.purchase.entity.PurchaseRequisition;
 import com.yichen.purchase.entity.PurchaseRequisitionItem;
 import com.yichen.purchase.mapper.PurchaseRequisitionItemMapper;
+import com.yichen.purchase.dto.PurchaseOrderRequest;
+import com.yichen.purchase.service.PurchaseOrderService;
 import com.yichen.purchase.service.PurchaseRequisitionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -51,6 +53,7 @@ class PurchaseRequisitionTest {
     private static final String APP_KEY = "ak_requisition_test";
 
     @Autowired private PurchaseRequisitionService service;
+    @Autowired private PurchaseOrderService orderService;
     @Autowired private OpenApiRequisitionService openApiService;
     @Autowired private OpenApiQueryService queryService;
     @Autowired private BaseMaterialMapper materialMapper;
@@ -613,5 +616,49 @@ class PurchaseRequisitionTest {
         line.setQuantity(qty);
         line.setPrice(price);
         return List.of(line);
+    }
+
+    @Test
+    @DisplayName("M12-H 转单生成的采购订单记来源请购单，手工单来源为空，可按来源筛选")
+    void orderRemembersSourceRequisition() {
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("10"), new BigDecimal("2"), null, null));
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+        Long lineId = service.detail(requisition.getId()).getItems().get(0).getId();
+
+        String prNo = requisition.getDocNo();
+        PurchaseOrder converted = service.convert(requisition.getId(), SUPPLIER, List.of(line(lineId, "4")));
+        assertEquals(prNo, converted.getSourcePrNo(), "转单生成的订单必须带来源请购单号");
+        assertEquals(requisition.getId(), converted.getSourcePrId());
+
+        // 手工创建（走不带来源的重载）不编造来源
+        PurchaseOrderRequest manualReq = new PurchaseOrderRequest();
+        manualReq.setSupplierId(SUPPLIER);
+        manualReq.setOrderDate(java.time.LocalDate.now());
+        PurchaseOrderRequest.Item manualItem = new PurchaseOrderRequest.Item();
+        manualItem.setMaterialId(MATERIAL_A);
+        manualItem.setQuantity(new BigDecimal("1"));
+        manualItem.setPrice(new BigDecimal("1"));
+        manualReq.setItems(List.of(manualItem));
+        PurchaseOrder manual = orderService.create(manualReq);
+        assertNull(manual.getSourcePrNo(), "手工单没有来源就是空");
+
+        // 按来源筛选：命中转单生成的单，手工单不出现
+        List<Long> hits = orderService.page(1, 50, null, null, null, 7, prNo).getRecords()
+                .stream().map(PurchaseOrder::getId).toList();
+        assertTrue(hits.contains(converted.getId()), "按请购单号应能筛到转单生成的订单");
+        assertFalse(hits.contains(manual.getId()), "手工单不应被来源筛选命中");
+
+        // 拆单时每张订单都指回同一张请购单
+        jdbc.update("UPDATE base_material SET default_supplier_id = ? WHERE id = ?", SUPPLIER, MATERIAL_A);
+        PurchaseRequisition multi = service.create(
+                request(new BigDecimal("3"), new BigDecimal("2"), null, null));
+        service.submit(multi.getId());
+        service.approve(multi.getId());
+        List<PurchaseOrder> orders = service.convertAuto(multi.getId());
+        assertFalse(orders.isEmpty());
+        assertTrue(orders.stream().allMatch(o -> multi.getDocNo().equals(o.getSourcePrNo())),
+                "按供应商拆出的每张订单都指向同一张请购单");
     }
 }

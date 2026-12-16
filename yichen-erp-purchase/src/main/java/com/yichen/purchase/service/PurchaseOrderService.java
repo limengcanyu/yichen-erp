@@ -58,13 +58,16 @@ public class PurchaseOrderService {
      * 逾期只算已审批且还有未收数量的单——草稿还没形成采购承诺，收完的也不再是问题。
      */
     public IPage<PurchaseOrder> page(long pageNum, long pageSize, String keyword, String status,
-                                     String deliveryStatus, int dueSoonDays) {
+                                     String deliveryStatus, int dueSoonDays, String sourcePrNo) {
         LambdaQueryWrapper<PurchaseOrder> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(keyword)) {
             wrapper.like(PurchaseOrder::getDocNo, keyword);
         }
         if (StringUtils.hasText(status)) {
             wrapper.eq(PurchaseOrder::getStatus, status);
+        }
+        if (StringUtils.hasText(sourcePrNo)) {
+            wrapper.like(PurchaseOrder::getSourcePrNo, sourcePrNo);
         }
         LocalDate today = LocalDate.now();
         if (DELIVERY_OVERDUE.equals(deliveryStatus)) {
@@ -185,6 +188,14 @@ public class PurchaseOrderService {
 
     @Transactional
     public PurchaseOrder create(PurchaseOrderRequest req) {
+        return create(req, null, null);
+    }
+
+    /**
+     * 带来源的创建：请购单转单时由服务内部调用，来源不放在请求 DTO 里以免调用方伪造。
+     */
+    @Transactional
+    public PurchaseOrder create(PurchaseOrderRequest req, Long sourcePrId, String sourcePrNo) {
         validateRequest(req);
         Long tenantId = TenantContext.getTenantId();
         if (tenantId == null) {
@@ -195,6 +206,8 @@ public class PurchaseOrderService {
         order.setSupplierId(req.getSupplierId());
         order.setOrderDate(req.getOrderDate() != null ? req.getOrderDate() : LocalDate.now());
         order.setRemark(req.getRemark());
+        order.setSourcePrId(sourcePrId);
+        order.setSourcePrNo(sourcePrNo);
         order.setStatus("DRAFT");
         order.setDocNo(generateDocNo(tenantId));
         orderMapper.insert(order);

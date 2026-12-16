@@ -131,7 +131,7 @@ mvn test    # H2 内存库，无需 Docker
 
 **基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、24 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
-**验证手段**：66 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：67 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -140,6 +140,8 @@ mvn test    # H2 内存库，无需 Docker
 **阶段明细**：每次改动的范围、验收口径与踩坑已拆到 `docs/progress-log.md`，需要追溯时再查。
 
 **关键坑（新增）：**
+- **「来源」这类关系字段不要塞进创建请求 DTO**：`PurchaseOrderRequest` 直接映射 POST body，把 `sourcePrNo` 放进去就等于允许调用方伪造来源；改成 service 内部重载 `create(req, sourcePrId, sourcePrNo)`，手工单走空值重载
+- **靠 remark 传递数据的历史单，改文案就断链**：V26 回填用 `po.remark = '由请购单 ' || pr.doc_no || ' 转入'` 精确匹配，只要当初改过这句文案就回填不到，只能靠 `converted_order_nos` 反查补；新功能一律落列，不要再往备注里写语义
 - **Long ID 必须 JSON 序列化为字符串**（JacksonConfig）：雪花 ID 超 JS MAX_SAFE_INTEGER，前端精度丢失导致 ID 传错
 - **单据实体字段与 DDL 必须逐列核对**：V5 漏了 inv_transaction.trans_time 导致入库审核 500（已 V6 补列）
 - **超收/超卖校验要在创建与审核两处都做**：两张草稿同时排队时先审先得，防止累计超收
@@ -188,12 +190,14 @@ mvn test    # H2 内存库，无需 Docker
 - [x] 请购单按默认供应商拆单转单（M12-C，V23）：物料 `default_supplier_id` + PR `converted_order_nos`；`POST /purchase/requisitions/{id}/convert-auto` 按供应商拆成多张 PO，缺默认供应商整体拒绝并点名物料；进度回查按 `converted_order_nos` 聚合全部关联 PO（58 tests）
 - [x] 采购交期与到货逾期提醒（M12-D，V24）：物料 `lead_time_days` + 行级 `delivery_date`（头级冗余取最早）+ `GET /purchase/orders/delivery-alerts`；列表 `deliveryStatus=OVERDUE|DUE_SOON`，逾期只算已审批且未收完（61 tests）
 - [x] 请购单部分转单（M12-F，V25）：行级 `converted_qty` + 转单可传 `items[{itemId,quantity}]`（不传 = 各行剩余全转）；未转满留 `APPROVED` 可再转、转满才 `CONVERTED`，`converted_order_nos` 追加去重；开放平台进度增 `convertedQty/remainingQty`（66 tests）
+- [x] 采购订单记来源请购单（M12-H，V26）：`purchase_order` 加 `source_pr_id/source_pr_no`，转单生成时由 service 内部写入（**不放进请求 DTO，防伪造**），V26 按 remark「由请购单 X 转入」精确匹配回填老单；列表加 `sourcePrNo` 模糊筛选 + 「来源请购单」列（点击跳请购单并带 keyword）+ CSV 列（67 tests）
 - [x] 工作台「采购到货提醒」面板（M12-E，无迁移）：复用 `delivery-alerts`，汇总逾期/临期行数 + 前 6 行明细（单号可跳列表）+「查看全部」带 `deliveryStatus=OVERDUE`；接口失败静默降级
 - [x] 组织架构页（sys:org）：组织树 CRUD（防成环 / 删除保护）+ 用户「所属组织」下拉（提交 `ed21d3d`）
 
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
 **下一步（按顺序）：**
+0. 采购侧追溯补齐：采购入库单带「来源采购订单」回链（`pur_receive` 目前靠明细 order_id 反查，列表看不到来源），与 M12-H 同口径
 1. MES 二期扩展：完工回写带质检状态、BOM 倒冲领料（M7-B 领料出库已打通，剩 BOM 驱动与退料冲销）
 2. 税务集成（电子发票平台对接与税费凭证，需确认服务商接口）
 3. 快照按仓库/批次维度细化（当前只按物料跨仓汇总）；大表场景考虑日报汇总表替代查询时回补

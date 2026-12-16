@@ -27,6 +27,9 @@ export interface PurchaseOrder {
   openQty?: number
   totalAmount?: number
   status?: string
+  /** 来源请购单（转单生成时有值，手工单为空） */
+  sourcePrId?: number
+  sourcePrNo?: string
   auditTime?: string
   remark?: string
   items?: OrderItem[]
@@ -38,6 +41,7 @@ export interface OrderPageParams {
   keyword?: string
   deliveryStatus?: string
   status?: string
+  sourcePrNo?: string
 }
 
 /** 到货提醒（工作台/催货清单）：逾期 + N 日内到期，行级 */

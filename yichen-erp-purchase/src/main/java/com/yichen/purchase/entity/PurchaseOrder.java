@@ -29,6 +29,12 @@ public class PurchaseOrder extends BaseEntity {
     /** 展示字段：未收数量合计 */
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private BigDecimal openQty;
+    /** 来源请购单 id（转单生成时写入，手工/开放平台创建为空） */
+    private Long sourcePrId;
+
+    /** 来源请购单号（列表展示与筛选，免 join） */
+    private String sourcePrNo;
+
     private BigDecimal totalAmount;
     /** DRAFT / SUBMITTED / APPROVED / REJECTED / CLOSED */
     private Long auditorId;

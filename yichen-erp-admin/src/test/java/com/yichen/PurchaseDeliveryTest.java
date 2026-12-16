@@ -99,7 +99,7 @@ class PurchaseDeliveryTest {
         jdbc.update("UPDATE purchase_order_item SET received_qty = 2 WHERE order_id = ?", overdue.getId());
 
         List<PurchaseOrder> rows = orderService.page(1, 20, null, null,
-                PurchaseOrderService.DELIVERY_OVERDUE, 7).getRecords();
+                PurchaseOrderService.DELIVERY_OVERDUE, 7, null).getRecords();
         PurchaseOrder hit = rows.stream().filter(o -> o.getId().equals(overdue.getId())).findFirst().orElse(null);
         assertNotNull(hit, "交期昨天且有未收数量，应进入逾期列表");
         assertEquals(1, hit.getOverdueDays());
@@ -107,7 +107,7 @@ class PurchaseDeliveryTest {
 
         // 收满后不再逾期
         jdbc.update("UPDATE purchase_order_item SET received_qty = quantity WHERE order_id = ?", overdue.getId());
-        assertTrue(orderService.page(1, 20, null, null, PurchaseOrderService.DELIVERY_OVERDUE, 7)
+        assertTrue(orderService.page(1, 20, null, null, PurchaseOrderService.DELIVERY_OVERDUE, 7, null)
                 .getRecords().stream().noneMatch(o -> o.getId().equals(overdue.getId())), "收完的单不是逾期单");
 
         // 3 天后到期进 DUE_SOON；7 天后到期不进
@@ -117,7 +117,7 @@ class PurchaseDeliveryTest {
         jdbc.update("UPDATE purchase_order SET delivery_date = ? WHERE id = ?", today.plusDays(9), later.getId());
 
         List<Long> dueSoonIds = orderService.page(1, 20, null, null,
-                PurchaseOrderService.DELIVERY_DUE_SOON, 7).getRecords().stream().map(PurchaseOrder::getId).toList();
+                PurchaseOrderService.DELIVERY_DUE_SOON, 7, null).getRecords().stream().map(PurchaseOrder::getId).toList();
         assertTrue(dueSoonIds.contains(soon.getId()), "3 天后到期的单应进「即将到期」");
         assertFalse(dueSoonIds.contains(later.getId()), "9 天后到期的不在本周提醒内");
     }

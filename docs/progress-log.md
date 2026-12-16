@@ -356,3 +356,14 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 坑：全部转满后状态是 `CONVERTED`，再转被状态机拦（30002）而不是报「没有可转的剩余数量」——状态机优先，测试断言按此口径
 - 验收：ERP 66 个 `@Test` 全绿（`PurchaseRequisitionTest` +5 = 19 例）、前端 `npm run build` 通过；真机 `PR20261216-013` 转 8/20 → 仍 APPROVED、行已转 8，余额自动转出 `PO20261216-011/012`（12 + 10）后 CONVERTED 三单串，再转 30002；`PR-009` 转 0.4/1 后开放平台返回 `convertedQty=0.4 / remainingQty=0.6`；浏览器 15 条断言全 PASS
 
+## 2026-12-16 · 采购订单记来源请购单（M12-H）
+
+设计：`docs/purchase-order-source-pr-design.md`。拆单 + 部分转单之后，回链只存在请购单侧（`converted_order_nos`），采购订单不知道自己从哪来：采购员看 `PO20261216-019` 不知道是哪张请购单，想反查「这张请购买了什么价」只能逐个点开单号串。
+
+- 迁移 `V26__purchase_order_source_pr.sql`：`purchase_order` 加 `source_pr_id` + `source_pr_no`（no 用于展示与筛选免 join，id 留给将来直接跳详情）+ 索引 `(tenant_id, source_pr_no)`
+- 回填：老单来源只写在备注里，按 `remark = '由请购单 ' || pr.doc_no || ' 转入'` 精确匹配补齐；真机回填 `PO-002/010/011/012/013/014/015/016/017/018` 全部命中
+- 写入：`PurchaseOrderService.create(req, sourcePrId, sourcePrNo)` 重载，转单时由内部传请购单 id/号；来源**不进** `PurchaseOrderRequest`，避免调用方伪造；手工/开放平台建单走空值重载，来源保持为空
+- 查询：`GET /purchase/orders` 增 `sourcePrNo`（模糊），`page(...)` 同步加参
+- 前端：工具栏「来源请购单」筛选（入 `useListQuery`，刷新可保持）、表格「来源请购单」列（有值成链接，点击跳 `/purchase/requisitions?keyword=<单号>`；无值显示 `-`）、CSV 加同名列
+- 坑：「来源」这类关系字段塞进创建 DTO 等于开放伪造入口；靠 remark 传语义的历史数据一旦改文案就断链，新功能一律落列
+- 验收：ERP 67 个 `@Test` 全绿（`PurchaseRequisitionTest` +1 覆盖来源写入/手工单为空/按来源筛选/拆单全指向同一请购单）、前端 `npm run build` 通过；真机 `PR20261216-016` 剩余 54 里再转 7 → `PO20261216-019` 直接带 `sourcePrNo=PR20261216-016`，按该单号筛出 2 张单、手工单 `PO20261216-009` 来源为空；浏览器 9 条断言全 PASS

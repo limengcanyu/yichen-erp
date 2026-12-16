@@ -27,8 +27,10 @@ public class PurchaseOrderController {
                                              @RequestParam(required = false) String keyword,
                                              @RequestParam(required = false) String status,
                                              @RequestParam(required = false) String deliveryStatus,
-                                             @RequestParam(defaultValue = "7") int dueSoonDays) {
-        return Result.ok(orderService.page(pageNum, pageSize, keyword, status, deliveryStatus, dueSoonDays));
+                                             @RequestParam(defaultValue = "7") int dueSoonDays,
+                                             @RequestParam(required = false) String sourcePrNo) {
+        return Result.ok(orderService.page(pageNum, pageSize, keyword, status, deliveryStatus, dueSoonDays,
+                sourcePrNo));
     }
 
     /** 到货提醒：逾期未到 + N 日内到期（行级），工作台卡片与催货清单共用 */

@@ -260,6 +260,7 @@ CREATE TABLE IF NOT EXISTS purchase_order (
     version INT DEFAULT 0, supplier_id BIGINT NOT NULL, order_date DATE NOT NULL,
     total_amount DECIMAL(18,4) DEFAULT 0, status VARCHAR(16) DEFAULT 'DRAFT',
     auditor_id BIGINT, audit_time TIMESTAMP, delivery_date DATE,
+    source_pr_id BIGINT, source_pr_no VARCHAR(32),
     created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_by BIGINT, updated_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     deleted BOOLEAN DEFAULT FALSE, remark VARCHAR(500)

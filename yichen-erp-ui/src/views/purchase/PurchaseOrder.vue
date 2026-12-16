@@ -16,6 +16,14 @@
         <el-option label="逾期未到" value="OVERDUE" />
         <el-option label="7 日内到期" value="DUE_SOON" />
       </el-select>
+      <el-input
+        v-model="filters.sourcePrNo"
+        placeholder="来源请购单..."
+        clearable
+        style="width: 180px; margin-right: 12px"
+        @keyup.enter="load(1)"
+        @clear="load(1)"
+      />
       <el-button @click="load(1)">搜索</el-button>
       <el-button :loading="exporting" style="margin-left: auto" @click="exportCsv">导出 CSV</el-button>
       <el-button v-if="hasPerm('purchase:order:edit')" type="primary" @click="openCreate">
@@ -28,6 +36,12 @@
       <el-table-column prop="orderDate" label="订单日期" width="120" />
       <el-table-column label="供应商" min-width="140">
         <template #default="{ row }">{{ supplierNameMap[row.supplierId] || row.supplierId }}</template>
+      </el-table-column>
+      <el-table-column label="来源请购单" width="150">
+        <template #default="{ row }">
+          <el-button v-if="row.sourcePrNo" link type="primary" @click="gotoSourcePr(row)">{{ row.sourcePrNo }}</el-button>
+          <span v-else class="muted">-</span>
+        </template>
       </el-table-column>
       <el-table-column label="总金额" width="130" align="right">
         <template #default="{ row }">¥ {{ $money(row.totalAmount || 0) }}</template>
@@ -251,6 +265,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
+import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { materialApi, supplierApi, type BaseData } from '@/api/base'
 import {
@@ -269,7 +284,14 @@ const STATUS_TAGS: Record<string, string> = {
   DRAFT: 'info', SUBMITTED: 'warning', APPROVED: 'success', REJECTED: 'danger', CLOSED: 'info'
 }
 
+const router = useRouter()
 const userStore = useUserStore()
+
+/** 来源列点击：跳请购单列表并带上关键字（请购单页用 keyword 筛选单据号） */
+function gotoSourcePr(row: PurchaseOrder) {
+  if (!row.sourcePrNo) return
+  router.push({ path: '/purchase/requisitions', query: { keyword: row.sourcePrNo } })
+}
 function hasPerm(code?: string) {
   return userStore.hasPermission(code!)
 }
@@ -279,7 +301,7 @@ const total = ref(0)
 const loading = ref(false)
 const exporting = ref(false)
 const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = useListQuery({
-  filters: { keyword: 'string', status: 'string', deliveryStatus: 'string' }
+  filters: { keyword: 'string', status: 'string', deliveryStatus: 'string', sourcePrNo: 'string' }
 })
 
 const suppliers = ref<BaseData[]>([])
@@ -308,7 +330,8 @@ async function load(page = 1) {
       pageSize: pageSize.value,
       keyword: filters.keyword ? String(filters.keyword) : undefined,
       status: filters.status ? String(filters.status) : undefined,
-      deliveryStatus: filters.deliveryStatus ? String(filters.deliveryStatus) : undefined
+      deliveryStatus: filters.deliveryStatus ? String(filters.deliveryStatus) : undefined,
+      sourcePrNo: filters.sourcePrNo ? String(filters.sourcePrNo) : undefined
     }) as any
     records.value = data.records
     total.value = Number(data.total)
@@ -324,12 +347,18 @@ async function exportCsv() {
   exporting.value = true
   try {
     const { rows, truncated } = await collectAll<PurchaseOrder>((pageNum, pageSize) =>
-      listOrders({ pageNum, pageSize, keyword: filters.keyword ? String(filters.keyword) : undefined, status: filters.status ? String(filters.status) : undefined }) as any
+      listOrders({
+        pageNum, pageSize,
+        keyword: filters.keyword ? String(filters.keyword) : undefined,
+        status: filters.status ? String(filters.status) : undefined,
+        sourcePrNo: filters.sourcePrNo ? String(filters.sourcePrNo) : undefined
+      }) as any
     )
     const columns: CsvColumn<PurchaseOrder>[] = [
       { title: '单据号', value: row => row.docNo },
       { title: '订单日期', value: row => row.orderDate },
       { title: '供应商', value: row => supplierNameMap.value[row.supplierId!] || row.supplierId },
+      { title: '来源请购单', value: row => row.sourcePrNo },
       { title: '总金额', value: row => row.totalAmount ?? 0, digits: 2 },
       { title: '状态', value: row => STATUS_LABELS[row.status as string] || row.status },
       { title: '审核时间', value: row => row.auditTime },
