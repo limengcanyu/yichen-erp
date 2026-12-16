@@ -1,5 +1,6 @@
 package com.yichen;
 
+import com.yichen.support.PostgresIntegrationTest;
 import com.yichen.framework.config.TenantContext;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.service.OpenApiQueryService;
@@ -7,9 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -23,9 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * <p>夹具用 jdbc 直接造单据（本类只验聚合口径，不走状态机——状态机由
  * {@link PurchaseRequisitionTest} / {@link CoreBusinessFlowTest} 覆盖）。
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class PurchaseInTransitTest {
+class PurchaseInTransitTest extends PostgresIntegrationTest {
 
     private static final Long MATERIAL_A = 880401L;
     private static final Long MATERIAL_B = 880402L;
@@ -33,7 +30,6 @@ class PurchaseInTransitTest {
     private static final Long SUPPLIER = 880404L;
 
     @Autowired private OpenApiQueryService queryService;
-    @Autowired private JdbcTemplate jdbc;
 
     @BeforeEach
     void setUp() {

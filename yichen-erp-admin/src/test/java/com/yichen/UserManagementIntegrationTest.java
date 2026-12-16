@@ -1,5 +1,6 @@
 package com.yichen;
 
+import com.yichen.support.PostgresIntegrationTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yichen.framework.config.TenantContext;
@@ -9,9 +10,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -26,10 +25,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 /**
  * 用户管理接口集成测试：权限、筛选、新建/编辑/角色、重置密码、启停与登录联动、内置账号保护。
  */
-@SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
-class UserManagementIntegrationTest {
+class UserManagementIntegrationTest extends PostgresIntegrationTest {
 
     private static final String PREFIX = "ut_";
 

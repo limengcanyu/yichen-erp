@@ -386,3 +386,14 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 测试：新增 `SalesTraceabilityTest`（建单→审核→分批出库 4/6，断言列表/详情回填、按订单号筛到两张、不存在单号空页）；ERP 69 个 `@Test` 全绿
 - 真机：19 张历史出库单全部回填出 `SO20261214-xxx`；按 `SO20261214-003` 筛出 `SD20261214-003`、`SO-NOPE` 返回 total 0；详情带来源
 - 浏览器 8 条断言全 PASS（列存在、行值、筛选、空态、详情、跳转带 keyword 并筛到、0 pageerror）
+## 2026-12-16 · 测试底座从 H2 迁到真实 PostgreSQL（M13-A）
+
+设计：`docs/test-db-testcontainers-design.md`。用户提出「不要使用 H2，我本地有 Docker，使用真实数据库」——此前 69 个 `@Test` 全跑 H2 内存库 + 手写 `schema.sql`，与生产 PG 18 不同源，已多次付出代价（`sales_delivery` 从 V7 就有但测试库一直没有，销售出库链路长期零覆盖）。
+
+- 依赖：`yichen-erp-admin` 删 `com.h2database:h2`，加 `testcontainers:postgresql` / `junit-jupiter`；根 pom 用 `<testcontainers.version>1.21.4</testcontainers.version>` + **把 `testcontainers-bom` 排在 `spring-boot-dependencies` 之前**导入（Boot BOM 是嵌套 import，覆盖属性无效，否则拿到的还是 1.19.7）
+- 为什么必须 ≥1.21：本机 Docker Desktop 4.101（Engine 29，MinAPIVersion 1.40）会对低版本 API 的 `GET /info` 直接返回 400 且 body 是空 DockerInfo，testcontainers 1.19.7 报 `Could not find a valid Docker environment`；1.21.4（docker-java 3.4.2）正常
+- 基类 `com.yichen.support.PostgresIntegrationTest`：`@SpringBootTest + @ActiveProfiles("test")` + static 单例 `postgres:18-alpine` + `@DynamicPropertySource` 注入数据源；16 个测试类改为继承，删掉各自的 `@SpringBootTest`/`@ActiveProfiles` 与重复的 `JdbcTemplate` 字段
+- 建表交给 Flyway：`application-test.yml` 去掉 datasource 与 `sql.init`，`flyway.enabled: true`；**删除 `schema.sql`**（连同它长期的两份维护负担）。26 个迁移在干净库上完整跑通，顺带验证了迁移链本身
+- 隔离：`@BeforeEach` 查 `pg_tables`，保留 `flyway_schema_history`/`sys_tenant`/`sys_role`/`sys_permission`/`sys_user(_role)`/`sys_role_permission`/`fin_account`，其余 `TRUNCATE CASCADE`；非 admin 用户先删授权再删用户。**不用 `@Transactional` 回滚**——内层事务会参与外层事务，抛异常时数据不真回滚，"整单回滚"类断言会失效
+- 验收：`mvn clean package` 全绿 69 tests（Flyway 26 个迁移 + 两次上下文启动），`docker ps` 可见 `label=org.testcontainers=true` 的 `postgres:18-alpine`；跑完按约定 `docker rm -f $(docker ps -a --filter "label=org.testcontainers=true" --format "{{.ID}}")` 清理，用户自己的 `yichen-*` / `yc-redis` 容器一个未动
+- 遗留：MES 仓（`yichen-mes`）测试底座同样待迁，另开 M13-B

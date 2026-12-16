@@ -1,5 +1,6 @@
 package com.yichen;
 
+import com.yichen.support.PostgresIntegrationTest;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.entity.InvStockDaily;
@@ -12,8 +13,6 @@ import com.yichen.framework.config.TenantContext;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -25,9 +24,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 库存日结快照：捕获 / 回补幂等 / 前向填充。
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class StockDailySnapshotTest {
+class StockDailySnapshotTest extends PostgresIntegrationTest {
 
     @Autowired private StockDailyService dailyService;
     @Autowired private InvStockMapper stockMapper;

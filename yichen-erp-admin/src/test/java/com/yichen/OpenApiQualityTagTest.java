@@ -1,5 +1,6 @@
 package com.yichen;
 
+import com.yichen.support.PostgresIntegrationTest;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseWarehouse;
 import com.yichen.base.mapper.BaseMaterialMapper;
@@ -15,9 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 
@@ -30,9 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  * 完工回写带质检状态：MES 完工入库把检验结论落到流水，ERP 靠它区分
  * 合格 / 让步接收 / 不合格 / 未检验。结论只做标记，不改变入库数量与成本。
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class OpenApiQualityTagTest {
+class OpenApiQualityTagTest extends PostgresIntegrationTest {
 
     private static final Long MATERIAL = 880301L;
     private static final Long WAREHOUSE = 880302L;
@@ -42,7 +39,6 @@ class OpenApiQualityTagTest {
     @Autowired private InventoryService inventoryService;
     @Autowired private BaseMaterialMapper materialMapper;
     @Autowired private BaseWarehouseMapper warehouseMapper;
-    @Autowired private JdbcTemplate jdbc;
 
     @BeforeEach
     void setUp() {

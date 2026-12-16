@@ -1,5 +1,6 @@
 package com.yichen;
 
+import com.yichen.support.PostgresIntegrationTest;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseWarehouse;
 import com.yichen.base.mapper.BaseMaterialMapper;
@@ -15,9 +16,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 
@@ -27,9 +26,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * 开放平台入库价格语义：MES 领料红冲只推数量、不知道 ERP 成本。
  * 未传 price 必须沿用该物料在该仓库的当前结存成本，否则按 0 入账会把移动加权成本直接稀释。
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class OpenApiInboundPriceTest {
+class OpenApiInboundPriceTest extends PostgresIntegrationTest {
 
     private static final Long MATERIAL = 880101L;
     private static final Long WAREHOUSE = 880102L;
@@ -39,7 +36,6 @@ class OpenApiInboundPriceTest {
     @Autowired private InventoryService inventoryService;
     @Autowired private BaseMaterialMapper materialMapper;
     @Autowired private BaseWarehouseMapper warehouseMapper;
-    @Autowired private JdbcTemplate jdbc;
 
     @BeforeEach
     void setUp() {

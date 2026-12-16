@@ -1,5 +1,6 @@
 package com.yichen;
 
+import com.yichen.support.PostgresIntegrationTest;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseWarehouse;
 import com.yichen.base.mapper.BaseMaterialMapper;
@@ -14,9 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 
@@ -26,9 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * 退料/红冲按原发料成本回冲：结存成本在发料与退料之间变过，也不能把价差灌进存货金额。
  * 口径：price 显式传入 > 原出库单单价 > 现结存成本 > 0。
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class OpenApiReturnCostTest {
+class OpenApiReturnCostTest extends PostgresIntegrationTest {
 
     private static final Long MATERIAL = 880201L;
     private static final Long WAREHOUSE = 880202L;
@@ -38,7 +35,6 @@ class OpenApiReturnCostTest {
     @Autowired private InventoryService inventoryService;
     @Autowired private BaseMaterialMapper materialMapper;
     @Autowired private BaseWarehouseMapper warehouseMapper;
-    @Autowired private JdbcTemplate jdbc;
 
     @BeforeEach
     void setUp() {

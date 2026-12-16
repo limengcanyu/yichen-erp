@@ -1,5 +1,6 @@
 package com.yichen;
 
+import com.yichen.support.PostgresIntegrationTest;
 import com.yichen.base.entity.BaseCustomer;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseWarehouse;
@@ -21,9 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -37,9 +36,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * 出库单头早已有 order_id（审核回写 delivered_qty 靠它），缺的是列表/详情展示与筛选；
  * 这里只证明「只读补口」正确，出库业务规则由 shell e2e 脚本覆盖。
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class SalesTraceabilityTest {
+class SalesTraceabilityTest extends PostgresIntegrationTest {
 
     private static final Long CUSTOMER = 880101L;
     private static final Long MATERIAL = 880102L;
@@ -52,7 +49,6 @@ class SalesTraceabilityTest {
     @Autowired private BaseMaterialMapper materialMapper;
     @Autowired private BaseWarehouseMapper warehouseMapper;
     @Autowired private InventoryService inventoryService;
-    @Autowired private JdbcTemplate jdbc;
 
     @BeforeEach
     void setUp() {

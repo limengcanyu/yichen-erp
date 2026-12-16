@@ -86,8 +86,8 @@ mvn spring-boot:run -pl yichen-erp-admin
 # 3. 前端（端口 5173）
 cd yichen-erp-ui && npm install && npm run dev
 
-# 4. 测试
-mvn test    # H2 内存库，无需 Docker
+# 4. 测试（跑真实 PostgreSQL 18，需要 Docker Desktop 已启动）
+mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 ```
 
 **端口规划（本机有多个项目共存，全部只绑 127.0.0.1）**：
@@ -99,7 +99,7 @@ mvn test    # H2 内存库，无需 Docker
 | 后端 | 18080 |
 | 前端 | 5173 |
 
-- Flyway 启动时自动执行迁移；测试环境用 `yichen-erp-admin/src/test/resources/schema.sql`（H2 兼容模式，**加表后需同步更新此文件**）
+- Flyway 启动时自动执行迁移；**测试也跑同一套 Flyway 迁移**（Testcontainers 起 `postgres:18-alpine`），没有第二份测试 DDL——加表只需写一个 `V<N>__*.sql`
 - 测试账号：由 `DataInitializer` 启动时自动创建（用户名 admin），初始密码见 README；另有仓库管理员演示账号
 - 默认角色：`sys_role.id=1` ADMIN（内置，代码禁止删除），权限码见 V2 迁移脚本
 
@@ -131,7 +131,7 @@ mvn test    # H2 内存库，无需 Docker
 
 **基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、24 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
-**验证手段**：69 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：69 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -140,7 +140,8 @@ mvn test    # H2 内存库，无需 Docker
 **阶段明细**：每次改动的范围、验收口径与踩坑已拆到 `docs/progress-log.md`，需要追溯时再查。
 
 **关键坑（新增）：**
-- **测试库 schema 会滞后于 Flyway**：`schema.sql` 里长期没有 `sales_delivery/sales_delivery_item`（V7 就有），导致销售出库链路一个 `@Test` 都没有；写跨模块测试前先 grep schema.sql 确认表在，缺了就按迁移脚本补齐（含科目种子，销售出库记账要 1122 应收账款）
+- **测试库必须与生产同源（M13-A 已解决）**：此前用手写 `schema.sql` 模拟 PG，`sales_delivery/sales_delivery_item`（V7 就存在）长期缺失，导致销售出库链路一个 `@Test` 都没有。现在 `schema.sql` 已删除，所有测试继承 `com.yichen.support.PostgresIntegrationTest`（Testcontainers + Flyway），加表只需写迁移脚本
+- **Testcontainers 版本必须 ≥ 1.21**：Boot 3.2.5 默认 1.19.7 连不上 Docker Desktop 4.39+，报 `Could not find a valid Docker environment`（daemon 的 MinAPIVersion 升到 1.40，老 docker-java 发的 API 版本太低，`/info` 直接 400）。而且 Boot BOM 里是**嵌套 import** testcontainers-bom，覆盖 `testcontainers.version` 属性无效——必须在根 pom 的 `dependencyManagement` 里把 `testcontainers-bom:1.21.4` **排在 spring-boot-dependencies 之前**导入
 - **已在表里的关系不要为「展示」再加冗余列**：入库单与采购订单是 1:1 且 `order_id` 从 V5 就在，加 `source_order_no` 只会多一个同步点；用 `@TableField(exist=false)` 展示字段 + 批量回填即可，代价是一次 `in` 查询
 - **两跳筛选（按关联单号筛）查不到时必须返回空页**：先查订单拿 id 命中为空就直接返回空页，不能跳过 `in` 条件——否则用户以为筛了其实全量，比筛不出来更糟
 - **「来源」这类关系字段不要塞进创建请求 DTO**：`PurchaseOrderRequest` 直接映射 POST body，把 `sourcePrNo` 放进去就等于允许调用方伪造来源；改成 service 内部重载 `create(req, sourcePrId, sourcePrNo)`，手工单走空值重载
@@ -209,18 +210,16 @@ mvn test    # H2 内存库，无需 Docker
 ## 8. AI 开发工作流约定
 
 1. 改完代码**必须验证**：后端 `mvn -q clean package`（含测试），前端 `npm run build`
-2. 涉及新表：Flyway 新增 `V<N>__<描述>.sql` + 同步更新测试 schema.sql
-3. 新增接口用 curl 做真实回归（服务可用 H2 外挂方式启动，见下）；不要只依赖 MockMvc
-4. 单据类新表：头表带 `doc_no`（编号规则 `<前缀><yyyyMMdd><4位序号>`）、状态机字段 + 审核接口
-5. 提交信息格式：`<模块>: <做了什么>`（如 `base: 物料管理 CRUD`）
+2. 涉及新表：Flyway 新增 `V<N>__<描述>.sql` 即可（测试跑同一套迁移，不再维护测试 DDL）
+3. 新增接口用 curl 做真实回归（`docker compose up -d postgres redis` 后 `mvn spring-boot:run -pl yichen-erp-admin`）；不要只依赖 MockMvc
+4. 测试类统一继承 `PostgresIntegrationTest`（基类负责起库 + `@BeforeEach` 清业务表），不要再写 `@SpringBootTest` / `@ActiveProfiles`；需要 MockMvc 的类自行加 `@AutoConfigureMockMvc`
+5. 单据类新表：头表带 `doc_no`（编号规则 `<前缀><yyyyMMdd><4位序号>`）、状态机字段 + 审核接口
+6. 提交信息格式：`<模块>: <做了什么>`（如 `base: 物料管理 CRUD`）
 
-### H2 外挂启动方式（无 Docker 时做接口测试）
-```bash
-java -Dloader.path=~/.m2/repository/com/h2database/h2/2.3.232/h2-2.3.232.jar \
-  -cp yichen-erp-admin/target/yichen-erp-admin-0.1.0-SNAPSHOT.jar \
-  org.springframework.boot.loader.launch.PropertiesLauncher \
-  --spring.datasource.url="jdbc:h2:mem:demo;MODE=PostgreSQL;DB_CLOSE_DELAY=-1" \
-  --spring.datasource.driver-class-name=org.h2.Driver --spring.datasource.username=sa --spring.datasource.password= \
-  --spring.flyway.enabled=false --spring.sql.init.mode=always \
-  --spring.sql.init.schema-locations="file:$PWD/yichen-erp-admin/src/test/resources/schema.sql"
-```
+### 测试底座（不要改回 H2）
+- 基类：`yichen-erp-admin/src/test/java/com/yichen/support/PostgresIntegrationTest.java`
+- 容器：`postgres:18-alpine`，static 单例，JVM 内所有测试类共用；数据源用 `@DynamicPropertySource` 注入
+- 隔离：`@BeforeEach` 按 `pg_tables` 清空业务表，只保留 `flyway_schema_history`、`sys_tenant/role/permission/user/user_role/role_permission`、`fin_account`（admin 账号与科目种子）
+- **不要用 `@Transactional` 做回滚隔离**：业务方法内层事务会参与外层事务，抛异常时数据不会真回滚，"整单回滚"类断言会失效
+- 跑完按用户约定清理容器：`docker rm -f $(docker ps -a --filter "label=org.testcontainers=true" --format "{{.ID}}")`（只删 testcontainers 的，绝不碰 `yichen-postgres` / `yichen-mes-postgres` / `yc-redis` 等）
+- 设计与取舍见 `docs/test-db-testcontainers-design.md`

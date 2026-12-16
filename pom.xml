@@ -37,10 +37,24 @@
         <knife4j.version>4.5.0</knife4j.version>
         <mapstruct.version>1.6.3</mapstruct.version>
         <lombok.version>1.18.38</lombok.version>
+        <!-- Testcontainers 1.19.7（Boot 3.2.5 默认）连不上 Docker Desktop 4.39+：docker-java 发的 API 版本低于
+             daemon 的 MinAPIVersion（1.40），/info 直接 400。注意 Boot BOM 里是嵌套 import testcontainers-bom，
+             覆盖本属性对它无效，所以子模块依赖上显式写了 ${testcontainers.version}。 -->
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <dependencyManagement>
         <dependencies>
+            <!-- 必须排在 spring-boot-dependencies 之前：Boot BOM 嵌套 import 的是 testcontainers-bom 1.19.7，
+                 那个版本连不上 Docker Desktop 4.39+（API 版本低于 daemon MinAPIVersion 1.40，/info 返回 400）。
+                 谁先声明谁生效，所以这里先导入 1.21.4 -->
+            <dependency>
+                <groupId>org.testcontainers</groupId>
+                <artifactId>testcontainers-bom</artifactId>
+                <version>${testcontainers.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
             <dependency>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-dependencies</artifactId>

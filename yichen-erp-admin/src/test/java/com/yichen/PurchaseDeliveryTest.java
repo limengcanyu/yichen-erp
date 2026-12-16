@@ -1,5 +1,6 @@
 package com.yichen;
 
+import com.yichen.support.PostgresIntegrationTest;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseSupplier;
 import com.yichen.base.mapper.BaseMaterialMapper;
@@ -13,9 +14,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -29,9 +28,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * <p>交期本质是行级承诺（对标 SAP EINDT），头级只做冗余供筛选；
  * 逾期只算「已审批 + 还有未收数量」的单，草稿和收完的都不是问题。
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class PurchaseDeliveryTest {
+class PurchaseDeliveryTest extends PostgresIntegrationTest {
 
     private static final Long MATERIAL = 880501L;
     private static final Long SUPPLIER = 880502L;
@@ -39,7 +36,6 @@ class PurchaseDeliveryTest {
     @Autowired private PurchaseOrderService orderService;
     @Autowired private BaseMaterialMapper materialMapper;
     @Autowired private BaseSupplierMapper supplierMapper;
-    @Autowired private JdbcTemplate jdbc;
 
     @BeforeEach
     void setUp() {

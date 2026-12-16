@@ -1,5 +1,6 @@
 package com.yichen;
 
+import com.yichen.support.PostgresIntegrationTest;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseSupplier;
@@ -31,9 +32,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -49,9 +48,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * 而不是"接口能通"——接口层已有 e2e shell 脚本覆盖。
  * 测试库凭证表由本类独占，@BeforeEach 直接清空。
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class CoreBusinessFlowTest {
+class CoreBusinessFlowTest extends PostgresIntegrationTest {
 
     private static final Long SUPPLIER = 880001L;
     private static final Long MATERIAL = 880002L;
@@ -70,7 +67,6 @@ class CoreBusinessFlowTest {
     @Autowired private BaseMaterialMapper materialMapper;
     @Autowired private BaseWarehouseMapper warehouseMapper;
 
-    @Autowired private JdbcTemplate jdbc;
 
     @BeforeEach
     void setUp() {

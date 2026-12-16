@@ -1,5 +1,6 @@
 package com.yichen;
 
+import com.yichen.support.PostgresIntegrationTest;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseSupplier;
 import com.yichen.base.mapper.BaseMaterialMapper;
@@ -25,9 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -42,9 +41,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * <p>口径：请购单回答「要不要买、要多少」，不带供应商；转 PO 时才指定供应商；
  * MES 推送的系统单直接落 SUBMITTED（系统提的单不需要人再点一次提交）。
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class PurchaseRequisitionTest {
+class PurchaseRequisitionTest extends PostgresIntegrationTest {
 
     private static final Long MATERIAL_A = 880301L;
     private static final Long MATERIAL_B = 880302L;
@@ -59,7 +56,6 @@ class PurchaseRequisitionTest {
     @Autowired private BaseMaterialMapper materialMapper;
     @Autowired private BaseSupplierMapper supplierMapper;
     @Autowired private PurchaseRequisitionItemMapper itemMapper;
-    @Autowired private JdbcTemplate jdbc;
 
     @BeforeEach
     void setUp() {

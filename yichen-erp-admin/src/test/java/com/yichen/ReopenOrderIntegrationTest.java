@@ -1,5 +1,6 @@
 package com.yichen;
 
+import com.yichen.support.PostgresIntegrationTest;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yichen.common.BusinessException;
 import com.yichen.framework.config.TenantContext;
@@ -12,8 +13,6 @@ import com.yichen.sales.service.SalesOrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -23,9 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * 驳回回草稿：仅 REJECTED 可回退、清空审核痕迹、回退后可删除；非法状态拒绝。
  */
-@SpringBootTest
-@ActiveProfiles("test")
-class ReopenOrderIntegrationTest {
+class ReopenOrderIntegrationTest extends PostgresIntegrationTest {
 
     @Autowired private PurchaseOrderService purchaseService;
     @Autowired private SalesOrderService salesService;
