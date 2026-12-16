@@ -1,0 +1,62 @@
+# 生产/演示叠加层：在开发依赖之上补应用容器
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env up -d --build
+# 生产用独立数据卷（pgdata-prod / redisdata-prod），不碰开发库里的演示数据。
+services:
+  postgres:
+    # 必须换容器名：dev 的 yichen-postgres 绑定 15432/pgdata，同名会被这里覆盖重建
+    container_name: yichen-erp-postgres-prod
+    # !override：compose 默认把 ports/volumes 追加合并，会把 dev 的 15432 与 pgdata 一起带上
+    volumes: !override
+      - pgdata-prod:/var/lib/postgresql
+    ports: !override
+      - "127.0.0.1:${ERP_DB_PORT:-25432}:5432"
+
+  redis:
+    container_name: yichen-erp-redis-prod
+    volumes: !override
+      - redisdata-prod:/data
+    ports: !override
+      - "127.0.0.1:${ERP_REDIS_PORT_HOST:-26379}:6379"
+
+  # 生产不需要 MinIO（附件存储，代码未启用），用 profile 挂起避免被 up 拉起
+  minio:
+    profiles: ["minio"]
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: yichen-erp-app:local
+    container_name: yichen-erp-app
+    environment:
+      YICHEN_ERP_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-yichen_erp}
+      YICHEN_ERP_DB_USER: ${POSTGRES_USER:-yichen}
+      YICHEN_ERP_DB_PASSWORD: ${POSTGRES_PASSWORD:-yichen123}
+      YICHEN_ERP_REDIS_HOST: redis
+      YICHEN_ERP_REDIS_PORT: 6379
+      YICHEN_ERP_JWT_SECRET: ${YICHEN_ERP_JWT_SECRET:?请在 .env 里设置 YICHEN_ERP_JWT_SECRET}
+      YICHEN_OPENAPI_MASTER_SECRET: ${YICHEN_OPENAPI_MASTER_SECRET:-}
+    ports:
+      - "127.0.0.1:${ERP_HTTP_PORT:-18080}:18080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./yichen-erp-ui
+      dockerfile: Dockerfile
+    image: yichen-erp-web:local
+    container_name: yichen-erp-web
+    ports:
+      - "127.0.0.1:${ERP_WEB_PORT:-8080}:80"
+    depends_on:
+      - app
+    restart: unless-stopped
+
+volumes:
+  pgdata-prod:
+  redisdata-prod:

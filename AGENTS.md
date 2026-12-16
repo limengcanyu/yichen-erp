@@ -99,6 +99,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 | 后端 | 18080 |
 | 前端 | 5173 |
 
+- **一键部署（Docker 全栈）**：`cp .env.example .env` 改密码密钥 → `./deploy.sh up`（构建后端+前端镜像、起 PG18/Redis/Nginx、等健康、打印地址）；前端 8080、后端 18080。生产栈用 compose 项目名 `yichen-erp-prod` + 数据卷 `pgdata-prod`，与开发容器互不影响；子命令 `down/reset-db/ps/logs/build`。设计见 `docs/deploy-design.md`
 - Flyway 启动时自动执行迁移；**测试也跑同一套 Flyway 迁移**（Testcontainers 起 `postgres:18-alpine`），没有第二份测试 DDL——加表只需写一个 `V<N>__*.sql`
 - 测试账号：由 `DataInitializer` 启动时自动创建（用户名 admin），初始密码见 README；另有仓库管理员演示账号
 - 默认角色：`sys_role.id=1` ADMIN（内置，代码禁止删除），权限码见 V2 迁移脚本

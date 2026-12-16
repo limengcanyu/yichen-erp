@@ -29,6 +29,27 @@ java -jar yichen-erp-admin/target/yichen-erp-admin-0.1.0-SNAPSHOT.jar
 - 接口文档：http://localhost:18080/doc.html
 - 默认账号：`admin`（首次启动自动创建，初始密码 `admin123`，**首次登录后请立即修改**）
 
+## 一键部署（Docker，生产/演示）
+
+不想装 JDK/Node，或要交付给他人试用时，用 compose 一把起全栈（PostgreSQL 18 + Redis + 后端 + Nginx 前端）：
+
+```bash
+cp .env.example .env      # 改掉里面的密码与密钥（至少 POSTGRES_PASSWORD / YICHEN_ERP_JWT_SECRET）
+./deploy.sh up             # 构建镜像 + 启动 + 等健康 + 打印地址
+```
+
+| 子命令 | 作用 |
+|---|---|
+| `./deploy.sh up` | 构建并启动，等 `/actuator/health` 为 UP 后打印访问地址 |
+| `./deploy.sh down` | 停容器，保留数据卷 |
+| `./deploy.sh ps` / `logs [svc]` | 看状态 / 跟日志 |
+| `./deploy.sh reset-db` | 二次确认后删生产数据卷重建（Flyway 重新跑） |
+| `./deploy.sh build` | 只构建镜像 |
+
+- 访问入口：前端 http://127.0.0.1:8080（Nginx 反代 `/api` 到后端），接口文档 http://127.0.0.1:18080/doc.html
+- 生产栈用独立 compose 项目名 `yichen-erp-prod`、独立数据卷 `pgdata-prod`，**与上面的开发容器（`yichen-postgres` 等）互不影响**
+- 设计与踩坑：`docs/deploy-design.md`
+
 ## AI 开发指南
 
 **给 AI 编程助手（Claude / WorkBuddy / Trae / Cursor / Copilot）**：请先完整阅读根目录的 [`AGENTS.md`](AGENTS.md)——它包含项目定位、技术栈、模块结构、代码规范、多租户约定、已知踩坑、当前进度与开发工作流。各工具的兼容入口：`CLAUDE.md`、`.cursorrules`、`.trae/rules/project_rules.md`、`.github/copilot-instructions.md`。

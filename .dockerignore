@@ -1,0 +1,10 @@
+# 构建上下文瘦身：镜像里只需要源码与 POM
+.git
+.github
+**/target
+yichen-erp-ui/node_modules
+yichen-erp-ui/dist
+.env
+*.md
+docs
+scripts

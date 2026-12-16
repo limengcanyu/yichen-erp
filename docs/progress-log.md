@@ -397,3 +397,17 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 隔离：`@BeforeEach` 查 `pg_tables`，保留 `flyway_schema_history`/`sys_tenant`/`sys_role`/`sys_permission`/`sys_user(_role)`/`sys_role_permission`/`fin_account`，其余 `TRUNCATE CASCADE`；非 admin 用户先删授权再删用户。**不用 `@Transactional` 回滚**——内层事务会参与外层事务，抛异常时数据不真回滚，"整单回滚"类断言会失效
 - 验收：`mvn clean package` 全绿 69 tests（Flyway 26 个迁移 + 两次上下文启动），`docker ps` 可见 `label=org.testcontainers=true` 的 `postgres:18-alpine`；跑完按约定 `docker rm -f $(docker ps -a --filter "label=org.testcontainers=true" --format "{{.ID}}")` 清理，用户自己的 `yichen-*` / `yc-redis` 容器一个未动
 - 遗留：MES 仓（`yichen-mes`）测试底座同样待迁，另开 M13-B
+
+## 2026-12-16 · 一键部署基建（M13-C，ERP）
+
+设计：`docs/deploy-design.md`。用户要求「做之前先检查这两个项目有没有部署脚本」——查完两个仓都没有：ERP 只有 `docker-compose.yml` 起 postgres/redis/minio，没有 Dockerfile、没有应用容器，`scripts/` 里 9 个 `.sh` 全是 e2e 测试；CI 触发分支写 `main/develop` 而实际是 `master`，从未触发过。
+
+- 后端镜像：多阶段 `maven:3.9-eclipse-temurin-17` → `eclipse-temurin:17-jre`，非 root（uid 10001）、`JAVA_OPTS` 默认限堆 + 时区上海、`/dev/tcp` 探活；构建阶段 `-DskipTests`（测试要 Testcontainers，容器里没 Docker）
+- 前端镜像：`node:22-alpine` 编译 → `nginx:alpine` 托管 dist，`/api/` 反代 `app:18080`、`/assets/` 30 天缓存、history 回退 `index.html`，顺带反代 `/doc.html`、`/v3/`、`/webjars/`
+- compose 叠加：`docker-compose.prod.yml` 补 `app` + `web`，PG18 独立卷 `pgdata-prod`，端口全绑 127.0.0.1；`deploy.sh` 提供 `build/up/down/ps/logs/reset-db`，`up` 会检查 `.env`、轮询健康、打印地址
+- 配置外置：`application.yml` 的数据源/Redis/JWT 改 `${ENV:默认值}`（默认值＝原本地值，本地 `spring-boot:run` 行为不变）；`.env.example` 给模板，`.env` 进 `.gitignore`
+- CI 分支改 `master`
+- 真机验收：`./deploy.sh up` 后 `/actuator/health` = `UP`、`8080` 返回前端 HTML、经 Nginx 走 `POST /api/v1/auth/login` 拿到 token（反代通）；`down` 再 `up` 数据仍在（Flyway 不重复迁移，admin 可登录）；开发库 `yichen-postgres` 数据 16 张请购单完好
+- 踩坑（已写进设计文档）：① `ports`/`volumes` 在叠加层是**追加合并**，必须 `!override`，否则生产 PG 同时占 15432+25432；② 同名服务且不改 `container_name` 会把开发容器 `yichen-postgres`/`yichen-redis` 当成配置变更直接重建（开发库容器当场消失，卷里数据还在）→ 改 `-prod` 容器名 + `deploy.sh` 加 `-p yichen-erp-prod`；③ `dependency:go-offline` 在多模块 SNAPSHOT 项目里会长时间重试卡死，改为一次拷源码直接 `package` + BuildKit `--mount=type=cache,target=/root/.m2`；④ 容器里没有宿主 `~/.m2/settings.xml`，需 COPY 阿里云镜像配置，npm 同理设 `registry.npmmirror.com`
+- 测试：M13-C 只改配置与部署文件，`mvn clean package` 仍 69 tests 全绿
+
