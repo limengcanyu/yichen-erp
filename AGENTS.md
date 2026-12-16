@@ -15,7 +15,8 @@
 2. **多租户隔离**——所有业务表带 `tenant_id`，由 MyBatis-Plus 租户拦截器自动拼接条件，业务代码**不要**手写 tenant_id 条件。
 3. **金额一律 `BigDecimal` / `DECIMAL(18,4)`，绝对禁止 `double`/`float`**。
 4. **表结构变更只走 Flyway**（`yichen-erp-admin/src/main/resources/db/migration/`），禁止手动改库。
-5. **所有业务实体继承 `BaseEntity`**（id 雪花、tenant_id、version 乐观锁、审计字段、deleted 逻辑删除）。
+5. **设计对标主流**：对象、术语、单据语义对齐 SAP / Oracle / 用友 / 金蝶 / Odoo（映射表见姊妹项目 `yichen-mes/docs/benchmark-alignment.md`），只对齐中小企业的核心流程，不追功能广度与配置化；
+6. **所有业务实体继承 `BaseEntity`**（id 雪花、tenant_id、version 乐观锁、审计字段、deleted 逻辑删除）。
 
 ## 2. 技术栈
 
