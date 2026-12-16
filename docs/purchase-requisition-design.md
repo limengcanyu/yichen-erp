@@ -58,7 +58,7 @@ DRAFT ──submit──> SUBMITTED ──approve──> APPROVED ──convert�
 
 - 调用方必须给 `supplierId`：请购单按定义不带供应商（SAP 的 PR 也不带），转单时才指定；
 - 每行单价：行上 `price`（MES 推净需求时带的是物料采购价）→ 为空取 `base_material.purchase_price` → 仍为空取 0；
-- 数量：**全量转**（部分转单要行级拆分与剩余量反写，见 §9）；
+- 数量：M12-F 起支持**部分转单**（行级 `converted_qty` 累加，剩余量可多次转，转满才 `CONVERTED`，详见 `requisition-partial-convert-design.md`）；不传行 = 各行剩余量全转；
 - 复用现有 `PurchaseOrderService.create`（同一事务），生成的 PO 状态是 `DRAFT`，再走原有提交/审批；
 - 回链写 `converted_order_id / converted_order_no / convert_time`，采购页能反查「这张 PO 是从哪张请购单来的」；
 - 已是 `CONVERTED` 再转 → `30002`。
@@ -130,7 +130,7 @@ DRAFT ──submit──> SUBMITTED ──approve──> APPROVED ──convert�
 
 ## 9. 不做（差距登记）
 
-- 部分转单 / 行级剩余量反写、按供应商拆单；
+- ~~部分转单 / 行级剩余量反写~~（M12-F 已实现）、~~按供应商拆单~~（M12-C 已实现）；
 - 审批流引擎（Flowable）与多级审批；
 - 请购单与预测/MRP 净需求的批量合并（现在是 MES 一键推一张）；
 - 价格审批、询价比价、供应商配额；

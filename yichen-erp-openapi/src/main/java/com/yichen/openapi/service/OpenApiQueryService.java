@@ -230,6 +230,12 @@ public class OpenApiQueryService {
                 materials.add(item.getMaterialId());
             }
             view.setRequestedQty(requested);
+            BigDecimal converted = BigDecimal.ZERO;
+            for (PurchaseRequisitionItem item : items) {
+                converted = converted.add(item.getConvertedQty() == null ? BigDecimal.ZERO : item.getConvertedQty());
+            }
+            view.setConvertedQty(converted);
+            view.setRemainingQty(requested.subtract(converted));
 
             // 关联 PO：docNo 全量（拆单）→ 订单 id；没有任何单号时退回 convertedOrderId
             List<PurchaseOrder> relatedOrders = new ArrayList<>();

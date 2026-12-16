@@ -190,8 +190,8 @@
       </template>
     </el-dialog>
 
-    <!-- 转采购订单：这里才指定供应商 -->
-    <el-dialog v-model="convertVisible" width="460px" title="转采购订单">
+    <!-- 转采购订单：这里才指定供应商；每行可只转剩余量的一部分（M12-F） -->
+    <el-dialog v-model="convertVisible" width="720px" title="转采购订单">
       <el-form label-width="90px">
         <el-form-item label="请购单">
           <span>{{ convertTarget?.docNo }}（¥ {{ $money(convertTarget?.totalAmount || 0) }}）</span>
@@ -202,7 +202,32 @@
           </el-select>
         </el-form-item>
       </el-form>
-      <div class="doc-hint">整单转单，数量按请购量全量带出；单价取建议单价，缺失则取物料采购价。</div>
+      <el-table :data="convertLines" border size="small" class="convert-lines">
+        <el-table-column type="index" label="#" width="44" align="center" />
+        <el-table-column label="物料" min-width="170">
+          <template #default="{ row }">{{ detailMaterialMap[row.materialId] || row.materialId }}</template>
+        </el-table-column>
+        <el-table-column prop="quantity" label="请购" width="86" align="right" />
+        <el-table-column label="已转" width="86" align="right">
+          <template #default="{ row }">{{ row.convertedQty || 0 }}</template>
+        </el-table-column>
+        <el-table-column label="剩余" width="86" align="right">
+          <template #default="{ row }">{{ row.remaining }}</template>
+        </el-table-column>
+        <el-table-column label="本次转数量" width="150" align="right">
+          <template #default="{ row }">
+            <el-input-number
+              v-model="row.convertQty" :min="0" :max="row.remaining" :precision="2"
+              :step="1" size="small" controls-position="right" style="width: 120px"
+              :disabled="row.remaining <= 0"
+            />
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="doc-hint">
+        默认按剩余量全转；只买一部分时改小「本次转数量」，剩余量留在这张请购单上，随时可以再转。
+        单价取建议单价，缺失则取物料采购价。
+      </div>
       <template #footer>
         <el-button @click="convertVisible = false">取消</el-button>
         <el-button type="primary" :loading="converting" @click="doConvert">生成采购订单</el-button>
@@ -243,7 +268,13 @@
             <el-table-column label="物料" min-width="180">
               <template #default="{ row }">{{ detailMaterialMap[row.materialId] || row.materialId }}</template>
             </el-table-column>
-            <el-table-column prop="quantity" label="数量" width="86" align="right" />
+            <el-table-column prop="quantity" label="请购" width="80" align="right" />
+            <el-table-column label="已转" width="80" align="right">
+              <template #default="{ row }">{{ row.convertedQty || 0 }}</template>
+            </el-table-column>
+            <el-table-column label="剩余" width="80" align="right">
+              <template #default="{ row }">{{ remaining(row) }}</template>
+            </el-table-column>
             <el-table-column label="建议单价" width="96" align="right">
               <template #default="{ row }">{{ $money(row.price) }}</template>
             </el-table-column>
@@ -270,7 +301,7 @@ import { materialApi, supplierApi, type BaseData } from '@/api/base'
 import {
   listRequisitions, getRequisition, createRequisition, updateRequisition, deleteRequisition,
   submitRequisition, approveRequisition, rejectRequisition, reopenRequisition,
-  convertRequisition, convertRequisitionAuto, closeRequisition,
+  convertRequisition, convertRequisitionAuto, closeRequisition, type ConvertLine,
   type PurchaseRequisition, type RequisitionItem
 } from '@/api/purchase'
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
@@ -316,6 +347,9 @@ const convertVisible = ref(false)
 const converting = ref(false)
 const convertTarget = ref<PurchaseRequisition | null>(null)
 const convertSupplierId = ref<number>()
+/** 转单弹窗的行：每行单独记录本次转多少（默认 = 剩余量） */
+const convertLines = ref<any[]>([])
+const remaining = (row: any) => Number(row.quantity || 0) - Number(row.convertedQty || 0)
 const autoConvertingId = ref<number | null>(null)
 
 const formTotal = computed(() =>
@@ -458,10 +492,24 @@ async function handleClose(row: PurchaseRequisition) {
   await doAction(closeRequisition, row, isVoid ? '已作废' : '已关闭')
 }
 
-function openConvert(row: PurchaseRequisition) {
+async function openConvert(row: PurchaseRequisition) {
   convertTarget.value = row
   convertSupplierId.value = undefined
+  convertLines.value = []
   convertVisible.value = true
+  // 列表接口没有行数据，弹窗要打开时再取一次明细拿已转量
+  const resp = await getRequisition(row.id!) as any
+  detailMaterialMap.value = Object.fromEntries(
+    (resp.materials || []).map((m: any) => [m.id, `${m.code} - ${m.name}`]))
+  convertLines.value = (resp.items || []).map((item: any) => {
+    const qty = Number(item.quantity || 0)
+    const converted = Number(item.convertedQty || 0)
+    const rest = qty - converted
+    return {
+      itemId: item.id, materialId: item.materialId, quantity: qty, convertedQty: converted,
+      remaining: rest, convertQty: rest > 0 ? rest : 0
+    }
+  })
 }
 
 async function doConvert() {
@@ -470,10 +518,20 @@ async function doConvert() {
     ElMessage.warning('请选择供应商')
     return
   }
+  const items: ConvertLine[] = convertLines.value
+    .filter(line => Number(line.convertQty) > 0)
+    .map(line => ({ itemId: line.itemId, quantity: Number(line.convertQty) }))
+  if (items.length === 0) {
+    ElMessage.warning('请填写本次要转的数量')
+    return
+  }
   converting.value = true
   try {
-    const order = await convertRequisition(convertTarget.value!.id!, convertSupplierId.value) as any
-    ElMessage.success(`已生成采购订单 ${order.docNo}`)
+    const order = await convertRequisition(convertTarget.value!.id!, convertSupplierId.value, items) as any
+    const left = convertLines.value.some(line => Number(line.convertQty) < line.remaining)
+    ElMessage.success(left
+      ? `已生成采购订单 ${order.docNo}，未转数量仍留在请购单上`
+      : `已生成采购订单 ${order.docNo}`)
     convertVisible.value = false
     await load(pageNum.value)
   } finally {
@@ -486,7 +544,7 @@ async function handleConvertAuto(row: PurchaseRequisition) {
   if (autoConvertingId.value) return
   try {
     await ElMessageBox.confirm(
-      `按物料默认供应商为「${row.docNo}」生成采购订单？\n不同供应商会拆成多张单；有物料未维护默认供应商时会被拒绝。`,
+      `按物料默认供应商为「${row.docNo}」生成采购订单？\n只转各行剩余未转数量；不同供应商会拆成多张单；有物料未维护默认供应商时会被拒绝。`,
       '按默认供应商转单', { type: 'warning' })
   } catch {
     return

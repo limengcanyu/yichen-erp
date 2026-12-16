@@ -25,6 +25,12 @@ public class RequisitionProgressView {
     /** 请购数量合计（PR 全部行） */
     private BigDecimal requestedQty;
 
+    /** 已转采购订单数量合计（部分转单时小于请购量） */
+    private BigDecimal convertedQty;
+
+    /** 还未下采购的数量（requestedQty - convertedQty） */
+    private BigDecimal remainingQty;
+
     /** 已入库数量（对应 PO 中同物料行的 received_qty 合计） */
     private BigDecimal receivedQty;
 

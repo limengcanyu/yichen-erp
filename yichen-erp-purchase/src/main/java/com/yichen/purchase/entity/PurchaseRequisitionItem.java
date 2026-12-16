@@ -21,6 +21,9 @@ public class PurchaseRequisitionItem extends BaseEntity {
 
     private BigDecimal quantity;
 
+    /** 已转采购订单数量（部分转单累加，剩余量 = quantity - convertedQty） */
+    private BigDecimal convertedQty;
+
     /** 建议单价（MES 推的是物料采购价，可空） */
     private BigDecimal price;
 

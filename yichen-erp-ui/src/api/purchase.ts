@@ -223,14 +223,19 @@ export function reopenRequisition(id: number) {
   return request.post(`/v1/purchase/requisitions/${id}/reopen`)
 }
 
-/** 转采购订单：请购单不带供应商，这一步指定 */
-export function convertRequisition(id: number, supplierId: number) {
-  return request.post(`/v1/purchase/requisitions/${id}/convert`, null, { params: { supplierId } })
+/** 部分转单：每行可单独指定本次转多少，不传 items 表示各行剩余量全转 */
+export interface ConvertLine {
+  itemId: number
+  quantity: number
 }
 
-/** 按物料默认供应商自动转单：多供应商会拆成多张采购订单，返回订单列表 */
-export function convertRequisitionAuto(id: number) {
-  return request.post(`/v1/purchase/requisitions/${id}/convert-auto`)
+export function convertRequisition(id: number, supplierId: number, items?: ConvertLine[]) {
+  return request.post(`/v1/purchase/requisitions/${id}/convert`, { supplierId, items })
+}
+
+/** 按物料默认供应商自动转单：多供应商会拆成多张采购订单，返回订单列表；items 可选（部分转单） */
+export function convertRequisitionAuto(id: number, items?: ConvertLine[]) {
+  return request.post(`/v1/purchase/requisitions/${id}/convert-auto`, { items })
 }
 
 export function closeRequisition(id: number) {

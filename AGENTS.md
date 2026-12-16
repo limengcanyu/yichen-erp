@@ -131,7 +131,7 @@ mvn test    # H2 内存库，无需 Docker
 
 **基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、24 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
-**验证手段**：61 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：66 个后端 `@Test`（H2 冒烟/集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -169,6 +169,8 @@ mvn test    # H2 内存库，无需 Docker
 - **一张采购订单只能有一个供应商，「转单」必须能拆单**：M12-C 前 `convert(id, supplierId)` 整单一个供应商，多物料多供应商时只能强行塞一张单（对不上账）。现在 `convertAuto` 按供应商分组拆单，回链用 `converted_order_nos` 逗号串（`converted_order_id/no` 记首张兼容旧数据），凡是读转单结果的地方都要按串拆开——进度回查就漏算过一次
 - **交期这类「行级字段 + 头级冗余」必须两头一起写**：头 `delivery_date` 只做筛选冗余，真值在行；直接 UPDATE 头会把数据改出自相矛盾的状态（验收时踩到）。改单要走 service，由 `earliestDelivery` 重算
 - **Element Plus 日期选择器的 placeholder 在 `input` 属性上**，`innerText` 读不到；浏览器断言占位文案要用 `input[placeholder="…"]`
+- **请购单「转满即 CONVERTED」，再转是状态不合法（30002）而不是数量为 0**：状态机优先于数量校验，前端按钮也因此自然消失；别把「没有可转的剩余数量」写进常规路径的断言
+- **单据转单结果要能累加**：`converted_order_nos` 每次转单**追加去重**、`converted_order_id/no` 只记首张（旧查询按单号读），读的地方按逗号串拆——覆盖式写入会让前几次的采购单从台账上消失
 - **Element Plus 2.x 的 `filterable` 下拉，已选值不在 `input.value`**：值渲染在 `.el-select__selected-item`，浏览器断言读输入框会得到空串，误判成「没回显」。断言改读弹窗文本
 
 **待办清单（体验 / 工程加固，2026-12-15）：**
@@ -185,6 +187,7 @@ mvn test    # H2 内存库，无需 Docker
 - [x] 开放平台采购在途回读（M12-B，无迁移）：`GET /api/v1/open/v1/purchase/in-transit?materialIds=`（`SCOPE_purchase:read`，最多 50 个）返回「已审核 PO 未收货差额 + 未转单 PR 量」，只回有在途的物料；MES 用它扣减建议采购量，避免隔天重复下采购单（55 tests）
 - [x] 请购单按默认供应商拆单转单（M12-C，V23）：物料 `default_supplier_id` + PR `converted_order_nos`；`POST /purchase/requisitions/{id}/convert-auto` 按供应商拆成多张 PO，缺默认供应商整体拒绝并点名物料；进度回查按 `converted_order_nos` 聚合全部关联 PO（58 tests）
 - [x] 采购交期与到货逾期提醒（M12-D，V24）：物料 `lead_time_days` + 行级 `delivery_date`（头级冗余取最早）+ `GET /purchase/orders/delivery-alerts`；列表 `deliveryStatus=OVERDUE|DUE_SOON`，逾期只算已审批且未收完（61 tests）
+- [x] 请购单部分转单（M12-F，V25）：行级 `converted_qty` + 转单可传 `items[{itemId,quantity}]`（不传 = 各行剩余全转）；未转满留 `APPROVED` 可再转、转满才 `CONVERTED`，`converted_order_nos` 追加去重；开放平台进度增 `convertedQty/remainingQty`（66 tests）
 - [x] 工作台「采购到货提醒」面板（M12-E，无迁移）：复用 `delivery-alerts`，汇总逾期/临期行数 + 前 6 行明细（单号可跳列表）+「查看全部」带 `deliveryStatus=OVERDUE`；接口失败静默降级
 - [x] 组织架构页（sys:org）：组织树 CRUD（防成环 / 删除保护）+ 用户「所属组织」下拉（提交 `ed21d3d`）
 

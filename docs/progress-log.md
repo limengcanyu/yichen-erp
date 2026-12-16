@@ -343,3 +343,16 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 降级：走现有 `safe()`，接口失败静默成 `[]`，不拖垮工作台其余卡片；窄屏隐藏供应商列
 - 验收：前端 `npm run build` 通过；浏览器 12 条断言全 PASS（面板存在、汇总「逾期 1 行」、明细 `PO20261216-002 / MAT-002 / 314 / 逾期 1 天`、「查看全部」跳转带 `deliveryStatus=OVERDUE` 且筛出该单、点单号跳 `?keyword=`、0 pageerror）；清空 PO 交期后空态文案出现，验完已恢复数据
 
+## 2026-12-16 · 请购单部分转单（M12-F）
+
+设计：`docs/requisition-partial-convert-design.md`。此前转单是整单全量：请购 100、先买 30 只能整单转再改量，或拆成两张重开，「请购 → 已下采购 → 已入库」在系统里失真。
+
+- 迁移 `V25__requisition_converted_qty.sql`：`pur_requisition_item.converted_qty DECIMAL(18,4) DEFAULT 0`；老单按 `status IN ('CONVERTED','CLOSED') AND converted_order_id IS NOT NULL` 回填为 `quantity`，避免历史单显示「已转 0」
+- 转单：`convert` / `convertAuto` 新增可选 `items[{itemId, quantity}]`，不传 = 各行剩余量全转（旧行为不变）；超剩余量、越权行、重复行整体拒绝并点名行号与剩余量
+- 状态机：本次转完仍有剩余 → 保持 `APPROVED` 可再转；全部转满 → `CONVERTED`；`converted_order_nos` 每次**追加去重**、`converted_order_id/no` 只记首张（兼容旧查询）
+- 行并发靠 `updateById` 的 version 乐观锁，同一行两次并发转单后者失败，不会双倍转出
+- 开放平台回查 `RequisitionProgressView` 增 `convertedQty` / `remainingQty`，MES 可显示「还剩多少没下单」
+- 前端：转单弹窗改行级表格（物料/请购/已转/剩余/本次转数量，默认剩余、上限剩余），提示未转数量留在请购单；详情明细加「已转/剩余」列；自动转单确认文案说明只转剩余
+- 坑：全部转满后状态是 `CONVERTED`，再转被状态机拦（30002）而不是报「没有可转的剩余数量」——状态机优先，测试断言按此口径
+- 验收：ERP 66 个 `@Test` 全绿（`PurchaseRequisitionTest` +5 = 19 例）、前端 `npm run build` 通过；真机 `PR20261216-013` 转 8/20 → 仍 APPROVED、行已转 8，余额自动转出 `PO20261216-011/012`（12 + 10）后 CONVERTED 三单串，再转 30002；`PR-009` 转 0.4/1 后开放平台返回 `convertedQty=0.4 / remainingQty=0.6`；浏览器 15 条断言全 PASS
+

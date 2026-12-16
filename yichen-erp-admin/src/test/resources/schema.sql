@@ -290,6 +290,7 @@ CREATE TABLE IF NOT EXISTS pur_requisition_item (
     id BIGINT PRIMARY KEY, tenant_id BIGINT NOT NULL DEFAULT 0, doc_no VARCHAR(32),
     version INT DEFAULT 0, requisition_id BIGINT NOT NULL, line_no INT NOT NULL,
     material_id BIGINT NOT NULL, quantity DECIMAL(18,4) NOT NULL,
+    converted_qty DECIMAL(18,4) NOT NULL DEFAULT 0,
     price DECIMAL(18,4) DEFAULT 0, amount DECIMAL(18,4) DEFAULT 0,
     status VARCHAR(16) DEFAULT 'ENABLED',
     created_by BIGINT, created_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,

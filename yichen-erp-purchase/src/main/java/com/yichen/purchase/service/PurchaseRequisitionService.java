@@ -12,6 +12,7 @@ import com.yichen.common.ErrorCode;
 import com.yichen.framework.config.TenantContext;
 import com.yichen.purchase.dto.PurchaseOrderRequest;
 import com.yichen.purchase.dto.PurchaseRequisitionRequest;
+import com.yichen.purchase.dto.RequisitionConvertRequest;
 import com.yichen.purchase.dto.PurchaseRequisitionResponse;
 import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.purchase.entity.PurchaseRequisition;
@@ -210,16 +211,23 @@ public class PurchaseRequisitionService {
     }
 
     /**
-     * 转采购订单：请购单不带供应商，这里才指定。
-     * 单价：行上建议单价 → 物料采购价 → 0；数量全量转（部分转单不做）。
+     * 转采购订单：请购单不带供应商，这里才指定。不传行 = 各行剩余量全转。
+     * 单价：行上建议单价 → 物料采购价 → 0。
      */
     @Transactional
     public PurchaseOrder convert(Long id, Long supplierId) {
+        return convert(id, supplierId, null);
+    }
+
+    /** 部分转单：只把指定行的指定数量转成采购订单，剩余量下次还能再转 */
+    @Transactional
+    public PurchaseOrder convert(Long id, Long supplierId, List<RequisitionConvertRequest.Line> requested) {
         PurchaseRequisition requisition = requireRequisition(id);
         requireStatus(requisition, APPROVED);
         List<PurchaseRequisitionItem> items = requireItems(id);
-        PurchaseOrder order = createOrder(requisition, supplierId, items);
-        markConverted(requisition, List.of(order));
+        Map<Long, BigDecimal> picked = pickLines(items, requested);
+        PurchaseOrder order = createOrder(requisition, supplierId, items, picked);
+        applyConverted(requisition, List.of(order), picked);
         return order;
     }
 
@@ -227,14 +235,23 @@ public class PurchaseRequisitionService {
      * 按物料默认供应商自动转单（对标 SAP ME59N）：一张采购订单只能有一个供应商，
      * 因此按默认供应商分组拆成多张 PO。任一行没有默认供应商就整体拒绝——
      * 少买比报错更难发现，宁可让采购先补主数据。
+     *
+     * <p>不传行 = 各物料全部剩余量；传了行 = 只转这些行的这些数量，剩余量留待下次。
      */
     @Transactional
     public List<PurchaseOrder> convertAuto(Long id) {
+        return convertAuto(id, null);
+    }
+
+    @Transactional
+    public List<PurchaseOrder> convertAuto(Long id, List<RequisitionConvertRequest.Line> requested) {
         PurchaseRequisition requisition = requireRequisition(id);
         requireStatus(requisition, APPROVED);
         List<PurchaseRequisitionItem> items = requireItems(id);
+        Map<Long, BigDecimal> picked = pickLines(items, requested);
 
         Map<Long, BaseMaterial> materials = items.stream()
+                .filter(line -> picked.containsKey(line.getId()))
                 .map(PurchaseRequisitionItem::getMaterialId)
                 .distinct()
                 .map(materialMapper::selectById)
@@ -243,6 +260,9 @@ public class PurchaseRequisitionService {
 
         Map<Long, List<PurchaseRequisitionItem>> groups = new LinkedHashMap<>();
         for (PurchaseRequisitionItem line : items) {
+            if (!picked.containsKey(line.getId())) {
+                continue;
+            }
             BaseMaterial material = materials.get(line.getMaterialId());
             if (material == null) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR,
@@ -257,10 +277,65 @@ public class PurchaseRequisitionService {
 
         List<PurchaseOrder> orders = new ArrayList<>();
         for (Map.Entry<Long, List<PurchaseRequisitionItem>> entry : groups.entrySet()) {
-            orders.add(createOrder(requisition, entry.getKey(), entry.getValue()));
+            orders.add(createOrder(requisition, entry.getKey(), items, picked, entry.getValue()));
         }
-        markConverted(requisition, orders);
+        applyConverted(requisition, orders, picked);
         return orders;
+    }
+
+    /**
+     * 决定这一次转哪些行、每行转多少：
+     * 没传行 = 所有还有剩余量的行，各自剩余量全转；传了行 = 逐行校验（属于本单 / 大于 0 / 不超剩余量）。
+     */
+    private Map<Long, BigDecimal> pickLines(List<PurchaseRequisitionItem> items,
+                                            List<RequisitionConvertRequest.Line> requested) {
+        Map<Long, PurchaseRequisitionItem> byId = items.stream()
+                .collect(Collectors.toMap(PurchaseRequisitionItem::getId, Function.identity(), (a, b) -> a));
+        Map<Long, BigDecimal> picked = new LinkedHashMap<>();
+        if (requested == null || requested.isEmpty()) {
+            for (PurchaseRequisitionItem line : items) {
+                BigDecimal remaining = remainingQty(line);
+                if (remaining.compareTo(BigDecimal.ZERO) > 0) {
+                    picked.put(line.getId(), remaining);
+                }
+            }
+            if (picked.isEmpty()) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "没有可转的剩余数量（可能已全部转单）");
+            }
+            return picked;
+        }
+        for (RequisitionConvertRequest.Line req : requested) {
+            if (req.getItemId() == null || req.getQuantity() == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "转单明细必须指定行与数量");
+            }
+            PurchaseRequisitionItem line = byId.get(req.getItemId());
+            if (line == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "明细行不属于该请购单: " + req.getItemId());
+            }
+            if (picked.containsKey(line.getId())) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "同一明细行不能重复转单: 行 " + line.getLineNo());
+            }
+            if (req.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "行 " + line.getLineNo() + " 转单数量必须大于 0");
+            }
+            BigDecimal remaining = remainingQty(line);
+            if (req.getQuantity().compareTo(remaining) > 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "行 " + line.getLineNo() + " 剩余 " + remaining.stripTrailingZeros().toPlainString()
+                                + "，不允许转 " + req.getQuantity().stripTrailingZeros().toPlainString());
+            }
+            picked.put(line.getId(), req.getQuantity());
+        }
+        if (picked.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "没有可转的剩余数量（可能已全部转单）");
+        }
+        return picked;
+    }
+
+    private BigDecimal remainingQty(PurchaseRequisitionItem line) {
+        BigDecimal quantity = line.getQuantity() == null ? BigDecimal.ZERO : line.getQuantity();
+        BigDecimal converted = line.getConvertedQty() == null ? BigDecimal.ZERO : line.getConvertedQty();
+        return quantity.subtract(converted);
     }
 
     private List<PurchaseRequisitionItem> requireItems(Long id) {
@@ -271,8 +346,14 @@ public class PurchaseRequisitionService {
         return items;
     }
 
-    /** 一张 PO 一个供应商：单价 行上建议单价 → 物料采购价 → 0，数量全量转（部分转单不做） */
+    /** 一张 PO 一个供应商：数量取本次转单数量，单价 行上建议单价 → 物料采购价 → 0 */
     private PurchaseOrder createOrder(PurchaseRequisition requisition, Long supplierId,
+                                      List<PurchaseRequisitionItem> items, Map<Long, BigDecimal> picked) {
+        return createOrder(requisition, supplierId, items, picked, items);
+    }
+
+    private PurchaseOrder createOrder(PurchaseRequisition requisition, Long supplierId,
+                                      List<PurchaseRequisitionItem> items, Map<Long, BigDecimal> picked,
                                       List<PurchaseRequisitionItem> lines) {
         if (supplierId == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "转采购订单必须指定供应商");
@@ -286,25 +367,62 @@ public class PurchaseRequisitionService {
         orderReq.setRemark("由请购单 " + requisition.getDocNo() + " 转入");
         List<PurchaseOrderRequest.Item> orderItems = new ArrayList<>();
         for (PurchaseRequisitionItem line : lines) {
+            BigDecimal qty = picked.get(line.getId());
+            if (qty == null || qty.compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
             PurchaseOrderRequest.Item orderItem = new PurchaseOrderRequest.Item();
             orderItem.setMaterialId(line.getMaterialId());
-            orderItem.setQuantity(line.getQuantity());
+            orderItem.setQuantity(qty);
             orderItem.setPrice(resolvePrice(line));
             orderItem.setRemark(line.getRemark());
             orderItems.add(orderItem);
+        }
+        if (orderItems.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "本次没有可转的明细行");
         }
         orderReq.setItems(orderItems);
         return purchaseOrderService.create(orderReq);
     }
 
-    /** 回链：主单记首张（兼容既有查询），converted_order_nos 记全部单号 */
-    private void markConverted(PurchaseRequisition requisition, List<PurchaseOrder> orders) {
-        requisition.setStatus(CONVERTED);
-        requisition.setConvertedOrderId(orders.get(0).getId());
-        requisition.setConvertedOrderNo(orders.get(0).getDocNo());
-        requisition.setConvertedOrderNos(orders.stream().map(PurchaseOrder::getDocNo)
-                .collect(Collectors.joining(",")));
+    /**
+     * 落转单结果：行级累加已转量，头级回链（首张兼容旧查询 + 单号串追加去重）。
+     * 全部行转满才是 CONVERTED，否则保持 APPROVED 允许继续转剩余量。
+     */
+    private void applyConverted(PurchaseRequisition requisition, List<PurchaseOrder> orders,
+                                Map<Long, BigDecimal> picked) {
+        for (Map.Entry<Long, BigDecimal> entry : picked.entrySet()) {
+            PurchaseRequisitionItem line = itemMapper.selectById(entry.getKey());
+            if (line == null) {
+                continue;
+            }
+            BigDecimal converted = line.getConvertedQty() == null ? BigDecimal.ZERO : line.getConvertedQty();
+            line.setConvertedQty(converted.add(entry.getValue()));
+            // updateById 带 version 乐观锁：同一行并发转单时后者直接失败，不会双倍转出
+            itemMapper.updateById(line);
+        }
+        List<String> docNos = new ArrayList<>();
+        if (StringUtils.hasText(requisition.getConvertedOrderNos())) {
+            for (String docNo : requisition.getConvertedOrderNos().split(",")) {
+                if (StringUtils.hasText(docNo)) {
+                    docNos.add(docNo.trim());
+                }
+            }
+        }
+        for (PurchaseOrder order : orders) {
+            if (!docNos.contains(order.getDocNo())) {
+                docNos.add(order.getDocNo());
+            }
+        }
+        if (requisition.getConvertedOrderId() == null) {
+            requisition.setConvertedOrderId(orders.get(0).getId());
+            requisition.setConvertedOrderNo(orders.get(0).getDocNo());
+        }
+        requisition.setConvertedOrderNos(String.join(",", docNos));
         requisition.setConvertTime(LocalDateTime.now());
+        boolean allConverted = listItems(requisition.getId()).stream()
+                .allMatch(line -> remainingQty(line).compareTo(BigDecimal.ZERO) <= 0);
+        requisition.setStatus(allConverted ? CONVERTED : APPROVED);
         requisitionMapper.updateById(requisition);
     }
 

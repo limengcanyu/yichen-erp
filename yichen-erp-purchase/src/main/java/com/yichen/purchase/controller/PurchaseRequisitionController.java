@@ -3,6 +3,7 @@ package com.yichen.purchase.controller;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.yichen.common.Result;
 import com.yichen.purchase.dto.PurchaseRequisitionRequest;
+import com.yichen.purchase.dto.RequisitionConvertRequest;
 import com.yichen.purchase.dto.PurchaseRequisitionResponse;
 import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.purchase.entity.PurchaseRequisition;
@@ -86,18 +87,26 @@ public class PurchaseRequisitionController {
         return Result.ok();
     }
 
-    /** 转采购订单：请购单不带供应商，这一步指定 */
+    /**
+     * 转采购订单：请购单不带供应商，这一步指定。
+     * body 可选，{@code items} 为空表示各行剩余量全转（兼容老的 {@code ?supplierId=} 调用）。
+     */
     @PostMapping("/{id}/convert")
     @PreAuthorize("hasAuthority('purchase:requisition:convert')")
-    public Result<PurchaseOrder> convert(@PathVariable Long id, @RequestParam Long supplierId) {
-        return Result.ok(service.convert(id, supplierId));
+    public Result<PurchaseOrder> convert(@PathVariable Long id,
+                                         @RequestParam(required = false) Long supplierId,
+                                         @RequestBody(required = false) RequisitionConvertRequest req) {
+        Long target = req != null && req.getSupplierId() != null ? req.getSupplierId() : supplierId;
+        return Result.ok(service.convert(id, target, req == null ? null : req.getItems()));
     }
 
-    /** 按物料默认供应商自动转单：多供应商会拆成多张采购订单 */
+    /** 按物料默认供应商自动转单：多供应商会拆成多张采购订单；body 可选（部分转单） */
     @PostMapping("/{id}/convert-auto")
     @PreAuthorize("hasAuthority('purchase:requisition:convert')")
-    public Result<java.util.List<PurchaseOrder>> convertAuto(@PathVariable Long id) {
-        return Result.ok(service.convertAuto(id));
+    public Result<java.util.List<PurchaseOrder>> convertAuto(
+            @PathVariable Long id,
+            @RequestBody(required = false) RequisitionConvertRequest req) {
+        return Result.ok(service.convertAuto(id, req == null ? null : req.getItems()));
     }
 
     @PostMapping("/{id}/close")

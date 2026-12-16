@@ -13,6 +13,7 @@ import com.yichen.openapi.service.OpenApiQueryService;
 import com.yichen.openapi.service.OpenApiRequisitionService;
 import com.yichen.purchase.dto.PurchaseRequisitionRequest;
 import com.yichen.purchase.dto.PurchaseRequisitionResponse;
+import com.yichen.purchase.dto.RequisitionConvertRequest;
 import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.purchase.entity.PurchaseRequisition;
 import com.yichen.purchase.entity.PurchaseRequisitionItem;
@@ -477,6 +478,133 @@ class PurchaseRequisitionTest {
         assertEquals(0, new BigDecimal("9").compareTo(view.getReceivedQty()), "两张单的入库量都要算进来");
         assertTrue(view.getOrderNo().contains(orders.get(0).getDocNo()));
         assertTrue(view.getOrderNo().contains(orders.get(1).getDocNo()));
+    }
+
+
+    @Test
+    @DisplayName("M12-F 部分转单：转 4/10 后仍可继续转，转满才 CONVERTED，单号串累加")
+    void partialConvertKeepsApprovedUntilFull() {
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("10"), new BigDecimal("2"), null, null));
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+        Long lineId = service.detail(requisition.getId()).getItems().get(0).getId();
+
+        PurchaseOrder first = service.convert(requisition.getId(), SUPPLIER, List.of(line(lineId, "4")));
+        assertEquals(0, new BigDecimal("4").compareTo(jdbc.queryForObject(
+                "SELECT quantity FROM purchase_order_item WHERE order_id = ?", BigDecimal.class, first.getId())));
+
+        PurchaseRequisition afterFirst = service.detail(requisition.getId()).getRequisition();
+        assertEquals("APPROVED", afterFirst.getStatus(), "还有剩余量，必须留在 APPROVED 才能再转");
+        assertEquals(first.getDocNo(), afterFirst.getConvertedOrderNos());
+        assertEquals(0, new BigDecimal("4").compareTo(service.detail(requisition.getId())
+                .getItems().get(0).getConvertedQty()));
+
+        PurchaseOrder second = service.convert(requisition.getId(), SUPPLIER, List.of(line(lineId, "6")));
+        PurchaseRequisition done = service.detail(requisition.getId()).getRequisition();
+        assertEquals("CONVERTED", done.getStatus());
+        assertEquals(first.getDocNo() + "," + second.getDocNo(), done.getConvertedOrderNos(),
+                "每次转单的单号都要追加，不能覆盖上一次");
+        assertEquals(first.getDocNo(), done.getConvertedOrderNo(), "converted_order_no 仍记首张，兼容旧查询");
+        assertEquals(0, new BigDecimal("10").compareTo(jdbc.queryForObject(
+                "SELECT SUM(quantity) FROM purchase_order_item WHERE material_id = ? AND order_id IN (?,?)",
+                BigDecimal.class, MATERIAL_A, first.getId(), second.getId())));
+    }
+
+    @Test
+    @DisplayName("M12-F 超量与越权行：整单拒绝，已转量与订单都不动")
+    void partialConvertRejectsOverQuantityAndForeignLine() {
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("10"), new BigDecimal("2"), null, null));
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+        Long lineId = service.detail(requisition.getId()).getItems().get(0).getId();
+
+        service.convert(requisition.getId(), SUPPLIER, List.of(line(lineId, "6")));
+
+        BusinessException over = assertThrows(BusinessException.class,
+                () -> service.convert(requisition.getId(), SUPPLIER, List.of(line(lineId, "5"))));
+        assertEquals(10001, over.getCode());
+        assertTrue(over.getMessage().contains("剩余"), "报错要说清剩余多少：" + over.getMessage());
+
+        BusinessException foreign = assertThrows(BusinessException.class,
+                () -> service.convert(requisition.getId(), SUPPLIER,
+                        List.of(line(lineId + 999_000L, "1"))));
+        assertEquals(10001, foreign.getCode());
+        assertTrue(foreign.getMessage().contains("不属于该请购单"), foreign.getMessage());
+
+        assertEquals(0, new BigDecimal("6").compareTo(service.detail(requisition.getId())
+                .getItems().get(0).getConvertedQty()), "被拒绝的转单不能改动已转量");
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM purchase_order WHERE remark LIKE CONCAT('%', ?, '%')", Integer.class,
+                requisition.getDocNo()));
+    }
+
+    @Test
+    @DisplayName("M12-F 全部转满后再转：被状态机拦住（CONVERTED 不再是 APPROVED）")
+    void convertWithNoRemainingRejected() {
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("5"), new BigDecimal("2"), null, null));
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+        service.convert(requisition.getId(), SUPPLIER);
+
+        // 转满即 CONVERTED，再转是状态不合法而不是「数量为 0」——状态机优先，避免用户以为还能继续转
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.convertAuto(requisition.getId()));
+        assertEquals(30002, ex.getCode());
+        assertTrue(ex.getMessage().contains("CONVERTED"), ex.getMessage());
+    }
+
+    @Test
+    @DisplayName("M12-F 自动转单也支持部分：两供应商各转一半，余额再转转满")
+    void convertAutoPartially() {
+        jdbc.update("UPDATE base_material SET default_supplier_id = ? WHERE id = ?", SUPPLIER, MATERIAL_A);
+        jdbc.update("UPDATE base_material SET default_supplier_id = ? WHERE id = ?", SUPPLIER_2, MATERIAL_B);
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("10"), new BigDecimal("2"), new BigDecimal("4"), new BigDecimal("5")));
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+        List<PurchaseRequisitionItem> items = service.detail(requisition.getId()).getItems();
+
+        List<PurchaseOrder> half = service.convertAuto(requisition.getId(),
+                List.of(line(items.get(0).getId(), "3"), line(items.get(1).getId(), "2")));
+        assertEquals(2, half.size());
+        assertEquals("APPROVED", jdbc.queryForObject(
+                "SELECT status FROM pur_requisition WHERE id = ?", String.class, requisition.getId()));
+
+        List<PurchaseOrder> rest = service.convertAuto(requisition.getId());
+        assertEquals(2, rest.size(), "余额按默认供应商仍是两张单");
+        assertEquals("CONVERTED", jdbc.queryForObject(
+                "SELECT status FROM pur_requisition WHERE id = ?", String.class, requisition.getId()));
+        assertEquals(0, new BigDecimal("10").compareTo(jdbc.queryForObject(
+                "SELECT SUM(quantity) FROM purchase_order_item WHERE material_id = ?", BigDecimal.class, MATERIAL_A)));
+        assertEquals(0, new BigDecimal("4").compareTo(jdbc.queryForObject(
+                "SELECT SUM(quantity) FROM purchase_order_item WHERE material_id = ?", BigDecimal.class, MATERIAL_B)));
+    }
+
+    @Test
+    @DisplayName("M12-F 进度回查补已转量/剩余量：部分转单时剩余量 > 0")
+    void progressReportsConvertedAndRemaining() {
+        PurchaseRequisition requisition = service.create(
+                request(new BigDecimal("10"), new BigDecimal("2"), null, null));
+        service.submit(requisition.getId());
+        service.approve(requisition.getId());
+        Long lineId = service.detail(requisition.getId()).getItems().get(0).getId();
+        service.convert(requisition.getId(), SUPPLIER, List.of(line(lineId, "4")));
+
+        RequisitionProgressView view = queryService.requisitionProgress(
+                List.of(requisition.getDocNo())).get(0);
+        assertEquals(0, new BigDecimal("10").compareTo(view.getRequestedQty()));
+        assertEquals(0, new BigDecimal("4").compareTo(view.getConvertedQty()));
+        assertEquals(0, new BigDecimal("6").compareTo(view.getRemainingQty()));
+    }
+
+    private RequisitionConvertRequest.Line line(Long itemId, String quantity) {
+        RequisitionConvertRequest.Line line = new RequisitionConvertRequest.Line();
+        line.setItemId(itemId);
+        line.setQuantity(new BigDecimal(quantity));
+        return line;
     }
 
     private List<RequisitionWriteRequest.Line> openApiLines(BigDecimal qty, BigDecimal price) {
