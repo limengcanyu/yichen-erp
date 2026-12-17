@@ -146,9 +146,12 @@ public class BatchService {
             return null;
         }
         String no = batchNo.trim();
+        // M17：调用方没给保质期时取物料主数据（SAP MHDHB）——MES 完工入库只报生产日期，
+        // 保质期规则集中在 ERP 主数据，MES/采购/手工建档三个入口都不用各算一遍
+        Integer shelfLife = shelfLifeDays != null && shelfLifeDays > 0 ? shelfLifeDays : materialShelfLife(materialId);
         BaseBatch exist = find(materialId, no);
         if (exist != null) {
-            return fillBlanks(exist, supplierBatchNo, productionDate, expiryDate, shelfLifeDays);
+            return fillBlanks(exist, supplierBatchNo, productionDate, expiryDate, shelfLife);
         }
         BaseBatch batch = new BaseBatch();
         batch.setMaterialId(materialId);
@@ -156,7 +159,7 @@ public class BatchService {
         batch.setSupplierBatchNo(supplierBatchNo);
         batch.setProductionDate(productionDate);
         batch.setExpiryDate(expiryDate);
-        batch.setShelfLifeDays(shelfLifeDays);
+        batch.setShelfLifeDays(shelfLife);
         batch.setInspectionStatus("NONE");
         batch.setSourceType(StringUtils.hasText(sourceType) ? sourceType : SOURCE_MANUAL);
         batch.setSourceDocNo(sourceDocNo);
@@ -278,6 +281,14 @@ public class BatchService {
                 && batch.getShelfLifeDays() != null && batch.getShelfLifeDays() > 0) {
             batch.setExpiryDate(batch.getProductionDate().plusDays(batch.getShelfLifeDays()));
         }
+    }
+
+    private Integer materialShelfLife(Long materialId) {
+        BaseMaterial material = materialMapper.selectById(materialId);
+        if (material == null || material.getShelfLifeDays() == null || material.getShelfLifeDays() <= 0) {
+            return null;
+        }
+        return material.getShelfLifeDays();
     }
 
     private String materialName(Long materialId) {

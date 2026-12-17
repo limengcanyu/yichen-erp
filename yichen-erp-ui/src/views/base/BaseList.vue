@@ -26,6 +26,9 @@
         <template v-if="col.price" #default="{ row }">
           ¥ {{ $money(row[col.prop] || 0) }}
         </template>
+        <template v-else-if="col.formatter" #default="{ row }">
+          {{ col.formatter?.(row[col.prop], row) }}
+        </template>
       </el-table-column>
       <el-table-column prop="status" label="状态" width="90">
         <template #default="{ row }">
@@ -96,7 +99,7 @@ import { isBusy, rowLocked } from '@/utils/actionLock'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
 import { useListQuery } from '@/composables/useListQuery'
 
-interface Column { prop: string; label: string; width?: number; minWidth?: number; price?: boolean }
+interface Column { prop: string; label: string; width?: number; minWidth?: number; price?: boolean; formatter?: (value: any, row: any) => string }
 interface FormField { prop: string; label: string; required?: boolean; type?: string; placeholder?: string; precision?: number; options?: { label: string; value: any }[] }
 
 const props = defineProps<{

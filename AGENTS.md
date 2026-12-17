@@ -134,7 +134,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：119 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：122 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -209,6 +209,10 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - **批次列表 13 列 + `fixed="right"` 必然遮挡**（与「新增列表列要先算总宽」同因）：首版把「生产日期」「失效日期」「检验」「来源」都做成独立列，总宽超视口，`fixed` 操作列直接盖住「结存金额/来源」，只有截图才看得出来。收敛手法：成对日期合并两行（`line-height:1.5`）、低频信息移入详情抽屉、操作列给 `class-name` 后 `:deep(.op-col .el-button + .el-button){margin-left:8px}` 压间距，4 个文字按钮实测要 240px 才不换行
 - **`IssueResult.batchNos()` 是方法不是 getter**：`@Getter` 不会为 record 风格的方法生成 `getBatchNos()`，服务里读批次串必须 `batchNos()`；写成 getter 编译不过，别以为 Lombok 漏了
 
+- **效期的来源必须落在主数据，不能让每个调用方各算一遍**：M16-C 做完批次档案仍是「有档案没用效期」，因为保质期不知道、生产日期没人传。M17 的解法是「物料给保质期（MHDHB）+ 完工给生产日期 + ERP 推算失效日期」，三个入口（MES/采购/手工）都不碰规则。凡是「派生字段没人填」的问题，先查它的两个输入谁来提供，而不是在调用方补计算
+- **批次的生产日期要用事实时间不是计划时间**：完工回写取 `actualEndTime`，取 `planEndTime` 会把货架寿命算早（延期工单等于人为缩短保质期）；字段缺失时兜底当天，宁可偏晚不可偏早
+- **`BatchService.ensureBatch` 的保质期入参有三档优先级**：调用方显式值 → 物料主数据 → 都不给则不推算；显式 `expiryDate` 存在时一律不推算。新增入库调用方传 `null` 即可自动继承主数据，别自己查物料再传进来（会绕开 fillBlanks 的「只补空缺」语义）
+
 - **`getStock` 用 `selectOne` 必须配 `LIMIT 1` + 固定排序**：唯一索引正常时只有一行，但历史库若真有重复行（早期手工 SQL/索引重建残留），无排序的 `LIMIT 1` 会随机返回，表现为「成本单价偶尔跳变」
 
 - **盘点守卫的判据是「有没有真实批次」，不是「DEFAULT 行在不在」**：DEFAULT 桶被扣空后行仍在表里（余量 0），按「`getStock == null` 才报错」判断会让「不指定批次」的盘点单照样建成，账面 0、实盘 N，审核就是整批货凭空盘盈（真机踩到，`countBatches > 0` 才报 10001）
@@ -244,6 +248,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - [x] 出库按批（M16-B，V30）：`sales_delivery_item` / `inv_transfer_item` / `inv_check_item` 加 `batch_no`（空 = 审核时自动分配）；`InventoryService.issue → IssueResult` 逐批扣减、每批一条流水、各按批成本，未指定批次 FIFO（DEFAULT 优先 → 建账最早 → id）；`lastOutCostAmount` → `outCostAmount`（跨批求和）；销售出库/调拨/盘点走 `issue`，调拨按分配结果逐批入目标仓，盘点未指定批次而该物料有真实批次报 10001；开放平台出库响应加 `batchNos`、`balanceQty` 改总量；前端三张单明细批次下拉 + 详情批次列（106 tests，真机 + 浏览器回归通过）
 - [x] 批次主数据与效期（M16-C，V31）：`base_batch` 档案（供应商批号 / 生产日期 / 失效日期 / 检验状态 / 冻结）+ 入库自动建档（只补空缺不覆盖人工值）+ 效期与冻结的出库守卫 + `FIFO`/`FEFO` 可选策略 + 批次追溯（正反向流水，零跨模块依赖）+ 新页 `/base/batches`（119 tests，真机 + 浏览器回归通过）。**分配顺序是三档优先级不是单纯排序**：效期内 → 无效期（DEFAULT/历史批）→ 过期或冻结垫底，后者只能当最后手段被动用
 
+- [x] 物料保质期与 MES 完工带效期（M17，V32）：`base_material.shelf_life_days`（SAP MHDHB）+ `BatchService.ensureBatch` 在调用方没给保质期时取物料主数据，按「生产日期 + 保质期」推算失效日期；MES 完工载荷带 `completedDate`（取 `actualEndTime`）→ 请求体 `productionDate`；两仓 `StockWriteRequest` 字段对齐（122 tests，MES 180 tests，真机 MES 完工 → ERP 批次自动带效期，浏览器回归通过）
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
 **下一步（按顺序）：**

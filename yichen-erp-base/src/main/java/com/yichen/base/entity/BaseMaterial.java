@@ -27,4 +27,7 @@ public class BaseMaterial extends BaseEntity {
 
     /** 采购提前期（天）：下单时据此推算预计到货日，0/空 = 不推算 */
     private Integer leadTimeDays;
+
+    /** 保质期天数（SAP MHDHB）：入库只给生产日期时据此推算失效日期，0/空 = 不按效期管控 */
+    private Integer shelfLifeDays;
 }

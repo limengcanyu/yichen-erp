@@ -149,6 +149,54 @@ class BatchMasterTest extends PostgresIntegrationTest {
         assertEquals(365, batch.getShelfLifeDays());
     }
 
+    @Test
+    @DisplayName("调用方不给保质期：从物料主数据取（SAP MHDHB），只给生产日期即可推算失效日期")
+    void ensureBatchTakesShelfLifeFromMaterial() {
+        BaseMaterial material = materialMapper.selectById(MATERIAL);
+        material.setShelfLifeDays(180);
+        materialMapper.updateById(material);
+        try {
+            LocalDate production = LocalDate.of(2026, 6, 1);
+            batchService.ensureBatch(MATERIAL, "BM-MAT-180", null, production, null, null, "PRODUCTION", "WO-18");
+
+            BaseBatch batch = batchService.find(MATERIAL, "BM-MAT-180");
+            assertEquals(180, batch.getShelfLifeDays());
+            assertEquals(LocalDate.of(2026, 11, 28), batch.getExpiryDate());
+        } finally {
+            material.setShelfLifeDays(null);
+            materialMapper.updateById(material);
+        }
+    }
+
+    @Test
+    @DisplayName("物料不维护保质期：只给生产日期不推算失效日期，批次仍不受效期拦截")
+    void ensureBatchWithoutMaterialShelfLifeLeavesExpiryEmpty() {
+        batchService.ensureBatch(MATERIAL, "BM-NO-SHELF", null, LocalDate.of(2026, 6, 1), null, null,
+                "PRODUCTION", "WO-19");
+
+        BaseBatch batch = batchService.find(MATERIAL, "BM-NO-SHELF");
+        assertNull(batch.getExpiryDate());
+        assertNull(batch.getShelfLifeDays());
+    }
+
+    @Test
+    @DisplayName("调用方显式给失效日期：优先于物料保质期推算（供方给的有效期更准）")
+    void explicitExpiryWinsOverMaterialShelfLife() {
+        BaseMaterial material = materialMapper.selectById(MATERIAL);
+        material.setShelfLifeDays(180);
+        materialMapper.updateById(material);
+        try {
+            batchService.ensureBatch(MATERIAL, "BM-EXPLICIT", null, LocalDate.of(2026, 1, 1),
+                    LocalDate.of(2027, 3, 31), null, "PURCHASE", "RK-1");
+
+            BaseBatch batch = batchService.find(MATERIAL, "BM-EXPLICIT");
+            assertEquals(LocalDate.of(2027, 3, 31), batch.getExpiryDate());
+        } finally {
+            material.setShelfLifeDays(null);
+            materialMapper.updateById(material);
+        }
+    }
+
     // ------------------------------------------------------------ 出库守卫
 
     @Test

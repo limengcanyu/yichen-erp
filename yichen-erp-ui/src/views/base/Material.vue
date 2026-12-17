@@ -14,7 +14,8 @@ const columns = [
   { prop: 'spec', label: '规格型号', minWidth: 130 },
   { prop: 'unit', label: '单位', width: 80 },
   { prop: 'purchasePrice', label: '采购价', width: 110, price: true },
-  { prop: 'salePrice', label: '销售价', width: 110, price: true }
+  { prop: 'salePrice', label: '销售价', width: 110, price: true },
+  { prop: 'shelfLifeDays', label: '保质期', width: 95, formatter: (v: number) => (v ? `${v} 天` : '—') }
 ]
 
 const suppliers = ref<BaseData[]>([])
@@ -29,6 +30,7 @@ const formFields = computed(() => [
   { prop: 'purchasePrice', label: '采购价', type: 'number' },
   { prop: 'salePrice', label: '销售价', type: 'number' },
   { prop: 'leadTimeDays', label: '采购提前期', type: 'number', precision: 0, placeholder: '天，下单时据此推算交期' },
+  { prop: 'shelfLifeDays', label: '保质期', type: 'number', precision: 0, placeholder: '天，入库给生产日期时推算失效日期；空=不管效期' },
   {
     prop: 'defaultSupplierId',
     label: '默认供应商',
@@ -41,7 +43,7 @@ const formFields = computed(() => [
 
 const emptyForm = {
   code: '', name: '', category: '', spec: '', unit: '',
-  purchasePrice: 0, salePrice: 0, leadTimeDays: 0, defaultSupplierId: undefined, remark: ''
+  purchasePrice: 0, salePrice: 0, leadTimeDays: 0, shelfLifeDays: undefined, defaultSupplierId: undefined, remark: ''
 }
 
 onMounted(async () => {

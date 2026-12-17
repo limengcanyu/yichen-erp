@@ -515,3 +515,24 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
   - **FEFO 首版把过期批排第一**：`COALESCE(expiry_date,'9999-12-31') ASC` 只是「无效期排最后」，过期日期越早排得越前，系统等于主动优先发过期料。真机出库 3 件、仓里 38 件正常货却选中过期批才发现。改成三档分组后补两个用例锁死
   - **批次列表 13 列 + `fixed="right"` 操作列会遮住金额列**（与 AGENTS.md 既有踩坑同因）：首版列宽合计超出可视区，`fixed` 列直接盖在「结存金额/来源」上，截图才看出来——「生产/失效日期」合并两行、砍掉独立「检验」「来源」列（信息移入追溯抽屉）、操作列压到 242px 并缩按钮间距后才放得下
   - **`IssueResult.batchNos()` 是方法不是字段**：`@Getter` 不会生成 `getBatchNos()`，前端/服务读批次串要用方法调用，写成 getter 编译不过
+
+## 2026-12-17 · 物料保质期与 MES 完工带效期（M17，ERP V32 + MES 无迁移）
+
+设计：`docs/batch-expiry-mes-design.md`。M16-C 把批次做成了档案，但效期只有「手工在采购入库里填」一个来源：MES 完工入库带过来的成品批次只有批次号，`production_date / expiry_date` 全空 —— 成品批次永远排在「无效期」档，FEFO 对它无效，过期也拦不住（因为不知道什么时候过期）。本次补上效期的**来源**。
+
+- **V32**：`base_material.shelf_life_days INTEGER`（SAP MHDHB 总货架寿命；0/空 = 不按效期管控）
+- **规则集中在一处**：`BatchService.ensureBatch` 里，调用方没给保质期时取物料主数据，再由 `normalizeDates` 按「生产日期 + 保质期」推算失效日期。MES / 采购 / 手工建档三个入口都只说「这批货是哪天生产的」，谁都不用知道物料保质期是 180 天还是 365 天
+- **取值优先级**：调用方显式传的 `shelfLifeDays` → 物料主数据 → 都没有则不推算；显式给 `expiryDate` 时不推算（供方给的有效期更准）
+- 开放平台 `StockWriteRequest` 补 `shelfLifeDays`（M17），入库构造 `BatchInfo` 时透传
+- MES `StockWriteRequest` 补齐 `supplierBatchNo / productionDate / expiryDate / shelfLifeDays / strategy` 五个字段（与 ERP 一一对应；不补就是 M16-A 那个「签名通过、接口 200、字段静默丢失」）
+- MES `WorkOrderCompletedPayload` 加 `completedDate`，`writeOutbox` 取 `actualEndTime` 的日期（**不用计划日期**：批次效期是事实记录，按计划日期算会把货架寿命算早），`actualEndTime` 为空时用当天兜底；`WorkOrderCompletedHandler` 透传为 `productionDate`
+- 前端：物料页表单加「保质期(天)」+ 列表加「保质期」列（`BaseList` 的 `Column` 新增通用 `formatter` 支持）
+- 验收（ERP `mvn clean package` **122 tests 全绿**；MES 180 tests 全绿）：
+  - `BatchMasterTest` 新增 3 用例：只给生产日期时从物料主数据取保质期推算、物料无保质期时不推算、显式失效日期优先
+  - MES `FinishedGoodsQualityTest` 新增 1 用例（完工载荷带 `completedDate`）、`OutboxDispatchTest` 新增 1 用例（payload → 请求体 `productionDate` 透传）
+- 真机（MES 18081 带 ERP 集成 + ERP 18080 + 开发库）：
+  - 物料 MAT-001 设保质期 180 天 → MES 建工单 `WO202612170001`（批次 `M17-EXP-001`）→ 下达（`force=true` 跳过缺料）→ 派工/开工/报工 5/完工
+  - MES outbox payload：`"completedDate":"2026-12-17"`，状态 SENT
+  - ERP 批次档案：`M17-EXP-001 / 生产 2026-12-17 / 失效 2027-06-15 / 保质期 180 / PRODUCTION / WO202612170001`（180 天推算正确）
+  - 批次列表接口 `remainingDays=180`、`qty=5`
+- 浏览器回归（Edge headless）：9 项断言全 true、`problems: []`（物料页「保质期」列与 180 天、编辑弹窗有保质期输入、批次页 M17-EXP-001 的生产/失效日期与剩余天数、追溯抽屉显示来源工单 `WO202612170001`、采购入库页未被破坏）
