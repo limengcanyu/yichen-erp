@@ -66,6 +66,9 @@ public class OpenApiWriteService {
 
         BigDecimal balance;
         String outBatchNos = null;
+        // M21-A：成本随响应回传（出库取跨批加权，入库取落账价），调用方不用再猜
+        BigDecimal unitCost;
+        BigDecimal costAmount;
         if (API_INBOUND.equals(api)) {
             // 未传价格时沿用当前结存成本：MES 领料红冲只知道数量、不知道成本，
             // 若按 0 入账会把移动加权成本直接稀释，账面金额凭空变小。
@@ -95,6 +98,8 @@ public class OpenApiWriteService {
                             req.getProductionDate(), req.getExpiryDate(), req.getShelfLifeDays()),
                     req.getQuantity(), price, "MES_IN", "MES_WORK_ORDER", record.getId(), sourceNo,
                     qualityTag, null);
+            unitCost = price;
+            costAmount = price.multiply(req.getQuantity());
         } else {
             // M16-B：未传批次时跨批 FIFO 分配（MES 领料单没有批次概念，靠这里兜底）
             com.yichen.inventory.dto.IssueResult issue = inventoryService.issue(req.getMaterialId(),
@@ -103,6 +108,9 @@ public class OpenApiWriteService {
             // 「变动后结存」按该物料在该仓的总量算（跨批出库时最后一批的余量没有业务含义）
             balance = inventoryService.totalStock(req.getMaterialId(), req.getWarehouseId());
             outBatchNos = issue.batchNos();
+            // 跨批不同价时 totalCostAmount 才是真值，unitCost 只是加权均价（除尽为止，不四舍五入截断）
+            costAmount = issue.getTotalCostAmount() == null ? BigDecimal.ZERO : issue.getTotalCostAmount();
+            unitCost = issue.averageUnitCost();
         }
 
         StockWriteResponse response = new StockWriteResponse();
@@ -112,6 +120,8 @@ public class OpenApiWriteService {
         response.setQuantity(req.getQuantity());
         response.setBalanceQty(balance);
         response.setBatchNos(outBatchNos);
+        response.setUnitCost(unitCost == null ? BigDecimal.ZERO : unitCost);
+        response.setCostAmount(costAmount == null ? BigDecimal.ZERO : costAmount);
         response.setIdempotent(false);
 
         idempotency.markSuccess(record, response);

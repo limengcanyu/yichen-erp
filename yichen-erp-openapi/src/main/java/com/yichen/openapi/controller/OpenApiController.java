@@ -7,6 +7,7 @@ import com.yichen.base.entity.BaseWarehouse;
 import com.yichen.common.Result;
 import com.yichen.framework.config.TenantContext;
 import com.yichen.inventory.entity.InvStock;
+import com.yichen.openapi.dto.InventoryCostView;
 import com.yichen.openapi.dto.OpenPage;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
@@ -133,6 +134,18 @@ public class OpenApiController {
                 : java.util.Arrays.stream(materialIds.split(",")).map(String::trim)
                         .filter(s -> !s.isEmpty()).map(Long::valueOf).toList();
         return Result.ok(queryService.purchaseInTransit(wanted));
+    }
+
+    /**
+     * 库存成本回读（M21-A）：按业务单号（MES 发料/退料 externalNo）批量拿成本，最多 50 个。
+     * 一张单多行时返回多行流水；查不到不补空行。
+     */
+    @GetMapping("/inventory/costs")
+    @PreAuthorize("hasAuthority('SCOPE_inventory:read')")
+    public Result<List<InventoryCostView>> inventoryCosts(
+            @RequestParam(defaultValue = "") String bizNos) {
+        List<String> wanted = bizNos.isBlank() ? List.of() : List.of(bizNos.split(","));
+        return Result.ok(queryService.transactionCosts(wanted));
     }
 
     @GetMapping("/sales/orders")

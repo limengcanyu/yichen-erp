@@ -13,7 +13,10 @@ import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.inventory.entity.InvStock;
+import com.yichen.inventory.entity.InvTransaction;
 import com.yichen.inventory.mapper.InvStockMapper;
+import com.yichen.inventory.mapper.InvTransactionMapper;
+import com.yichen.openapi.dto.InventoryCostView;
 import com.yichen.openapi.dto.OpenPage;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
@@ -59,6 +62,7 @@ public class OpenApiQueryService {
     private final BaseSupplierMapper supplierMapper;
     private final BaseWarehouseMapper warehouseMapper;
     private final InvStockMapper stockMapper;
+    private final InvTransactionMapper transactionMapper;
     private final PurchaseOrderMapper purchaseOrderMapper;
     private final SalesOrderMapper salesOrderMapper;
     private final PurchaseRequisitionMapper requisitionMapper;
@@ -114,6 +118,53 @@ public class OpenApiQueryService {
         if (warehouseId != null) w.eq(InvStock::getWarehouseId, warehouseId);
         applyTime(w, after, InvStock::getUpdatedTime);
         return OpenPage.of(stockMapper.selectPage(page(pageNum, pageSize), w));
+    }
+
+    /**
+     * 按业务单号批量读成本（M21-A）：MES 回填历史发料/退料/报废金额、以及事后对账用。
+     *
+     * 一个单号可能对应多行流水（一张领料单多行 → 多次 outbound，都带同一个 externalNo），
+     * 所以返回的是流水列表；查不到的单号不补空行。
+     * 超过 50 个直接报错而不是静默截断 —— 「以为查全了其实只查了前 50 个」比查不出来更糟。
+     */
+    public List<InventoryCostView> transactionCosts(List<String> bizNos) {
+        List<String> wanted = bizNos == null ? List.of() : bizNos.stream()
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .toList();
+        if (wanted.isEmpty()) {
+            return List.of();
+        }
+        if (wanted.size() > 50) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "单号最多 50 个，本次 " + wanted.size() + " 个");
+        }
+        List<InvTransaction> rows = transactionMapper.selectList(
+                new LambdaQueryWrapper<InvTransaction>()
+                        .in(InvTransaction::getBizNo, wanted)
+                        .orderByAsc(InvTransaction::getTransTime)
+                        .orderByAsc(InvTransaction::getId));
+        List<InventoryCostView> views = new ArrayList<>(rows.size());
+        for (InvTransaction t : rows) {
+            BigDecimal qty = t.getQuantity() == null ? BigDecimal.ZERO : t.getQuantity();
+            boolean out = qty.signum() < 0;
+            BigDecimal absQty = qty.abs();
+            BigDecimal amount = t.getCostAmount() == null ? BigDecimal.ZERO : t.getCostAmount().abs();
+            InventoryCostView v = new InventoryCostView();
+            v.setBizNo(t.getBizNo());
+            v.setMaterialId(t.getMaterialId());
+            v.setWarehouseId(t.getWarehouseId());
+            v.setBatchNo(t.getBatchNo());
+            v.setQuantity(absQty);
+            v.setDirection(out ? "OUT" : "IN");
+            // 跨批不同价时金额才是真值，单位成本只是均价；数量为 0 时给 0 而不是除零
+            v.setUnitCost(absQty.signum() == 0 ? BigDecimal.ZERO
+                    : amount.divide(absQty, 6, java.math.RoundingMode.HALF_UP));
+            v.setCostAmount(amount);
+            v.setTransTime(t.getTransTime());
+            views.add(v);
+        }
+        return views;
     }
 
     public OpenPage<PurchaseOrder> purchaseOrders(long pageNum, long pageSize, String keyword,

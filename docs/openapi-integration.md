@@ -90,6 +90,7 @@ curl "https://erp.example.com/api/v1/open/v1/base/materials?pageNum=1&pageSize=5
 | GET | `/inventory/stocks` | `pageNum`、`pageSize`、`materialId`、`warehouseId`、`updatedTimeAfter` |
 | GET | `/purchase/orders` | `pageNum`、`pageSize`、`keyword`、`status`、`updatedTimeAfter` |
 | GET | `/sales/orders` | 同上 |
+| GET | `/inventory/costs` | `bizNos`（逗号分隔业务单号，最多 50 个） |
 | POST | `/inventory/inbound` | JSON 请求体，见 §4.1（MES 工单完工入库） |
 | POST | `/inventory/outbound` | JSON 请求体，见 §4.1（领料出库） |
 
@@ -149,12 +150,35 @@ MES 完工入库、委外领料出库通过 POST 接口写入库存。写接口�
     "warehouseId": 2129029096125083650,
     "quantity": 10,
     "balanceQty": 25,
+    "unitCost": 12.5,
+    "costAmount": 125,
     "idempotent": false
   }
 }
 ```
 
 入库单号 `MI`、出库单号 `MO` + `yyyyMMdd` + 3 位流水。`idempotent=true` 表示命中幂等缓存，本次**未**重复变动库存，返回首次结果。
+
+**成本字段（M21-A）**：`unitCost` / `costAmount` 是本笔过账的成本，正数。
+
+- 出库取 `Σ(批数量 × 批成本)`；跨批不同价时 `unitCost` 是**加权均价**，金额以 `costAmount` 为准（`unitCost × quantity` 可能因四舍五入有极小差）。
+- 入库取实际落账价（显式 `price` → `sourceBizNo` 原出库价 → 该批次结存价 → 0）。
+- **成本是过账快照**：幂等命中回放的是首次过账时的成本（存于 `sys_open_idempotency.response_json`），期间成本变动不影响历史金额。
+
+**成本回读**：`GET /inventory/costs?bizNos=MB202612170004,MB202612170005`，需 `inventory:read`。返回流水列表（一张单多行即多行），查不到的单号不补空行，超过 50 个直接报 `10001`。
+
+```json
+{
+  "code": 0,
+  "data": [
+    { "bizNo": "MB202612170004", "materialId": 2128703411653185538, "warehouseId": 1,
+      "batchNo": "MAT-002-20261216-9001", "quantity": 10, "direction": "OUT",
+      "unitCost": 10, "costAmount": 100, "transTime": "2026-12-17T20:12:20" }
+  ]
+}
+```
+
+`direction` 为 `OUT` / `IN`，`quantity` 与 `costAmount` 一律正数（库内出库流水是「负数量 + 正金额」，接口已归一）。
 
 **幂等与一致性规则**
 

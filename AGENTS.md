@@ -134,7 +134,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：122 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：126 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -167,6 +167,8 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - **审计日志的租户与操作人必须在业务执行之后取**：`AuthController.login()` 是在方法体内才 `TenantContext.setTenantId(user.getTenantId())`，切面在建入口时就取值只会拿到 null（落到哨兵租户 0，查询页看不到）；同理失败登录没有 SecurityContext，用户名只能反射从请求体取
 - **URL 里同样不能把雪花 ID 转成 Number**：`Number("2132780654155288577")` → `…8600`，筛选条件一刷新就指向不存在的记录；`useListQuery` 对 16 位以上的数字型参数保留字符串
 - **CSV 导出不要给数字加千分位**：展示层 `utils/format.ts` 的 `money/qty/price` 是给人看的，导出必须走裸数字，否则 Excel 拆列且无法求和；转义按 RFC 4180，备注里一个逗号就能让整表错列
+- **改完 jar 重启必须确认端口真的换到新进程**：`kill <pid>` 只发 SIGTERM，Spring 优雅关闭要几秒，紧接着 `nohup java -jar` 会因为 `Failed to start bean 'webServerStartStop'`（端口占用）而在后台悄悄死掉，而**老进程继续服务**——症状是「新字段不返回、新接口 10005」（老 jar 没有映射，`NoResourceFoundException` 被全局兜成系统内部错误）。重启流程固定为 `kill -9` → `lsof -ti:18080` 确认空 → 起新进程 → `curl /doc.html` 200 → `lsof -ti:18080` 看 pid 变了
+- **成本这类「按单号回查」的接口，缺失单号不能补空行**：MES 要用「查不到 = 没推过或推失败」来区分重推，补空行会让它以为已回读成功
 - **开放平台入库价格缺省 = 沿用当前结存成本**：MES 领料红冲只推数量，若按 0 入账会把移动加权成本稀释（70@10 退 5 后变 8.67）。`getStock` 无台账时返回 **null**，取值必须先判空再取 `costPrice`，否则首次入库直接 NPE
 - **退料/红冲入账要带 `sourceBizNo` 按原出库单价回冲**：只推数量会让 ERP 用**当前**结存成本入账，期间任何入库都会让退料金额虚增/虚减（真机实测 10→13.33）。`InventoryService.findOutboundUnitCost` 用 `biz_no + material + warehouse` 反查 `quantity < 0` 的最近一条出库行
 - **`inv_transaction` 出库行 `cost_amount` 是正数、`quantity` 是负数**：`writeTransaction` 只对数量取负，算单价必须 `|cost_amount| / |quantity|`，直接相除得负单价（本轮测试因此全红）
@@ -249,6 +251,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - [x] 批次主数据与效期（M16-C，V31）：`base_batch` 档案（供应商批号 / 生产日期 / 失效日期 / 检验状态 / 冻结）+ 入库自动建档（只补空缺不覆盖人工值）+ 效期与冻结的出库守卫 + `FIFO`/`FEFO` 可选策略 + 批次追溯（正反向流水，零跨模块依赖）+ 新页 `/base/batches`（119 tests，真机 + 浏览器回归通过）。**分配顺序是三档优先级不是单纯排序**：效期内 → 无效期（DEFAULT/历史批）→ 过期或冻结垫底，后者只能当最后手段被动用
 
 - [x] 物料保质期与 MES 完工带效期（M17，V32）：`base_material.shelf_life_days`（SAP MHDHB）+ `BatchService.ensureBatch` 在调用方没给保质期时取物料主数据，按「生产日期 + 保质期」推算失效日期；MES 完工载荷带 `completedDate`（取 `actualEndTime`）→ 请求体 `productionDate`；两仓 `StockWriteRequest` 字段对齐（122 tests，MES 180 tests，真机 MES 完工 → ERP 批次自动带效期，浏览器回归通过）
+- [x] 开放平台成本回读（M21-A，无迁移）：`StockWriteResponse` 加 `unitCost`/`costAmount`（出库取 `IssueResult.totalCostAmount`、跨批 `unitCost` 是加权均价；入库取实际落账价），新增 `GET /api/v1/open/v1/inventory/costs?bizNos=`（`SCOPE_inventory:read`，上限 50，返回流水列表，缺失单号不补空行，超限抛 10001），金额统一「正数量 + 正金额 + direction」；**幂等命中回放首次成本**（`sys_open_idempotency.response_json` 存快照，期间成本变动不影响历史金额，126 tests，真机跨批 5×10+3×20=110 / 均价 13.75、抬价到 50 后重放仍 110）
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
 **下一步（按顺序）：**
