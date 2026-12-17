@@ -16,6 +16,11 @@
         <el-option label="逾期未到" value="OVERDUE" />
         <el-option label="7 日内到期" value="DUE_SOON" />
       </el-select>
+      <el-select v-model="filters.invoiceStatus" placeholder="全部开票状态" clearable style="width: 150px; margin-right: 12px" @change="load(1)">
+        <el-option label="未开票" value="NOT_INVOICED" />
+        <el-option label="部分开票" value="PARTIAL" />
+        <el-option label="已开票" value="INVOICED" />
+      </el-select>
       <el-input
         v-model="filters.sourcePrNo"
         placeholder="来源请购单..."
@@ -45,6 +50,17 @@
       </el-table-column>
       <el-table-column label="总金额" width="130" align="right">
         <template #default="{ row }">¥ {{ $money(row.totalAmount || 0) }}</template>
+      </el-table-column>
+      <el-table-column label="已开票" width="160" align="right">
+        <template #default="{ row }">
+          <template v-if="row.invoiceStatus && row.invoiceStatus !== 'NOT_INVOICED'">
+            <el-tag :type="row.invoiceStatus === 'INVOICED' ? 'success' : 'warning'" size="small" effect="light">
+              {{ row.invoiceStatus === 'INVOICED' ? '已开票' : '部分开票' }}
+            </el-tag>
+            <span class="muted" style="margin-left: 6px">¥ {{ $money(row.invoicedAmount || 0) }}</span>
+          </template>
+          <span v-else class="muted">未开票</span>
+        </template>
       </el-table-column>
       <el-table-column prop="status" label="状态" width="100">
         <template #default="{ row }">
@@ -224,6 +240,15 @@
         <el-descriptions-item label="订单日期">{{ detail?.orderDate }}</el-descriptions-item>
         <el-descriptions-item label="审核时间">{{ detail?.auditTime || '-' }}</el-descriptions-item>
         <el-descriptions-item label="总金额">¥ {{ $money(detail?.totalAmount || 0) }}</el-descriptions-item>
+        <el-descriptions-item label="开票进度">
+          <template v-if="detail?.receivedAmount">
+            已入库 ¥ {{ $money(detail.receivedAmount) }} / 已开票 ¥ {{ $money(detail.invoicedAmount || 0) }}
+            <el-tag :type="detail.invoiceStatus === 'INVOICED' ? 'success' : 'warning'" size="small" effect="light" style="margin-left: 6px">
+              {{ INVOICE_LABELS[detail.invoiceStatus || 'NOT_INVOICED'] }}
+            </el-tag>
+          </template>
+          <span v-else class="muted">尚未入库</span>
+        </el-descriptions-item>
         <el-descriptions-item label="备注" :span="2">{{ detail?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
@@ -280,6 +305,10 @@ import { useListQuery } from '@/composables/useListQuery'
 const STATUS_LABELS: Record<string, string> = {
   DRAFT: '草稿', SUBMITTED: '已提交', APPROVED: '已审核', REJECTED: '已驳回', CLOSED: '已关闭'
 }
+/** 开票状态（分母是已入库金额） */
+const INVOICE_LABELS: Record<string, string> = {
+  NOT_INVOICED: '未开票', PARTIAL: '部分开票', INVOICED: '已开票'
+}
 const STATUS_TAGS: Record<string, string> = {
   DRAFT: 'info', SUBMITTED: 'warning', APPROVED: 'success', REJECTED: 'danger', CLOSED: 'info'
 }
@@ -301,7 +330,7 @@ const total = ref(0)
 const loading = ref(false)
 const exporting = ref(false)
 const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = useListQuery({
-  filters: { keyword: 'string', status: 'string', deliveryStatus: 'string', sourcePrNo: 'string' }
+  filters: { keyword: 'string', status: 'string', deliveryStatus: 'string', sourcePrNo: 'string', invoiceStatus: 'string' }
 })
 
 const suppliers = ref<BaseData[]>([])
@@ -331,7 +360,8 @@ async function load(page = 1) {
       keyword: filters.keyword ? String(filters.keyword) : undefined,
       status: filters.status ? String(filters.status) : undefined,
       deliveryStatus: filters.deliveryStatus ? String(filters.deliveryStatus) : undefined,
-      sourcePrNo: filters.sourcePrNo ? String(filters.sourcePrNo) : undefined
+      sourcePrNo: filters.sourcePrNo ? String(filters.sourcePrNo) : undefined,
+      invoiceStatus: filters.invoiceStatus ? String(filters.invoiceStatus) : undefined
     }) as any
     records.value = data.records
     total.value = Number(data.total)
@@ -351,7 +381,8 @@ async function exportCsv() {
         pageNum, pageSize,
         keyword: filters.keyword ? String(filters.keyword) : undefined,
         status: filters.status ? String(filters.status) : undefined,
-        sourcePrNo: filters.sourcePrNo ? String(filters.sourcePrNo) : undefined
+        sourcePrNo: filters.sourcePrNo ? String(filters.sourcePrNo) : undefined,
+        invoiceStatus: filters.invoiceStatus ? String(filters.invoiceStatus) : undefined
       }) as any
     )
     const columns: CsvColumn<PurchaseOrder>[] = [
@@ -360,6 +391,9 @@ async function exportCsv() {
       { title: '供应商', value: row => supplierNameMap.value[row.supplierId!] || row.supplierId },
       { title: '来源请购单', value: row => row.sourcePrNo },
       { title: '总金额', value: row => row.totalAmount ?? 0, digits: 2 },
+      { title: '已入库金额', value: row => row.receivedAmount ?? 0, digits: 2 },
+      { title: '已开票金额', value: row => row.invoicedAmount ?? 0, digits: 2 },
+      { title: '开票状态', value: row => INVOICE_LABELS[row.invoiceStatus || 'NOT_INVOICED'] || row.invoiceStatus },
       { title: '状态', value: row => STATUS_LABELS[row.status as string] || row.status },
       { title: '审核时间', value: row => row.auditTime },
       { title: '备注', value: row => row.remark }

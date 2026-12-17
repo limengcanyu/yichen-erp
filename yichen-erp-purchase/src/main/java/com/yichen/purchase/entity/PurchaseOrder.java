@@ -29,6 +29,18 @@ public class PurchaseOrder extends BaseEntity {
     /** 展示字段：未收数量合计 */
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private BigDecimal openQty;
+    /** 展示字段：已入库金额（本单所有入库单对应应付金额合计） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private BigDecimal receivedAmount;
+
+    /** 展示字段：已开票金额（上述应付的已开票合计） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private BigDecimal invoicedAmount;
+
+    /** 展示字段：开票状态 NOT_INVOICED / PARTIAL / INVOICED（分母是已入库金额） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String invoiceStatus;
+
     /** 来源请购单 id（转单生成时写入，手工/开放平台创建为空） */
     private Long sourcePrId;
 

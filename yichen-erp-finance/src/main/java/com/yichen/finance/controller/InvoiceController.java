@@ -25,8 +25,9 @@ public class InvoiceController {
                                           @RequestParam(required = false) String invoiceType,
                                           @RequestParam(required = false) String status,
                                           @RequestParam(required = false) String keyword,
-                                          @RequestParam(required = false) Long targetId) {
-        return Result.ok(invoiceService.page(pageNum, pageSize, invoiceType, status, keyword, targetId));
+                                          @RequestParam(required = false) Long targetId,
+                                          @RequestParam(required = false) String purchaseOrderNo) {
+        return Result.ok(invoiceService.page(pageNum, pageSize, invoiceType, status, keyword, targetId, purchaseOrderNo));
     }
 
     @GetMapping("/{id}")

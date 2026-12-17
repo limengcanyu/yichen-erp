@@ -25,4 +25,8 @@ public class FinInvoice extends BaseEntity {
     private BigDecimal amount;
     private LocalDateTime issuedTime;
     private LocalDateTime voidTime;
+
+    /** 展示字段：来源采购订单号（仅进项，经 应付→入库单→采购订单 两跳回填） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String purchaseOrderNo;
 }

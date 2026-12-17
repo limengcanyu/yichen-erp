@@ -133,11 +133,14 @@ export interface InvoiceRecord {
   status?: 'DRAFT' | 'ISSUED' | 'VOID'
   issuedTime?: string
   voidTime?: string
+  /** 进项发票：来源采购订单号（后端两跳回填） */
+  purchaseOrderNo?: string
   remark?: string
 }
 
 export function listInvoices(params: {
   pageNum: number; pageSize: number; invoiceType?: string; status?: string; keyword?: string; targetId?: number
+  purchaseOrderNo?: string
 }) {
   return request.get('/v1/finance/invoices', { params })
 }

@@ -411,3 +411,14 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 踩坑（已写进设计文档）：① `ports`/`volumes` 在叠加层是**追加合并**，必须 `!override`，否则生产 PG 同时占 15432+25432；② 同名服务且不改 `container_name` 会把开发容器 `yichen-postgres`/`yichen-redis` 当成配置变更直接重建（开发库容器当场消失，卷里数据还在）→ 改 `-prod` 容器名 + `deploy.sh` 加 `-p yichen-erp-prod`；③ `dependency:go-offline` 在多模块 SNAPSHOT 项目里会长时间重试卡死，改为一次拷源码直接 `package` + BuildKit `--mount=type=cache,target=/root/.m2`；④ 容器里没有宿主 `~/.m2/settings.xml`，需 COPY 阿里云镜像配置，npm 同理设 `registry.npmmirror.com`
 - 测试：M13-C 只改配置与部署文件，`mvn clean package` 仍 69 tests 全绿
 
+
+## 2026-12-17 · 采购到开票追溯（M12-K-A，ERP，无迁移）
+
+设计：`docs/purchase-invoice-trace-design.md`。背景是「采购订单付了多少钱、开了多少票」在系统里查不到——`purchase_order` 只有订单总额，发票只挂在应付单上，两张表之间隔了「应付单 → 入库单 → 采购订单」三跳。本次按金额级打通（行级「已开票数量」需要给发票加明细行，属发票校验/三单匹配范畴，不做）。
+
+- 模块边界：`yichen-erp-purchase` 单向依赖 `finance`（入库审核调 `FinanceService`），finance 不能反向依赖 purchase。所以接口 `com.yichen.common.spi.PurchaseOrderTrace` 放 common，purchase 侧 `PurchaseOrderTraceImpl` 实现（`orderNoByReceiveIds` / `receiveIdsByOrderNo`），finance 侧 `ObjectProvider` 可选注入——trace 不在时按「无关联」降级成空页，不做强制依赖
+- 发票 → 采购订单：`FinInvoice` 加 `@TableField(exist=false) purchaseOrderNo`，列表按「payable.id → payable.biz_id（入库单 id）→ 采购订单号」批量回填（两次 `in` 查询，无 N+1）；查询参数 `purchaseOrderNo` 走两跳（先按单号拿入库单 id，查不到直接空页），销项发票 + 订单号一定空页（销项不来自采购）
+- 采购订单 → 开票进度：`PurchaseOrder` 加三个展示字段 `receivedAmount`/`invoicedAmount`/`invoiceStatus`，由 `fillInvoiceFields` 一次查入库单 + 两次应付汇总算出；口径 **分母是已入库金额（应付金额）不是订单总额**——没入库就没有应付，谈不上开票；`NOT_INVOICED`（已入库为 0 或已开票为 0）/ `PARTIAL` / `INVOICED`（开票 ≥ 入库且入库 > 0）
+- 筛选：`invoiceStatus` 先按基础条件取候选再算状态，命中为空直接返回空页（沿用「两跳查不到不退化成全量」的约定），非空才 `in(id, 命中集合)`
+- 前端：采购订单页加「已开票」列（状态标签 + 金额）、「开票状态」下拉、详情抽屉「开票进度（已入库 / 已开票 + 标签）」、CSV 三列（已入库金额 / 已开票金额 / 开票状态）；发票页进项时显示「来源采购订单号」筛选，表格加「采购订单」列可点到订单页，详情加来源项
+- 验收：`mvn clean package` 72 tests 全绿（新增 `PurchaseInvoiceTraceTest` 3 用例）；真机用 `PO20261216-002`（已入库 320）+ `RK20261216-001` 应付造两张进项发票实测三态流转：0 → 部分开票 100/320 → 全额 320/320 已开票 → 作废第二张回退到 100/320 部分开票；发票列表 `purchaseOrderNo` 回填与筛选、销项+订单号空页均符合预期；浏览器回归（Edge headless）× 采购订单页/发票页：列、下拉、标签、抽屉、跳转全对，`pageerror` / `console.error` / 接口 `code≠0` 均为 0

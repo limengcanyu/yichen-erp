@@ -14,6 +14,12 @@ export interface OrderItem {
 }
 
 export interface PurchaseOrder {
+  /** 已入库金额（本单所有入库应付合计） */
+  receivedAmount?: number
+  /** 已开票金额 */
+  invoicedAmount?: number
+  /** NOT_INVOICED / PARTIAL / INVOICED */
+  invoiceStatus?: string
   id?: number
   docNo?: string
   supplierId?: number
@@ -42,6 +48,7 @@ export interface OrderPageParams {
   deliveryStatus?: string
   status?: string
   sourcePrNo?: string
+  invoiceStatus?: string
 }
 
 /** 到货提醒（工作台/催货清单）：逾期 + N 日内到期，行级 */

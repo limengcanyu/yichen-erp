@@ -8,13 +8,16 @@ import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.finance.service.InvoiceQueryService;
 import com.yichen.purchase.dto.DeliveryAlertView;
 import com.yichen.purchase.dto.PurchaseOrderRequest;
 import com.yichen.purchase.dto.PurchaseOrderResponse;
 import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.purchase.entity.PurchaseOrderItem;
+import com.yichen.purchase.entity.PurchaseReceive;
 import com.yichen.purchase.mapper.PurchaseOrderItemMapper;
 import com.yichen.purchase.mapper.PurchaseOrderMapper;
+import com.yichen.purchase.mapper.PurchaseReceiveMapper;
 import com.yichen.framework.config.TenantContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -48,10 +51,17 @@ public class PurchaseOrderService {
     /** 到货状态：N 日内到期 */
     public static final String DELIVERY_DUE_SOON = "DUE_SOON";
 
+    /** 开票状态：未开票 / 部分开票 / 已开票（分母是已入库金额） */
+    public static final String INVOICE_NOT = "NOT_INVOICED";
+    public static final String INVOICE_PARTIAL = "PARTIAL";
+    public static final String INVOICE_DONE = "INVOICED";
+
     private final PurchaseOrderMapper orderMapper;
     private final PurchaseOrderItemMapper itemMapper;
     private final BaseMaterialMapper materialMapper;
     private final com.yichen.base.mapper.BaseSupplierMapper supplierMapper;
+    private final PurchaseReceiveMapper receiveMapper;
+    private final InvoiceQueryService invoiceQueryService;
 
     /**
      * 列表：可按到货状态筛「逾期未到 / N 日内到期」。
@@ -59,6 +69,30 @@ public class PurchaseOrderService {
      */
     public IPage<PurchaseOrder> page(long pageNum, long pageSize, String keyword, String status,
                                      String deliveryStatus, int dueSoonDays, String sourcePrNo) {
+        return page(pageNum, pageSize, keyword, status, deliveryStatus, dueSoonDays, sourcePrNo, null);
+    }
+
+    /**
+     * 列表（M12-K-A 加「开票状态」筛选）。
+     * 开票状态的分母是已入库金额（应付），不是订单总额——没收的货本来就不该开票。
+     */
+    public IPage<PurchaseOrder> page(long pageNum, long pageSize, String keyword, String status,
+                                     String deliveryStatus, int dueSoonDays, String sourcePrNo,
+                                     String invoiceStatus) {
+        Set<Long> invoiceMatched = null;
+        if (StringUtils.hasText(invoiceStatus)) {
+            List<PurchaseOrder> candidates = orderMapper.selectList(buildBaseWrapper(keyword, status, sourcePrNo));
+            if (candidates.isEmpty()) {
+                return new Page<>(pageNum, pageSize);
+            }
+            fillInvoiceFields(candidates);
+            invoiceMatched = candidates.stream()
+                    .filter(o -> invoiceStatus.equalsIgnoreCase(o.getInvoiceStatus()))
+                    .map(PurchaseOrder::getId).collect(Collectors.toSet());
+            if (invoiceMatched.isEmpty()) {
+                return new Page<>(pageNum, pageSize);
+            }
+        }
         LambdaQueryWrapper<PurchaseOrder> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(keyword)) {
             wrapper.like(PurchaseOrder::getDocNo, keyword);
@@ -84,10 +118,74 @@ public class PurchaseOrderService {
             }
             wrapper.in(PurchaseOrder::getId, openOrderIds);
         }
+        if (invoiceMatched != null) {
+            wrapper.in(PurchaseOrder::getId, invoiceMatched);
+        }
         wrapper.orderByDesc(PurchaseOrder::getCreatedTime);
         IPage<PurchaseOrder> page = orderMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         fillDeliveryFields(page.getRecords(), today);
+        fillInvoiceFields(page.getRecords());
         return page;
+    }
+
+    /** 基础筛选（关键词/状态/来源请购单），开票状态两跳复用 */
+    private LambdaQueryWrapper<PurchaseOrder> buildBaseWrapper(String keyword, String status, String sourcePrNo) {
+        LambdaQueryWrapper<PurchaseOrder> wrapper = new LambdaQueryWrapper<>();
+        if (StringUtils.hasText(keyword)) {
+            wrapper.like(PurchaseOrder::getDocNo, keyword);
+        }
+        if (StringUtils.hasText(status)) {
+            wrapper.eq(PurchaseOrder::getStatus, status);
+        }
+        if (StringUtils.hasText(sourcePrNo)) {
+            wrapper.like(PurchaseOrder::getSourcePrNo, sourcePrNo);
+        }
+        return wrapper;
+    }
+
+    /**
+     * 列表展示字段：已入库金额、已开票金额、开票状态。
+     * 一次查本页订单的入库单，再一次查应付金额汇总，无 N+1。
+     */
+    private void fillInvoiceFields(List<PurchaseOrder> orders) {
+        if (orders == null || orders.isEmpty()) {
+            return;
+        }
+        List<Long> orderIds = orders.stream().map(PurchaseOrder::getId).toList();
+        List<PurchaseReceive> receives = receiveMapper.selectList(new LambdaQueryWrapper<PurchaseReceive>()
+                .in(PurchaseReceive::getOrderId, orderIds));
+        if (receives.isEmpty()) {
+            orders.forEach(o -> {
+                o.setReceivedAmount(BigDecimal.ZERO);
+                o.setInvoicedAmount(BigDecimal.ZERO);
+                o.setInvoiceStatus(INVOICE_NOT);
+            });
+            return;
+        }
+        Map<Long, List<Long>> receiveIdsByOrder = new HashMap<>();
+        for (PurchaseReceive receive : receives) {
+            receiveIdsByOrder.computeIfAbsent(receive.getOrderId(), k -> new ArrayList<>()).add(receive.getId());
+        }
+        Set<Long> receiveIds = receives.stream().map(PurchaseReceive::getId).collect(Collectors.toSet());
+        Map<Long, BigDecimal> receivedByReceive = invoiceQueryService.payableAmountByReceiveIds(receiveIds);
+        Map<Long, BigDecimal> invoicedByReceive = invoiceQueryService.invoicedAmountByReceiveIds(receiveIds);
+        for (PurchaseOrder order : orders) {
+            BigDecimal received = BigDecimal.ZERO;
+            BigDecimal invoiced = BigDecimal.ZERO;
+            for (Long receiveId : receiveIdsByOrder.getOrDefault(order.getId(), List.of())) {
+                received = received.add(receivedByReceive.getOrDefault(receiveId, BigDecimal.ZERO));
+                invoiced = invoiced.add(invoicedByReceive.getOrDefault(receiveId, BigDecimal.ZERO));
+            }
+            order.setReceivedAmount(received);
+            order.setInvoicedAmount(invoiced);
+            if (received.signum() <= 0 || invoiced.signum() <= 0) {
+                order.setInvoiceStatus(INVOICE_NOT);
+            } else if (invoiced.compareTo(received) < 0) {
+                order.setInvoiceStatus(INVOICE_PARTIAL);
+            } else {
+                order.setInvoiceStatus(INVOICE_DONE);
+            }
+        }
     }
 
     /** 候选单里还有未收完行的订单 id（交期筛选的第二跳，避免手写 join） */
@@ -183,6 +281,7 @@ public class PurchaseOrderService {
 
     public PurchaseOrderResponse detail(Long id) {
         PurchaseOrder order = requireOrder(id);
+        fillInvoiceFields(List.of(order));
         return PurchaseOrderResponse.of(order, listItems(id));
     }
 

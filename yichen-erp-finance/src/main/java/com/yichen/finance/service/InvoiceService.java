@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.spi.PurchaseOrderTrace;
 import com.yichen.finance.dto.InvoiceCreateRequest;
 import com.yichen.finance.dto.InvoiceIssueRequest;
 import com.yichen.finance.entity.FinInvoice;
@@ -14,6 +15,7 @@ import com.yichen.finance.mapper.FinInvoiceMapper;
 import com.yichen.finance.mapper.FinPayableMapper;
 import com.yichen.finance.mapper.FinReceivableMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -23,6 +25,12 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 发票管理：销项关联应收、进项关联应付；支持部分开票、作废释放额度。
@@ -37,6 +45,8 @@ public class InvoiceService {
     private final FinInvoiceMapper invoiceMapper;
     private final FinReceivableMapper receivableMapper;
     private final FinPayableMapper payableMapper;
+    /** purchase 模块提供的「入库单 ↔ 采购订单」查询；单模块场景可能不存在 */
+    private final ObjectProvider<PurchaseOrderTrace> traceProvider;
 
     @Transactional
     public FinInvoice create(InvoiceCreateRequest req) {
@@ -115,6 +125,15 @@ public class InvoiceService {
 
     public IPage<FinInvoice> page(long pageNum, long pageSize, String invoiceType,
                                   String status, String keyword, Long targetId) {
+        return page(pageNum, pageSize, invoiceType, status, keyword, targetId, null);
+    }
+
+    /**
+     * 列表（M12-K-A 加「来源采购订单」两跳筛选）。
+     * purchaseOrderNo 只对进项发票有意义：发票 → 应付 → 入库单 → 采购订单。
+     */
+    public IPage<FinInvoice> page(long pageNum, long pageSize, String invoiceType,
+                                  String status, String keyword, Long targetId, String purchaseOrderNo) {
         LambdaQueryWrapper<FinInvoice> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(invoiceType)) wrapper.eq(FinInvoice::getInvoiceType, normalizeType(invoiceType));
         if (StringUtils.hasText(status)) wrapper.eq(FinInvoice::getStatus, status);
@@ -123,8 +142,62 @@ public class InvoiceService {
             wrapper.and(w -> w.like(FinInvoice::getDocNo, keyword)
                     .or().like(FinInvoice::getInvoiceNo, keyword));
         }
+        if (StringUtils.hasText(purchaseOrderNo)) {
+            if (invoiceType != null && !"INPUT".equalsIgnoreCase(invoiceType)) {
+                // 销项没有采购订单，按采购订单筛必然是空集
+                return new Page<>(pageNum, pageSize);
+            }
+            PurchaseOrderTrace trace = traceProvider.getIfAvailable();
+            if (trace == null) {
+                return new Page<>(pageNum, pageSize);
+            }
+            Set<Long> receiveIds = trace.receiveIdsByOrderNo(purchaseOrderNo);
+            if (receiveIds.isEmpty()) {
+                return new Page<>(pageNum, pageSize);
+            }
+            List<Long> payableIds = payableIdsByReceiveIds(receiveIds);
+            if (payableIds.isEmpty()) {
+                return new Page<>(pageNum, pageSize);
+            }
+            wrapper.eq(FinInvoice::getInvoiceType, "INPUT").in(FinInvoice::getTargetId, payableIds);
+        }
         wrapper.orderByDesc(FinInvoice::getCreatedTime);
-        return invoiceMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        IPage<FinInvoice> page = invoiceMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        fillPurchaseOrderNo(page.getRecords());
+        return page;
+    }
+
+    /** 列表展示字段：进项发票回填来源采购订单号（两次批量查询，不做 N+1） */
+    private void fillPurchaseOrderNo(List<FinInvoice> invoices) {
+        PurchaseOrderTrace trace = traceProvider.getIfAvailable();
+        if (trace == null || invoices.isEmpty()) {
+            return;
+        }
+        Set<Long> payableIds = invoices.stream()
+                .filter(inv -> "INPUT".equals(inv.getInvoiceType()) && inv.getTargetId() != null)
+                .map(FinInvoice::getTargetId)
+                .collect(Collectors.toSet());
+        if (payableIds.isEmpty()) {
+            return;
+        }
+        Map<Long, Long> receiveIdByPayable = payableMapper.selectBatchIds(payableIds).stream()
+                .filter(ap -> "PURCHASE_RECEIVE".equals(ap.getBizType()) && ap.getBizId() != null)
+                .collect(Collectors.toMap(FinPayable::getId, FinPayable::getBizId));
+        Map<Long, String> orderNoByReceive = trace.orderNoByReceiveIds(receiveIdByPayable.values());
+        for (FinInvoice invoice : invoices) {
+            Long receiveId = receiveIdByPayable.get(invoice.getTargetId());
+            if (receiveId != null) {
+                invoice.setPurchaseOrderNo(orderNoByReceive.get(receiveId));
+            }
+        }
+    }
+
+    /** 入库单 id 集合 → 对应应付单 id（PURCHASE_RECEIVE） */
+    private List<Long> payableIdsByReceiveIds(Collection<Long> receiveIds) {
+        return payableMapper.selectList(new LambdaQueryWrapper<FinPayable>()
+                        .eq(FinPayable::getBizType, "PURCHASE_RECEIVE")
+                        .in(FinPayable::getBizId, receiveIds))
+                .stream().map(FinPayable::getId).toList();
     }
 
     public FinInvoice detail(Long id) {

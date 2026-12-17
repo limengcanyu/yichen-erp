@@ -126,13 +126,15 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 18. **作废（关闭）与删除是两个层次，别混着放开**：`close` 放开到 `SUBMITTED/APPROVED/CONVERTED`，`delete` 只放开到 `DRAFT/REJECTED`——已提交的单据必须在台账里留痕，否则审计追不到。状态守卫的报错文案要按状态分开写（草稿请直接删除 / 已关闭请勿重复），统一一句「不允许关闭」会让用户没法处理
 19. **开放平台 GET 的 query 值在签名串里要 URL 编码（逗号 → `%2C`）**：`OpenApiSignatureFilter.canonicalQuery` 对 key/value 做 `URLEncoder.encode` 后按 key 排序。手工脚本调 `docNos=A,B` 若传裸逗号，服务端按 `docNos=A%2CB` 算签名，必然 401「签名不匹配」——先怀疑编码，别急着换密钥。MES 客户端 `ErpOpenApiClient.canonicalQuery` 已自动编码
 
-## 7. 当前进度（2026-12-16）
+## 7. 当前进度（2026-12-17）
 
 **已闭环的业务链路**：MES 净需求 → 采购申请（请购单）→ 审批 → 转采购订单 → 采购入库 → 开票 → 自动记账 → 应收应付核销 → 经营报表；销售侧为销售下单 → 出库 → 开票 → 记账。库存侧含安全库存预警、盘点、调拨、日结快照与标准周转；对外有开放平台读接口（基础资料/库存/采购/销售增量）与写接口（完工入库/领料出库/采购请购单推送，HMAC 签名 + 请求体幂等键）。
 
 **基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、24 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
-**验证手段**：69 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
+
+**验证手段**：72 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -178,6 +180,8 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - **Element Plus 日期选择器的 placeholder 在 `input` 属性上**，`innerText` 读不到；浏览器断言占位文案要用 `input[placeholder="…"]`
 - **请购单「转满即 CONVERTED」，再转是状态不合法（30002）而不是数量为 0**：状态机优先于数量校验，前端按钮也因此自然消失；别把「没有可转的剩余数量」写进常规路径的断言
 - **单据转单结果要能累加**：`converted_order_nos` 每次转单**追加去重**、`converted_order_id/no` 只记首张（旧查询按单号读），读的地方按逗号串拆——覆盖式写入会让前几次的采购单从台账上消失
+- **finance 不能反向依赖 purchase**：`PurchaseReceiveService`（purchase）调 `FinanceService`（finance），反向 import 会形成模块环。跨模块取数一律在 `common.spi` 放接口、上游模块实现、下游用 `ObjectProvider` 可选注入，缺失时按「无关联」降级而不是启动失败
+- **开票进度的分母必须是「已入库金额」而不是订单总额**：没入库就没有应付，订单全额未收也不可能开票；用订单总额当分母会让「部分开票」永远不到 100%
 - **Element Plus 2.x 的 `filterable` 下拉，已选值不在 `input.value`**：值渲染在 `.el-select__selected-item`，浏览器断言读输入框会得到空串，误判成「没回显」。断言改读弹窗文本
 
 **待办清单（体验 / 工程加固，2026-12-15）：**
@@ -200,14 +204,16 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - [x] 销售出库单可回溯销售订单（M12-J，无迁移）：与 M12-I 同构——`sales_delivery.order_id` 已有，补列表 `orderNo` 回填（批量 `selectBatchIds`）+ `orderNo` 两跳筛选（查不到返回空页）+ 页面「销售订单」列（跳 `/sales/orders?keyword=`）/筛选/详情；顺带补测试库缺失的 `sales_delivery(_item)` 表与 1122 科目（销售出库链路此前无 `@Test` 覆盖），新增 `SalesTraceabilityTest`（69 tests）
 - [x] 工作台「采购到货提醒」面板（M12-E，无迁移）：复用 `delivery-alerts`，汇总逾期/临期行数 + 前 6 行明细（单号可跳列表）+「查看全部」带 `deliveryStatus=OVERDUE`；接口失败静默降级
 - [x] 组织架构页（sys:org）：组织树 CRUD（防成环 / 删除保护）+ 用户「所属组织」下拉（提交 `ed21d3d`）
+- [x] 采购到开票追溯（M12-K-A，无迁移）：订单侧 `receivedAmount/invoicedAmount/invoiceStatus` 三个展示字段 + `invoiceStatus` 筛选；发票侧 `purchaseOrderNo` 回填与两跳筛选；`common.spi.PurchaseOrderTrace` + `ObjectProvider` 解 finance→purchase 反向依赖（72 tests，浏览器回归通过）
 
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
 **下一步（按顺序）：**
-1. MES 二期扩展：完工回写带质检状态、BOM 倒冲领料（M7-B 领料出库已打通，剩 BOM 驱动与退料冲销）
-2. 税务集成（电子发票平台对接与税费凭证，需确认服务商接口）
-3. 快照按仓库/批次维度细化（当前只按物料跨仓汇总）；大表场景考虑日报汇总表替代查询时回补
-4. （M13-D 候选，已决定暂缓）ERP+MES 合并部署：共享 external network + 顶层 `deploy-all.sh` + 开放平台应用种子，等有交付需求再做，方案见 `docs/deploy-design.md` §5
+1. （M12-K-B 候选）发票校验 / 三单匹配：给 `fin_invoice` 加明细行，做订单行 → 入库行 → 发票行的数量级匹配与「已开票数量」；本次只做到金额级
+2. MES 二期扩展：完工回写带质检状态、BOM 倒冲领料（M7-B 领料出库已打通，剩 BOM 驱动与退料冲销）
+3. 税务集成（电子发票平台对接与税费凭证，需确认服务商接口）
+4. 快照按仓库/批次维度细化（当前只按物料跨仓汇总）；大表场景考虑日报汇总表替代查询时回补
+5. （M13-D 候选，已决定暂缓）ERP+MES 合并部署：共享 external network + 顶层 `deploy-all.sh` + 开放平台应用种子，等有交付需求再做，方案见 `docs/deploy-design.md` §5
 
 ## 8. AI 开发工作流约定
 

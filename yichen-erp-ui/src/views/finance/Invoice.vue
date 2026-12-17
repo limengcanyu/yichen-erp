@@ -10,6 +10,8 @@
         <el-option label="已开票" value="ISSUED" />
         <el-option label="已作废" value="VOID" />
       </el-select>
+      <el-input v-if="invoiceType === 'INPUT'" v-model="purchaseOrderNo" placeholder="来源采购订单号..." clearable
+        style="width: 200px; margin-right: 12px" @keyup.enter="load(1)" @clear="load(1)" />
       <el-input v-model="keyword" placeholder="搜索发票单号/税局号码..." clearable style="width: 240px; margin-right: 12px"
         @keyup.enter="load(1)" @clear="load(1)" />
       <el-button @click="load(1)">查询</el-button>
@@ -24,6 +26,14 @@
         </template>
       </el-table-column>
       <el-table-column prop="sourceNo" label="来源单据" min-width="150" />
+      <el-table-column label="采购订单" min-width="150">
+        <template #default="{ row }">
+          <el-link v-if="row.purchaseOrderNo" type="primary" @click="goPurchaseOrder(row.purchaseOrderNo)">
+            {{ row.purchaseOrderNo }}
+          </el-link>
+          <span v-else>-</span>
+        </template>
+      </el-table-column>
       <el-table-column label="往来单位" min-width="140">
         <template #default="{ row }">{{ partnerName(row) }}</template>
       </el-table-column>
@@ -108,6 +118,7 @@
     <el-drawer v-model="detailVisible" :title="`发票详情 - ${current?.docNo || ''}`" size="520px">
       <el-descriptions :column="1" border>
         <el-descriptions-item label="发票类型">{{ current?.invoiceType === 'OUTPUT' ? '销项发票' : '进项发票' }}</el-descriptions-item>
+        <el-descriptions-item v-if="current?.purchaseOrderNo" label="来源采购订单">{{ current?.purchaseOrderNo }}</el-descriptions-item>
         <el-descriptions-item label="来源单据">{{ current?.sourceNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="往来单位">{{ current ? partnerName(current) : '-' }}</el-descriptions-item>
         <el-descriptions-item label="价税合计">¥ {{ $money(current?.amount || 0) }}</el-descriptions-item>
@@ -124,6 +135,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { customerApi, supplierApi, type BaseData } from '@/api/base'
@@ -144,6 +156,7 @@ const pageSize = 20
 const invoiceType = ref('')
 const status = ref('')
 const keyword = ref('')
+const purchaseOrderNo = ref('')
 const loading = ref(false)
 const saving = ref(false)
 const receivables = ref<ArapRecord[]>([])
@@ -175,6 +188,12 @@ const issueForm = ref<{ invoiceNo: string; invoiceTitle?: string; taxNo?: string
 const current = ref<InvoiceRecord | null>(null)
 const detailVisible = ref(false)
 
+const router = useRouter()
+
+function goPurchaseOrder(orderNo: string) {
+  router.push({ path: '/purchase/orders', query: { keyword: orderNo } })
+}
+
 function partnerName(row: InvoiceRecord) {
   return row.invoiceType === 'OUTPUT'
     ? (customerMap.value[row.partnerId!] || String(row.partnerId || '-'))
@@ -187,7 +206,8 @@ async function load(page = 1) {
   try {
     const data = await listInvoices({
       pageNum: pageNum.value, pageSize,
-      invoiceType: invoiceType.value || undefined, status: status.value || undefined, keyword: keyword.value || undefined
+      invoiceType: invoiceType.value || undefined, status: status.value || undefined, keyword: keyword.value || undefined,
+      purchaseOrderNo: invoiceType.value === 'INPUT' ? (purchaseOrderNo.value || undefined) : undefined
     }) as any
     records.value = data.records
     total.value = Number(data.total)
