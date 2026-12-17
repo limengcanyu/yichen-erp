@@ -59,7 +59,7 @@
         <el-form-item label="应付单号">{{ current?.docNo }}</el-form-item>
         <el-form-item label="未结金额">¥ {{ $money(remaining) }}</el-form-item>
         <el-form-item label="本次付款" required>
-          <el-input-number v-model="form.amount" :min="0.01" :max="remaining" :precision="2" :controls="false" style="width: 100%" />
+          <el-input-number v-model="form.amount" :min="0.01" :precision="2" :max="remaining > 0 ? remaining : undefined" :controls="false" style="width: 100%" />
         </el-form-item>
         <el-form-item label="付款日期">
           <el-date-picker v-model="form.settleDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />

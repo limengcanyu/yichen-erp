@@ -29,4 +29,8 @@ public class FinInvoice extends BaseEntity {
     /** 展示字段：来源采购订单号（仅进项，经 应付→入库单→采购订单 两跳回填） */
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private String purchaseOrderNo;
+
+    /** 明细行（M12-K-B），详情接口按 line_no 返回 */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private java.util.List<FinInvoiceItem> items;
 }

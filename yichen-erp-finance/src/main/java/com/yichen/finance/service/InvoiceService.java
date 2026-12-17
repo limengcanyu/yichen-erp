@@ -6,11 +6,16 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.PurchaseOrderTrace;
+import com.yichen.common.spi.PurchaseReceiveTrace;
+import com.yichen.common.spi.ReceiveLine;
 import com.yichen.finance.dto.InvoiceCreateRequest;
 import com.yichen.finance.dto.InvoiceIssueRequest;
+import com.yichen.finance.dto.InvoiceItemRequest;
 import com.yichen.finance.entity.FinInvoice;
+import com.yichen.finance.entity.FinInvoiceItem;
 import com.yichen.finance.entity.FinPayable;
 import com.yichen.finance.entity.FinReceivable;
+import com.yichen.finance.mapper.FinInvoiceItemMapper;
 import com.yichen.finance.mapper.FinInvoiceMapper;
 import com.yichen.finance.mapper.FinPayableMapper;
 import com.yichen.finance.mapper.FinReceivableMapper;
@@ -25,8 +30,10 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,10 +50,13 @@ public class InvoiceService {
     private static final DateTimeFormatter DOC_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
 
     private final FinInvoiceMapper invoiceMapper;
+    private final FinInvoiceItemMapper invoiceItemMapper;
     private final FinReceivableMapper receivableMapper;
     private final FinPayableMapper payableMapper;
     /** purchase 模块提供的「入库单 ↔ 采购订单」查询；单模块场景可能不存在 */
     private final ObjectProvider<PurchaseOrderTrace> traceProvider;
+    /** purchase 模块提供的「入库行 + 已开票数量」读写；缺失时退化为只能按总额开票 */
+    private final ObjectProvider<PurchaseReceiveTrace> receiveTraceProvider;
 
     @Transactional
     public FinInvoice create(InvoiceCreateRequest req) {
@@ -54,8 +64,14 @@ public class InvoiceService {
         if (req.getTargetId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "请选择关联应收单或应付单");
         }
-        BigDecimal amount = positiveAmount(req.getAmount());
+        List<InvoiceItemRequest> itemReqs = req.getItems() == null ? List.of() : req.getItems().stream()
+                .filter(it -> it != null && it.getReceiveItemId() != null)
+                .toList();
         TargetInfo target = loadTarget(type, req.getTargetId());
+        if (!itemReqs.isEmpty()) {
+            return createWithItems(type, target, itemReqs, req);
+        }
+        BigDecimal amount = positiveAmount(req.getAmount());
         ensureWithinLimit(target, amount);
 
         FinInvoice invoice = new FinInvoice();
@@ -68,6 +84,93 @@ public class InvoiceService {
         invoice.setRemark(req.getRemark());
         invoice.setDocNo(nextDocNo("OUTPUT".equals(type) ? "XF" : "JX"));
         invoiceMapper.insert(invoice);
+        return invoice;
+    }
+
+    /**
+     * 按入库行开票（M12-K-B）：每行对应一条入库单行，数量不得超过该行未开票数量。
+     * 头金额由行汇总，仍受「应付剩余可开票额」约束。
+     */
+    private FinInvoice createWithItems(String type, TargetInfo target,
+                                       List<InvoiceItemRequest> itemReqs, InvoiceCreateRequest req) {
+        if (!"INPUT".equals(type)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "只有进项发票可以按入库行开票");
+        }
+        PurchaseReceiveTrace trace = receiveTraceProvider.getIfAvailable();
+        if (trace == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "行级开票不可用：采购模块未启用");
+        }
+        if (!"PURCHASE_RECEIVE".equals(target.bizType()) || target.bizId() == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "该应付单不是采购入库产生，不能按入库行开票");
+        }
+        Map<Long, ReceiveLine> lineMap = new HashMap<>();
+        for (ReceiveLine line : trace.receiveLines(target.bizId())) {
+            lineMap.put(line.receiveItemId(), line);
+        }
+
+        List<FinInvoiceItem> items = new ArrayList<>(itemReqs.size());
+        BigDecimal total = BigDecimal.ZERO;
+        int lineNo = 1;
+        for (InvoiceItemRequest itemReq : itemReqs) {
+            ReceiveLine line = lineMap.get(itemReq.getReceiveItemId());
+            if (line == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "入库行不存在或不属于该应付单：" + itemReq.getReceiveItemId());
+            }
+            BigDecimal qty = itemReq.getQuantity();
+            if (qty == null || qty.signum() <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "开票数量必须大于 0");
+            }
+            BigDecimal qty4 = qty.setScale(4, RoundingMode.HALF_UP);
+            if (qty4.compareTo(line.openQty()) > 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "开票数量超过入库行剩余可开票数量（剩余 " + line.openQty().toPlainString() + "）");
+            }
+            BigDecimal price = itemReq.getPrice() != null
+                    ? itemReq.getPrice().setScale(4, RoundingMode.HALF_UP)
+                    : zeroIfNull(line.price()).setScale(4, RoundingMode.HALF_UP);
+            if (price.signum() < 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "开票单价不能为负数");
+            }
+            BigDecimal amount = qty4.multiply(price).setScale(4, RoundingMode.HALF_UP);
+
+            FinInvoiceItem item = new FinInvoiceItem();
+            item.setLineNo(lineNo++);
+            item.setReceiveItemId(line.receiveItemId());
+            item.setOrderItemId(line.orderItemId());
+            item.setMaterialId(line.materialId());
+            item.setQuantity(qty4);
+            item.setPrice(price);
+            item.setAmount(amount);
+            item.setStatus("NORMAL");
+            items.add(item);
+            total = total.add(amount);
+        }
+
+        if (total.signum() <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "发票金额必须大于 0");
+        }
+        if (req.getAmount() != null && req.getAmount().subtract(total).abs().compareTo(new BigDecimal("0.01")) > 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "发票总额与明细行合计不一致（明细合计 " + total.toPlainString() + "）");
+        }
+        ensureWithinLimit(target, total);
+
+        FinInvoice invoice = new FinInvoice();
+        invoice.setInvoiceType(type);
+        invoice.setTargetId(target.id());
+        invoice.setSourceNo(target.bizNo());
+        invoice.setPartnerId(target.partnerId());
+        invoice.setAmount(total);
+        invoice.setStatus("DRAFT");
+        invoice.setRemark(req.getRemark());
+        invoice.setDocNo(nextDocNo("JX"));
+        invoiceMapper.insert(invoice);
+        for (FinInvoiceItem item : items) {
+            item.setInvoiceId(invoice.getId());
+            invoiceItemMapper.insert(item);
+        }
+        invoice.setItems(items);
         return invoice;
     }
 
@@ -93,6 +196,8 @@ public class InvoiceService {
         ensureWithinLimit(target, invoice.getAmount());
         BigDecimal newInvoiced = target.invoicedAmount().add(invoice.getAmount());
         updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced);
+        // 行级累加：条件更新兜住并发，任何一行超开都回滚整张发票
+        applyInvoicedQty(invoice.getId(), false);
 
         invoice.setInvoiceNo(invoiceNo);
         invoice.setInvoiceTitle(req.getInvoiceTitle());
@@ -117,6 +222,7 @@ public class InvoiceService {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "关联往来单已开票金额异常，不能作废");
         }
         updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced);
+        applyInvoicedQty(invoice.getId(), true);
         invoice.setStatus("VOID");
         invoice.setVoidTime(LocalDateTime.now());
         invoiceMapper.updateById(invoice);
@@ -201,7 +307,66 @@ public class InvoiceService {
     }
 
     public FinInvoice detail(Long id) {
-        return requireInvoice(id);
+        FinInvoice invoice = requireInvoice(id);
+        invoice.setItems(listItems(id));
+        return invoice;
+    }
+
+    /** 发票明细行（按行号） */
+    public List<FinInvoiceItem> listItems(Long invoiceId) {
+        return invoiceItemMapper.selectList(new LambdaQueryWrapper<FinInvoiceItem>()
+                .eq(FinInvoiceItem::getInvoiceId, invoiceId)
+                .orderByAsc(FinInvoiceItem::getLineNo));
+    }
+
+    /**
+     * 按入库行开票的候选行：该应付单对应入库单里还有未开票数量的行（M12-K-B）。
+     */
+    public List<ReceiveLine> openReceiveLines(Long payableId) {
+        FinPayable payable = payableMapper.selectById(payableId);
+        if (payable == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "关联应付单不存在");
+        }
+        if (!"PURCHASE_RECEIVE".equals(payable.getBizType()) || payable.getBizId() == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "该应付单不是采购入库产生，没有入库行可开票");
+        }
+        PurchaseReceiveTrace trace = receiveTraceProvider.getIfAvailable();
+        if (trace == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "行级开票不可用：采购模块未启用");
+        }
+        return trace.receiveLines(payable.getBizId()).stream()
+                .filter(line -> line.openQty().signum() > 0)
+                .toList();
+    }
+
+    /** 发票行 → 入库行已开票数量累加（reverse=true 回退） */
+    private void applyInvoicedQty(Long invoiceId, boolean reverse) {
+        List<FinInvoiceItem> items = listItems(invoiceId);
+        if (items.isEmpty()) {
+            return;
+        }
+        Map<Long, BigDecimal> delta = new LinkedHashMap<>();
+        for (FinInvoiceItem item : items) {
+            if (item.getReceiveItemId() == null || item.getQuantity() == null) {
+                continue;
+            }
+            BigDecimal qty = reverse ? item.getQuantity().negate() : item.getQuantity();
+            delta.merge(item.getReceiveItemId(), qty, BigDecimal::add);
+        }
+        if (delta.isEmpty()) {
+            return;
+        }
+        PurchaseReceiveTrace trace = receiveTraceProvider.getIfAvailable();
+        if (trace == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    reverse ? "行级开票不可用，无法回退已开票数量" : "行级开票不可用：采购模块未启用");
+        }
+        int updated = trace.incrementInvoicedQty(delta);
+        if (updated < delta.size()) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    reverse ? "入库行已开票数量异常，无法回退，请联系管理员核对" 
+                            : "入库行已开票数量超出本次入库数量，请刷新后重试");
+        }
     }
 
     private FinInvoice requireInvoice(Long id) {
@@ -215,12 +380,14 @@ public class InvoiceService {
             FinReceivable ar = receivableMapper.selectById(id);
             if (ar == null) throw new BusinessException(ErrorCode.NOT_FOUND, "关联应收单不存在");
             return new TargetInfo(ar.getId(), ar.getCustomerId(), zeroIfNull(ar.getAmount()),
-                    zeroIfNull(ar.getInvoicedAmount()), ar.getVersion(), ar.getBizNo());
+                    zeroIfNull(ar.getInvoicedAmount()), ar.getVersion(), ar.getBizNo(),
+                    ar.getBizType(), ar.getBizId());
         }
         FinPayable ap = payableMapper.selectById(id);
         if (ap == null) throw new BusinessException(ErrorCode.NOT_FOUND, "关联应付单不存在");
         return new TargetInfo(ap.getId(), ap.getSupplierId(), zeroIfNull(ap.getAmount()),
-                zeroIfNull(ap.getInvoicedAmount()), ap.getVersion(), ap.getBizNo());
+                zeroIfNull(ap.getInvoicedAmount()), ap.getVersion(), ap.getBizNo(),
+                ap.getBizType(), ap.getBizId());
     }
 
     private void ensureWithinLimit(TargetInfo target, BigDecimal amount) {
@@ -287,6 +454,7 @@ public class InvoiceService {
     }
 
     private record TargetInfo(Long id, Long partnerId, BigDecimal totalAmount,
-                              BigDecimal invoicedAmount, Integer version, String bizNo) {
+                              BigDecimal invoicedAmount, Integer version, String bizNo,
+                              String bizType, Long bizId) {
     }
 }

@@ -1,6 +1,8 @@
 import request from './request'
 
 export interface OrderItem {
+  /** 已开票数量（= 该行所有入库行 invoiced_qty 之和，M12-K-B 展示字段） */
+  invoicedQty?: number
   id?: number
   materialId?: number
   materialCode?: string

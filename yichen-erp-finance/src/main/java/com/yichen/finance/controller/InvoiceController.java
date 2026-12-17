@@ -30,6 +30,13 @@ public class InvoiceController {
         return Result.ok(invoiceService.page(pageNum, pageSize, invoiceType, status, keyword, targetId, purchaseOrderNo));
     }
 
+    /** 按入库行开票的候选行（M12-K-B）：返回该应付单对应入库单中仍有未开票数量的行 */
+    @GetMapping("/receive-lines")
+    @PreAuthorize("hasAuthority('fin:invoice')")
+    public Result<java.util.List<com.yichen.common.spi.ReceiveLine>> receiveLines(@RequestParam Long payableId) {
+        return Result.ok(invoiceService.openReceiveLines(payableId));
+    }
+
     @GetMapping("/{id}")
     @PreAuthorize("hasAuthority('fin:invoice')")
     public Result<FinInvoice> detail(@PathVariable Long id) {

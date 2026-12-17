@@ -14,6 +14,7 @@ import com.yichen.purchase.dto.PurchaseOrderRequest;
 import com.yichen.purchase.dto.PurchaseOrderResponse;
 import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.purchase.entity.PurchaseOrderItem;
+import com.yichen.purchase.entity.PurchaseReceiveItem;
 import com.yichen.purchase.entity.PurchaseReceive;
 import com.yichen.purchase.mapper.PurchaseOrderItemMapper;
 import com.yichen.purchase.mapper.PurchaseOrderMapper;
@@ -61,6 +62,7 @@ public class PurchaseOrderService {
     private final BaseMaterialMapper materialMapper;
     private final com.yichen.base.mapper.BaseSupplierMapper supplierMapper;
     private final PurchaseReceiveMapper receiveMapper;
+    private final com.yichen.purchase.mapper.PurchaseReceiveItemMapper receiveItemMapper;
     private final InvoiceQueryService invoiceQueryService;
 
     /**
@@ -282,7 +284,29 @@ public class PurchaseOrderService {
     public PurchaseOrderResponse detail(Long id) {
         PurchaseOrder order = requireOrder(id);
         fillInvoiceFields(List.of(order));
-        return PurchaseOrderResponse.of(order, listItems(id));
+        List<PurchaseOrderItem> items = listItems(id);
+        fillInvoicedQty(items);
+        return PurchaseOrderResponse.of(order, items);
+    }
+
+    /** 行级已开票数量（M12-K-B）：订单行 → 入库行 invoiced_qty 汇总，一次 in 查询 */
+    private void fillInvoicedQty(List<PurchaseOrderItem> items) {
+        if (items == null || items.isEmpty()) {
+            return;
+        }
+        java.util.List<Long> ids = items.stream().map(PurchaseOrderItem::getId)
+                .filter(java.util.Objects::nonNull).toList();
+        if (ids.isEmpty()) {
+            return;
+        }
+        java.util.Map<Long, java.math.BigDecimal> qtyByItem = receiveItemMapper
+                .sumInvoicedQtyByOrderItem(ids).stream()
+                .filter(row -> row.getOrderItemId() != null && row.getInvoicedQty() != null)
+                .collect(java.util.stream.Collectors.toMap(
+                        PurchaseReceiveItem::getOrderItemId, PurchaseReceiveItem::getInvoicedQty, (a, b) -> a));
+        for (PurchaseOrderItem item : items) {
+            item.setInvoicedQty(qtyByItem.getOrDefault(item.getId(), java.math.BigDecimal.ZERO));
+        }
     }
 
     @Transactional

@@ -65,7 +65,7 @@
     <el-pagination class="pager" layout="total, prev, pager, next" :total="total"
       :page-size="pageSize" :current-page="pageNum" @current-change="load" />
 
-    <el-dialog v-model="createVisible" title="登记发票草稿" width="520px">
+    <el-dialog v-model="createVisible" title="登记发票草稿" :width="byLine ? '940px' : '520px'">
       <el-form :model="createForm" label-width="100px">
         <el-form-item label="发票类型" required>
           <el-select v-model="createForm.invoiceType" style="width: 100%" @change="createForm.targetId = undefined">
@@ -82,8 +82,43 @@
         <el-form-item label="可开额度">
           <span class="amount">¥ {{ $money(selectedRemaining) }}</span>
         </el-form-item>
-        <el-form-item label="发票金额" required>
-          <el-input-number v-model="createForm.amount" :min="0.01" :max="selectedRemaining" :precision="2"
+        <el-form-item v-if="createForm.invoiceType === 'INPUT' && createForm.targetId" label="按入库行登记">
+          <el-switch v-model="byLine" @change="onByLineChange" />
+          <span class="muted" style="margin-left: 8px">按入库单行带出数量，行级核销（订单行 → 入库行 → 发票行）</span>
+        </el-form-item>
+        <el-form-item v-if="byLine" label="入库行">
+          <el-table :data="receiveLines" size="small" border style="width: 100%">
+            <el-table-column label="物料" min-width="150">
+              <template #default="{ row }">{{ materialLabel(row.materialId) }}</template>
+            </el-table-column>
+            <el-table-column label="入库" width="76" align="right">
+              <template #default="{ row }">{{ $qty(row.quantity) }}</template>
+            </el-table-column>
+            <el-table-column label="已开票" width="76" align="right">
+              <template #default="{ row }">{{ $qty(row.invoicedQty || 0) }}</template>
+            </el-table-column>
+            <el-table-column label="本次数量" width="130">
+              <template #default="{ row }">
+                <el-input-number v-model="row.editableQty" :min="0" :max="openQty(row)" :precision="4"
+                  :controls="false" size="small" style="width: 100%" />
+              </template>
+            </el-table-column>
+            <el-table-column label="单价" width="120">
+              <template #default="{ row }">
+                <el-input-number v-model="row.editablePrice" :min="0" :precision="4"
+                  :controls="false" size="small" style="width: 100%" />
+              </template>
+            </el-table-column>
+            <el-table-column label="金额" width="110" align="right">
+              <template #default="{ row }">¥ {{ $money((row.editableQty || 0) * (row.editablePrice || 0)) }}</template>
+            </el-table-column>
+          </el-table>
+        </el-form-item>
+        <el-form-item v-if="byLine" label="行合计">
+          <span class="amount">¥ {{ $money(lineTotal) }}</span>
+        </el-form-item>
+        <el-form-item v-else label="发票金额" required>
+          <el-input-number v-model="createForm.amount" :min="0.01" :precision="2" :max="selectedRemaining > 0 ? selectedRemaining : undefined"
             :controls="false" style="width: 100%" />
         </el-form-item>
         <el-form-item label="备注"><el-input v-model="createForm.remark" type="textarea" :rows="2" /></el-form-item>
@@ -129,6 +164,27 @@
         <el-descriptions-item label="状态">{{ STATUS[current?.status || ''] || current?.status }}</el-descriptions-item>
         <el-descriptions-item label="备注">{{ current?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
+
+      <template v-if="current?.items?.length">
+        <div class="doc-section" style="margin-top: 18px">
+          <div class="doc-section__title">发票明细 <span class="count">{{ current.items.length }} 行</span></div>
+          <el-table :data="current.items" border size="small">
+            <el-table-column prop="lineNo" label="#" width="46" align="center" />
+            <el-table-column label="物料" min-width="150">
+              <template #default="{ row }">{{ materialLabel(row.materialId) }}</template>
+            </el-table-column>
+            <el-table-column label="数量" width="90" align="right">
+              <template #default="{ row }">{{ $qty(row.quantity) }}</template>
+            </el-table-column>
+            <el-table-column label="单价" width="90" align="right">
+              <template #default="{ row }">{{ $price(row.price) }}</template>
+            </el-table-column>
+            <el-table-column label="金额" width="110" align="right">
+              <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
+            </el-table-column>
+          </el-table>
+        </div>
+      </template>
     </el-drawer>
   </el-card>
 </template>
@@ -138,10 +194,10 @@ import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
-import { customerApi, supplierApi, type BaseData } from '@/api/base'
+import { customerApi, supplierApi, materialApi, type BaseData } from '@/api/base'
 import {
-  listInvoices, listReceivables, listPayables, createInvoice, issueInvoice, voidInvoice,
-  type InvoiceRecord, type ArapRecord
+  listInvoices, listInvoiceReceiveLines, listReceivables, listPayables, createInvoice, issueInvoice, voidInvoice, getInvoice,
+  type InvoiceRecord, type ArapRecord, type ReceiveLine
 } from '@/api/finance'
 import { isBusy, rowLocked } from '@/utils/actionLock'
 
@@ -163,8 +219,16 @@ const receivables = ref<ArapRecord[]>([])
 const payables = ref<ArapRecord[]>([])
 const customers = ref<BaseData[]>([])
 const suppliers = ref<BaseData[]>([])
+const materials = ref<BaseData[]>([])
+
+/** 进项按入库行开票（M12-K-B） */
+type EditableLine = ReceiveLine & { editableQty?: number; editablePrice?: number }
+const byLine = ref(false)
+const receiveLines = ref<EditableLine[]>([])
 
 const customerMap = computed(() => Object.fromEntries(customers.value.map(c => [c.id!, c.name as string])))
+const materialMap = computed(() => Object.fromEntries(materials.value.map(m => [m.id!, `${m.code} - ${m.name}`])))
+const lineTotal = computed(() => receiveLines.value.reduce((sum, r) => sum + (r.editableQty || 0) * (r.editablePrice || 0), 0))
 const supplierMap = computed(() => Object.fromEntries(suppliers.value.map(s => [s.id!, s.name as string])))
 
 interface TargetOption { id: number; docNo: string; partnerName: string; remaining: number }
@@ -214,14 +278,67 @@ async function load(page = 1) {
   } finally { loading.value = false }
 }
 
+function materialLabel(id?: number) {
+  return (id != null && materialMap.value[id]) || String(id ?? '-')
+}
+
+/** 入库行剩余可开票数量 */
+function openQty(row: EditableLine) {
+  return Math.max(0, Number(row.quantity || 0) - Number(row.invoicedQty || 0))
+}
+
+async function loadReceiveLines() {
+  if (!createForm.value.targetId) { receiveLines.value = []; return }
+  try {
+    const rows = await listInvoiceReceiveLines(createForm.value.targetId) as unknown as ReceiveLine[]
+    receiveLines.value = (rows || []).map(r => ({
+      ...r,
+      editableQty: 0,
+      editablePrice: Number(r.price || 0)
+    }))
+  } catch {
+    receiveLines.value = []
+  }
+}
+
+function onByLineChange(value: boolean | string | number) {
+  if (value) {
+    loadReceiveLines()
+  } else {
+    receiveLines.value = []
+  }
+}
+
 function openCreate() {
   createForm.value = { invoiceType: 'OUTPUT' }
+  byLine.value = false
+  receiveLines.value = []
   createVisible.value = true
 }
 
 async function saveCreate() {
   if (saving.value) return
   if (!createForm.value.targetId) { ElMessage.warning('请选择关联应收单或应付单'); return }
+  if (byLine.value) {
+    const items = receiveLines.value
+      .filter(r => (r.editableQty || 0) > 0)
+      .map(r => ({ receiveItemId: r.receiveItemId, quantity: r.editableQty!, price: r.editablePrice }))
+    if (!items.length) { ElMessage.warning('请至少填写一行的开票数量'); return }
+    if (lineTotal.value <= 0) { ElMessage.warning('行合计必须大于 0'); return }
+    if (lineTotal.value > selectedRemaining.value) { ElMessage.warning('行合计超过可开额度'); return }
+    saving.value = true
+    try {
+      await createInvoice({
+        invoiceType: 'INPUT', targetId: createForm.value.targetId!, remark: createForm.value.remark, items
+      })
+      ElMessage.success('发票草稿登记成功（按入库行）')
+      createVisible.value = false
+      byLine.value = false
+      receiveLines.value = []
+      await Promise.all([load(pageNum.value), loadTargets()])
+    } finally { saving.value = false }
+    return
+  }
   if (!createForm.value.amount || createForm.value.amount <= 0) { ElMessage.warning('发票金额必须大于 0'); return }
   if (createForm.value.amount > selectedRemaining.value) { ElMessage.warning('发票金额超过可开额度'); return }
   saving.value = true
@@ -265,9 +382,21 @@ async function voidRowRaw(row: InvoiceRecord) {
 
 const voidRow = rowLocked<any>('invoice-void', voidRowRaw)
 
-function openDetail(row: InvoiceRecord) {
+async function openDetail(row: InvoiceRecord) {
   current.value = row
   detailVisible.value = true
+  // 列表行不含明细，打开抽屉后再拉详情补 items（失败只丢明细，不影响基础信息）
+  if (!row.items?.length) {
+    try {
+      const detail = (await getInvoice(row.id!)) as unknown as InvoiceRecord
+      if (current.value?.id === row.id) current.value = { ...row, ...detail }
+    } catch { /* 明细拉取失败静默 */ }
+  }
+}
+
+async function loadMaterials() {
+  const res = await materialApi.list({ pageNum: 1, pageSize: 300 }) as any
+  materials.value = res.records || []
 }
 
 async function loadTargets() {
@@ -283,7 +412,7 @@ async function loadTargets() {
   suppliers.value = ss.records || []
 }
 
-onMounted(() => Promise.all([load(), loadTargets()]))
+onMounted(() => Promise.all([load(), loadTargets(), loadMaterials()]))
 </script>
 
 <style scoped>

@@ -183,6 +183,11 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - **finance 不能反向依赖 purchase**：`PurchaseReceiveService`（purchase）调 `FinanceService`（finance），反向 import 会形成模块环。跨模块取数一律在 `common.spi` 放接口、上游模块实现、下游用 `ObjectProvider` 可选注入，缺失时按「无关联」降级而不是启动失败
 - **开票进度的分母必须是「已入库金额」而不是订单总额**：没入库就没有应付，订单全额未收也不可能开票；用订单总额当分母会让「部分开票」永远不到 100%
 - **Element Plus 2.x 的 `filterable` 下拉，已选值不在 `input.value`**：值渲染在 `.el-select__selected-item`，浏览器断言读输入框会得到空串，误判成「没回显」。断言改读弹窗文本
+- **行级「已开票数量」的真值在入库行，不在订单行**：`purchase_receive_item.invoiced_qty` 是唯一可写的真值，订单行 `invoicedQty` 只是 `@TableField(exist=false)` 展示字段（按 `order_item_id` 一次 `sum` 回填）。反过来写订单行会让「同一订单行多次入库」的对账全乱
+- **累加型数量列必须用条件更新兜并发**：`UPDATE ... SET invoiced_qty = COALESCE(invoiced_qty,0) + #{delta} WHERE ... AND COALESCE(invoiced_qty,0) + #{delta} BETWEEN 0 AND quantity`，更新 0 行就说明被别人抢了额度，抛 30002 让整单回滚。先查后改在两张草稿同时开票时必然超开
+- **`el-input-number` 的 `min > max` 会在渲染期直接抛错，把整个弹窗渲染中断**（表现为「点按钮没反应」，控制台是 `[InputNumber] min should not be greater than max`）：动态 `:max` 一定要兜住 0，写成 `:max="x > 0 ? x : undefined"`。发票登记弹窗正是踩了这个——`selectedRemaining` 未选单据时为 0，`min=0.01` 直接炸，curl 测接口完全发现不了
+- **列表行数据不含明细，详情抽屉要再拉一次 detail**：`openDetail(row)` 只把行对象塞进 `current`，`items` 永远空、明细表永不渲染。抽屉先打开（体验不阻塞）再 `getInvoice(row.id)` 合并，失败静默丢明细
+- **`try { await api() } finally { saving = false }` 没有 `catch` 时，业务错误会冒成 unhandled rejection**（控制台 `pageerror`），虽然拦截器已弹提示、体验尚可，但浏览器回归会被判成错误。这是全项目既有范式（54 处），改动需统一治理，别在单个页面单独改
 
 **待办清单（体验 / 工程加固，2026-12-15）：**
 - [x] 用户管理页（sys:user）—— 权限 / 筛选 / 角色分配 / 重置密码 / 启停保护（提交 `8d0226d`）
@@ -205,15 +210,15 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - [x] 工作台「采购到货提醒」面板（M12-E，无迁移）：复用 `delivery-alerts`，汇总逾期/临期行数 + 前 6 行明细（单号可跳列表）+「查看全部」带 `deliveryStatus=OVERDUE`；接口失败静默降级
 - [x] 组织架构页（sys:org）：组织树 CRUD（防成环 / 删除保护）+ 用户「所属组织」下拉（提交 `ed21d3d`）
 - [x] 采购到开票追溯（M12-K-A，无迁移）：订单侧 `receivedAmount/invoicedAmount/invoiceStatus` 三个展示字段 + `invoiceStatus` 筛选；发票侧 `purchaseOrderNo` 回填与两跳筛选；`common.spi.PurchaseOrderTrace` + `ObjectProvider` 解 finance→purchase 反向依赖（72 tests，浏览器回归通过）
+- [x] 发票校验 / 行级三单匹配（M12-K-B，V27）：新表 `fin_invoice_item` + `purchase_receive_item.invoiced_qty`；`common.spi.PurchaseReceiveTrace`（purchase 实现，finance 用 `ObjectProvider` 可选注入）提供「可开票行 / 订单行已开票 / 加减已开票数量」；发票可按入库行登记（行数量 ≤ 剩余、单价缺省取入库价、头金额由行汇总），开票累加、作废回退，条件更新兜并发；前端登记弹窗「按入库行登记」开关 + 可编辑行表、发票详情明细表、采购订单明细「已开票」列（76 tests，浏览器回归通过）
 
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
 **下一步（按顺序）：**
-1. （M12-K-B 候选）发票校验 / 三单匹配：给 `fin_invoice` 加明细行，做订单行 → 入库行 → 发票行的数量级匹配与「已开票数量」；本次只做到金额级
-2. MES 二期扩展：完工回写带质检状态、BOM 倒冲领料（M7-B 领料出库已打通，剩 BOM 驱动与退料冲销）
-3. 税务集成（电子发票平台对接与税费凭证，需确认服务商接口）
-4. 快照按仓库/批次维度细化（当前只按物料跨仓汇总）；大表场景考虑日报汇总表替代查询时回补
-5. （M13-D 候选，已决定暂缓）ERP+MES 合并部署：共享 external network + 顶层 `deploy-all.sh` + 开放平台应用种子，等有交付需求再做，方案见 `docs/deploy-design.md` §5
+1. MES 二期扩展：完工回写带质检状态、BOM 倒冲领料（M7-B 领料出库已打通，剩 BOM 驱动与退料冲销）
+2. 税务集成（电子发票平台对接与税费凭证，需确认服务商接口）
+3. 快照按仓库/批次维度细化（当前只按物料跨仓汇总）；大表场景考虑日报汇总表替代查询时回补
+4. （M13-D 候选，已决定暂缓）ERP+MES 合并部署：共享 external network + 顶层 `deploy-all.sh` + 开放平台应用种子，等有交付需求再做，方案见 `docs/deploy-design.md` §5
 
 ## 8. AI 开发工作流约定
 

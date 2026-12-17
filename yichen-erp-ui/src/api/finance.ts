@@ -118,6 +118,29 @@ export function profitReport(params: { from?: string; to?: string }) {
 
 // ---------------- 发票管理 ----------------
 
+/** 发票明细行（M12-K-B）：进项按入库行开票时生成 */
+export interface InvoiceItem {
+  id?: number
+  invoiceId?: number
+  lineNo?: number
+  receiveItemId?: number
+  orderItemId?: number
+  materialId?: number
+  quantity?: number
+  price?: number
+  amount?: number
+}
+
+/** 可开票的入库行（GET /v1/finance/invoices/receive-lines） */
+export interface ReceiveLine {
+  receiveItemId: number
+  orderItemId?: number
+  materialId: number
+  quantity: number
+  price: number
+  invoicedQty: number
+}
+
 export interface InvoiceRecord {
   id?: number
   docNo?: string
@@ -135,6 +158,8 @@ export interface InvoiceRecord {
   voidTime?: string
   /** 进项发票：来源采购订单号（后端两跳回填） */
   purchaseOrderNo?: string
+  /** 明细行（详情接口返回） */
+  items?: InvoiceItem[]
   remark?: string
 }
 
@@ -150,9 +175,15 @@ export function getInvoice(id: number) {
 }
 
 export function createInvoice(data: {
-  invoiceType: 'OUTPUT' | 'INPUT'; targetId: number; amount: number; remark?: string
+  invoiceType: 'OUTPUT' | 'INPUT'; targetId: number; amount?: number; remark?: string
+  items?: { receiveItemId: number; quantity: number; price?: number }[]
 }) {
   return request.post('/v1/finance/invoices', data)
+}
+
+/** 按入库行开票的候选行（进项，M12-K-B） */
+export function listInvoiceReceiveLines(payableId: number) {
+  return request.get('/v1/finance/invoices/receive-lines', { params: { payableId } })
 }
 
 export function issueInvoice(id: number, data: {

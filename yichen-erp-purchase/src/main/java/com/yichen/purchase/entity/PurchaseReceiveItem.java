@@ -21,4 +21,6 @@ public class PurchaseReceiveItem extends BaseEntity {
     private BigDecimal price;
     private BigDecimal amount;
     private String rowStatus;
+    /** 已被已开票发票占用的数量（M12-K-B），开票累加、作废回退 */
+    private BigDecimal invoicedQty;
 }

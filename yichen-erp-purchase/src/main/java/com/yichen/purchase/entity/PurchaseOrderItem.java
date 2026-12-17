@@ -23,5 +23,9 @@ public class PurchaseOrderItem extends BaseEntity {
 
     /** 行级预计到货日（对标 SAP EINDT） */
     private java.time.LocalDate deliveryDate;
+
+    /** 展示字段：已开票数量（= 该行所有入库行 invoiced_qty 之和，M12-K-B） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private BigDecimal invoicedQty;
     private String rowStatus;
 }

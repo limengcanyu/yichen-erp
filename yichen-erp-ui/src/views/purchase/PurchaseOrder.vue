@@ -224,7 +224,7 @@
     </el-dialog>
 
     <!-- 详情 -->
-    <el-drawer v-model="detailVisible" size="600px">
+    <el-drawer v-model="detailVisible" size="820px">
       <template #header>
         <div class="doc-drawer-title">
           <span class="t">采购订单</span>
@@ -265,6 +265,11 @@
             <el-table-column prop="quantity" label="数量" width="86" align="right" />
             <el-table-column label="已收" width="86" align="right">
               <template #default="{ row }">{{ row.receivedQty ?? 0 }}</template>
+            </el-table-column>
+            <el-table-column label="已开票" width="90" align="right">
+              <template #default="{ row }">
+                <span :class="{ muted: !row.invoicedQty }">{{ row.invoicedQty ? $qty(row.invoicedQty) : '-' }}</span>
+              </template>
             </el-table-column>
             <el-table-column label="交期" width="110">
               <template #default="{ row }">{{ row.deliveryDate || '-' }}</template>

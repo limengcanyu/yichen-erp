@@ -422,3 +422,16 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 筛选：`invoiceStatus` 先按基础条件取候选再算状态，命中为空直接返回空页（沿用「两跳查不到不退化成全量」的约定），非空才 `in(id, 命中集合)`
 - 前端：采购订单页加「已开票」列（状态标签 + 金额）、「开票状态」下拉、详情抽屉「开票进度（已入库 / 已开票 + 标签）」、CSV 三列（已入库金额 / 已开票金额 / 开票状态）；发票页进项时显示「来源采购订单号」筛选，表格加「采购订单」列可点到订单页，详情加来源项
 - 验收：`mvn clean package` 72 tests 全绿（新增 `PurchaseInvoiceTraceTest` 3 用例）；真机用 `PO20261216-002`（已入库 320）+ `RK20261216-001` 应付造两张进项发票实测三态流转：0 → 部分开票 100/320 → 全额 320/320 已开票 → 作废第二张回退到 100/320 部分开票；发票列表 `purchaseOrderNo` 回填与筛选、销项+订单号空页均符合预期；浏览器回归（Edge headless）× 采购订单页/发票页：列、下拉、标签、抽屉、跳转全对，`pageerror` / `console.error` / 接口 `code≠0` 均为 0
+
+## 2026-12-17 · 发票校验/行级三单匹配（M12-K-B，ERP，V27）
+
+设计：`docs/invoice-verification-design.md`。M12-K-A 只做到金额级（发票总额 ≤ 应付余额），答不了「这张发票对应哪几次入库、开了多少数量」。本次补行级，对标 SAP MIRO/LIV、Oracle 2-way/3-way match、用友金蝶采购发票核销、Odoo Vendor Bill 的 `purchase_line_id`；**不做**价格容差、GR/IR 中间科目、税额换算、销项明细行、行级红冲。
+
+- 数据模型（V27）：新表 `fin_invoice_item`（发票头 id / 行号 / `receive_item_id` / `order_item_id` / 物料 / 数量 / 单价 / 金额 / 状态），`CHECK (quantity > 0)`，两个索引按发票头与入库行；`purchase_receive_item` 加 `invoiced_qty DECIMAL(18,4) DEFAULT 0`。**行级已开票数量的真值是入库行**，订单行只是展示
+- 模块边界：`common.spi.PurchaseReceiveTrace`（`receiveLines` / `orderItemInvoicedQty` / `incrementInvoicedQty`）+ `ReceiveLine` record（含 `openQty()` 计算剩余可开），purchase 侧 `PurchaseReceiveTraceImpl` 实现，finance 侧 `ObjectProvider` 可选注入——沿用 M12-K-A 的做法，保持 finance 不反向依赖 purchase
+- 并发：`PurchaseReceiveItemMapper.addInvoicedQty` 用条件更新 `COALESCE(invoiced_qty,0)+#{delta} BETWEEN 0 AND quantity`，更新 0 行即抛 30002 并让整单回滚；同一请求内对同一入库行多次 delta 先 `merge` 再落库
+- 服务：`InvoiceService.createWithItems` 校验行属于该应付的入库单、数量 > 0 且 ≤ 剩余、单价缺省取入库价、行金额 4 位 HALF_UP、头金额按行汇总（与传入 `req.amount` 差 > 0.01 直接拒绝），仍走 `ensureWithinLimit`；`issue` 累加、`void` 回退；新增 `GET /finance/invoices/receive-lines?payableId=`（`fin:invoice`）
+- 前端：登记发票弹窗加「按入库行登记」开关（仅进项 + 已选应付时出现），打开后带出可开票行（物料 / 入库量 / 已开票 / 本次数量 / 单价 / 金额）+ 行合计；发票详情抽屉加「发票明细」表；采购订单详情明细加「已开票」列
+- 验收：`mvn clean package` 76 tests 全绿（新增 `InvoiceVerificationTest` 4 用例：按行开票累加与作废回退 / 行级超开被拒 / 预置 98 再开 5 触发条件更新失败回滚 / 老总额流程仍可用且总额与明细不一致报错）；真机 `RK20261217-001`（50 件 @3.2 → 应付 160）按行开 30 → 96 元，订单行 `received 150 / invoiced 30`，超开 25 被拒「剩余 20.0000」，作废后行级归零
+- 浏览器回归发现两个只看接口发现不了的前端 bug，均已修：① 登记弹窗根本打不开——`el-input-number` 的 `:max="selectedRemaining"` 在未选单据时为 0，`min=0.01 > max=0` 让 Element Plus 在渲染期抛错、整个 dialog 渲染中断；改为 `:max="x > 0 ? x : undefined"`（`Receivable`/`Payable` 同款一并修）。② 详情抽屉明细永不显示——`openDetail(row)` 只用列表行数据，`items` 一直是空；改为抽屉先开、再 `getInvoice(id)` 合并（失败静默丢明细）。顺带按行登记时弹窗加宽到 940px（5 列在 520px 里被裁）、采购订单详情抽屉 600→820px（8 列放不下）
+- 回归结果：登记（带出已开 24 / 填 12 / 行合计 38.40）→ 草稿 `JX20261217-009` → 详情明细 1 行 → 界面开票成功 → 订单明细「已开票 48.00」、开票进度「已入库 ¥480.00 / 已开票 ¥253.60 部分开票」，`pageerror` / `console.error` / 接口 `code≠0` 全为 0
