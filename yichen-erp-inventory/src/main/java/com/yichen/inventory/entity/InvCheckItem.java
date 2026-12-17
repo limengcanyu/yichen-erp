@@ -16,6 +16,8 @@ import java.math.BigDecimal;
 public class InvCheckItem extends BaseEntity {
     private Long checkId;
     private Long materialId;
+    /** 盘点批次（M16-B）：空 = DEFAULT 桶 */
+    private String batchNo;
     private BigDecimal bookQty;
     private BigDecimal realQty;
     private BigDecimal diffQty;

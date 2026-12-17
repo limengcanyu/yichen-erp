@@ -65,6 +65,7 @@ public class OpenApiWriteService {
         String sourceNo = StringUtils.hasText(req.getExternalNo()) ? req.getExternalNo() : bizNo;
 
         BigDecimal balance;
+        String outBatchNos = null;
         if (API_INBOUND.equals(api)) {
             // 未传价格时沿用当前结存成本：MES 领料红冲只知道数量、不知道成本，
             // 若按 0 入账会把移动加权成本直接稀释，账面金额凭空变小。
@@ -92,9 +93,13 @@ public class OpenApiWriteService {
                     req.getQuantity(), price, "MES_IN", "MES_WORK_ORDER", record.getId(), sourceNo,
                     qualityTag, null);
         } else {
-            balance = inventoryService.decrease(req.getMaterialId(), req.getWarehouseId(),
-                    InventoryService.normalizeBatch(req.getBatchNo()),
-                    req.getQuantity(), "MES_OUT", "MES_ISSUE", record.getId(), sourceNo);
+            // M16-B：未传批次时跨批 FIFO 分配（MES 领料单没有批次概念，靠这里兜底）
+            com.yichen.inventory.dto.IssueResult issue = inventoryService.issue(req.getMaterialId(),
+                    req.getWarehouseId(), req.getBatchNo(), req.getQuantity(),
+                    "MES_OUT", "MES_ISSUE", record.getId(), sourceNo);
+            // 「变动后结存」按该物料在该仓的总量算（跨批出库时最后一批的余量没有业务含义）
+            balance = inventoryService.totalStock(req.getMaterialId(), req.getWarehouseId());
+            outBatchNos = issue.batchNos();
         }
 
         StockWriteResponse response = new StockWriteResponse();
@@ -103,6 +108,7 @@ public class OpenApiWriteService {
         response.setWarehouseId(req.getWarehouseId());
         response.setQuantity(req.getQuantity());
         response.setBalanceQty(balance);
+        response.setBatchNos(outBatchNos);
         response.setIdempotent(false);
 
         idempotency.markSuccess(record, response);

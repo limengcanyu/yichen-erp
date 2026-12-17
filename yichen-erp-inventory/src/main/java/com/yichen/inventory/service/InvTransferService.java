@@ -99,14 +99,14 @@ public class InvTransferService {
         transferMapper.insert(transfer);
 
         BigDecimal totalQty = BigDecimal.ZERO;
-        Set<Long> seen = new HashSet<>();
+        Set<String> seen = new HashSet<>();
         for (TransferRequest.Item reqItem : req.getItems()) {
             if (reqItem.getMaterialId() == null || reqItem.getQuantity() == null
                     || reqItem.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "调拨明细的物料和数量必须有效");
             }
-            if (!seen.add(reqItem.getMaterialId())) {
-                throw new BusinessException(ErrorCode.PARAM_ERROR, "调拨明细中物料重复");
+            if (!seen.add(reqItem.getMaterialId() + "#" + (reqItem.getBatchNo() == null ? "" : reqItem.getBatchNo().trim()))) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "调拨明细中物料 + 批次重复");
             }
             BaseMaterial material = materialMapper.selectById(reqItem.getMaterialId());
             if (material == null) {
@@ -116,6 +116,9 @@ public class InvTransferService {
             InvTransferItem item = new InvTransferItem();
             item.setTransferId(transfer.getId());
             item.setMaterialId(reqItem.getMaterialId());
+            // M16-B：空批次存 null（= 审核时源仓 FIFO 分配），不落 DEFAULT，否则就固定只转默认桶
+            item.setBatchNo(org.springframework.util.StringUtils.hasText(reqItem.getBatchNo())
+                    ? InventoryService.normalizeBatch(reqItem.getBatchNo()) : null);
             item.setQuantity(reqItem.getQuantity());
             item.setRemark(reqItem.getRemark());
             item.setRowStatus("NORMAL");
@@ -146,18 +149,19 @@ public class InvTransferService {
         }
 
         for (InvTransferItem item : items) {
-            // 结转成本 = 调出仓当前移动加权平均成本（扣减前取）
-            var srcStock = inventoryService.getStock(item.getMaterialId(), transfer.getFromWarehouseId());
-            BigDecimal cost = srcStock == null || srcStock.getCostPrice() == null
-                    ? BigDecimal.ZERO : srcStock.getCostPrice();
-            // 调出仓扣减（库存不足时整个事务回滚，单据保持草稿）
-            inventoryService.decrease(item.getMaterialId(), transfer.getFromWarehouseId(), item.getQuantity(),
+            // 调出仓按批扣减（不足时整个事务回滚，单据保持草稿）：指定批次只扣该批，未指定 FIFO 分配
+            com.yichen.inventory.dto.IssueResult issue = inventoryService.issue(item.getMaterialId(),
+                    transfer.getFromWarehouseId(), item.getBatchNo(), item.getQuantity(),
                     "TRANSFER_OUT", "INV_TRANSFER", transfer.getId(), transfer.getDocNo());
-            // 调入仓增加（按源仓成本入账，重算调入仓移动加权成本）
-            inventoryService.increase(item.getMaterialId(), transfer.getToWarehouseId(), item.getQuantity(), cost,
-                    "TRANSFER_IN", "INV_TRANSFER", transfer.getId(), transfer.getDocNo());
-            // 回写结转成本
-            item.setPrice(cost);
+            // 调入仓按分配结果逐批入账：批次跟着货走，成本按源批成本（跨批转仓会让目标仓出现多批行）
+            for (com.yichen.inventory.dto.IssueResult.Allocation allocation : issue.getAllocations()) {
+                inventoryService.increase(item.getMaterialId(), transfer.getToWarehouseId(),
+                        allocation.getBatchNo(), allocation.getQty(), allocation.getUnitCost(),
+                        "TRANSFER_IN", "INV_TRANSFER", transfer.getId(), transfer.getDocNo());
+            }
+            // 回写结转价（加权平均）与实际批次
+            item.setPrice(issue.averageUnitCost());
+            item.setBatchNo(issue.batchNos());
             transferItemMapper.updateById(item);
         }
 

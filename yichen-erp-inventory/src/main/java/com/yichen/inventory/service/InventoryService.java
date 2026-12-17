@@ -3,6 +3,7 @@ package com.yichen.inventory.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.inventory.dto.IssueResult;
 import com.yichen.inventory.dto.QualityTag;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.entity.InvTransaction;
@@ -79,6 +80,14 @@ public class InventoryService {
                 qualityTag, stockStatus);
     }
 
+    /** 入库（带批次、无质量标签）——调拨转入等内部场景走这里 */
+    @Transactional
+    public BigDecimal increase(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity, BigDecimal price,
+                               String transType, String bizType, Long bizId, String bizNo) {
+        return increase(materialId, warehouseId, batchNo, quantity, price, transType, bizType, bizId, bizNo,
+                null, null);
+    }
+
     /**
      * 入库（带批次，M16）：批次为空落 DEFAULT 桶。成本按「该批次的三状态总量」重算移动加权，
      * 所以同一物料不同批次各自一份成本（同物料两批采购价不同时，出库按批次取对应成本）。
@@ -152,6 +161,94 @@ public class InventoryService {
                 quantity.negate(), quantity.multiply(cost), newQty, null, STATUS_UNRESTRICTED);
         stockDailyService.capture(LocalDate.now(), materialId);
         return newQty;
+    }
+
+    /**
+     * 出库（M16-B，带自动分配）：指定批次只扣该批；未指定时按「DEFAULT 优先 → 建账时间最早 → id」
+     * 跨批分配，每批各写一条流水、各按本批成本计价。
+     *
+     * <p>为什么不用纯 FIFO：M16-A 之前所有库存都在 DEFAULT 桶，先扣它才符合「老库存先出」；
+     * 也不做 FEFO——效期字段 M16-C 才加，现在没有排序依据。
+     */
+    @Transactional
+    public IssueResult issue(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity,
+                             String transType, String bizType, Long bizId, String bizNo) {
+        if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "出库数量必须大于 0");
+        }
+        IssueResult result = new IssueResult();
+        if (batchNo != null && !batchNo.isBlank()) {
+            // 指定批次：单批扣减，不足直接报 30001（文案带该批余量）
+            String batch = normalizeBatch(batchNo);
+            InvStock stock = getStock(materialId, warehouseId, batch);
+            BigDecimal available = availableOf(stock);
+            if (available.compareTo(quantity) < 0) {
+                throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH,
+                        notEnoughMessage(stock, available, quantity) + batchHint(materialId, warehouseId, batch));
+            }
+            deduct(materialId, warehouseId, stock, quantity, transType, bizType, bizId, bizNo, result);
+            stockDailyService.capture(LocalDate.now(), materialId);
+            return result;
+        }
+
+        // 未指定批次：按 DEFAULT 优先、建账时间最早的顺序跨批分配
+        List<InvStock> candidates = stockMapper.selectList(new LambdaQueryWrapper<InvStock>()
+                .eq(InvStock::getMaterialId, materialId)
+                .eq(InvStock::getWarehouseId, warehouseId)
+                .apply("quantity - COALESCE(locked_qty, 0) > 0")
+                .last("ORDER BY CASE WHEN batch_no = '" + BATCH_DEFAULT + "' THEN 0 ELSE 1 END, "
+                        + "created_time ASC, id ASC"));
+        BigDecimal totalAvailable = candidates.stream().map(this::availableOf)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (totalAvailable.compareTo(quantity) < 0) {
+            throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH,
+                    "库存不足：跨 " + candidates.size() + " 个批次可用 "
+                            + totalAvailable.stripTrailingZeros().toPlainString()
+                            + "，需要 " + quantity.stripTrailingZeros().toPlainString());
+        }
+        BigDecimal remaining = quantity;
+        for (InvStock stock : candidates) {
+            if (remaining.signum() <= 0) {
+                break;
+            }
+            BigDecimal take = availableOf(stock).min(remaining);
+            if (take.signum() <= 0) {
+                continue;
+            }
+            deduct(materialId, warehouseId, stock, take, transType, bizType, bizId, bizNo, result);
+            remaining = remaining.subtract(take);
+        }
+        stockDailyService.capture(LocalDate.now(), materialId);
+        return result;
+    }
+
+    /** 单批扣减 + 写流水 + 累加分配结果 */
+    private void deduct(Long materialId, Long warehouseId, InvStock stock, BigDecimal qty,
+                        String transType, String bizType, Long bizId, String bizNo, IssueResult result) {
+        BigDecimal unitCost = nz(stock.getCostPrice());
+        BigDecimal newQty = nz(stock.getQuantity()).subtract(qty);
+        stock.setQuantity(newQty);
+        stockMapper.updateById(stock); // @Version 乐观锁：并发下更新 0 行会抛异常整单回滚
+        BigDecimal amount = qty.multiply(unitCost).setScale(4, RoundingMode.HALF_UP);
+        writeTransaction(materialId, warehouseId, stock.getBatchNo(), transType, bizType, bizId, bizNo,
+                qty.negate(), amount, newQty, null, STATUS_UNRESTRICTED);
+
+        IssueResult.Allocation allocation = new IssueResult.Allocation();
+        allocation.setBatchNo(stock.getBatchNo());
+        allocation.setQty(qty);
+        allocation.setUnitCost(unitCost);
+        allocation.setAmount(amount);
+        result.getAllocations().add(allocation);
+        result.setTotalQty(result.getTotalQty().add(qty));
+        result.setTotalCostAmount(result.getTotalCostAmount().add(amount));
+    }
+
+    /** 可用量 = 非限制数量 - 锁定数量 */
+    private BigDecimal availableOf(InvStock stock) {
+        if (stock == null) {
+            return BigDecimal.ZERO;
+        }
+        return nz(stock.getQuantity()).subtract(nz(stock.getLockedQty()));
     }
 
     /**
@@ -246,15 +343,27 @@ public class InventoryService {
     @Transactional
     public BigDecimal adjustQty(Long materialId, Long warehouseId, BigDecimal diffQty, BigDecimal price,
                                 String transType, String bizType, Long bizId, String bizNo) {
+        return adjustQty(materialId, warehouseId, BATCH_DEFAULT, diffQty, price, transType, bizType, bizId, bizNo);
+    }
+
+    /**
+     * 库存修正（M16-B，带批次）：盘点按批修正账面。批次为空按 DEFAULT 桶。
+     * 盘盈按盘点快照单价重算**该批**移动加权成本，盘亏只扣该批数量。
+     */
+    @Transactional
+    public BigDecimal adjustQty(Long materialId, Long warehouseId, String batchNo, BigDecimal diffQty,
+                                BigDecimal price, String transType, String bizType, Long bizId, String bizNo) {
         if (diffQty == null || diffQty.compareTo(BigDecimal.ZERO) == 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "修正数量不能为 0");
         }
-        InvStock stock = getOrCreateStock(materialId, warehouseId);
+        String batch = normalizeBatch(batchNo);
+        InvStock stock = getOrCreateStock(materialId, warehouseId, batch);
         BigDecimal oldQty = nz(stock.getQuantity());
         BigDecimal newQty = oldQty.add(diffQty);
         if (newQty.compareTo(BigDecimal.ZERO) < 0) {
             throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH,
-                    "修正后库存不能为负：当前 " + oldQty.toPlainString() + "，修正 " + diffQty.toPlainString());
+                    "修正后库存不能为负（批次 " + batch + "）：当前 " + oldQty.toPlainString()
+                            + "，修正 " + diffQty.toPlainString());
         }
         BigDecimal oldCost = nz(stock.getCostPrice());
         if (diffQty.compareTo(BigDecimal.ZERO) > 0) {
@@ -270,7 +379,7 @@ public class InventoryService {
         stock.setQuantity(newQty);
         stockMapper.updateById(stock); // @Version 乐观锁自动生效
 
-        writeTransaction(materialId, warehouseId, BATCH_DEFAULT, transType, bizType, bizId, bizNo,
+        writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
                 diffQty, diffQty.abs().multiply(price == null ? oldCost : price), newQty, null,
                 STATUS_UNRESTRICTED);
         stockDailyService.capture(LocalDate.now(), materialId);
@@ -291,18 +400,37 @@ public class InventoryService {
     }
 
     /**
-     * 查询某业务单据、某物料最近一次出库流水的成本金额（供销售出库自动记账结转成本）
+     * 查询某业务单据、某物料的出库成本合计（供销售出库自动记账结转成本）。
+     *
+     * <p>M16-B 起一次出库可能跨多个批次、产生多条流水，取「最近一条」会漏算，
+     * 必须按「单据 + 物料 + 出库类型」求和；同一单据同一物料有多行明细时，
+     * 调用方要按明细行累进扣减后算差额，或直接用 {@code IssueResult.totalCostAmount}。
      */
-    public BigDecimal lastOutCostAmount(Long bizId, String bizType, Long materialId, String transType) {
-        InvTransaction tx = transactionMapper.selectOne(new LambdaQueryWrapper<InvTransaction>()
+    public BigDecimal outCostAmount(Long bizId, String bizType, Long materialId, String transType) {
+        List<InvTransaction> txs = transactionMapper.selectList(new LambdaQueryWrapper<InvTransaction>()
                 .eq(InvTransaction::getBizId, bizId)
                 .eq(InvTransaction::getBizType, bizType)
                 .eq(InvTransaction::getMaterialId, materialId)
-                .eq(InvTransaction::getTransType, transType)
-                .orderByDesc(InvTransaction::getCreatedTime)
-                .orderByDesc(InvTransaction::getId)
-                .last("LIMIT 1"));
-        return tx == null || tx.getCostAmount() == null ? BigDecimal.ZERO : tx.getCostAmount();
+                .eq(InvTransaction::getTransType, transType));
+        return txs.stream().map(tx -> tx.getCostAmount() == null ? BigDecimal.ZERO : tx.getCostAmount())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /** 该物料在该仓的总结存（所有批次非限制库存之和），跨批出库后返回给调用方做「变动后结存」 */
+    public BigDecimal totalStock(Long materialId, Long warehouseId) {
+        return stockMapper.selectList(new LambdaQueryWrapper<InvStock>()
+                        .eq(InvStock::getMaterialId, materialId)
+                        .eq(InvStock::getWarehouseId, warehouseId))
+                .stream().map(s -> nz(s.getQuantity())).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /** 该物料仓有几个「真实批次」（非 DEFAULT 且有结存），盘点未指定批次时用它判断能不能按默认桶盘 */
+    public long countBatches(Long materialId, Long warehouseId) {
+        return stockMapper.selectCount(new LambdaQueryWrapper<InvStock>()
+                .eq(InvStock::getMaterialId, materialId)
+                .eq(InvStock::getWarehouseId, warehouseId)
+                .ne(InvStock::getBatchNo, BATCH_DEFAULT)
+                .gt(InvStock::getQuantity, BigDecimal.ZERO));
     }
 
     public InvStock getStock(Long materialId, Long warehouseId) {

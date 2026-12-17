@@ -97,9 +97,23 @@
             </el-select>
           </template>
         </el-table-column>
+        <el-table-column label="批次" width="170">
+          <template #default="{ row }">
+            <el-select
+              v-model="row.batchNo" clearable filterable allow-create default-first-option
+              placeholder="自动（FIFO）" size="small" style="width: 100%"
+            >
+              <el-option
+                v-for="b in batchOptions[`${form.fromWarehouseId}-${row.materialId}`] || []" :key="b"
+                :label="`${b}（余 ${$qty(stockMap[`${form.fromWarehouseId}-${row.materialId}-${b}`] || 0)}）`"
+                :value="b"
+              />
+            </el-select>
+          </template>
+        </el-table-column>
         <el-table-column label="调出仓可用" width="120" align="right">
           <template #default="{ row }">
-            {{ $qty(stockMap[`${form.fromWarehouseId}-${row.materialId}`] || 0) }}
+            {{ $qty(stockMap[`${form.fromWarehouseId}-${row.materialId}-${row.batchNo || 'DEFAULT'}`] || 0) }}
           </template>
         </el-table-column>
         <el-table-column label="调拨数量" width="150">
@@ -150,6 +164,9 @@
         <el-table-column label="物料" min-width="160">
           <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
         </el-table-column>
+        <el-table-column label="批次" width="140">
+          <template #default="{ row }">{{ row.batchNo || '—' }}</template>
+        </el-table-column>
         <el-table-column label="数量" width="100" align="right">
           <template #default="{ row }">{{ $qty(row.quantity) }}</template>
         </el-table-column>
@@ -173,7 +190,7 @@ import {
 } from '@/api/inventory'
 import { isBusy, rowLocked } from '@/utils/actionLock'
 
-interface DraftItem { materialId?: number; quantity?: number }
+interface DraftItem { materialId?: number; quantity?: number; batchNo?: string | null }
 
 const userStore = useUserStore()
 function hasPerm(code?: string) { return userStore.hasPermission(code!) }
@@ -191,6 +208,8 @@ const materials = ref<BaseData[]>([])
 const warehouseMap = computed(() => Object.fromEntries(warehouses.value.map(w => [w.id!, w.name as string])))
 const materialMap = computed(() => Object.fromEntries(materials.value.map(m => [m.id!, `${m.code} - ${m.name}`])))
 const stockMap = ref<Record<string, number>>({})
+/** 批次下拉：键「仓库-物料」，值该物料在此仓的所有批次（M16-B） */
+const batchOptions = ref<Record<string, string[]>>({})
 
 const formVisible = ref(false)
 const saving = ref(false)
@@ -235,8 +254,17 @@ async function openCreate() {
     toWarehouseId: warehouses.value[1]?.id,
     transferDate: undefined, remark: '', items: [{}]
   }
-  const data = await listStocks({ pageNum: 1, pageSize: 200 }) as any
-  stockMap.value = Object.fromEntries(data.records.map((s: any) => [`${s.warehouseId}-${s.materialId}`, Number(s.quantity || 0)]))
+  // 台账按「物料+仓库+批次」分行，前端提示的可用量也必须按批次取，否则会显示一个提交必超量的数字
+  const data = await listStocks({ pageNum: 1, pageSize: 1000 }) as any
+  stockMap.value = Object.fromEntries(data.records.map((s: any) =>
+    [`${s.warehouseId}-${s.materialId}-${s.batchNo}`, Number(s.quantity || 0)]))
+  const grouped: Record<string, string[]> = {}
+  for (const s of data.records) {
+    const key = `${s.warehouseId}-${s.materialId}`
+    grouped[key] = grouped[key] || []
+    if (!grouped[key].includes(s.batchNo)) grouped[key].push(s.batchNo)
+  }
+  batchOptions.value = grouped
   formVisible.value = true
 }
 
@@ -252,7 +280,7 @@ async function save() {
   }
   const items = form.value.items
     .filter(it => it.materialId && (it.quantity || 0) > 0)
-    .map(it => ({ materialId: it.materialId!, quantity: it.quantity! }))
+    .map(it => ({ materialId: it.materialId!, batchNo: it.batchNo || null, quantity: it.quantity! }))
   if (items.length === 0) { ElMessage.warning('请至少填写一条数量大于 0 的明细'); return }
   saving.value = true
   try {

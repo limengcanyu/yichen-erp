@@ -92,13 +92,26 @@
       <el-table :data="form.items" border size="small">
         <el-table-column label="物料" min-width="180">
           <template #default="{ row }">
-            <el-select v-model="row.materialId" filterable style="width: 100%" @change="refreshBook">
+            <el-select v-model="row.materialId" filterable style="width: 100%" @change="onMaterialChange(row)">
               <el-option v-for="m in materials" :key="m.id" :label="`${m.code} - ${m.name}`" :value="m.id!" />
             </el-select>
           </template>
         </el-table-column>
+        <el-table-column label="批次" width="170">
+          <template #default="{ row }">
+            <el-select
+              v-model="row.batchNo" clearable filterable allow-create default-first-option
+              placeholder="默认桶" size="small" style="width: 100%" @change="onBatchChange(row)"
+            >
+              <el-option
+                v-for="b in batchOptions[row.materialId!] || []" :key="b"
+                :label="`${b}（账面 ${$qty(bookMap[`${row.materialId}-${b}`] || 0)}）`" :value="b"
+              />
+            </el-select>
+          </template>
+        </el-table-column>
         <el-table-column label="账面数量" width="110" align="right">
-          <template #default="{ row }">{{ $qty(bookMap[row.materialId] || 0) }}</template>
+          <template #default="{ row }">{{ $qty(bookOf(row)) }}</template>
         </el-table-column>
         <el-table-column label="实盘数量" width="150">
           <template #default="{ row }">
@@ -107,8 +120,11 @@
         </el-table-column>
         <el-table-column label="差异" width="100" align="right">
           <template #default="{ row }">
-            {{ Number(row.realQty || 0) > Number(bookMap[row.materialId] || 0) ? '+' : '' }}
-            {{ $qty((row.realQty || 0) - Number(bookMap[row.materialId] || 0)) }}
+            <!-- 未填实盘时不算差异：否则刚选完物料就显示「-账面数量」，看着像已经盘亏 -->
+            <template v-if="row.realQty === undefined || row.realQty === null || row.realQty === ''">—</template>
+            <template v-else>
+              {{ Number(row.realQty) > bookOf(row) ? '+' : '' }}{{ $qty(Number(row.realQty) - bookOf(row)) }}
+            </template>
           </template>
         </el-table-column>
         <el-table-column label="操作" width="64" align="center">
@@ -155,6 +171,9 @@
         <el-table-column label="物料" min-width="150">
           <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
         </el-table-column>
+        <el-table-column label="批次" width="130">
+          <template #default="{ row }">{{ row.batchNo || '—' }}</template>
+        </el-table-column>
         <el-table-column label="账面" width="90" align="right">
           <template #default="{ row }">{{ $qty(row.bookQty) }}</template>
         </el-table-column>
@@ -187,7 +206,7 @@ import {
 } from '@/api/inventory'
 import { isBusy, rowLocked } from '@/utils/actionLock'
 
-interface DraftItem { materialId?: number; realQty?: number }
+interface DraftItem { materialId?: number; realQty?: number; batchNo?: string | null }
 
 const userStore = useUserStore()
 function hasPerm(code?: string) { return userStore.hasPermission(code!) }
@@ -204,7 +223,9 @@ const warehouses = ref<BaseData[]>([])
 const materials = ref<BaseData[]>([])
 const warehouseMap = computed(() => Object.fromEntries(warehouses.value.map(w => [w.id!, w.name as string])))
 const materialMap = computed(() => Object.fromEntries(materials.value.map(m => [m.id!, `${m.code} - ${m.name}`])))
-const bookMap = ref<Record<number, number>>({})
+const bookMap = ref<Record<string, number>>({})
+/** 批次下拉：键「物料」，值该物料在本仓的批次（M16-B） */
+const batchOptions = ref<Record<number, string[]>>({})
 
 const formVisible = ref(false)
 const saving = ref(false)
@@ -239,11 +260,40 @@ async function loadOptions() {
 
 async function loadStockMap() {
   if (!form.value.warehouseId) return
-  const data = await listStocks({ pageNum: 1, pageSize: 200, warehouseId: form.value.warehouseId }) as any
-  bookMap.value = Object.fromEntries(data.records.map((s: any) => [s.materialId, Number(s.quantity || 0)]))
+  // 账面必须按批次快照：多批次物料按物料汇总会显示「合计」，盘任何一批都会算出假差异
+  const data = await listStocks({ pageNum: 1, pageSize: 1000, warehouseId: form.value.warehouseId }) as any
+  bookMap.value = Object.fromEntries(data.records.map((s: any) =>
+    [`${s.materialId}-${s.batchNo}`, Number(s.quantity || 0)]))
+  const grouped: Record<number, string[]> = {}
+  for (const s of data.records) {
+    grouped[s.materialId] = grouped[s.materialId] || []
+    if (!grouped[s.materialId].includes(s.batchNo)) grouped[s.materialId].push(s.batchNo)
+  }
+  batchOptions.value = grouped
 }
 
-function refreshBook() { /* 账面数量按创建时台账快照，选择物料不改变 bookMap */ }
+/** 当前行的账面数量：选了批次按该批，未选按默认桶 */
+function bookOf(row: DraftItem) {
+  return Number(bookMap.value[`${row.materialId}-${row.batchNo || 'DEFAULT'}`] || 0)
+}
+
+/** 该物料有真实批次时，不指定批次后端会拒绝（默认桶读成 0 会算成盘盈），提前提示 */
+function hasRealBatch(materialId?: number) {
+  return (batchOptions.value[materialId!] || []).some(b => b !== 'DEFAULT')
+}
+
+function onMaterialChange(row: DraftItem) {
+  row.batchNo = null
+  if (hasRealBatch(row.materialId)) {
+    ElMessage.warning('该物料在本仓已按批次记账，请选择要盘的批次')
+  }
+}
+
+function onBatchChange(row: DraftItem) {
+  if (!row.batchNo && hasRealBatch(row.materialId)) {
+    ElMessage.warning('未选批次按默认桶（DEFAULT）盘点，该桶账面通常为 0')
+  }
+}
 function addRow() { form.value.items.push({}) }
 
 function openCreate() {
@@ -258,7 +308,7 @@ async function save() {
   if (!form.value.warehouseId) { ElMessage.warning('请选择盘点仓库'); return }
   const items = form.value.items
     .filter(it => it.materialId && it.realQty !== undefined && it.realQty !== null)
-    .map(it => ({ materialId: it.materialId!, realQty: it.realQty! }))
+    .map(it => ({ materialId: it.materialId!, batchNo: it.batchNo || null, realQty: it.realQty! }))
   if (items.length === 0) { ElMessage.warning('请至少填写一条盘点明细'); return }
   saving.value = true
   try {

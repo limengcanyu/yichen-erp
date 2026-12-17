@@ -16,6 +16,8 @@ import java.math.BigDecimal;
 public class InvTransferItem extends BaseEntity {
     private Long transferId;
     private Long materialId;
+    /** 调拨批次（M16-B）：空 = 源仓 FIFO 分配 */
+    private String batchNo;
     private BigDecimal quantity;
     private BigDecimal price;
     private String rowStatus;

@@ -21,6 +21,8 @@ public class DeliveryRequest {
     @Data
     public static class Item {
         private Long orderItemId;
+        /** 出库批次（M16-B）：空 = 按 DEFAULT 优先 → 建账最早自动分配（FIFO） */
+        private String batchNo;
         private BigDecimal quantity;
         private String remark;
     }

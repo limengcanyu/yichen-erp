@@ -169,6 +169,9 @@ public class SalesDeliveryService {
             item.setDeliveryId(delivery.getId());
             item.setOrderItemId(orderItem.getId());
             item.setMaterialId(orderItem.getMaterialId());
+            // M16-B：空批次存 null（不是 DEFAULT），审核时才按 FIFO 自动分配
+            item.setBatchNo(org.springframework.util.StringUtils.hasText(reqItem.getBatchNo())
+                    ? InventoryService.normalizeBatch(reqItem.getBatchNo()) : null);
             item.setQuantity(reqItem.getQuantity());
             item.setPrice(orderItem.getPrice());
             item.setAmount(reqItem.getQuantity().multiply(orderItem.getPrice()));
@@ -216,18 +219,24 @@ public class SalesDeliveryService {
                 throw new BusinessException(ErrorCode.PARAM_ERROR,
                         "出库数量超过订单行未发数量（可发 " + ordered.subtract(delivered).toPlainString() + "）");
             }
-            // 扣减库存（不足抛 30001，整个事务回滚）
-            inventoryService.decrease(item.getMaterialId(), delivery.getWarehouseId(), item.getQuantity(),
+            // 扣减库存（不足抛 30001，整个事务回滚）：指定批次只扣该批，未指定跨批 FIFO 分配
+            com.yichen.inventory.dto.IssueResult issue = inventoryService.issue(item.getMaterialId(),
+                    delivery.getWarehouseId(), item.getBatchNo(), item.getQuantity(),
                     "SALE_OUT", "SALES_DELIVERY", delivery.getId(), delivery.getDocNo());
+            // 回写实际出库批次，便于事后追溯「这批货到底出的哪几批」
+            if (!issue.batchNos().equals(item.getBatchNo())) {
+                item.setBatchNo(issue.batchNos());
+                deliveryItemMapper.updateById(item);
+            }
             // 回写销售订单行已发数量
             orderItem.setDeliveredQty(delivered.add(item.getQuantity()));
             orderItemMapper.updateById(orderItem);
 
             // 收入分录：借 应收账款(1122) / 贷 主营业务收入(6001)
             BigDecimal revenue = item.getAmount() == null ? BigDecimal.ZERO : item.getAmount();
-            // 成本分录：借 主营业务成本(6401) / 贷 库存商品(1405)，成本取本次出库流水的移动加权成本
-            BigDecimal cost = inventoryService.lastOutCostAmount(delivery.getId(), "SALES_DELIVERY",
-                    item.getMaterialId(), "SALE_OUT");
+            // 成本分录：借 主营业务成本(6401) / 贷 库存商品(1405)
+            // M16-B：一次出库可能跨多个批次、各批成本不同，直接用分配结果的总金额（不能取「最近一条流水」）
+            BigDecimal cost = issue.getTotalCostAmount();
             String summary = "销售出库-" + delivery.getDocNo();
             if (revenue.signum() > 0) {
                 revenueTotal = revenueTotal.add(revenue);

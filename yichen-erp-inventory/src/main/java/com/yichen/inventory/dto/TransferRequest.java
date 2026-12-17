@@ -20,6 +20,8 @@ public class TransferRequest {
     @Data
     public static class Item {
         private Long materialId;
+        /** 调拨批次（M16-B）：空 = 源仓 FIFO 分配，按分配结果逐批入目标仓 */
+        private String batchNo;
         private BigDecimal quantity;
         private String remark;
     }

@@ -110,6 +110,19 @@
         <el-table-column label="可发" width="100" align="right">
           <template #default="{ row }">{{ $qty(row.orderQty - (row.deliveredQty || 0)) }}</template>
         </el-table-column>
+        <el-table-column label="批次" width="170">
+          <template #default="{ row }">
+            <el-select
+              v-model="row.batchNo" clearable filterable allow-create default-first-option
+              placeholder="自动（FIFO）" style="width: 100%" @focus="refreshBatches(row)"
+            >
+              <el-option
+                v-for="b in batchOptions[row.materialId!] || []" :key="b.batchNo"
+                :label="`${b.batchNo}（余 ${$qty(b.quantity)}）`" :value="b.batchNo"
+              />
+            </el-select>
+          </template>
+        </el-table-column>
         <el-table-column label="本次出库" width="150">
           <template #default="{ row }">
             <el-input-number
@@ -157,6 +170,9 @@
         <el-table-column label="物料" min-width="160">
           <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
         </el-table-column>
+        <el-table-column label="批次" width="150">
+          <template #default="{ row }">{{ row.batchNo || '—' }}</template>
+        </el-table-column>
         <el-table-column label="数量" width="90" align="right">
           <template #default="{ row }">{{ $qty(row.quantity) }}</template>
         </el-table-column>
@@ -177,7 +193,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { materialApi, customerApi, type BaseData } from '@/api/base'
-import { warehouseApi } from '@/api/inventory'
+import { listStocks, warehouseApi } from '@/api/inventory'
 import {
   listSalesOrders, getSalesOrder, listDeliveries, getDelivery, createDelivery, approveDelivery, deleteDelivery,
   type SalesDelivery
@@ -185,7 +201,11 @@ import {
 import { isBusy, rowLocked } from '@/utils/actionLock'
 
 interface OrderRow { id?: number; docNo?: string; totalAmount?: number; status?: string }
-interface DraftItem { orderItemId?: number; materialId?: number; orderQty: number; deliveredQty?: number; quantity?: number }
+interface DraftItem {
+  orderItemId?: number; materialId?: number; orderQty: number; deliveredQty?: number; quantity?: number
+  /** M16-B：出库批次，空 = 按 DEFAULT 优先 → 建账最早自动分配（FIFO） */
+  batchNo?: string | null
+}
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -223,6 +243,18 @@ const formTotal = computed(() => form.value.items.reduce((s, it) => s + (it.quan
 
 const detailVisible = ref(false)
 const detail = ref<SalesDelivery | null>(null)
+
+/** 批次下拉：按「物料 + 仓库」拉台账，未填批次 = 审核时 FIFO 自动分配 */
+const batchOptions = ref<Record<number, Array<{ batchNo: string; quantity: number }>>>({})
+async function refreshBatches(row: DraftItem) {
+  if (!row.materialId || !form.value.warehouseId) return
+  const data = await listStocks({
+    pageNum: 1, pageSize: 100, materialId: row.materialId, warehouseId: form.value.warehouseId
+  }) as any
+  batchOptions.value[row.materialId] = (data.records || [])
+    .filter((r: any) => Number(r.quantity) > 0 || r.batchNo === row.batchNo)
+    .map((r: any) => ({ batchNo: r.batchNo, quantity: Number(r.quantity) }))
+}
 
 async function load(page = 1) {
   pageNum.value = page
@@ -269,7 +301,8 @@ async function loadOrderItems(orderId: number) {
     materialId: it.materialId,
     orderQty: Number(it.quantity),
     deliveredQty: Number(it.deliveredQty || 0),
-    quantity: Math.max(0, Number(it.quantity) - Number(it.deliveredQty || 0))
+    quantity: Math.max(0, Number(it.quantity) - Number(it.deliveredQty || 0)),
+    batchNo: null
   }))
 }
 
@@ -280,6 +313,7 @@ async function save() {
     return
   }
   const items = form.value.items.filter(it => (it.quantity || 0) > 0)
+    .map(it => ({ ...it, batchNo: it.batchNo || null }))
   if (items.length === 0) {
     ElMessage.warning('请至少填写一条出库数量大于 0 的明细')
     return

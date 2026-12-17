@@ -19,6 +19,8 @@ public class CheckRequest {
     @Data
     public static class Item {
         private Long materialId;
+        /** 盘点批次（M16-B）：空 = DEFAULT 桶；物料有真实批次时必须明确批次，否则账面读成 0 */
+        private String batchNo;
         private BigDecimal realQty;
         private String remark;
     }

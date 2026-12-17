@@ -93,21 +93,34 @@ public class InvCheckService {
         BigDecimal totalBook = BigDecimal.ZERO;
         BigDecimal totalReal = BigDecimal.ZERO;
         BigDecimal totalDiff = BigDecimal.ZERO;
-        Set<Long> seen = new HashSet<>();
+        Set<String> seen = new HashSet<>();
         for (CheckRequest.Item reqItem : req.getItems()) {
             if (reqItem.getMaterialId() == null || reqItem.getRealQty() == null
                     || reqItem.getRealQty().compareTo(BigDecimal.ZERO) < 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "盘点明细的物料和实盘数量必须有效");
             }
-            if (!seen.add(reqItem.getMaterialId())) {
-                throw new BusinessException(ErrorCode.PARAM_ERROR, "盘点明细中物料重复");
+            String batch = org.springframework.util.StringUtils.hasText(reqItem.getBatchNo())
+                    ? InventoryService.normalizeBatch(reqItem.getBatchNo()) : InventoryService.BATCH_DEFAULT;
+            if (!seen.add(reqItem.getMaterialId() + "#" + batch)) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "盘点明细中物料 + 批次重复");
             }
             BaseMaterial material = materialMapper.selectById(reqItem.getMaterialId());
             if (material == null) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "物料不存在：id=" + reqItem.getMaterialId());
             }
-            // 快照账面数量与成本
-            var stock = inventoryService.getStock(reqItem.getMaterialId(), req.getWarehouseId());
+            // M16-B：账面按批次快照。未指定批次时若该物料仓已有真实批次，必须让人明确盘哪一批，
+            // 否则 DEFAULT 桶读成 0，整批货会被算成「盘盈」（比报错更糟）
+            var stock = inventoryService.getStock(reqItem.getMaterialId(), req.getWarehouseId(), batch);
+            // 判断依据是「有没有真实批次」，不是「DEFAULT 行在不在」——扣空的 DEFAULT 行仍在表里，
+            // 按它盘出来账面 0、实盘 N，审核就是把整批货凭空盘盈（真机踩到过）
+            if (InventoryService.BATCH_DEFAULT.equals(batch)) {
+                long otherBatches = inventoryService.countBatches(reqItem.getMaterialId(), req.getWarehouseId());
+                if (otherBatches > 0) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR,
+                            material.getName() + " 在该仓已按批次记账（" + otherBatches
+                                    + " 个批次），盘点必须指定批次，不能按默认桶盘");
+                }
+            }
             BigDecimal bookQty = stock == null || stock.getQuantity() == null
                     ? BigDecimal.ZERO : stock.getQuantity();
             BigDecimal price = stock == null || stock.getCostPrice() == null
@@ -117,6 +130,7 @@ public class InvCheckService {
             InvCheckItem item = new InvCheckItem();
             item.setCheckId(check.getId());
             item.setMaterialId(reqItem.getMaterialId());
+            item.setBatchNo(batch);
             item.setBookQty(bookQty);
             item.setRealQty(reqItem.getRealQty());
             item.setDiffQty(diff);
@@ -161,7 +175,8 @@ public class InvCheckService {
                 continue; // 账实相符，无差异
             }
             // 差异为正盘盈、为负盘亏；adjustQty 直接修正账面（负数时校验不为负库存）
-            inventoryService.adjustQty(item.getMaterialId(), check.getWarehouseId(), diff, item.getPrice(),
+            inventoryService.adjustQty(item.getMaterialId(), check.getWarehouseId(), item.getBatchNo(), diff,
+                    item.getPrice(),
                     diff.compareTo(BigDecimal.ZERO) > 0 ? "CHECK_IN" : "CHECK_OUT",
                     "INV_CHECK", check.getId(), check.getDocNo());
             // 回写差异修正后金额（按实际入账价）
