@@ -39,10 +39,13 @@ public class InventoryController {
                                           @RequestParam(defaultValue = "20") long pageSize,
                                           @RequestParam(required = false) Long materialId,
                                           @RequestParam(required = false) Long warehouseId,
-                                          @RequestParam(required = false) String stockStatus) {
+                                          @RequestParam(required = false) String stockStatus,
+                                          @RequestParam(required = false) String batchNo) {
         LambdaQueryWrapper<InvStock> wrapper = new LambdaQueryWrapper<>();
         if (materialId != null) wrapper.eq(InvStock::getMaterialId, materialId);
         if (warehouseId != null) wrapper.eq(InvStock::getWarehouseId, warehouseId);
+        // 批次筛选（M16）：模糊匹配，便于按「B2026」前缀捞整批
+        if (StringUtils.hasText(batchNo)) wrapper.like(InvStock::getBatchNo, batchNo.trim());
         // 按库存状态筛选（M14）：默认全部；HAS_QC / HAS_BLOCKED 只看被隔离的库存
         if ("HAS_QC".equals(stockStatus)) wrapper.gt(InvStock::getQcQty, BigDecimal.ZERO);
         if ("HAS_BLOCKED".equals(stockStatus)) wrapper.gt(InvStock::getBlockedQty, BigDecimal.ZERO);

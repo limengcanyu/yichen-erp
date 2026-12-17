@@ -59,6 +59,7 @@ export interface InvTransaction {
 
 export function listStocks(params: {
   pageNum: number; pageSize: number; materialId?: number; warehouseId?: number; stockStatus?: string
+  batchNo?: string
 }) {
   return request.get('/v1/inventory/stocks', { params })
 }

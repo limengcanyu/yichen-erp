@@ -12,6 +12,9 @@
         <el-option label="有冻结库存" value="HAS_BLOCKED" />
         <el-option label="有隔离库存（任一）" value="RESTRICTED" />
       </el-select>
+      <el-input v-model="batchNoFilter" placeholder="批次号（模糊）" clearable style="width: 160px; margin-right: 12px" @keyup.enter="load(1)" @clear="load(1)">
+        <template #prefix>批次</template>
+      </el-input>
       <el-button @click="load(1)">查询</el-button>
       <el-button :type="warningOnly ? 'warning' : 'default'" @click="toggleWarning">
         {{ warningOnly ? '显示全部' : '只看预警' }}
@@ -251,7 +254,7 @@ const loading = ref(false)
 const exporting = ref(false)
 const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = useListQuery({
   // 物料/仓库 ID 是雪花 ID，超过 JS 安全整数，必须按字符串收发
-  filters: { materialId: 'string', warehouseId: 'string', warn: 'boolean', stockStatus: 'string' }
+  filters: { materialId: 'string', warehouseId: 'string', warn: 'boolean', stockStatus: 'string', batchNo: 'string' }
 })
 
 /** 筛选控件继续用原有变量名，内部读写 URL 同步的 filters，模板与逻辑都不必改 */
@@ -266,6 +269,10 @@ const warehouseId = computed<any>({
 const stockStatusFilter = computed<any>({
   get: () => filters.stockStatus,
   set: value => { filters.stockStatus = value }
+})
+const batchNoFilter = computed<any>({
+  get: () => filters.batchNo,
+  set: value => { filters.batchNo = value || undefined }
 })
 const warningOnly = computed<boolean>({
   get: () => filters.warn === true,
@@ -297,7 +304,8 @@ async function load(page = 1) {
       pageSize: pageSize.value,
       materialId: materialId.value,
       warehouseId: warehouseId.value,
-      stockStatus: stockStatusFilter.value || undefined
+      stockStatus: stockStatusFilter.value || undefined,
+      batchNo: batchNoFilter.value || undefined
     }
     // 预警只看「可用（非限制）」口径，故不叠加库存状态筛选
     const data = (warningOnly.value
@@ -319,7 +327,7 @@ async function exportCsv() {
     const { rows, truncated } = await collectAll<InvStock>((pageNum, pageSize) => {
       const params = {
         pageNum, pageSize, materialId: materialId.value, warehouseId: warehouseId.value,
-        stockStatus: stockStatusFilter.value || undefined
+        stockStatus: stockStatusFilter.value || undefined, batchNo: batchNoFilter.value || undefined
       }
       return (warningOnly.value
         ? listWarnings({ pageNum, pageSize, warehouseId: params.warehouseId })

@@ -75,18 +75,25 @@ public class OpenApiWriteService {
                         req.getWarehouseId());
             }
             if (price == null) {
-                // 该物料在该仓库还没有台账时 getStock 返回 null，此时无从沿用成本，按 0 建账
-                InvStock current = inventoryService.getStock(req.getMaterialId(), req.getWarehouseId());
+                // 沿用成本优先取该批次自己的结存成本，批次还没建账时才退回 DEFAULT 桶
+                // （M16 起同一物料各批次成本独立，跨批次沿用会把 A 批成本灌进 B 批）
+                String batch = InventoryService.normalizeBatch(req.getBatchNo());
+                InvStock current = inventoryService.getStock(req.getMaterialId(), req.getWarehouseId(), batch);
+                if (current == null) {
+                    current = inventoryService.getStock(req.getMaterialId(), req.getWarehouseId());
+                }
                 price = current == null || current.getCostPrice() == null ? BigDecimal.ZERO : current.getCostPrice();
             }
             // 质量结论既做流水标记也决定库存状态（M14 起 UNQUALIFIED 落质检库存）：
             // 不合格品照常入库、账实先对上，出库时由库存状态拦住；放行由 M15 的判定回写自动完成
             QualityTag qualityTag = new QualityTag(req.getQualityStatus(), req.getInspectionNo());
             balance = inventoryService.increase(req.getMaterialId(), req.getWarehouseId(),
+                    InventoryService.normalizeBatch(req.getBatchNo()),
                     req.getQuantity(), price, "MES_IN", "MES_WORK_ORDER", record.getId(), sourceNo,
-                    qualityTag);
+                    qualityTag, null);
         } else {
             balance = inventoryService.decrease(req.getMaterialId(), req.getWarehouseId(),
+                    InventoryService.normalizeBatch(req.getBatchNo()),
                     req.getQuantity(), "MES_OUT", "MES_ISSUE", record.getId(), sourceNo);
         }
 

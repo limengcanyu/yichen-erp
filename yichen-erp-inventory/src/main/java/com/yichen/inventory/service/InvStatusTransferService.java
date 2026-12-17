@@ -129,8 +129,9 @@ public class InvStatusTransferService {
                     || reqItem.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "明细的物料、仓库、数量（>0）不能为空");
             }
-            if (!seen.add(reqItem.getMaterialId() + "#" + reqItem.getWarehouseId())) {
-                throw new BusinessException(ErrorCode.PARAM_ERROR, "同一物料同一仓库在明细中重复");
+            if (!seen.add(reqItem.getMaterialId() + "#" + reqItem.getWarehouseId() + "#"
+                    + InventoryService.normalizeBatch(reqItem.getBatchNo()))) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "同一物料同一仓库同一批次在明细中重复");
             }
             BaseMaterial material = materialMapper.selectById(reqItem.getMaterialId());
             if (material == null) {
@@ -140,12 +141,13 @@ public class InvStatusTransferService {
             if (warehouse == null) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "仓库不存在：id=" + reqItem.getWarehouseId());
             }
-            InvStock stock = inventoryService.getStock(reqItem.getMaterialId(), reqItem.getWarehouseId());
+            String batch = InventoryService.normalizeBatch(reqItem.getBatchNo());
+            InvStock stock = inventoryService.getStock(reqItem.getMaterialId(), reqItem.getWarehouseId(), batch);
             BigDecimal sourceQty = stock == null ? BigDecimal.ZERO
                     : InventoryService.statusQty(stock, from);
             if (reqItem.getQuantity().compareTo(sourceQty) > 0) {
                 throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH,
-                        material.getName() + " 的" + InventoryService.statusLabel(from) + "只有 "
+                        material.getName() + "（批次 " + batch + "）的" + InventoryService.statusLabel(from) + "只有 "
                                 + sourceQty.stripTrailingZeros().toPlainString() + "，不够转移 "
                                 + reqItem.getQuantity().stripTrailingZeros().toPlainString());
             }
@@ -155,6 +157,7 @@ public class InvStatusTransferService {
             item.setLineNo(lineNo++);
             item.setMaterialId(reqItem.getMaterialId());
             item.setWarehouseId(reqItem.getWarehouseId());
+            item.setBatchNo(batch);
             item.setQuantity(reqItem.getQuantity());
             item.setRowStatus("NORMAL");
             item.setRemark(reqItem.getRemark());
@@ -188,7 +191,8 @@ public class InvStatusTransferService {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "转移单的方向不在允许范围内");
         }
         for (InvStatusTransferItem item : items) {
-            inventoryService.transferStatus(item.getMaterialId(), item.getWarehouseId(), item.getQuantity(),
+            inventoryService.transferStatus(item.getMaterialId(), item.getWarehouseId(),
+                    InventoryService.normalizeBatch(item.getBatchNo()), item.getQuantity(),
                     transfer.getFromStatus(), transfer.getToStatus(), transType,
                     "STATUS_TRANSFER", transfer.getId(), transfer.getDocNo());
         }
@@ -243,7 +247,8 @@ public class InvStatusTransferService {
             if (w != null) {
                 item.setWarehouseName(w.getName());
             }
-            InvStock stock = inventoryService.getStock(item.getMaterialId(), item.getWarehouseId());
+            InvStock stock = inventoryService.getStock(item.getMaterialId(), item.getWarehouseId(),
+                    InventoryService.normalizeBatch(item.getBatchNo()));
             item.setSourceQty(stock == null ? BigDecimal.ZERO : InventoryService.statusQty(stock, fromStatus));
         }
     }

@@ -171,6 +171,7 @@ public class PurchaseReceiveService {
             item.setQuantity(reqItem.getQuantity());
             item.setPrice(orderItem.getPrice());
             item.setAmount(reqItem.getQuantity().multiply(orderItem.getPrice()));
+            item.setBatchNo(InventoryService.normalizeBatch(reqItem.getBatchNo()));
             item.setRemark(reqItem.getRemark());
             item.setRowStatus("NORMAL");
             receiveItemMapper.insert(item);
@@ -211,9 +212,11 @@ public class PurchaseReceiveService {
                 throw new BusinessException(ErrorCode.PARAM_ERROR,
                         "入库数量超过订单行未收数量（可收 " + ordered.subtract(received).toPlainString() + "）");
             }
-            // 增加库存（内部事务嵌套，共用外层事务）
-            inventoryService.increase(item.getMaterialId(), receive.getWarehouseId(), item.getQuantity(),
-                    item.getPrice(), "PUR_IN", "PURCHASE_RECEIVE", receive.getId(), receive.getDocNo());
+            // 增加库存（内部事务嵌套，共用外层事务）；批次为空落 DEFAULT 桶
+            inventoryService.increase(item.getMaterialId(), receive.getWarehouseId(),
+                    InventoryService.normalizeBatch(item.getBatchNo()), item.getQuantity(),
+                    item.getPrice(), "PUR_IN", "PURCHASE_RECEIVE", receive.getId(), receive.getDocNo(),
+                    null, null);
             // 回写采购订单行已收数量
             BigDecimal newReceived = received.add(item.getQuantity());
             orderItem.setReceivedQty(newReceived);

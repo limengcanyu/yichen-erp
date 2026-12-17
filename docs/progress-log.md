@@ -461,3 +461,21 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 验收：`mvn clean package` **88 tests 全绿**（新增 `QualityReleaseTest` 7 用例：复检放行 QC→UN、判 FAIL 冻结、已在目标状态 skip、无流水 skip、幂等重放/改判定 40001/skip 也缓存、冻结后复检 BLOCK→UN、非法判定与空余量）
 - 真机（18080 + 开发库，MES 18081 实时投递）：不合格入库 5 → 判 PASS → `ST20261217-011` QC→UN 5 件、台账 17/0/0、自动单 `auditor_id` 空 + 备注含检验单号；同键重放 `idempotent=true`；同键改判 FAIL 报 `40001`；合格入库后判 PASS 返回 `skipped=已处于非限制库存`；判 FAIL 得 `ST20261217-012` QC→BLOCKED 4 件。MES 全链路：检验单 `QI202612170001` 判定 PASS → 确认 → `sys_outbox` `INSPECTION_DECIDED` NEW → SENT（`bizNo=ST20261217-013, QC→UNRESTRICTED, qty=6.0`）→ ERP 台账 6/0/0
 - 浏览器回归（Edge headless）：ERP 状态转移页三张自动单备注都带检验单号与判定、详情抽屉转出/转入状态正确；MES 事件投递页 `INSPECTION_DECIDED` 显示「已投递 / 0 次重试 / ST 单号」、详情含载荷；`pageerror` / `console.error` / 接口 `code≠0` 全为 0
+
+## 2026-12-17 · 批次化库存写入（M16-A，ERP+MES，V29）
+
+设计：`docs/batch-management-design.md`（三期路线：A 录入侧 → B 出库侧 → C 批次主数据与效期）。做之前先核了一遍前置事实：`inv_stock` 的唯一索引 `uk_inv_stock (tenant_id, material_id, warehouse_id, batch_no)` 从 V5 就有、`inv_transaction.batch_no` 与 `inv_stock_daily` 口径都兼容、`InvStockMapper.moveStatusQty` 第 3 个参数本来就是批次——**数据库层早就支持多批次，缺的是业务层**：`InventoryService` 全线写死 `DEFAULT`，采购入库、销售出库、调拨、盘点、开放平台 8 个调用点都没有批次入参。本次把「录入侧」的批次打通。
+
+- V29：`purchase_receive_item` + `batch_no VARCHAR(64)`（可空，兼容历史单）、`inv_status_transfer_item` + `batch_no VARCHAR(64) DEFAULT 'DEFAULT'`、补索引 `idx_inv_stock_batch (tenant_id, material_id, warehouse_id, batch_no)`
+- `InventoryService`：`BATCH_DEFAULT` / `BATCH_MAX_LENGTH`(64) 提为 public；`normalizeBatch` 统一归一（空/空白 → DEFAULT、trim、超长抛 10001——空批次**绝不写 null**，唯一索引对 null 是分开的，留 null 会造出重复行）；`getStock` / `getOrCreateStock` / `increase` / `decrease` / `transferStatus` 各加一个带 `batchNo` 的重载，旧签名全部委托 `DEFAULT`（8 个调用点不改也不变行为）；`writeTransaction` 签名加批次并在内部再归一
+- 出库的报错必须可操作：`decrease` 在 DEFAULT 不足时调 `batchHint`，查「同物料同仓其它批次可用量前三」拼成「（同一物料其它批次尚有可用量：批次 B1 20、B2 5，请指定批次出库）」——只报「库存不足」等于让用户对着一个查不出原因的数字发呆
+- 成本口径：**批次内独立移动加权**（同 SAP 的批次评估、Odoo 的 lot 成本）。开放平台入库未传价格时，沿用成本优先取该批次自己的结存成本，批次还没建账才退回 DEFAULT 桶——跨批次沿用会把 A 批的成本灌进 B 批，金额凭空变形
+- 采购入库：`ReceiveRequest.Item.batchNo` → 建单时即 `normalizeBatch` 落库（不让空批次拖到审核阶段才发现），审核时按明细批次 `increase`
+- 状态转移：去重键从 `物料#仓库` 改为 `物料#仓库#批次`（同物料不同批次必须分两行），明细落 `batch_no`，审核按明细批次 `transferStatus`；`fillDisplay` 的「源状态现有」也改成按明细批次取（否则展示的是 DEFAULT 桶，与提交后的 30001 对不上）
+- 质检放行（M15 的落点修正）：`OpenApiQualityReleaseService` 从「按物料+仓库取台账」改为「按入库流水上的 `batch_no` 取台账」，转移明细带批次。整批放行的前提是「这一批」，跨批搬运会把别的批次的量算进来
+- MES：`StockWriteRequest` 加 `batchNo`（与 ERP 同名 DTO 必须一一对应，否则 Jackson 静默丢字段、签名通过数据丢失），`WorkOrderCompletedHandler` 把工单的 `productBatchNo` 真正传过去（此前只写在 remark 里）
+- 前端：台账加「批次号（模糊）」筛选并同步进 URL（`?batchNo=M16A`）、采购入库明细加「批次」输入列（不填则入默认批）、状态转移明细加「批次」列且「源状态现有」按批次取、转移单详情显示批次；`StatusTransfer.vue` 的 `refreshStockMap` 原来按「物料+仓库」把多批次**累加**，改成按「物料+仓库+批次」直接取行
+- 验收：`mvn clean package` **96 tests 全绿**（新增 `BatchStockTest` 8 用例：入库带批建批次行且流水记批次、多批次共存互不串量与成本、采购入库明细带批、批次归一与超长 10001、转移只动目标批次、转移超批次余量 30001 点名批次、未指定批次出库时提示其它批次、放行按入库批次定位）
+- 真机（18080 + 开发库）：V29 成功迁移；同一物料两批次入库 10@6.5 与 4@9 → 台账 `M16A-B001 10/6.5`、`M16A-B002 4/9` 各自一行、DEFAULT 桶未被动；按批转移 `ST20261217-014` 把 B001 的 4 件搬到质检 → 台账 6/4，B002 保持 4/0
+- 浏览器回归（Edge headless）：台账 11 列含「批次」+ 批次筛选命中 2 行（金额 ¥65.00 / ¥36.00 与数量成本对得上）、状态转移新建明细「批次 / 源状态现有」、已审核单详情显示 `M16A-B001 / 源状态现有 6.00`、采购入库弹窗明细出现「批次」列，`pageerror` / `console.error` / 接口 `code≠0` 全为 0
+- **已知限制（M16-B 必做，不是可选）**：调拨、盘点、销售出库、MES 领料出库仍不带批次，一律扣 DEFAULT 桶。DEFAULT 无货而其它批次有货时报 30001 并点名批次（不会静默算错账），但**功能上多批次物料暂时无法调拨/盘点/销售出库**——只要有一张入库单带了非 DEFAULT 批次，这条路径就会挡住。因此 M16-A 上线后应尽快做 M16-B，期间不要在采购入库里填批次做长期业务

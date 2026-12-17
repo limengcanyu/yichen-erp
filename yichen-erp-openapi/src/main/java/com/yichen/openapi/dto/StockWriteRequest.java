@@ -16,6 +16,8 @@ public class StockWriteRequest {
     private Long materialId;
     /** 仓库 ID */
     private Long warehouseId;
+    /** 批次号（M16，可选）：空表示未指定批次，落 DEFAULT 桶；与 MES 侧同名字段必须一一对应 */
+    private String batchNo;
     /** 数量（正数） */
     private BigDecimal quantity;
     /** 入库成本单价（入库必填或沿用物料采购价；出库忽略） */

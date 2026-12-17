@@ -17,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 库存核心服务：台账增减 + 移动加权成本 + 流水留痕
@@ -30,7 +31,10 @@ import java.time.LocalDateTime;
 @RequiredArgsConstructor
 public class InventoryService {
 
-    private static final String BATCH_DEFAULT = "DEFAULT";
+    /** 未指定批次的默认桶（M16）：不是「没启用批次」，而是「这批货没记批次」 */
+    public static final String BATCH_DEFAULT = "DEFAULT";
+    /** 批次号长度上限（M16）：库表 VARCHAR(64) */
+    public static final int BATCH_MAX_LENGTH = 64;
 
     /** 非限制使用库存（可用，SAP LABST） */
     public static final String STATUS_UNRESTRICTED = "UNRESTRICTED";
@@ -71,12 +75,25 @@ public class InventoryService {
     public BigDecimal increase(Long materialId, Long warehouseId, BigDecimal quantity, BigDecimal price,
                                String transType, String bizType, Long bizId, String bizNo,
                                QualityTag qualityTag, String stockStatus) {
+        return increase(materialId, warehouseId, BATCH_DEFAULT, quantity, price, transType, bizType, bizId, bizNo,
+                qualityTag, stockStatus);
+    }
+
+    /**
+     * 入库（带批次，M16）：批次为空落 DEFAULT 桶。成本按「该批次的三状态总量」重算移动加权，
+     * 所以同一物料不同批次各自一份成本（同物料两批采购价不同时，出库按批次取对应成本）。
+     */
+    @Transactional
+    public BigDecimal increase(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity, BigDecimal price,
+                               String transType, String bizType, Long bizId, String bizNo,
+                               QualityTag qualityTag, String stockStatus) {
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "入库数量必须大于 0");
         }
+        String batch = normalizeBatch(batchNo);
         String status = normalizeStatus(stockStatus != null ? stockStatus : statusOfQuality(qualityTag));
         BigDecimal costAmount = quantity.multiply(price == null ? BigDecimal.ZERO : price);
-        InvStock stock = getOrCreateStock(materialId, warehouseId);
+        InvStock stock = getOrCreateStock(materialId, warehouseId, batch);
 
         BigDecimal oldTotal = totalQty(stock);
         BigDecimal oldCost = nz(stock.getCostPrice());
@@ -91,7 +108,7 @@ public class InventoryService {
         stock.setCostPrice(newCost);
         stockMapper.updateById(stock); // @Version 乐观锁自动生效
 
-        writeTransaction(materialId, warehouseId, transType, bizType, bizId, bizNo,
+        writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
                 quantity, costAmount, statusQty(stock, status), qualityTag, status);
         stockDailyService.capture(LocalDate.now(), materialId);
         return stock.getQuantity();
@@ -103,22 +120,35 @@ public class InventoryService {
     @Transactional
     public BigDecimal decrease(Long materialId, Long warehouseId, BigDecimal quantity,
                                String transType, String bizType, Long bizId, String bizNo) {
+        return decrease(materialId, warehouseId, BATCH_DEFAULT, quantity, transType, bizType, bizId, bizNo);
+    }
+
+    /**
+     * 出库（带批次，M16）：批次为空按 DEFAULT 桶扣。DEFAULT 不足但其它批次有量时，
+     * 报错要点名可用批次——不能只报「库存不足」让用户无从下手。
+     */
+    @Transactional
+    public BigDecimal decrease(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity,
+                               String transType, String bizType, Long bizId, String bizNo) {
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "出库数量必须大于 0");
         }
-        InvStock stock = getStock(materialId, warehouseId);
+        String batch = normalizeBatch(batchNo);
+        InvStock stock = getStock(materialId, warehouseId, batch);
         BigDecimal qty = stock == null ? BigDecimal.ZERO : nz(stock.getQuantity());
         BigDecimal locked = stock == null ? BigDecimal.ZERO : nz(stock.getLockedQty());
         BigDecimal available = qty.subtract(locked);
         if (available.compareTo(quantity) < 0) {
-            throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH, notEnoughMessage(stock, available, quantity));
+            throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH,
+                    notEnoughMessage(stock, available, quantity)
+                            + batchHint(materialId, warehouseId, batch));
         }
         BigDecimal newQty = qty.subtract(quantity);
         stock.setQuantity(newQty);
         stockMapper.updateById(stock);
 
         BigDecimal cost = stock.getCostPrice() == null ? BigDecimal.ZERO : stock.getCostPrice();
-        writeTransaction(materialId, warehouseId, transType, bizType, bizId, bizNo,
+        writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
                 quantity.negate(), quantity.multiply(cost), newQty, null, STATUS_UNRESTRICTED);
         stockDailyService.capture(LocalDate.now(), materialId);
         return newQty;
@@ -134,9 +164,24 @@ public class InventoryService {
     public BigDecimal transferStatus(Long materialId, Long warehouseId, BigDecimal quantity,
                                      String fromStatus, String toStatus, String transType,
                                      String bizType, Long bizId, String bizNo) {
+        return transferStatus(materialId, warehouseId, BATCH_DEFAULT, quantity, fromStatus, toStatus,
+                transType, bizType, bizId, bizNo);
+    }
+
+    /**
+     * 库存状态转移（带批次，M16）：批次为空按 DEFAULT 桶搬。
+     * 放行（M15）要按「入库流水上的真实批次」搬，否则多批次物料会把别的批次的量算进来。
+     *
+     * @return 该批次目标状态转移后的数量
+     */
+    @Transactional
+    public BigDecimal transferStatus(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity,
+                                     String fromStatus, String toStatus, String transType,
+                                     String bizType, Long bizId, String bizNo) {
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "转移数量必须大于 0");
         }
+        String batch = normalizeBatch(batchNo);
         String from = normalizeStatus(fromStatus);
         String to = normalizeStatus(toStatus);
         if (from.equals(to)) {
@@ -145,21 +190,21 @@ public class InventoryService {
         String fromCol = columnOf(from);
         String toCol = columnOf(to);
 
-        int updated = stockMapper.moveStatusQty(materialId, warehouseId, BATCH_DEFAULT, fromCol, toCol, quantity);
+        int updated = stockMapper.moveStatusQty(materialId, warehouseId, batch, fromCol, toCol, quantity);
         if (updated == 0) {
-            InvStock current = getStock(materialId, warehouseId);
+            InvStock current = getStock(materialId, warehouseId, batch);
             BigDecimal now = current == null ? BigDecimal.ZERO : statusQty(current, from);
             throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH,
-                    statusLabel(from) + "不足：现有 " + now.stripTrailingZeros().toPlainString()
+                    statusLabel(from) + "不足（批次 " + batch + "）：现有 " + now.stripTrailingZeros().toPlainString()
                             + "，需要 " + quantity.stripTrailingZeros().toPlainString());
         }
-        InvStock stock = getStock(materialId, warehouseId);
+        InvStock stock = getStock(materialId, warehouseId, batch);
         BigDecimal cost = stock == null ? BigDecimal.ZERO : nz(stock.getCostPrice());
         BigDecimal costAmount = quantity.multiply(cost);
-        // 两条镜像流水：源状态出、目标状态入，余额各记「变动后该状态的数量」
-        writeTransaction(materialId, warehouseId, transType, bizType, bizId, bizNo,
+        // 两条镜像流水：源状态出、目标状态入，余额各记「变动后该状态的数量」（本批次）
+        writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
                 quantity.negate(), costAmount, statusQty(stock, from), null, from);
-        writeTransaction(materialId, warehouseId, transType, bizType, bizId, bizNo,
+        writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
                 quantity, costAmount, statusQty(stock, to), null, to);
         stockDailyService.capture(LocalDate.now(), materialId);
         return statusQty(stock, to);
@@ -225,7 +270,7 @@ public class InventoryService {
         stock.setQuantity(newQty);
         stockMapper.updateById(stock); // @Version 乐观锁自动生效
 
-        writeTransaction(materialId, warehouseId, transType, bizType, bizId, bizNo,
+        writeTransaction(materialId, warehouseId, BATCH_DEFAULT, transType, bizType, bizId, bizNo,
                 diffQty, diffQty.abs().multiply(price == null ? oldCost : price), newQty, null,
                 STATUS_UNRESTRICTED);
         stockDailyService.capture(LocalDate.now(), materialId);
@@ -261,11 +306,35 @@ public class InventoryService {
     }
 
     public InvStock getStock(Long materialId, Long warehouseId) {
+        return getStock(materialId, warehouseId, BATCH_DEFAULT);
+    }
+
+    /**
+     * 按批次取台账行。批次为空/空白一律落到 DEFAULT 桶（不留 null：唯一索引对 null 是分开的，
+     * 留 null 会造出重复行）。
+     */
+    public InvStock getStock(Long materialId, Long warehouseId, String batchNo) {
         return stockMapper.selectOne(new LambdaQueryWrapper<InvStock>()
                 .eq(InvStock::getMaterialId, materialId)
                 .eq(InvStock::getWarehouseId, warehouseId)
-                .eq(InvStock::getBatchNo, BATCH_DEFAULT)
+                .eq(InvStock::getBatchNo, normalizeBatch(batchNo))
+                // 唯一索引保证同一「物料+仓库+批次」只有一行；LIMIT 1 + 固定排序只是兜底，
+                // 万一历史库有重复行也取最新建的那行，避免每次取到不同行导致成本跳变
+                .orderByAsc(InvStock::getId)
                 .last("LIMIT 1"));
+    }
+
+    /** 批次号归一：空 → DEFAULT，去空格，长度不得超列宽 */
+    public static String normalizeBatch(String batchNo) {
+        if (batchNo == null || batchNo.isBlank()) {
+            return BATCH_DEFAULT;
+        }
+        String b = batchNo.trim();
+        if (b.length() > BATCH_MAX_LENGTH) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "批次号过长（最多 " + BATCH_MAX_LENGTH + " 个字符）：" + b);
+        }
+        return b;
     }
 
     /** 质量结论 → 库存状态：只有明确不合格才隔离，未检验/合格/让步都按可用处理（不改变既有行为） */
@@ -340,13 +409,46 @@ public class InventoryService {
         return sb.toString();
     }
 
+    /**
+     * 「其它批次还有货」的提示：只列前 3 个有可用量的批次，避免错误文案过长。
+     * 批次化后最常见的新手困惑就是「明明有货却报库存不足」，文案必须点名批次。
+     */
+    private String batchHint(Long materialId, Long warehouseId, String currentBatch) {
+        List<InvStock> others = stockMapper.selectList(new LambdaQueryWrapper<InvStock>()
+                .eq(InvStock::getMaterialId, materialId)
+                .eq(InvStock::getWarehouseId, warehouseId)
+                .ne(InvStock::getBatchNo, currentBatch)
+                .gt(InvStock::getQuantity, BigDecimal.ZERO)
+                .orderByDesc(InvStock::getQuantity)
+                .last("LIMIT 3"));
+        if (others.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder("（同一物料其它批次尚有可用量：");
+        for (int i = 0; i < others.size(); i++) {
+            InvStock s = others.get(i);
+            if (i > 0) {
+                sb.append("、");
+            }
+            sb.append("批次 ").append(s.getBatchNo()).append(" ")
+                    .append(nz(s.getQuantity()).stripTrailingZeros().toPlainString());
+        }
+        return sb.append("，请指定批次出库）").toString();
+    }
+
     private InvStock getOrCreateStock(Long materialId, Long warehouseId) {
-        InvStock stock = getStock(materialId, warehouseId);
+        return getOrCreateStock(materialId, warehouseId, BATCH_DEFAULT);
+    }
+
+    /** 按「物料 + 仓库 + 批次」建行；批次必须参与查询，否则会拿到别的批次行去 updateById */
+    private InvStock getOrCreateStock(Long materialId, Long warehouseId, String batchNo) {
+        String batch = normalizeBatch(batchNo);
+        InvStock stock = getStock(materialId, warehouseId, batch);
         if (stock == null) {
             stock = new InvStock();
             stock.setMaterialId(materialId);
             stock.setWarehouseId(warehouseId);
-            stock.setBatchNo(BATCH_DEFAULT);
+            stock.setBatchNo(batch);
             stock.setQuantity(BigDecimal.ZERO);
             stock.setQcQty(BigDecimal.ZERO);
             stock.setBlockedQty(BigDecimal.ZERO);
@@ -357,13 +459,14 @@ public class InventoryService {
         return stock;
     }
 
-    private void writeTransaction(Long materialId, Long warehouseId, String transType, String bizType,
+    private void writeTransaction(Long materialId, Long warehouseId, String batchNo,
+                                  String transType, String bizType,
                                   Long bizId, String bizNo, BigDecimal quantity, BigDecimal costAmount,
                                   BigDecimal balanceQty, QualityTag qualityTag, String stockStatus) {
         InvTransaction tx = new InvTransaction();
         tx.setMaterialId(materialId);
         tx.setWarehouseId(warehouseId);
-        tx.setBatchNo(BATCH_DEFAULT);
+        tx.setBatchNo(normalizeBatch(batchNo));
         tx.setTransType(transType);
         tx.setBizType(bizType);
         tx.setBizId(bizId);

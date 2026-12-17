@@ -101,9 +101,11 @@ public class OpenApiQualityReleaseService {
         if (inbound == null) {
             return QualityReleaseResponse.skipped("未找到工单 " + req.getExternalNo() + " 的完工入库流水");
         }
-        InvStock stock = inventoryService.getStock(inbound.getMaterialId(), inbound.getWarehouseId());
+        // M16：按「入库流水上的批次」定位台账行，多批次物料不能把别的批次的量算进来
+        String batchNo = inbound.getBatchNo();
+        InvStock stock = inventoryService.getStock(inbound.getMaterialId(), inbound.getWarehouseId(), batchNo);
         if (stock == null) {
-            return QualityReleaseResponse.skipped("该物料在该仓尚无库存台账");
+            return QualityReleaseResponse.skipped("该物料在批次 " + batchNo + " 下无库存台账");
         }
 
         String from = pickSource(stock, to);
@@ -127,6 +129,7 @@ public class OpenApiQualityReleaseService {
         StatusTransferRequest.Item item = new StatusTransferRequest.Item();
         item.setMaterialId(inbound.getMaterialId());
         item.setWarehouseId(inbound.getWarehouseId());
+        item.setBatchNo(batchNo);
         item.setQuantity(qty);
         transferReq.setItems(List.of(item));
 
@@ -135,7 +138,7 @@ public class OpenApiQualityReleaseService {
         // 幂等记录挂转移单号，便于从「检验单」反查到「哪几张库存单被改过」
         record.setDocNo(transfer.getDocNo());
 
-        InvStock after = inventoryService.getStock(inbound.getMaterialId(), inbound.getWarehouseId());
+        InvStock after = inventoryService.getStock(inbound.getMaterialId(), inbound.getWarehouseId(), batchNo);
         QualityReleaseResponse response = new QualityReleaseResponse();
         response.setBizNo(transfer.getDocNo());
         response.setFromStatus(from);

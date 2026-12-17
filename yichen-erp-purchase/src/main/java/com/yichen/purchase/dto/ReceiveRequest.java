@@ -21,6 +21,8 @@ public class ReceiveRequest {
     public static class Item {
         private Long orderItemId;
         private java.math.BigDecimal quantity;
+        /** 入库批次（M16，可空：空则落 DEFAULT 桶，不启用批次管理的物料照旧） */
+        private String batchNo;
         private String remark;
     }
 }

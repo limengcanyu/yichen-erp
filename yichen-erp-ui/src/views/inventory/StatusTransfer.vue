@@ -114,9 +114,14 @@
             </el-select>
           </template>
         </el-table-column>
+        <el-table-column label="批次" width="150">
+          <template #default="{ row }">
+            <el-input v-model="row.batchNo" placeholder="默认批" maxlength="64" clearable />
+          </template>
+        </el-table-column>
         <el-table-column label="源状态现有" width="120" align="right">
           <template #default="{ row }">
-            {{ $qty(stockQtyOf(row.materialId, row.warehouseId, form.fromStatus)) }}
+            {{ $qty(stockQtyOf(row.materialId, row.warehouseId, form.fromStatus, row.batchNo)) }}
           </template>
         </el-table-column>
         <el-table-column label="转移数量" width="150">
@@ -170,6 +175,9 @@
         </el-table-column>
         <el-table-column label="仓库" width="120">
           <template #default="{ row }">{{ row.warehouseName || warehouseMap[row.warehouseId] || row.warehouseId }}</template>
+        </el-table-column>
+        <el-table-column label="批次" width="150">
+          <template #default="{ row }">{{ row.batchNo || 'DEFAULT' }}</template>
         </el-table-column>
         <el-table-column label="数量" width="110" align="right">
           <template #default="{ row }">{{ $qty(row.quantity) }}</template>
@@ -242,7 +250,11 @@ const stockMap = ref<Record<string, InvStock>>({})
 
 const formVisible = ref(false)
 const saving = ref(false)
-interface DraftItem { materialId?: number; warehouseId?: number; quantity?: number }
+interface DraftItem {
+  materialId?: number; warehouseId?: number; quantity?: number
+  /** 批次（M16，可空）：空 = DEFAULT 桶；同一物料仓库不同批次要分两行 */
+  batchNo?: string
+}
 const form = ref<{ fromStatus: string; toStatus: string; remark?: string; items: DraftItem[] }>({
   fromStatus: 'QC', toStatus: 'UNRESTRICTED', items: []
 })
@@ -278,9 +290,10 @@ async function loadOptions() {
 }
 
 /** 取某物料在某仓的指定状态数量（台账未建行则为 0） */
-function stockQtyOf(materialId?: number, warehouseId?: number, statusCode?: string) {
+function stockQtyOf(materialId?: number, warehouseId?: number, statusCode?: string, batchNo?: string) {
   if (!materialId || !warehouseId) return 0
-  const stock = stockMap.value[`${warehouseId}-${materialId}`]
+  const batch = (batchNo || '').trim() || 'DEFAULT'
+  const stock = stockMap.value[`${warehouseId}-${materialId}-${batch}`]
   if (!stock) return 0
   if (statusCode === 'QC') return Number(stock.qcQty || 0)
   if (statusCode === 'BLOCKED') return Number(stock.blockedQty || 0)
@@ -302,18 +315,15 @@ function onFromChange() {
 }
 
 async function refreshStockMap() {
-  // 同一物料+仓库可能有多个批次行，来源数量要按批次累加，否则「源状态现有」会少算
+  // M16 起台账按「物料+仓库+批次」分行：键必须带批次，否则 A 批次的量会被算进 B 批次，
+  // 用户看到的「源状态现有」与提交后的 30001 对不上
   const data = await listStocks({ pageNum: 1, pageSize: 500 }) as any
-  const merged: Record<string, InvStock> = {}
+  const byBatch: Record<string, InvStock> = {}
   for (const s of (data.records as InvStock[])) {
-    const key = `${s.warehouseId}-${s.materialId}`
-    const acc = merged[key] || { warehouseId: s.warehouseId, materialId: s.materialId, quantity: 0, qcQty: 0, blockedQty: 0 }
-    acc.quantity = Number(acc.quantity || 0) + Number(s.quantity || 0)
-    acc.qcQty = Number(acc.qcQty || 0) + Number(s.qcQty || 0)
-    acc.blockedQty = Number(acc.blockedQty || 0) + Number(s.blockedQty || 0)
-    merged[key] = acc
+    const batch = (s.batchNo || 'DEFAULT').trim() || 'DEFAULT'
+    byBatch[`${s.warehouseId}-${s.materialId}-${batch}`] = s
   }
-  stockMap.value = merged
+  stockMap.value = byBatch
 }
 
 async function openCreate() {
@@ -329,7 +339,10 @@ async function save() {
   if (f.fromStatus === f.toStatus) { ElMessage.warning('转出和转入状态不能相同'); return }
   const items = f.items
     .filter(it => it.materialId && it.warehouseId && (it.quantity || 0) > 0)
-    .map(it => ({ materialId: it.materialId!, warehouseId: it.warehouseId!, quantity: it.quantity! }))
+    .map(it => ({
+      materialId: it.materialId!, warehouseId: it.warehouseId!, quantity: it.quantity!,
+      batchNo: (it.batchNo || '').trim() || undefined
+    }))
   if (items.length === 0) { ElMessage.warning('请至少填写一条数量大于 0 的明细'); return }
   saving.value = true
   try {

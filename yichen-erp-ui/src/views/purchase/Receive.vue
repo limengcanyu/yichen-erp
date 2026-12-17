@@ -118,6 +118,11 @@
             />
           </template>
         </el-table-column>
+        <el-table-column label="批次" width="150">
+          <template #default="{ row }">
+            <el-input v-model="row.batchNo" placeholder="不填则入默认批" maxlength="64" clearable />
+          </template>
+        </el-table-column>
       </el-table>
       <div class="doc-total">
         <span class="doc-total__label">本次入库总数量</span>
@@ -185,7 +190,11 @@ import {
 import { isBusy, rowLocked } from '@/utils/actionLock'
 
 interface OrderRow { id?: number; docNo?: string; totalAmount?: number; status?: string }
-interface DraftItem { orderItemId?: number; materialId?: number; orderQty: number; receivedQty?: number; quantity?: number }
+interface DraftItem {
+  orderItemId?: number; materialId?: number; orderQty: number; receivedQty?: number; quantity?: number
+  /** 批次号（M16，可空）：空 = 落 DEFAULT 桶，与历史行为一致 */
+  batchNo?: string
+}
 
 const router = useRouter()
 const userStore = useUserStore()

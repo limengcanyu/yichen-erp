@@ -19,6 +19,8 @@ public class InvStatusTransferItem extends BaseEntity {
     private Integer lineNo;
     private Long materialId;
     private Long warehouseId;
+    /** 批次（M16），空/未填按 DEFAULT；同一物料仓库不同批次分行 */
+    private String batchNo;
     private BigDecimal quantity;
 
     /** 明细行状态（与其它明细表一致，NORMAL） */
