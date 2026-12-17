@@ -31,5 +31,8 @@ public class InvTransaction extends BaseEntity {
 
     /** 来源系统检验单号 */
     private String inspectionNo;
+
+    /** 本笔变动落入的库存状态：UNRESTRICTED / QC / BLOCKED */
+    private String stockStatus;
     private LocalDateTime transTime;
 }

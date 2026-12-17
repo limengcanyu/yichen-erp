@@ -188,6 +188,10 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - **`el-input-number` 的 `min > max` 会在渲染期直接抛错，把整个弹窗渲染中断**（表现为「点按钮没反应」，控制台是 `[InputNumber] min should not be greater than max`）：动态 `:max` 一定要兜住 0，写成 `:max="x > 0 ? x : undefined"`。发票登记弹窗正是踩了这个——`selectedRemaining` 未选单据时为 0，`min=0.01` 直接炸，curl 测接口完全发现不了
 - **列表行数据不含明细，详情抽屉要再拉一次 detail**：`openDetail(row)` 只把行对象塞进 `current`，`items` 永远空、明细表永不渲染。抽屉先打开（体验不阻塞）再 `getInvoice(row.id)` 合并，失败静默丢明细
 - **`try { await api() } finally { saving = false }` 没有 `catch` 时，业务错误会冒成 unhandled rejection**（控制台 `pageerror`），虽然拦截器已弹提示、体验尚可，但浏览器回归会被判成错误。这是全项目既有范式（54 处），改动需统一治理，别在单个页面单独改
+- **明细表继承 `BaseEntity` 就要补全列，不只是 `status`**：`inv_status_transfer_item` 建表只写了业务列 + `status`，实体字段 `rowStatus` 映射 `row_status`、`BaseEntity.docNo` 映射 `doc_no`，测试直接 `column "row_status" does not exist`、`column "doc_no" does not exist`（与 V10 补 `status`、V20 补 `sys_org.doc_no` 同一个坑）。建明细表时逐列对 `BaseEntity`：`id/tenant_id/doc_no/status/version/created_*/updated_*/deleted/remark`，业务列另计
+- **`.el-dialog__headerbtn { top: 50% }` 是相对 `.el-dialog` 定位，不是相对 header**：全站弹窗的关闭 ✕ 因此一直浮在弹窗垂直中部（看着像明细表右上角多了个叉）。改成 `top: 8px`（header 高约 50px、按钮 34px）后回到页眉右侧。以后改 Element 组件定位先确认 `position: relative` 的祖先是谁
+- **新增列表列要先算总宽**：库存台账加 2 列后 11 列在 1500px 视口下被 `fixed="right"` 操作列盖住「库存金额」，表现为「金额显示成 ¥ 6.0」。要么压列宽（批次 85、状态列 95），要么把行操作文案缩短（「状态转移」→「转移」）；别等用户来说
+- **Docker Desktop 磁盘满会让 Flyway 迁移失败且报错藏在深层 cause**：`Migration of schema "public" to version "28" failed! ... ERROR: could not extend file ...: No space left on device`，外层只显示 Tomcat 起不来 / `UnsatisfiedDependencyException`。`docker builder prune -f` + `docker image prune -f` 能回收 8GB 左右（卷 30GB 可回收但属用户数据，别动）；清理后重启应用即可正常迁移
 
 **待办清单（体验 / 工程加固，2026-12-15）：**
 - [x] 用户管理页（sys:user）—— 权限 / 筛选 / 角色分配 / 重置密码 / 启停保护（提交 `8d0226d`）
@@ -211,11 +215,12 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - [x] 组织架构页（sys:org）：组织树 CRUD（防成环 / 删除保护）+ 用户「所属组织」下拉（提交 `ed21d3d`）
 - [x] 采购到开票追溯（M12-K-A，无迁移）：订单侧 `receivedAmount/invoicedAmount/invoiceStatus` 三个展示字段 + `invoiceStatus` 筛选；发票侧 `purchaseOrderNo` 回填与两跳筛选；`common.spi.PurchaseOrderTrace` + `ObjectProvider` 解 finance→purchase 反向依赖（72 tests，浏览器回归通过）
 - [x] 发票校验 / 行级三单匹配（M12-K-B，V27）：新表 `fin_invoice_item` + `purchase_receive_item.invoiced_qty`；`common.spi.PurchaseReceiveTrace`（purchase 实现，finance 用 `ObjectProvider` 可选注入）提供「可开票行 / 订单行已开票 / 加减已开票数量」；发票可按入库行登记（行数量 ≤ 剩余、单价缺省取入库价、头金额由行汇总），开票累加、作废回退，条件更新兜并发；前端登记弹窗「按入库行登记」开关 + 可编辑行表、发票详情明细表、采购订单明细「已开票」列（76 tests，浏览器回归通过）
+- [x] 库存状态维度（M14，V28）：`inv_stock` 拆非限制 / 质检 / 冻结三列（对标 SAP `MARD` 的 LABST/INSME/SPEME，成本仍一份），`inv_transaction.stock_status` 记录每笔落在哪个状态，`inv_stock_daily` 分状态留量；新表 `inv_status_transfer(_item)` 承载六个方向的转移单（单号 `ST`+日期+流水，草稿→审核，条件更新兜并发，每次转移写两条镜像流水）；`InventoryService.increase` 收敛到 10 参、只把 `UNQUALIFIED` 判进质检库存，`decrease` 仍只吃非限制且报错点名「另有质检库存 X」。前端：台账加「可用量 / 质检库存 / 冻结库存」三列 + 库存状态筛选 + 行内「转移」带参跳转，新页 `/inventory/status-transfers`（81 tests）
 
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
 **下一步（按顺序）：**
-1. MES 二期扩展：完工回写带质检状态、BOM 倒冲领料（M7-B 领料出库已打通，剩 BOM 驱动与退料冲销）
+1. MES 二期扩展：BOM 倒冲领料驱动与退料冲销（完工回写带质检状态已由 MES M8-F 上线，ERP 侧 M14 已把质检库存做成库存维度）
 2. 税务集成（电子发票平台对接与税费凭证，需确认服务商接口）
 3. 快照按仓库/批次维度细化（当前只按物料跨仓汇总）；大表场景考虑日报汇总表替代查询时回补
 4. （M13-D 候选，已决定暂缓）ERP+MES 合并部署：共享 external network + 顶层 `deploy-all.sh` + 开放平台应用种子，等有交付需求再做，方案见 `docs/deploy-design.md` §5

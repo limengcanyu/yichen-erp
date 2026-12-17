@@ -433,12 +433,14 @@ a { color: var(--el-color-primary); text-decoration: none; }
   color: var(--text-primary);
   line-height: 1.4;
 }
+/* headerbtn 是 position:absolute 相对 .el-dialog（不是 header），
+   写 top:50% 会把关闭按钮浮到弹窗正中间；这里按页眉高度（约 50px）垂直居中 */
 .el-dialog__headerbtn {
-  top: 50%;
+  top: 8px;
   right: 10px;
   width: 34px;
   height: 34px;
-  margin-top: -17px;
+  margin-top: 0;
   border-radius: var(--radius-sm);
   transition: background var(--dur-fast) var(--ease);
 }

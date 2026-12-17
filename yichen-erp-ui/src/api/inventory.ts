@@ -27,7 +27,12 @@ export interface InvStock {
   materialId?: number
   warehouseId?: number
   batchNo?: string
+  /** 非限制使用库存（可用量，SAP LABST） */
   quantity?: number
+  /** 质检库存（SAP INSME），不参与可用量 */
+  qcQty?: number
+  /** 冻结库存（SAP SPEME），不参与可用量 */
+  blockedQty?: number
   lockedQty?: number
   costPrice?: number
   safetyQty?: number
@@ -46,11 +51,15 @@ export interface InvTransaction {
   /** 质量结论（MES 完工回写）：QUALIFIED / CONCESSION / UNQUALIFIED / UNINSPECTED */
   qualityStatus?: string
   inspectionNo?: string
+  /** 本笔变动落入的库存状态：UNRESTRICTED / QC / BLOCKED */
+  stockStatus?: string
   transTime?: string
   createdTime?: string
 }
 
-export function listStocks(params: { pageNum: number; pageSize: number; materialId?: number; warehouseId?: number }) {
+export function listStocks(params: {
+  pageNum: number; pageSize: number; materialId?: number; warehouseId?: number; stockStatus?: string
+}) {
   return request.get('/v1/inventory/stocks', { params })
 }
 
@@ -148,4 +157,57 @@ export function approveTransfer(id: number) {
 
 export function deleteTransfer(id: number) {
   return request.delete(`/v1/inventory/transfers/${id}`)
+}
+
+// ---------------- 库存状态转移（M14） ----------------
+
+export interface InvStatusTransfer {
+  id?: number
+  docNo?: string
+  status?: string
+  fromStatus?: string
+  toStatus?: string
+  auditorId?: number
+  auditTime?: string
+  createdTime?: string
+  remark?: string
+}
+
+export interface InvStatusTransferItem {
+  id?: number
+  transferId?: number
+  lineNo?: number
+  materialId?: number
+  warehouseId?: number
+  quantity?: number
+  materialCode?: string
+  materialName?: string
+  warehouseName?: string
+  /** 源状态当前数量（服务端回填，不落库） */
+  sourceQty?: number
+}
+
+export function listStockTransfers(params: {
+  pageNum: number; pageSize: number; keyword?: string; status?: string; fromStatus?: string; toStatus?: string
+}) {
+  return request.get('/v1/inventory/stock-transfers', { params })
+}
+
+export function getStockTransfer(id: number) {
+  return request.get(`/v1/inventory/stock-transfers/${id}`)
+}
+
+export function createStockTransfer(data: {
+  fromStatus: string; toStatus: string; remark?: string;
+  items: { materialId: number; warehouseId: number; quantity: number }[]
+}) {
+  return request.post('/v1/inventory/stock-transfers', data)
+}
+
+export function approveStockTransfer(id: number) {
+  return request.post(`/v1/inventory/stock-transfers/${id}/approve`)
+}
+
+export function deleteStockTransfer(id: number) {
+  return request.delete(`/v1/inventory/stock-transfers/${id}`)
 }

@@ -435,3 +435,16 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 验收：`mvn clean package` 76 tests 全绿（新增 `InvoiceVerificationTest` 4 用例：按行开票累加与作废回退 / 行级超开被拒 / 预置 98 再开 5 触发条件更新失败回滚 / 老总额流程仍可用且总额与明细不一致报错）；真机 `RK20261217-001`（50 件 @3.2 → 应付 160）按行开 30 → 96 元，订单行 `received 150 / invoiced 30`，超开 25 被拒「剩余 20.0000」，作废后行级归零
 - 浏览器回归发现两个只看接口发现不了的前端 bug，均已修：① 登记弹窗根本打不开——`el-input-number` 的 `:max="selectedRemaining"` 在未选单据时为 0，`min=0.01 > max=0` 让 Element Plus 在渲染期抛错、整个 dialog 渲染中断；改为 `:max="x > 0 ? x : undefined"`（`Receivable`/`Payable` 同款一并修）。② 详情抽屉明细永不显示——`openDetail(row)` 只用列表行数据，`items` 一直是空；改为抽屉先开、再 `getInvoice(id)` 合并（失败静默丢明细）。顺带按行登记时弹窗加宽到 940px（5 列在 520px 里被裁）、采购订单详情抽屉 600→820px（8 列放不下）
 - 回归结果：登记（带出已开 24 / 填 12 / 行合计 38.40）→ 草稿 `JX20261217-009` → 详情明细 1 行 → 界面开票成功 → 订单明细「已开票 48.00」、开票进度「已入库 ¥480.00 / 已开票 ¥253.60 部分开票」，`pageerror` / `console.error` / 接口 `code≠0` 全为 0
+
+## 2026-12-17 · 库存状态维度（M14，ERP，V28）
+
+设计：`docs/stock-status-design.md`。此前 `inv_transaction.quality_status`（V21）只是流水标记，不合格品照样进可用库存，出库照样能领走——等于「质检」只贴在记录上，没落到库存维度。本次把库存拆成 SAP 式三状态：**非限制使用 / 质检库存 / 冻结库存**，对标 SAP `MARD`（`LABST`/`INSME`/`SPEME` + `MBEW` 一份成本）、Oracle 的 locator/status、用友金蝶的「库存状态」。
+
+- 建模范式的选择：**列式**而不是行式。`inv_stock` 仍是「物料 + 仓库 + 批次」一行，加 `qc_qty` / `blocked_qty` 两列，`quantity` 语义收窄为非限制使用。理由：SAP `MARD` 本身就是一行三列、成本在 `MBEW` 全局一份；列式天然保证「同一物料仓只有一份成本」，不用跨状态同步 `cost_price`（Odoo 那种 QC location 行式模型一旦漏同步就漂移）。代价是盘点到质检库存这类需求要另设计（列进「不做项」）
+- V28：`inv_stock` + `qc_qty`/`blocked_qty`；`inv_transaction` + `stock_status`；`inv_stock_daily` + 两列；新表 `inv_status_transfer` / `inv_status_transfer_item`；权限 `inv:status`（122，parent 70）+ `:edit` / `:delete` / `:audit`（123–125，ADMIN 授权沿用 `MAX(id)+p.id` 幂等写法）
+- `InventoryService`：`increase` 收敛成 10 参版本（QualityTag + stockStatus），只把 `UNQUALIFIED` 判进质检库存（`UNINSPECTED` 不隔离，否则采购入库、开放平台入库等既有调用点行为全变）；移动加权成本的分母改成三状态总量；`decrease` 仍只吃非限制，报错文案补「另有质检库存 X、冻结库存 Y 不可用，需先做库存状态转移」——比干巴巴的「库存不足」可操作
+- 状态转移：`InvStockMapper.moveStatusQty` 一条 SQL 条件更新「源列减、目标列加、version+1」，`WHERE 源列 >= qty`，列名只来自白名单（`quantity`/`qc_qty`/`blocked_qty`），更新 0 行抛 30001；每个方向写两条镜像流水（`UN_TO_QC` 出 + 入），`balance_qty` 记「被变动那个状态变动后的余量」。方向白名单六向，同状态 30002
+- 验收：`mvn clean package` **81 tests 全绿**（新增 `StockStatusTest` 5 用例：不合格入质检、混合入库共用成本、出库不可动用质检、QC→非限制对调数量且成本不变、方向/超量/并发守卫）
+- 真机（18080 + 开发库）：V28 成功迁移；`ST20261217-001` 非限制 12 → 质检 2（台账 10/2）；`ST-002` 放行回 12/0；全量转质检后再 `stock/adjust OUT 1` 报「库存不足：可用 0，需要 1（另有质检库存 12、冻结库存 0 不可用，需先做库存状态转移）」；流水成对出现 `UN_TO_QC -12/+12`、`QC_TO_UN -12/+12`
+- 浏览器回归（Edge headless）：台账 11 列（可用量/质检/冻结）＋「有质检库存」筛选命中 1 行＋行内「转移」带参跳到状态转移页并自动预填物料仓库＋保存草稿 `ST-010`＋审核生效＋详情抽屉＋回台账 qc 归零，`pageerror` / `console.error` / 接口 `code≠0` 全为 0
+- 顺带修一个全站样式缺陷：`theme.css` 里 `.el-dialog__headerbtn { top: 50% }` 是相对 `.el-dialog`（不是 header）定位，关闭按钮一直浮在弹窗垂直中部；改成 `top: 8px` 后所有弹窗的 ✕ 回到页眉右侧

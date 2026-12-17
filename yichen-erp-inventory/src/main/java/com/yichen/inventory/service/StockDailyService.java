@@ -46,7 +46,7 @@ public class StockDailyService {
     public void capture(LocalDate date, Long materialId) {
         try {
             BigDecimal[] totals = totalsOf(materialId);
-            upsert(materialId, date, totals[0], totals[1], true);
+            upsert(materialId, date, totals[0], totals[1], totals[2], totals[3], true);
         } catch (Exception e) {
             log.warn("库存日结快照捕获失败 material={} date={}: {}", materialId, date, e.getMessage());
         }
@@ -86,6 +86,8 @@ public class StockDailyService {
                         .thenComparing(InvTransaction::getId, Comparator.nullsLast(Comparator.naturalOrder())));
 
                 BigDecimal qty = BigDecimal.ZERO;
+                BigDecimal qc = BigDecimal.ZERO;
+                BigDecimal blocked = BigDecimal.ZERO;
                 BigDecimal value = BigDecimal.ZERO;
                 for (InvTransaction tx : list) {
                     LocalDateTime t = tx.getCreatedTime();
@@ -93,17 +95,21 @@ public class StockDailyService {
                     LocalDate d = t.toLocalDate();
                     BigDecimal q = nz(tx.getQuantity());
                     BigDecimal c = nz(tx.getCostAmount());
-                    // 出库流水 quantity 为负，金额按符号扣减；入库/盘盈正向增加
-                    qty = qty.add(q);
+                    // 数量按库存状态分别累加；金额按符号扣减（出库为负、入库/盘盈为正），三状态共同承担成本
+                    switch (statusOf(tx)) {
+                        case "QC" -> qc = qc.add(q);
+                        case "BLOCKED" -> blocked = blocked.add(q);
+                        default -> qty = qty.add(q);
+                    }
                     value = value.add(q.signum() < 0 ? c.negate() : c);
                     if (!d.isBefore(from) && !d.isAfter(to)) {
-                        if (upsert(materialId, d, qty, value, false)) inserted++;
+                        if (upsert(materialId, d, qty, qc, blocked, value, false)) inserted++;
                     }
                 }
                 // 区间期初：若区间首日之前无快照，补一条"截至首日前"的结存，供前向填充取初值
                 if (!txs.isEmpty()) {
                     BigDecimal[] init = initialBalances(list, from);
-                    if (upsert(materialId, from, init[0], init[1], false)) inserted++;
+                    if (upsert(materialId, from, init[0], init[1], init[2], init[3], false)) inserted++;
                 }
             }
         } catch (Exception ex) {
@@ -112,40 +118,59 @@ public class StockDailyService {
         return inserted;
     }
 
-    /** 截至 from 当天零点前的结存（流水按时间顺序累加至 from 之前） */
+    /** 截至 from 当天零点前的结存：[非限制, 质检, 冻结, 金额] */
     private BigDecimal[] initialBalances(List<InvTransaction> list, LocalDate from) {
         BigDecimal qty = BigDecimal.ZERO;
+        BigDecimal qc = BigDecimal.ZERO;
+        BigDecimal blocked = BigDecimal.ZERO;
         BigDecimal value = BigDecimal.ZERO;
         for (InvTransaction tx : list) {
             LocalDateTime t = tx.getCreatedTime();
             if (t == null || !t.toLocalDate().isBefore(from)) break;
             BigDecimal q = nz(tx.getQuantity());
             BigDecimal c = nz(tx.getCostAmount());
-            qty = qty.add(q);
+            switch (statusOf(tx)) {
+                case "QC" -> qc = qc.add(q);
+                case "BLOCKED" -> blocked = blocked.add(q);
+                default -> qty = qty.add(q);
+            }
             value = value.add(q.signum() < 0 ? c.negate() : c);
         }
-        return new BigDecimal[]{qty, value};
+        return new BigDecimal[]{qty, qc, blocked, value};
     }
 
-    /** 读某物料当前跨仓结存：[数量, 金额] */
+    /** 老流水没有 stock_status（默认 UNRESTRICTED），空值一律按非限制处理 */
+    private static String statusOf(InvTransaction tx) {
+        return tx.getStockStatus() == null || tx.getStockStatus().isBlank()
+                ? InventoryService.STATUS_UNRESTRICTED : tx.getStockStatus();
+    }
+
+    /** 读某物料当前跨仓结存：[非限制, 质检, 冻结, 金额]，金额按三状态总量计价 */
     private BigDecimal[] totalsOf(Long materialId) {
         List<InvStock> stocks = stockMapper.selectList(new LambdaQueryWrapper<InvStock>()
                 .eq(InvStock::getMaterialId, materialId));
         BigDecimal qty = BigDecimal.ZERO;
+        BigDecimal qc = BigDecimal.ZERO;
+        BigDecimal blocked = BigDecimal.ZERO;
         BigDecimal value = BigDecimal.ZERO;
         for (InvStock s : stocks) {
             BigDecimal q = nz(s.getQuantity());
+            BigDecimal qcQ = nz(s.getQcQty());
+            BigDecimal blQ = nz(s.getBlockedQty());
             qty = qty.add(q);
-            value = value.add(q.multiply(nz(s.getCostPrice())));
+            qc = qc.add(qcQ);
+            blocked = blocked.add(blQ);
+            value = value.add(q.add(qcQ).add(blQ).multiply(nz(s.getCostPrice())));
         }
-        return new BigDecimal[]{qty, value};
+        return new BigDecimal[]{qty, qc, blocked, value};
     }
 
     /**
      * 写入快照。overwrite=true 时刷新结存（变动捕获）；false 时已存在则跳过（历史回补不覆盖精确值）。
      * @return 是否实际新增/更新
      */
-    private boolean upsert(Long materialId, LocalDate date, BigDecimal qty, BigDecimal value, boolean overwrite) {
+    private boolean upsert(Long materialId, LocalDate date, BigDecimal qty, BigDecimal qc, BigDecimal blocked,
+                           BigDecimal value, boolean overwrite) {
         InvStockDaily existing = dailyMapper.selectOne(new LambdaQueryWrapper<InvStockDaily>()
                 .eq(InvStockDaily::getMaterialId, materialId)
                 .eq(InvStockDaily::getStatDate, date)
@@ -155,12 +180,16 @@ public class StockDailyService {
             row.setMaterialId(materialId);
             row.setStatDate(date);
             row.setQuantity(qty);
+            row.setQcQty(qc);
+            row.setBlockedQty(blocked);
             row.setStockValue(value.setScale(4, BigDecimal.ROUND_HALF_UP));
             dailyMapper.insert(row);
             return true;
         }
         if (overwrite) {
             existing.setQuantity(qty);
+            existing.setQcQty(qc);
+            existing.setBlockedQty(blocked);
             existing.setStockValue(value.setScale(4, BigDecimal.ROUND_HALF_UP));
             dailyMapper.updateById(existing);
         }

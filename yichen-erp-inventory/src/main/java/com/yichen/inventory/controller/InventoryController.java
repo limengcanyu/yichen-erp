@@ -38,10 +38,17 @@ public class InventoryController {
     public Result<IPage<InvStock>> stocks(@RequestParam(defaultValue = "1") long pageNum,
                                           @RequestParam(defaultValue = "20") long pageSize,
                                           @RequestParam(required = false) Long materialId,
-                                          @RequestParam(required = false) Long warehouseId) {
+                                          @RequestParam(required = false) Long warehouseId,
+                                          @RequestParam(required = false) String stockStatus) {
         LambdaQueryWrapper<InvStock> wrapper = new LambdaQueryWrapper<>();
         if (materialId != null) wrapper.eq(InvStock::getMaterialId, materialId);
         if (warehouseId != null) wrapper.eq(InvStock::getWarehouseId, warehouseId);
+        // 按库存状态筛选（M14）：默认全部；HAS_QC / HAS_BLOCKED 只看被隔离的库存
+        if ("HAS_QC".equals(stockStatus)) wrapper.gt(InvStock::getQcQty, BigDecimal.ZERO);
+        if ("HAS_BLOCKED".equals(stockStatus)) wrapper.gt(InvStock::getBlockedQty, BigDecimal.ZERO);
+        if ("RESTRICTED".equals(stockStatus)) {
+            wrapper.and(w -> w.gt(InvStock::getQcQty, BigDecimal.ZERO).or().gt(InvStock::getBlockedQty, BigDecimal.ZERO));
+        }
         wrapper.orderByDesc(InvStock::getUpdatedTime);
         return Result.ok(stockMapper.selectPage(new Page<>(pageNum, pageSize), wrapper));
     }

@@ -7,6 +7,11 @@
       <el-select v-model="warehouseId" placeholder="全部仓库" clearable style="width: 180px; margin-right: 12px" @change="load(1)">
         <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id!" />
       </el-select>
+      <el-select v-model="stockStatusFilter" placeholder="全部库存状态" clearable style="width: 170px; margin-right: 12px" @change="load(1)">
+        <el-option label="有质检库存" value="HAS_QC" />
+        <el-option label="有冻结库存" value="HAS_BLOCKED" />
+        <el-option label="有隔离库存（任一）" value="RESTRICTED" />
+      </el-select>
       <el-button @click="load(1)">查询</el-button>
       <el-button :type="warningOnly ? 'warning' : 'default'" @click="toggleWarning">
         {{ warningOnly ? '显示全部' : '只看预警' }}
@@ -20,14 +25,19 @@
     </div>
 
     <el-table :data="stocks" v-loading="loading" border>
-      <el-table-column label="物料" min-width="200">
+      <el-table-column label="物料" min-width="190">
         <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
       </el-table-column>
-      <el-table-column label="仓库" min-width="120">
+      <el-table-column label="仓库" min-width="110">
         <template #default="{ row }">{{ warehouseMap[row.warehouseId] || row.warehouseId }}</template>
       </el-table-column>
-      <el-table-column prop="batchNo" label="批次" width="100" />
-      <el-table-column label="可用数量" width="120" align="right">
+      <el-table-column prop="batchNo" label="批次" width="85" />
+      <el-table-column label="可用量" width="95" align="right">
+        <template #header>
+          <el-tooltip content="非限制使用库存（SAP LABST），可直接出库" placement="top">
+            <span>可用量</span>
+          </el-tooltip>
+        </template>
         <template #default="{ row }">
           <span :style="{ color: isWarning(row) ? '#f56c6c' : '' , fontWeight: isWarning(row) ? 600 : 400 }">
             {{ $qty(row.quantity || 0) }}
@@ -35,21 +45,39 @@
           <el-tag v-if="isWarning(row)" type="danger" size="small" style="margin-left: 4px">低库存</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="安全库存" width="110" align="right">
+      <el-table-column label="质检库存" width="95" align="right">
+        <template #default="{ row }">
+          <span :style="{ color: Number(row.qcQty || 0) > 0 ? '#e6a23c' : '' }">
+            {{ Number(row.qcQty || 0) > 0 ? $qty(row.qcQty) : '-' }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="冻结库存" width="95" align="right">
+        <template #default="{ row }">
+          <span :style="{ color: Number(row.blockedQty || 0) > 0 ? '#f56c6c' : '' }">
+            {{ Number(row.blockedQty || 0) > 0 ? $qty(row.blockedQty) : '-' }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="安全库存" width="85" align="right">
         <template #default="{ row }">{{ $qty(row.safetyQty || 0) }}</template>
       </el-table-column>
-      <el-table-column label="锁定数量" width="110" align="right">
+      <el-table-column label="锁定数量" width="85" align="right">
         <template #default="{ row }">{{ $qty(row.lockedQty || 0) }}</template>
       </el-table-column>
-      <el-table-column label="成本单价" width="120" align="right">
+      <el-table-column label="成本单价" width="105" align="right">
         <template #default="{ row }">¥ {{ $price(row.costPrice || 0) }}</template>
       </el-table-column>
-      <el-table-column label="库存金额" width="130" align="right">
-        <template #default="{ row }">¥ {{ $money((Number(row.quantity || 0) * Number(row.costPrice || 0))) }}</template>
+      <el-table-column label="库存金额" width="115" align="right">
+        <template #default="{ row }">¥ {{ $money(totalQty(row) * Number(row.costPrice || 0)) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="100" fixed="right">
+      <el-table-column label="操作" width="150" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openTx(row)">流水</el-button>
+          <el-button
+            v-if="hasPerm('inv:status:edit')"
+            link type="warning" @click="goStatusTransfer(row)"
+          >转移</el-button>
         </template>
       </el-table-column>
       <template #empty>
@@ -136,6 +164,15 @@
         <el-table-column label="来源" min-width="140">
           <template #default="{ row }">{{ row.bizNo || row.bizType || '-' }}</template>
         </el-table-column>
+        <el-table-column label="库存状态" width="100">
+          <template #default="{ row }">
+            <el-tag v-if="row.stockStatus && row.stockStatus !== 'UNRESTRICTED'" size="small"
+                    :type="row.stockStatus === 'QC' ? 'warning' : 'danger'">
+              {{ row.stockStatus === 'QC' ? '质检' : '冻结' }}
+            </el-tag>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
         <el-table-column label="质量" width="110">
           <template #default="{ row }">
             <el-tooltip v-if="row.qualityStatus" :content="row.inspectionNo ? `检验单 ${row.inspectionNo}` : '无检验单'">
@@ -169,6 +206,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { materialApi, type BaseData } from '@/api/base'
@@ -194,6 +232,7 @@ const QUALITY_TAGS: Record<string, { label: string; type: 'success' | 'warning' 
   UNINSPECTED: { label: '未检验', type: 'info' }
 }
 
+const router = useRouter()
 const userStore = useUserStore()
 function hasPerm(code?: string) {
   return userStore.hasPermission(code!)
@@ -212,7 +251,7 @@ const loading = ref(false)
 const exporting = ref(false)
 const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = useListQuery({
   // 物料/仓库 ID 是雪花 ID，超过 JS 安全整数，必须按字符串收发
-  filters: { materialId: 'string', warehouseId: 'string', warn: 'boolean' }
+  filters: { materialId: 'string', warehouseId: 'string', warn: 'boolean', stockStatus: 'string' }
 })
 
 /** 筛选控件继续用原有变量名，内部读写 URL 同步的 filters，模板与逻辑都不必改 */
@@ -223,6 +262,10 @@ const materialId = computed<any>({
 const warehouseId = computed<any>({
   get: () => filters.warehouseId,
   set: value => { filters.warehouseId = value }
+})
+const stockStatusFilter = computed<any>({
+  get: () => filters.stockStatus,
+  set: value => { filters.stockStatus = value }
 })
 const warningOnly = computed<boolean>({
   get: () => filters.warn === true,
@@ -253,8 +296,10 @@ async function load(page = 1) {
       pageNum: pageNum.value,
       pageSize: pageSize.value,
       materialId: materialId.value,
-      warehouseId: warehouseId.value
+      warehouseId: warehouseId.value,
+      stockStatus: stockStatusFilter.value || undefined
     }
+    // 预警只看「可用（非限制）」口径，故不叠加库存状态筛选
     const data = (warningOnly.value
       ? await listWarnings({ pageNum: params.pageNum, pageSize: params.pageSize, warehouseId: params.warehouseId })
       : await listStocks(params)) as any
@@ -272,7 +317,10 @@ async function exportCsv() {
   exporting.value = true
   try {
     const { rows, truncated } = await collectAll<InvStock>((pageNum, pageSize) => {
-      const params = { pageNum, pageSize, materialId: materialId.value, warehouseId: warehouseId.value }
+      const params = {
+        pageNum, pageSize, materialId: materialId.value, warehouseId: warehouseId.value,
+        stockStatus: stockStatusFilter.value || undefined
+      }
       return (warningOnly.value
         ? listWarnings({ pageNum, pageSize, warehouseId: params.warehouseId })
         : listStocks(params)) as any
@@ -281,11 +329,13 @@ async function exportCsv() {
       { title: '物料', value: row => materialMap.value[row.materialId!] || row.materialId },
       { title: '仓库', value: row => warehouseMap.value[row.warehouseId!] || row.warehouseId },
       { title: '批次', value: row => row.batchNo || '' },
-      { title: '可用数量', value: row => row.quantity ?? 0, digits: 2 },
+      { title: '可用（非限制）', value: row => row.quantity ?? 0, digits: 2 },
+      { title: '质检库存', value: row => row.qcQty ?? 0, digits: 2 },
+      { title: '冻结库存', value: row => row.blockedQty ?? 0, digits: 2 },
       { title: '锁定数量', value: row => row.lockedQty ?? 0, digits: 2 },
       { title: '安全库存', value: row => row.safetyQty ?? 0, digits: 2 },
       { title: '成本单价', value: row => row.costPrice ?? 0, digits: 4 },
-      { title: '库存金额', value: row => Number(row.quantity ?? 0) * Number(row.costPrice ?? 0), digits: 2 }
+      { title: '库存金额', value: row => totalQty(row) * Number(row.costPrice ?? 0), digits: 2 }
     ]
     downloadCsv(stampedName('库存台账'), toCsv(columns, rows))
     ElMessage.success(truncated ? `已导出 ${rows.length} 行（超出单次上限，余下未导出）` : `已导出 ${rows.length} 行`)
@@ -294,6 +344,19 @@ async function exportCsv() {
   } finally {
     exporting.value = false
   }
+}
+
+/** 三状态总量：质检与冻结也是本企业的存货，金额要一起算 */
+function totalQty(row: InvStock) {
+  return Number(row.quantity || 0) + Number(row.qcQty || 0) + Number(row.blockedQty || 0)
+}
+
+/** 带物料/仓库跳到状态转移单，新单自动预填一行 */
+function goStatusTransfer(row: InvStock) {
+  router.push({
+    path: '/inventory/status-transfers',
+    query: { materialId: String(row.materialId), warehouseId: String(row.warehouseId) }
+  })
 }
 
 function isWarning(row: InvStock) {

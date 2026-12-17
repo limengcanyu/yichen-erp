@@ -28,7 +28,12 @@ public class InvStockDaily implements Serializable {
 
     private Long materialId;
     private LocalDate statDate;
+    /** 日终结存数量（非限制使用库存，跨仓合计） */
     private BigDecimal quantity;
+    /** 日终结存质检库存（跨仓合计，不计入可用量） */
+    private BigDecimal qcQty;
+    /** 日终结存冻结库存（跨仓合计，不计入可用量） */
+    private BigDecimal blockedQty;
     private BigDecimal stockValue;
 
     @TableField(fill = com.baomidou.mybatisplus.annotation.FieldFill.INSERT)
