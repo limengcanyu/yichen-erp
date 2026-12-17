@@ -448,3 +448,16 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 真机（18080 + 开发库）：V28 成功迁移；`ST20261217-001` 非限制 12 → 质检 2（台账 10/2）；`ST-002` 放行回 12/0；全量转质检后再 `stock/adjust OUT 1` 报「库存不足：可用 0，需要 1（另有质检库存 12、冻结库存 0 不可用，需先做库存状态转移）」；流水成对出现 `UN_TO_QC -12/+12`、`QC_TO_UN -12/+12`
 - 浏览器回归（Edge headless）：台账 11 列（可用量/质检/冻结）＋「有质检库存」筛选命中 1 行＋行内「转移」带参跳到状态转移页并自动预填物料仓库＋保存草稿 `ST-010`＋审核生效＋详情抽屉＋回台账 qc 归零，`pageerror` / `console.error` / 接口 `code≠0` 全为 0
 - 顺带修一个全站样式缺陷：`theme.css` 里 `.el-dialog__headerbtn { top: 50% }` 是相对 `.el-dialog`（不是 header）定位，关闭按钮一直浮在弹窗垂直中部；改成 `top: 8px` 后所有弹窗的 ✕ 回到页眉右侧
+
+## 2026-12-17 · 质检判定自动放行（M15，ERP+MES，无迁移）
+
+设计：`docs/stock-release-design.md`。M14 把质检库存做成库存维度后，放行还得人工开状态转移单——MES 已经判定合格了，ERP 还挂着一堆质检库存等人点按钮。本次补齐断点，对标 SAP QM 的 UD（使用决定）+ 移动类型 321/343/344、Oracle 的 quality status 变更、用友金蝶的「质检转可用」。**整批放行**（不按抽样数量拆分），自动单 `auditor_id` 留空靠 remark 追溯。
+
+- 时序论证（设计文档第 3 章，前置依赖）：MES 完工回写 `WO_COMPLETED` 会调 `QualityFinishedGoodsPort.resolve` 取该工单最新 `CONFIRMED` 检验单（优先 `FINAL`）的判定，`PASS→QUALIFIED / CONCESSION / FAIL→UNQUALIFIED`，取不到才 `UNINSPECTED`。所以「先判定后完工」时 ERP 直接落非限制，UD 到达时接口 SKIP 是正确的；**谁把 `resolve` 改成固定返回 `UNINSPECTED`，SKIP 就变永久滞留**
+- 接口：`POST /api/v1/open/v1/inventory/quality-release`（`SCOPE_inventory:write`），入参 `idempotencyKey / externalNo(工单号) / inspectionNo / decision(PASS|CONCESSION|FAIL) / remark`；返回 `bizNo(ST 单号) / fromStatus / toStatus / quantity / balanceQty / skipped / reason / idempotent`
+- 定位与数量：按 `biz_no=externalNo AND trans_type='MES_IN' AND quantity>0` 取最近入库流水拿物料仓库，再 `getStock(materialId, warehouseId)` 取**该状态当前余量**整批搬（不搬入库流水数量）；目标状态 `FAIL→BLOCKED`，其余 `UNRESTRICTED`；源状态按 `QC → UNRESTRICTED → BLOCKED` 顺序取第一个有余量的
+- 幂等：`UD:{检验单号}`；把原先长在 `OpenApiWriteService` 里的 ~60 行幂等逻辑抽成 `OpenApiIdempotencySupport`（`requireContext / validateKey / begin / isReplay / cachedAs / markSuccess / nextDocNo`），4 个写接口共用一份实现；`begin` 多一个 remark 参数（`OpenApiQualityTagTest` 断言幂等记录 remark 含「让步接收」，抽取时漏掉过一次）
+- 跳过语义：无入库流水、已在目标状态 → `skipped=true` + reason，**并按成功写幂等缓存**，避免 MES 把它当失败重试到 DEAD
+- 验收：`mvn clean package` **88 tests 全绿**（新增 `QualityReleaseTest` 7 用例：复检放行 QC→UN、判 FAIL 冻结、已在目标状态 skip、无流水 skip、幂等重放/改判定 40001/skip 也缓存、冻结后复检 BLOCK→UN、非法判定与空余量）
+- 真机（18080 + 开发库，MES 18081 实时投递）：不合格入库 5 → 判 PASS → `ST20261217-011` QC→UN 5 件、台账 17/0/0、自动单 `auditor_id` 空 + 备注含检验单号；同键重放 `idempotent=true`；同键改判 FAIL 报 `40001`；合格入库后判 PASS 返回 `skipped=已处于非限制库存`；判 FAIL 得 `ST20261217-012` QC→BLOCKED 4 件。MES 全链路：检验单 `QI202612170001` 判定 PASS → 确认 → `sys_outbox` `INSPECTION_DECIDED` NEW → SENT（`bizNo=ST20261217-013, QC→UNRESTRICTED, qty=6.0`）→ ERP 台账 6/0/0
+- 浏览器回归（Edge headless）：ERP 状态转移页三张自动单备注都带检验单号与判定、详情抽屉转出/转入状态正确；MES 事件投递页 `INSPECTION_DECIDED` 显示「已投递 / 0 次重试 / ST 单号」、详情含载荷；`pageerror` / `console.error` / 接口 `code≠0` 全为 0

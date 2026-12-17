@@ -304,7 +304,8 @@ public class InventoryService {
         };
     }
 
-    static BigDecimal statusQty(InvStock stock, String status) {
+    /** 取台账某个库存状态的数量；public 供开放平台（不同包）判断放行方向用 */
+    public static BigDecimal statusQty(InvStock stock, String status) {
         return switch (normalizeStatus(status)) {
             case STATUS_QC -> nz(stock.getQcQty());
             case STATUS_BLOCKED -> nz(stock.getBlockedQty());

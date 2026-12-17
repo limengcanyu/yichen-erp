@@ -1,10 +1,13 @@
 package com.yichen.openapi.controller;
 
 import com.yichen.common.Result;
+import com.yichen.openapi.dto.QualityReleaseRequest;
+import com.yichen.openapi.dto.QualityReleaseResponse;
 import com.yichen.openapi.dto.RequisitionWriteRequest;
 import com.yichen.openapi.dto.RequisitionWriteResponse;
 import com.yichen.openapi.dto.StockWriteRequest;
 import com.yichen.openapi.dto.StockWriteResponse;
+import com.yichen.openapi.service.OpenApiQualityReleaseService;
 import com.yichen.openapi.service.OpenApiRequisitionService;
 import com.yichen.openapi.service.OpenApiWriteService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -23,6 +26,7 @@ public class OpenApiWriteController {
 
     private final OpenApiWriteService writeService;
     private final OpenApiRequisitionService requisitionService;
+    private final OpenApiQualityReleaseService qualityReleaseService;
 
     /** MES 工单完工入库 */
     @PostMapping("/inventory/inbound")
@@ -40,6 +44,17 @@ public class OpenApiWriteController {
                                                HttpServletRequest request) {
         return Result.ok(writeService.write(appKey(request), OpenApiWriteService.API_OUTBOUND,
                 req, bodyHash(request)));
+    }
+
+    /**
+     * 质检判定回写：MES 检验单确认后按判定自动搬库存状态
+     * （合格/让步 → 非限制，不合格 → 冻结），无需仓库再手开状态转移单
+     */
+    @PostMapping("/inventory/quality-release")
+    @PreAuthorize("hasAuthority('SCOPE_inventory:write')")
+    public Result<QualityReleaseResponse> qualityRelease(@RequestBody QualityReleaseRequest req,
+                                                         HttpServletRequest request) {
+        return Result.ok(qualityReleaseService.release(appKey(request), req, bodyHash(request)));
     }
 
     /** MES 净需求 → ERP 采购申请（请购单） */

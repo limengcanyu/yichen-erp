@@ -134,7 +134,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：72 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：88 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -191,6 +191,13 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - **明细表继承 `BaseEntity` 就要补全列，不只是 `status`**：`inv_status_transfer_item` 建表只写了业务列 + `status`，实体字段 `rowStatus` 映射 `row_status`、`BaseEntity.docNo` 映射 `doc_no`，测试直接 `column "row_status" does not exist`、`column "doc_no" does not exist`（与 V10 补 `status`、V20 补 `sys_org.doc_no` 同一个坑）。建明细表时逐列对 `BaseEntity`：`id/tenant_id/doc_no/status/version/created_*/updated_*/deleted/remark`，业务列另计
 - **`.el-dialog__headerbtn { top: 50% }` 是相对 `.el-dialog` 定位，不是相对 header**：全站弹窗的关闭 ✕ 因此一直浮在弹窗垂直中部（看着像明细表右上角多了个叉）。改成 `top: 8px`（header 高约 50px、按钮 34px）后回到页眉右侧。以后改 Element 组件定位先确认 `position: relative` 的祖先是谁
 - **新增列表列要先算总宽**：库存台账加 2 列后 11 列在 1500px 视口下被 `fixed="right"` 操作列盖住「库存金额」，表现为「金额显示成 ¥ 6.0」。要么压列宽（批次 85、状态列 95），要么把行操作文案缩短（「状态转移」→「转移」）；别等用户来说
+- **自动单据不落 `auditor_id` 就别硬塞系统账号**：M15 的质量放行转移单是「系统代审」，`auditor_id` 留空 + `audit_time` 有值 + remark 记「MES 检验单 X 判定 Y 自动放行」，审计靠备注回溯。硬塞 0 或管理员 id 会让「谁审的」这个问题给出错误答案
+- **状态转移的数量必须取台账当前余量，不能搬入库流水数量**：入库后可能已手工部分转移，按历史流水量搬会超量（30001）或留残量。放行接口一律 `getStock` → 该状态余量 → 整批搬
+- **「跳过」是成功而不是失败**：质检判定可能早于完工入库（此时 ERP 尚未入库，或入库时 `QualityFinishedGoodsPort.resolve` 已读到判定直接落非限制）。放行接口对「无入库流水 / 已在目标状态」返回 `skipped=true`，并且**照样把幂等记录标成功**——否则 MES 会当失败重试到 DEAD
+- **跨模块的 topic 字面量宁写死别反向依赖**：MES `quality` 模块发 `INSPECTION_DECIDED` 时不能在 quality 里 import `openapi.OutboxDispatcher`（会造成模块环），用私有常量 + 注释指向 dispatcher，dispatcher 侧白名单是兜底
+- **`OutboxDispatcher` 的 `finally { TenantContext.clear() }` 会连带清掉测试线程的租户**：`@Test` 里 `dispatch()` 之后直接查 outbox 会被租户拦截器过滤成 `tenant_id=0` 查出 0 条，断言前必须重新 `TenantContext.setTenantId(1L)`
+- **`-Dtest` 跑多个测试类要用逗号**：`-Dtest=A,B`；写 `A+B` 不报错但静默跑 0 个用例，绿色通过是假象
+
 - **Docker Desktop 磁盘满会让 Flyway 迁移失败且报错藏在深层 cause**：`Migration of schema "public" to version "28" failed! ... ERROR: could not extend file ...: No space left on device`，外层只显示 Tomcat 起不来 / `UnsatisfiedDependencyException`。`docker builder prune -f` + `docker image prune -f` 能回收 8GB 左右（卷 30GB 可回收但属用户数据，别动）；清理后重启应用即可正常迁移
 
 **待办清单（体验 / 工程加固，2026-12-15）：**
@@ -216,6 +223,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - [x] 采购到开票追溯（M12-K-A，无迁移）：订单侧 `receivedAmount/invoicedAmount/invoiceStatus` 三个展示字段 + `invoiceStatus` 筛选；发票侧 `purchaseOrderNo` 回填与两跳筛选；`common.spi.PurchaseOrderTrace` + `ObjectProvider` 解 finance→purchase 反向依赖（72 tests，浏览器回归通过）
 - [x] 发票校验 / 行级三单匹配（M12-K-B，V27）：新表 `fin_invoice_item` + `purchase_receive_item.invoiced_qty`；`common.spi.PurchaseReceiveTrace`（purchase 实现，finance 用 `ObjectProvider` 可选注入）提供「可开票行 / 订单行已开票 / 加减已开票数量」；发票可按入库行登记（行数量 ≤ 剩余、单价缺省取入库价、头金额由行汇总），开票累加、作废回退，条件更新兜并发；前端登记弹窗「按入库行登记」开关 + 可编辑行表、发票详情明细表、采购订单明细「已开票」列（76 tests，浏览器回归通过）
 - [x] 库存状态维度（M14，V28）：`inv_stock` 拆非限制 / 质检 / 冻结三列（对标 SAP `MARD` 的 LABST/INSME/SPEME，成本仍一份），`inv_transaction.stock_status` 记录每笔落在哪个状态，`inv_stock_daily` 分状态留量；新表 `inv_status_transfer(_item)` 承载六个方向的转移单（单号 `ST`+日期+流水，草稿→审核，条件更新兜并发，每次转移写两条镜像流水）；`InventoryService.increase` 收敛到 10 参、只把 `UNQUALIFIED` 判进质检库存，`decrease` 仍只吃非限制且报错点名「另有质检库存 X」。前端：台账加「可用量 / 质检库存 / 冻结库存」三列 + 库存状态筛选 + 行内「转移」带参跳转，新页 `/inventory/status-transfers`（81 tests）
+- [x] 质检判定自动放行（M15，无迁移）：开放平台 `POST /api/v1/open/v1/inventory/quality-release`（`SCOPE_inventory:write`），MES 判定落定后按「该工单最近一条 `MES_IN` 入库流水」定位物料仓库，把**质检余量**整批搬到非限制（PASS/CONCESSION）或冻结（FAIL），内部生成并自动审核 `ST` 状态转移单（`auditor_id` 留空、备注记检验单号与判定）；幂等键 `UD:{检验单号}`，幂等逻辑抽成 `OpenApiIdempotencySupport` 供 4 个写接口共用；无流水/已在目标状态返回 `skipped=true` 且同样缓存幂等；`statusQty` 改 public 供跨包判断方向（88 tests，MES 侧 178 tests，真机 + 浏览器回归通过）
 
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
