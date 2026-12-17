@@ -11,6 +11,7 @@ import com.yichen.finance.dto.ArapCreateRequest;
 import com.yichen.finance.dto.VoucherPostRequest;
 import com.yichen.finance.service.ArapService;
 import com.yichen.finance.service.FinanceService;
+import com.yichen.inventory.dto.BatchInfo;
 import com.yichen.inventory.service.InventoryService;
 import com.yichen.purchase.dto.ReceiveRequest;
 import com.yichen.purchase.dto.ReceiveResponse;
@@ -171,7 +172,12 @@ public class PurchaseReceiveService {
             item.setQuantity(reqItem.getQuantity());
             item.setPrice(orderItem.getPrice());
             item.setAmount(reqItem.getQuantity().multiply(orderItem.getPrice()));
-            item.setBatchNo(InventoryService.normalizeBatch(reqItem.getBatchNo()));
+            // 批次空值存 null（不归一成 DEFAULT）：null 表示「未指定批次」，明细才看得出这是默认桶入库
+            item.setBatchNo(StringUtils.hasText(reqItem.getBatchNo())
+                    ? InventoryService.normalizeBatch(reqItem.getBatchNo()) : null);
+            item.setSupplierBatchNo(reqItem.getSupplierBatchNo());
+            item.setProductionDate(reqItem.getProductionDate());
+            item.setExpiryDate(reqItem.getExpiryDate());
             item.setRemark(reqItem.getRemark());
             item.setRowStatus("NORMAL");
             receiveItemMapper.insert(item);
@@ -212,10 +218,13 @@ public class PurchaseReceiveService {
                 throw new BusinessException(ErrorCode.PARAM_ERROR,
                         "入库数量超过订单行未收数量（可收 " + ordered.subtract(received).toPlainString() + "）");
             }
-            // 增加库存（内部事务嵌套，共用外层事务）；批次为空落 DEFAULT 桶
+            // 增加库存（内部事务嵌套，共用外层事务）；带批次属性走 BatchInfo 重载，顺带建档（M16-C）
+            // 生产日期 / 失效日期 / 供应商批号落在档案上，FEFO 与过期守卫才有数据可用
             inventoryService.increase(item.getMaterialId(), receive.getWarehouseId(),
-                    InventoryService.normalizeBatch(item.getBatchNo()), item.getQuantity(),
-                    item.getPrice(), "PUR_IN", "PURCHASE_RECEIVE", receive.getId(), receive.getDocNo(),
+                    BatchInfo.of(item.getBatchNo(), item.getSupplierBatchNo(),
+                            item.getProductionDate(), item.getExpiryDate()),
+                    item.getQuantity(), item.getPrice(),
+                    "PUR_IN", "PURCHASE_RECEIVE", receive.getId(), receive.getDocNo(),
                     null, null);
             // 回写采购订单行已收数量
             BigDecimal newReceived = received.add(item.getQuantity());

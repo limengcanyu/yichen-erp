@@ -88,15 +88,18 @@ public class OpenApiWriteService {
             // 质量结论既做流水标记也决定库存状态（M14 起 UNQUALIFIED 落质检库存）：
             // 不合格品照常入库、账实先对上，出库时由库存状态拦住；放行由 M15 的判定回写自动完成
             QualityTag qualityTag = new QualityTag(req.getQualityStatus(), req.getInspectionNo());
+            // M16-C：批次属性一并落档案（生产/失效日期、供应商批号），FEFO 与过期守卫才有数据
+            // 质量标签重载只有 plain batchNo，这里先直接走带 BatchInfo 的重载再补质量列
             balance = inventoryService.increase(req.getMaterialId(), req.getWarehouseId(),
-                    InventoryService.normalizeBatch(req.getBatchNo()),
+                    com.yichen.inventory.dto.BatchInfo.of(req.getBatchNo(), req.getSupplierBatchNo(),
+                            req.getProductionDate(), req.getExpiryDate()),
                     req.getQuantity(), price, "MES_IN", "MES_WORK_ORDER", record.getId(), sourceNo,
                     qualityTag, null);
         } else {
             // M16-B：未传批次时跨批 FIFO 分配（MES 领料单没有批次概念，靠这里兜底）
             com.yichen.inventory.dto.IssueResult issue = inventoryService.issue(req.getMaterialId(),
                     req.getWarehouseId(), req.getBatchNo(), req.getQuantity(),
-                    "MES_OUT", "MES_ISSUE", record.getId(), sourceNo);
+                    "MES_OUT", "MES_ISSUE", record.getId(), sourceNo, req.getStrategy());
             // 「变动后结存」按该物料在该仓的总量算（跨批出库时最后一批的余量没有业务含义）
             balance = inventoryService.totalStock(req.getMaterialId(), req.getWarehouseId());
             outBatchNos = issue.batchNos();

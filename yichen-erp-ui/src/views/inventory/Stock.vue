@@ -34,7 +34,12 @@
       <el-table-column label="仓库" min-width="110">
         <template #default="{ row }">{{ warehouseMap[row.warehouseId] || row.warehouseId }}</template>
       </el-table-column>
-      <el-table-column prop="batchNo" label="批次" width="85" />
+      <el-table-column label="批次" width="95">
+        <template #default="{ row }">
+          <!-- 批次可点击：跳到批次档案看效期与正反向追溯（批次档案页按 keyword 筛选） -->
+          <el-button link type="primary" @click="goBatch(row.batchNo)">{{ row.batchNo }}</el-button>
+        </template>
+      </el-table-column>
       <el-table-column label="可用量" width="95" align="right">
         <template #header>
           <el-tooltip content="非限制使用库存（SAP LABST），可直接出库" placement="top">
@@ -360,6 +365,11 @@ function totalQty(row: InvStock) {
 }
 
 /** 带物料/仓库跳到状态转移单，新单自动预填一行 */
+function goBatch(batchNo?: string) {
+  if (!batchNo || batchNo === 'DEFAULT') return
+  router.push({ path: '/base/batches', query: { keyword: batchNo } })
+}
+
 function goStatusTransfer(row: InvStock) {
   router.push({
     path: '/inventory/status-transfers',

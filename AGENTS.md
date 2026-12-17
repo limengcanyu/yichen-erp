@@ -134,7 +134,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：106 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：119 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -205,6 +205,10 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - **同名 DTO 跨仓必须同步字段**：MES `StockWriteRequest` 与 ERP 同名类要一一对应，Jackson 默认忽略未知字段——少一个 `batchNo` 就是「签名通过、接口 200、数据丢失」，日志里一点痕迹都没有
 - **放行/转移这类「按物料仓库取台账」的地方，一旦多批次就必须按批次取**：`getStock(materialId, warehouseId)` 只代表 DEFAULT 桶，多批次场景下拿它算余量、定位转移对象，会把别的批次的量算进来。凡是从「入库流水」出发的动作，都用 `inbound.getBatchNo()` 定位台账行
 - **前端拿台账做「现有量」提示时，键要带批次**：按「物料+仓库」累加多批次会显示一个提交后必然 30001 的数字（`StatusTransfer.vue` 的 `refreshStockMap` 踩过）；键改成「物料+仓库+批次」，未填批次按 `DEFAULT`
+- **「按效期排序」不等于「效期优先」**：M16-C 首版 FEFO 写 `COALESCE(expiry_date,'9999-12-31') ASC`，只解决了「无效期排最后」，过期日期越早反而排得越前——真机出库 3 件、仓里 38 件效期正常货，系统却挑中了已过期批次，等于主动生成「发过期料」。正确语义是**先分三档再加策略**：效期内（0）→ 无效期（1）→ 过期/冻结（2，只能兜底被动用）。凡是「按某个日期字段优先」的需求，先问「这个字段为坏的极值（过期/空）应该排哪」
+- **批次列表 13 列 + `fixed="right"` 必然遮挡**（与「新增列表列要先算总宽」同因）：首版把「生产日期」「失效日期」「检验」「来源」都做成独立列，总宽超视口，`fixed` 操作列直接盖住「结存金额/来源」，只有截图才看得出来。收敛手法：成对日期合并两行（`line-height:1.5`）、低频信息移入详情抽屉、操作列给 `class-name` 后 `:deep(.op-col .el-button + .el-button){margin-left:8px}` 压间距，4 个文字按钮实测要 240px 才不换行
+- **`IssueResult.batchNos()` 是方法不是 getter**：`@Getter` 不会为 record 风格的方法生成 `getBatchNos()`，服务里读批次串必须 `batchNos()`；写成 getter 编译不过，别以为 Lombok 漏了
+
 - **`getStock` 用 `selectOne` 必须配 `LIMIT 1` + 固定排序**：唯一索引正常时只有一行，但历史库若真有重复行（早期手工 SQL/索引重建残留），无排序的 `LIMIT 1` 会随机返回，表现为「成本单价偶尔跳变」
 
 - **盘点守卫的判据是「有没有真实批次」，不是「DEFAULT 行在不在」**：DEFAULT 桶被扣空后行仍在表里（余量 0），按「`getStock == null` 才报错」判断会让「不指定批次」的盘点单照样建成，账面 0、实盘 N，审核就是整批货凭空盘盈（真机踩到，`countBatches > 0` 才报 10001）
@@ -238,12 +242,13 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - [x] 质检判定自动放行（M15，无迁移）：开放平台 `POST /api/v1/open/v1/inventory/quality-release`（`SCOPE_inventory:write`），MES 判定落定后按「该工单最近一条 `MES_IN` 入库流水」定位物料仓库，把**质检余量**整批搬到非限制（PASS/CONCESSION）或冻结（FAIL），内部生成并自动审核 `ST` 状态转移单（`auditor_id` 留空、备注记检验单号与判定）；幂等键 `UD:{检验单号}`，幂等逻辑抽成 `OpenApiIdempotencySupport` 供 4 个写接口共用；无流水/已在目标状态返回 `skipped=true` 且同样缓存幂等；`statusQty` 改 public 供跨包判断方向（88 tests，MES 侧 178 tests，真机 + 浏览器回归通过）
 - [x] 批次化库存写入（M16-A，V29）：`purchase_receive_item.batch_no` + `inv_status_transfer_item.batch_no` + `idx_inv_stock_batch`；`InventoryService` 全线加「带批次」重载（旧签名委托 `DEFAULT`，8 个既有调用点行为不变）、`normalizeBatch` 归一、`batchHint` 点名其它可用批次；采购入库明细带批、开放平台 `batchNo`、MES 完工回传 `productBatchNo` 落到 `batchNo`；状态转移按「物料+仓库+批次」去重与审核、质检放行按「入库流水批次」定位；批次内独立移动加权，开放平台无价时按批内成本沿用；前端台账批次模糊筛选（进 URL）+ 入库明细批次列 + 转移明细批次列/按批现有量（96 tests，真机 + 浏览器回归通过）
 - [x] 出库按批（M16-B，V30）：`sales_delivery_item` / `inv_transfer_item` / `inv_check_item` 加 `batch_no`（空 = 审核时自动分配）；`InventoryService.issue → IssueResult` 逐批扣减、每批一条流水、各按批成本，未指定批次 FIFO（DEFAULT 优先 → 建账最早 → id）；`lastOutCostAmount` → `outCostAmount`（跨批求和）；销售出库/调拨/盘点走 `issue`，调拨按分配结果逐批入目标仓，盘点未指定批次而该物料有真实批次报 10001；开放平台出库响应加 `batchNos`、`balanceQty` 改总量；前端三张单明细批次下拉 + 详情批次列（106 tests，真机 + 浏览器回归通过）
+- [x] 批次主数据与效期（M16-C，V31）：`base_batch` 档案（供应商批号 / 生产日期 / 失效日期 / 检验状态 / 冻结）+ 入库自动建档（只补空缺不覆盖人工值）+ 效期与冻结的出库守卫 + `FIFO`/`FEFO` 可选策略 + 批次追溯（正反向流水，零跨模块依赖）+ 新页 `/base/batches`（119 tests，真机 + 浏览器回归通过）。**分配顺序是三档优先级不是单纯排序**：效期内 → 无效期（DEFAULT/历史批）→ 过期或冻结垫底，后者只能当最后手段被动用
 
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
 **下一步（按顺序）：**
 
-> 批次能力已排为独立三期路线，见 `docs/batch-management-design.md`（A 录入侧 / B 出库侧 / C 主数据与效期）。**M16-A、M16-B 均已完成**：入库按批、台账按批、状态转移与质检放行按批、销售出库/调拨/盘点/开放平台出库全部按批（未指定批次走 FIFO）。**下一步 M16-C**：批次主数据（`base_batch`：生产/失效日期、供应商批号、质检状态）、效期与 FEFO 出库规则、批次追溯（正向/反向）与批次库存报表。注意 FEFO 需要效期字段先落地，M16-B 刻意只做 FIFO。
+> 批次能力三期路线（`docs/batch-management-design.md`）**全部完成**：M16-A 录入侧（V29）、M16-B 出库侧（V30）、M16-C 主数据与效期（V31，`docs/batch-master-design.md`）。当前能力：入库按批、台账按批、状态转移与质检放行按批、销售出库/调拨/盘点/开放平台出库按批（未指定批次走 FIFO，可选 FEFO）、批次档案含效期与冻结、批次正反向追溯。**M16-C 之后批次侧只剩扩展项**：批次序列号/拆分合并、保质期百分比检查点（SAP SLED）、按批次库存报表细化。
 
 1. MES 二期扩展：BOM 倒冲领料驱动与退料冲销（完工回写带质检状态已由 MES M8-F 上线，ERP 侧 M14 已把质检库存做成库存维度）
 2. 税务集成（电子发票平台对接与税费凭证，需确认服务商接口）

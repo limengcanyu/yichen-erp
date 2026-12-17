@@ -3,6 +3,7 @@ package com.yichen.openapi.dto;
 import lombok.Data;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 /**
  * 开放平台库存写请求（MES 工单完工入库 / 委外领料出库）。
@@ -18,6 +19,14 @@ public class StockWriteRequest {
     private Long warehouseId;
     /** 批次号（M16，可选）：空表示未指定批次，落 DEFAULT 桶；与 MES 侧同名字段必须一一对应 */
     private String batchNo;
+    /** 供应商批号（M16-C，入库可选）：落到批次档案 */
+    private String supplierBatchNo;
+    /** 生产日期（M16-C，入库可选）：与保质期一起决定失效日期 */
+    private LocalDate productionDate;
+    /** 失效日期（M16-C，入库可选）：决定 FEFO 顺序与过期后能否出库 */
+    private LocalDate expiryDate;
+    /** 出库分配策略（M16-C，出库可选）：FIFO（默认）/ FEFO 先到期先出 */
+    private String strategy;
     /** 数量（正数） */
     private BigDecimal quantity;
     /** 入库成本单价（入库必填或沿用物料采购价；出库忽略） */

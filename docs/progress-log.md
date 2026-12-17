@@ -496,3 +496,22 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 真机（18080 + 开发库）：出库 25 件不传批次 → `DEFAULT -20 @130` + `M16A-B001 -5 @32.5`、`batchNos=DEFAULT,M16A-B001`、`balanceQty=11`；调拨跨批后在目标仓生成三个批次行、加权价 8.3125 与手算一致；盘点不指定批次 10001；销售出库凭证 6401/1405 = 40（5×8）
 - 浏览器回归（Edge headless）：三张单明细表都有「批次」列，销售出库下拉出 `DEFAULT（余 118.00）`，盘点切主仓库后列出 5 个批次带账面量并弹出「该物料在本仓已按批次记账」，调拨详情抽屉显示 `M16A-B001,M16A-B002,M16B-B001`；`pageerror` / `console.error` / 接口 `code≠0` 全为 0
 - 两个真机才暴露的问题已修：盘点守卫错判「DEFAULT 行在表里就是默认桶可盘」、开放平台 `balanceQty` 返回扣减总量
+
+## 2026-12-17 · 批次主数据与效期（M16-C，ERP，V31）
+
+设计：`docs/batch-master-design.md`。M16-A/B 只把批次当「编号」，无档案、无效期、无追溯：批次号是自由文本，没人管它生产于何时、还能不能用；出库只认 FIFO，效期形同虚设。本次把批次升级成主数据，并让效期真正参与出库决策。
+
+- V31：新建 `base_batch`（`uk_base_batch (tenant_id, material_id, batch_no) WHERE deleted=false` + `idx_base_batch_expiry`）；`purchase_receive_item` 加 `supplier_batch_no / production_date / expiry_date`；权限种子 126 `base:batch`(MENU)、127 `:edit`、128 `:delete`
+- base 模块 `BatchService`：`ensureBatch`（入库自动建档，**只补空缺不覆盖人工维护值**——自动建档拿到的效期是「接口传的」，人工改过的日期不能被下一次入库抹掉）、`effectiveStatus`（`EXPIRED` 查询时按 `expiry_date < 今天` 计算，不靠定时任务：定时任务没有租户上下文，本项目一贯绕开）、`assertUsableForOutbound`、`nextDocNo`（`BB`+日期+流水，走 `selectMaxDocNoIncludeDeleted`）
+- inventory：`BatchInfo` 参数对象（避免 `increase` 继续长参数）、`BatchQueryService`（列表带跨仓结存与 `expiryStatus=EXPIRED|NEAR_EXPIRY|NORMAL` 筛选、`trace` 正反向流水）、`/api/v1/inventory/batches` + `/{id}/trace`
+- `InventoryService`：`increase` 收口到 `BatchInfo` 重载（入库先 `ensureBatch` 再落台账）、`issue(..., strategy)` 支持 `FIFO`/`FEFO`，分配顺序改为**三档优先级**（效期内 → 无效期 → 过期/冻结垫底）
+- purchase：入库明细三字段透传，批次空值存 `null`（不 normalize 成 `DEFAULT`，否则永远不触发 FIFO）
+- openapi：`StockWriteRequest` 加 `supplierBatchNo/productionDate/expiryDate/strategy`，入库随货建档、出库可指定策略
+- 前端：新页 `/base/batches`（列表 + 效期/状态/物料筛选 + 建档编辑抽屉 + 追溯抽屉 + 冻结解冻 + CSV 导出，`useListQuery` 接 URL）；台账批次列可点击跳档案、采购入库明细加三列
+- 验收：`mvn clean package` **119 tests 全绿**（新增 `BatchMasterTest` 13 用例：自动建档幂等与只补空缺、过期禁出、冻结禁出、FEFO 挑早到期、**FEFO 不优先过期批**、FIFO 仍按建账顺序、追溯正反向、效期筛选、状态流转）
+- 真机（18080 + 开发库）：开放平台三批入库自动建档 `BB20261217001/002/003`（`source_type=PRODUCTION`、`source_doc_no` 记 MES 工单号）；FEFO 出库 3 → `M16C-EARLY`（修前错扣 EXPIRED）；FIFO 出库 8 → `M16B-B002,M16C-LATE`；指定过期批 → `10001 已于 2026-12-01 过期`；冻结后指定出库 → `10001 已冻结`；采购收货带供应商批号 → 档案 `source_type=PURCHASE`、`source_doc_no=RK20261217-002`
+- 浏览器回归（Edge headless）：20 项断言全 true、`problems: []`（列表批次与过期标签、过期筛选、追溯抽屉正反向、追溯/台账互相跳转并带筛选、采购入库三列、冻结二次确认与生效）
+- 本轮踩坑：
+  - **FEFO 首版把过期批排第一**：`COALESCE(expiry_date,'9999-12-31') ASC` 只是「无效期排最后」，过期日期越早排得越前，系统等于主动优先发过期料。真机出库 3 件、仓里 38 件正常货却选中过期批才发现。改成三档分组后补两个用例锁死
+  - **批次列表 13 列 + `fixed="right"` 操作列会遮住金额列**（与 AGENTS.md 既有踩坑同因）：首版列宽合计超出可视区，`fixed` 列直接盖在「结存金额/来源」上，截图才看出来——「生产/失效日期」合并两行、砍掉独立「检验」「来源」列（信息移入追溯抽屉）、操作列压到 242px 并缩按钮间距后才放得下
+  - **`IssueResult.batchNos()` 是方法不是字段**：`@Getter` 不会生成 `getBatchNos()`，前端/服务读批次串要用方法调用，写成 getter 编译不过

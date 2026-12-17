@@ -123,6 +123,24 @@
             <el-input v-model="row.batchNo" placeholder="不填则入默认批" maxlength="64" clearable />
           </template>
         </el-table-column>
+        <!-- 批次属性（M16-C）：填了才会进批次档案，FEFO 与过期守卫才有数据可用 -->
+        <el-table-column label="供应商批号" width="140">
+          <template #default="{ row }">
+            <el-input v-model="row.supplierBatchNo" placeholder="选填" maxlength="64" clearable />
+          </template>
+        </el-table-column>
+        <el-table-column label="生产日期" width="150">
+          <template #default="{ row }">
+            <el-date-picker v-model="row.productionDate" type="date" value-format="YYYY-MM-DD"
+                            placeholder="选填" style="width: 100%" />
+          </template>
+        </el-table-column>
+        <el-table-column label="失效日期" width="150">
+          <template #default="{ row }">
+            <el-date-picker v-model="row.expiryDate" type="date" value-format="YYYY-MM-DD"
+                            placeholder="选填" style="width: 100%" />
+          </template>
+        </el-table-column>
       </el-table>
       <div class="doc-total">
         <span class="doc-total__label">本次入库总数量</span>
@@ -171,6 +189,8 @@
         <el-table-column label="金额" width="100" align="right">
           <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
         </el-table-column>
+        <el-table-column prop="batchNo" label="批次" width="120" />
+        <el-table-column prop="expiryDate" label="失效日期" width="105" />
       </el-table>
     </el-drawer>
   </el-card>
@@ -194,6 +214,10 @@ interface DraftItem {
   orderItemId?: number; materialId?: number; orderQty: number; receivedQty?: number; quantity?: number
   /** 批次号（M16，可空）：空 = 落 DEFAULT 桶，与历史行为一致 */
   batchNo?: string
+  /** 批次属性（M16-C）：随入库一起落到批次档案 */
+  supplierBatchNo?: string
+  productionDate?: string
+  expiryDate?: string
 }
 
 const router = useRouter()

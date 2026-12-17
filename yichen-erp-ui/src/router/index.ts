@@ -21,6 +21,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'base/materials', component: () => import('@/views/base/Material.vue'), meta: { title: '物料管理', permission: 'biz:base', desc: '维护物料编码、规格与价格体系' } },
       { path: 'base/customers', component: () => import('@/views/base/Customer.vue'), meta: { title: '客户管理', permission: 'biz:base', desc: '管理客户档案与联系方式' } },
       { path: 'base/suppliers', component: () => import('@/views/base/Supplier.vue'), meta: { title: '供应商管理', permission: 'biz:base', desc: '管理供应商档案与采购资质' } },
+      { path: 'base/batches', component: () => import('@/views/base/Batch.vue'), meta: { title: '批次档案', permission: 'base:batch', desc: '批次主数据：生产/失效日期、供应商批号与效期追溯' } },
       { path: 'purchase/orders', component: () => import('@/views/purchase/PurchaseOrder.vue'), meta: { title: '采购订单', permission: 'purchase:order', desc: '采购订单的创建、审批与全程追踪' } },
       { path: 'purchase/requisitions', component: () => import('@/views/purchase/Requisition.vue'), meta: { title: '采购申请', permission: 'purchase:requisition', desc: '采购申请的提出、审批与转采购订单' } },
       { path: 'purchase/receives', component: () => import('@/views/purchase/Receive.vue'), meta: { title: '采购入库单', permission: 'purchase:receive', desc: '采购入库单与库存接收入账' } },

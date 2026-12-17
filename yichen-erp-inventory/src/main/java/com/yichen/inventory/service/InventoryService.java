@@ -1,8 +1,11 @@
 package com.yichen.inventory.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.yichen.base.entity.BaseBatch;
+import com.yichen.base.service.BatchService;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.inventory.dto.BatchInfo;
 import com.yichen.inventory.dto.IssueResult;
 import com.yichen.inventory.dto.QualityTag;
 import com.yichen.inventory.entity.InvStock;
@@ -18,7 +21,11 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 库存核心服务：台账增减 + 移动加权成本 + 流水留痕
@@ -37,6 +44,10 @@ public class InventoryService {
     /** 批次号长度上限（M16）：库表 VARCHAR(64) */
     public static final int BATCH_MAX_LENGTH = 64;
 
+    /** 出库分配策略（M16-C）：FIFO 按建账顺序，FEFO 按效期先到期先出 */
+    public static final String STRATEGY_FIFO = "FIFO";
+    public static final String STRATEGY_FEFO = "FEFO";
+
     /** 非限制使用库存（可用，SAP LABST） */
     public static final String STATUS_UNRESTRICTED = "UNRESTRICTED";
     /** 质检库存（SAP INSME） */
@@ -47,6 +58,7 @@ public class InventoryService {
     private final InvStockMapper stockMapper;
     private final InvTransactionMapper transactionMapper;
     private final StockDailyService stockDailyService;
+    private final BatchService batchService;
 
     /**
      * 入库：增加库存 + 重算移动加权成本 + 写流水（默认落非限制库存）
@@ -86,6 +98,31 @@ public class InventoryService {
                                String transType, String bizType, Long bizId, String bizNo) {
         return increase(materialId, warehouseId, batchNo, quantity, price, transType, bizType, bizId, bizNo,
                 null, null);
+    }
+
+    /**
+     * 入库（带完整批次信息，M16-C）：入库时按需补建批次档案（只补空缺，不覆盖人工维护的日期），
+     * 再落台账。采购入库 / 开放平台入库带效期时走这里，FEFO 才有数据可用。
+     */
+    @Transactional
+    public BigDecimal increase(Long materialId, Long warehouseId, BatchInfo batch, BigDecimal quantity, BigDecimal price,
+                               String transType, String bizType, Long bizId, String bizNo) {
+        return increase(materialId, warehouseId, batch, quantity, price, transType, bizType, bizId, bizNo, null, null);
+    }
+
+    /** 入库（带完整批次信息 + 质量结论/库存状态）：MES 完工入库走这里，建档与质量隔离两不误 */
+    @Transactional
+    public BigDecimal increase(Long materialId, Long warehouseId, BatchInfo batch, BigDecimal quantity, BigDecimal price,
+                               String transType, String bizType, Long bizId, String bizNo,
+                               QualityTag qualityTag, String stockStatus) {
+        if (batch != null && batch.getBatchNo() != null && !batch.getBatchNo().isBlank()) {
+            batchService.ensureBatch(materialId, batch.getBatchNo(), batch.getSupplierBatchNo(),
+                    batch.getProductionDate(), batch.getExpiryDate(), batch.getShelfLifeDays(),
+                    sourceTypeOf(transType), bizNo);
+        }
+        String batchNo = batch == null ? BATCH_DEFAULT : batch.getBatchNo();
+        return increase(materialId, warehouseId, batchNo, quantity, price, transType, bizType, bizId, bizNo,
+                qualityTag, stockStatus);
     }
 
     /**
@@ -173,6 +210,16 @@ public class InventoryService {
     @Transactional
     public IssueResult issue(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity,
                              String transType, String bizType, Long bizId, String bizNo) {
+        return issue(materialId, warehouseId, batchNo, quantity, transType, bizType, bizId, bizNo, STRATEGY_FIFO);
+    }
+
+    /**
+     * 出库（M16-C）：可指定分配策略。FEFO 仅影响「未指定批次」时的选择顺序；
+     * 显式指定批次时先做可用性守卫（冻结/过期一律拒绝）。
+     */
+    @Transactional
+    public IssueResult issue(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity,
+                             String transType, String bizType, Long bizId, String bizNo, String strategy) {
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "出库数量必须大于 0");
         }
@@ -180,6 +227,7 @@ public class InventoryService {
         if (batchNo != null && !batchNo.isBlank()) {
             // 指定批次：单批扣减，不足直接报 30001（文案带该批余量）
             String batch = normalizeBatch(batchNo);
+            assertBatchUsable(materialId, batch);
             InvStock stock = getStock(materialId, warehouseId, batch);
             BigDecimal available = availableOf(stock);
             if (available.compareTo(quantity) < 0) {
@@ -191,13 +239,18 @@ public class InventoryService {
             return result;
         }
 
-        // 未指定批次：按 DEFAULT 优先、建账时间最早的顺序跨批分配
-        List<InvStock> candidates = stockMapper.selectList(new LambdaQueryWrapper<InvStock>()
+        // 未指定批次：跨批分配。FEFO 时按效期重排（无效期排最后），FIFO 走 DEFAULT 优先 + 建账最早
+        boolean fefo = STRATEGY_FEFO.equalsIgnoreCase(strategy);
+        List<InvStock> candidates = new ArrayList<>(stockMapper.selectList(new LambdaQueryWrapper<InvStock>()
                 .eq(InvStock::getMaterialId, materialId)
                 .eq(InvStock::getWarehouseId, warehouseId)
                 .apply("quantity - COALESCE(locked_qty, 0) > 0")
                 .last("ORDER BY CASE WHEN batch_no = '" + BATCH_DEFAULT + "' THEN 0 ELSE 1 END, "
-                        + "created_time ASC, id ASC"));
+                        + "created_time ASC, id ASC")));
+        if (candidates.size() > 1) {
+            Map<String, BaseBatch> archives = batchArchives(materialId);
+            candidates.sort(allocationOrder(fefo, archives));
+        }
         BigDecimal totalAvailable = candidates.stream().map(this::availableOf)
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         if (totalAvailable.compareTo(quantity) < 0) {
@@ -463,6 +516,78 @@ public class InventoryService {
                     "批次号过长（最多 " + BATCH_MAX_LENGTH + " 个字符）：" + b);
         }
         return b;
+    }
+
+    /**
+     * 出库可用性守卫（M16-C）：显式指定批次时，冻结或过期一律拒绝。
+     * 只对指定批次生效——自动分配时过期批次会被 FEFO/FIFO 排到最后，
+     * 若最终仍要动用它，说明可用量本就不够，报 30001 比报「批次过期」更接近事实。
+     */
+    private void assertBatchUsable(Long materialId, String batch) {
+        if (BATCH_DEFAULT.equals(batch)) {
+            return;
+        }
+        batchService.assertUsableForOutbound(batchService.find(materialId, batch), batch);
+    }
+
+    /** 一次取回该物料的全部批次档案，供 FEFO 排序（避免逐个查库） */
+    private Map<String, BaseBatch> batchArchives(Long materialId) {
+        Map<String, BaseBatch> map = new HashMap<>();
+        for (BaseBatch archive : batchService.findByMaterial(materialId)) {
+            map.put(archive.getBatchNo(), archive);
+        }
+        return map;
+    }
+
+    /**
+     * 出库分配顺序（M16-C）。
+     *
+     * <p>三档优先：0 = 效期内可用；1 = 效期未知（无档案或未维护失效日期，含 DEFAULT 桶）；
+     * 2 = 已过期或已冻结。<b>过期/冻结批次永远垫底</b>——它们可以被「只剩这些货」兜底动用，
+     * 但绝不能被策略主动挑出来发料（FEFO 按日期升序会把临期排前面，不垫底就等于系统性地优先发过期料）。
+     *
+     * <p>档内顺序：FEFO 按失效日期升序（无效期垫底），FIFO 保持 M16-B 基线——DEFAULT 优先，再按建账时间。
+     */
+    private Comparator<InvStock> allocationOrder(boolean fefo, Map<String, BaseBatch> archives) {
+        if (fefo) {
+            return Comparator
+                    .comparingInt((InvStock s) -> batchTier(archives.get(s.getBatchNo())))
+                    .thenComparing((InvStock s) -> {
+                        BaseBatch archive = archives.get(s.getBatchNo());
+                        return archive == null ? null : archive.getExpiryDate();
+                    }, Comparator.nullsLast(Comparator.naturalOrder()))
+                    .thenComparing(InvStock::getCreatedTime, Comparator.nullsLast(Comparator.naturalOrder()))
+                    .thenComparing(InvStock::getId);
+        }
+        return Comparator
+                .comparingInt((InvStock s) -> batchTier(archives.get(s.getBatchNo())))
+                .thenComparingInt(s -> BATCH_DEFAULT.equals(s.getBatchNo()) ? 0 : 1)
+                .thenComparing(InvStock::getCreatedTime, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(InvStock::getId);
+    }
+
+    /** 0 效期内可用 / 1 效期未知 / 2 已过期或已冻结 */
+    private int batchTier(BaseBatch archive) {
+        if (archive == null || archive.getExpiryDate() == null) {
+            return batchService.isFrozen(archive) ? 2 : 1;
+        }
+        if (batchService.isExpired(archive) || batchService.isFrozen(archive)) {
+            return 2;
+        }
+        return 1;
+    }
+
+    /** 流水类型 → 批次建档来源（首次建档时记录，事后可回答「这个批次是怎么来的」） */
+    private String sourceTypeOf(String transType) {
+        if (transType == null) {
+            return BatchService.SOURCE_MANUAL;
+        }
+        return switch (transType) {
+            case "PUR_IN" -> BatchService.SOURCE_PURCHASE;
+            case "MES_IN" -> BatchService.SOURCE_PRODUCTION;
+            case "CHECK_IN" -> BatchService.SOURCE_ADJUST;
+            default -> BatchService.SOURCE_MANUAL;
+        };
     }
 
     /** 质量结论 → 库存状态：只有明确不合格才隔离，未检验/合格/让步都按可用处理（不改变既有行为） */
