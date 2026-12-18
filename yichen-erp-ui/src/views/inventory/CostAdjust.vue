@@ -70,6 +70,11 @@
         <el-descriptions-item label="批次">{{ current.batchNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="原入库数量">{{ $qty(current.quantity) }}</el-descriptions-item>
         <el-descriptions-item label="重估在手量">{{ $qty(current.revaluedQty) }}</el-descriptions-item>
+        <el-descriptions-item label="目标总成本">{{ $money(current.targetAmount) }}</el-descriptions-item>
+        <el-descriptions-item label="成本构成">
+          <span v-if="hasBreakdown(current)">{{ breakdownText(current) }}</span>
+          <span v-else>-</span>
+        </el-descriptions-item>
         <el-descriptions-item label="旧单价">{{ $price(current.oldPrice) }}</el-descriptions-item>
         <el-descriptions-item label="新单价">{{ $price(current.newPrice) }}</el-descriptions-item>
         <el-descriptions-item label="原入库金额">{{ $money(current.oldAmount) }}</el-descriptions-item>
@@ -77,7 +82,8 @@
         <el-descriptions-item label="备注">{{ current.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
       <p class="hint">
-        新单价 = 材料成本总额 ÷ 原入库数量；差额只按「在手量」计入，已出库部分不追溯（留给差异分摊）。
+        新单价 = 目标总成本 ÷ 原入库数量；差额只按「在手量」计入，已出库部分不追溯（留给差异分摊）。
+        分项（材料 / 人工 / 费用）只用于留痕，不参与差额计算。
       </p>
     </el-drawer>
   </el-card>
@@ -88,6 +94,7 @@ import { onMounted, ref } from 'vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { getCostAdjust, listCostAdjusts } from '@/api/inventory'
 import { useListQuery } from '@/composables/useListQuery'
+import { money } from '@/utils/format'
 
 interface CostAdjustRow {
   id: string
@@ -97,6 +104,10 @@ interface CostAdjustRow {
   batchNo?: string
   quantity?: number
   revaluedQty?: number
+  targetAmount?: number
+  materialCostAmount?: number
+  laborCostAmount?: number
+  overheadCostAmount?: number
   oldPrice?: number
   newPrice?: number
   oldAmount?: number
@@ -130,6 +141,18 @@ async function fetchList() {
   } finally {
     loading.value = false
   }
+}
+
+function hasBreakdown(row: CostAdjustRow) {
+  return row.materialCostAmount != null || row.laborCostAmount != null || row.overheadCostAmount != null
+}
+
+function breakdownText(row: CostAdjustRow) {
+  const parts: string[] = []
+  if (row.materialCostAmount != null) parts.push(`材料 ${money(row.materialCostAmount)}`)
+  if (row.laborCostAmount != null) parts.push(`人工 ${money(row.laborCostAmount)}`)
+  if (row.overheadCostAmount != null) parts.push(`费用 ${money(row.overheadCostAmount)}`)
+  return parts.join(' + ')
 }
 
 function load(page = 1) {

@@ -50,18 +50,31 @@ public class InvCostAdjustService {
     private final InventoryService inventoryService;
 
     /**
-     * 按工单把已入库的成品金额重估到目标材料成本总额。
-     *
-     * @param workOrderNo  MES 工单号（等于原入库流水的 biz_no）
-     * @param targetAmount 目标材料成本总额（>0）
+     * 按工单把已入库的成品金额重估到目标总成本（M22-B 兼容签名：分项明细未知）。
      */
     @Transactional
     public CostAdjustOutcome adjustByWorkOrder(String workOrderNo, BigDecimal targetAmount) {
+        return adjustByWorkOrder(workOrderNo, targetAmount, null, null, null);
+    }
+
+    /**
+     * 按工单把已入库的成品金额重估到目标总成本（M22-C-3）。
+     *
+     * @param workOrderNo        MES 工单号（等于原入库流水的 biz_no）
+     * @param targetAmount       目标总成本（材料 + 人工 + 制造费用），>0
+     * @param materialCostAmount 材料明细（可空，仅留痕）
+     * @param laborCostAmount    人工明细（可空，仅留痕）
+     * @param overheadCostAmount 制造费用明细（可空，仅留痕）
+     */
+    @Transactional
+    public CostAdjustOutcome adjustByWorkOrder(String workOrderNo, BigDecimal targetAmount,
+                                               BigDecimal materialCostAmount, BigDecimal laborCostAmount,
+                                               BigDecimal overheadCostAmount) {
         if (!StringUtils.hasText(workOrderNo)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "工单号不能为空");
         }
         if (targetAmount == null || targetAmount.compareTo(BigDecimal.ZERO) <= 0) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "目标材料成本总额必须大于 0");
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "目标总成本必须大于 0");
         }
         InvTransaction inbound = transactionMapper.selectOne(new LambdaQueryWrapper<InvTransaction>()
                 .eq(InvTransaction::getBizType, "MES_WORK_ORDER")
@@ -89,7 +102,8 @@ public class InvCostAdjustService {
             InvCostAdjust skipped = buildEntity(docNo, workOrderNo, inbound, batch, onHand,
                     stock == null ? BigDecimal.ZERO : nz(stock.getCostPrice()),
                     stock == null ? BigDecimal.ZERO : nz(stock.getCostPrice()),
-                    oldAmount, oldAmount, BigDecimal.ZERO, null, "SKIPPED");
+                    oldAmount, oldAmount, BigDecimal.ZERO, null, "SKIPPED",
+                    targetAmount, materialCostAmount, laborCostAmount, overheadCostAmount);
             adjustMapper.insert(skipped);
             return outcome(skipped, inbound, onHand, "目标金额与已入账金额一致（差额 < 0.01）");
         }
@@ -102,7 +116,8 @@ public class InvCostAdjustService {
         // M22-C：金额是「材料 + 人工 + 费用」的制造成本合计，文案不再写「材料成本」，
         // 否则人工重估后单据上仍写着材料，对账时会误判成「人工没进去」
         String remark = "成本重估：工单 " + workOrderNo.trim() + " 目标成本 "
-                + targetAmount.stripTrailingZeros().toPlainString();
+                + targetAmount.stripTrailingZeros().toPlainString()
+                + breakdown(materialCostAmount, laborCostAmount, overheadCostAmount);
         CostAdjustResult result = inventoryService.adjustCost(inbound.getMaterialId(), inbound.getWarehouseId(),
                 batch, inbound.getQuantity(), inboundUnitPrice, newPrice,
                 "COST_ADJ", "MES_WORK_ORDER", inbound.getId(), workOrderNo.trim(), remark);
@@ -110,7 +125,8 @@ public class InvCostAdjustService {
         String docNo = generateDocNo();
         InvCostAdjust entity = buildEntity(docNo, workOrderNo, inbound, batch, result.getRevaluedQty(),
                 result.getOldPrice(), result.getNewPrice(), result.getOldAmount(), result.getNewAmount(),
-                result.getDiffAmount(), result.getTransId(), "ADJUSTED");
+                result.getDiffAmount(), result.getTransId(), "ADJUSTED",
+                targetAmount, materialCostAmount, laborCostAmount, overheadCostAmount);
         entity.setRemark(remark + "（原 " + result.getOldAmount().stripTrailingZeros().toPlainString()
                 + "，差 " + result.getDiffAmount().stripTrailingZeros().toPlainString() + "）");
         adjustMapper.insert(entity);
@@ -129,7 +145,9 @@ public class InvCostAdjustService {
     private InvCostAdjust buildEntity(String docNo, String workOrderNo, InvTransaction inbound, String batch,
                                       BigDecimal revaluedQty, BigDecimal oldPrice, BigDecimal newPrice,
                                       BigDecimal oldAmount, BigDecimal newAmount, BigDecimal diffAmount,
-                                      Long transId, String status) {
+                                      Long transId, String status,
+                                      BigDecimal targetAmount, BigDecimal materialCostAmount,
+                                      BigDecimal laborCostAmount, BigDecimal overheadCostAmount) {
         InvCostAdjust entity = new InvCostAdjust();
         entity.setDocNo(docNo);
         entity.setWorkOrderNo(workOrderNo.trim());
@@ -137,6 +155,10 @@ public class InvCostAdjustService {
         entity.setWarehouseId(inbound.getWarehouseId());
         entity.setBatchNo(batch);
         entity.setQuantity(inbound.getQuantity());
+        entity.setTargetAmount(targetAmount);
+        entity.setMaterialCostAmount(materialCostAmount);
+        entity.setLaborCostAmount(laborCostAmount);
+        entity.setOverheadCostAmount(overheadCostAmount);
         entity.setRevaluedQty(revaluedQty);
         entity.setOldPrice(oldPrice);
         entity.setNewPrice(newPrice);
@@ -164,6 +186,10 @@ public class InvCostAdjustService {
                 .oldAmount(entity.getOldAmount())
                 .newAmount(entity.getNewAmount())
                 .diffAmount(entity.getDiffAmount())
+                .targetAmount(entity.getTargetAmount())
+                .materialCostAmount(entity.getMaterialCostAmount())
+                .laborCostAmount(entity.getLaborCostAmount())
+                .overheadCostAmount(entity.getOverheadCostAmount())
                 .balanceQty(onHand)
                 .skippedReason(skippedReason)
                 .build();
@@ -182,6 +208,24 @@ public class InvCostAdjustService {
             }
         }
         return prefix + String.format("%03d", seq);
+    }
+
+    /**
+     * 「（材料 3.2 + 人工 80 + 费用 16）」：有分项才写，全空时返回空串。
+     * 明细只是留痕，不参与计算——但单据上得能看出这笔总额是怎么来的。
+     */
+    private static String breakdown(BigDecimal material, BigDecimal labor, BigDecimal overhead) {
+        StringBuilder sb = new StringBuilder();
+        if (material != null) {
+            sb.append("材料 ").append(material.stripTrailingZeros().toPlainString());
+        }
+        if (labor != null) {
+            sb.append(sb.length() == 0 ? "" : " + ").append("人工 ").append(labor.stripTrailingZeros().toPlainString());
+        }
+        if (overhead != null) {
+            sb.append(sb.length() == 0 ? "" : " + ").append("费用 ").append(overhead.stripTrailingZeros().toPlainString());
+        }
+        return sb.length() == 0 ? "" : "（" + sb + "）";
     }
 
     private static BigDecimal nz(BigDecimal v) {

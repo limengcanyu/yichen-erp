@@ -22,6 +22,12 @@ public class CostAdjustOutcome {
     BigDecimal quantity;
     /** 重估时的在手量 */
     BigDecimal revaluedQty;
+    /** 目标总成本（材料 + 人工 + 制造费用） */
+    BigDecimal targetAmount;
+    /** 材料 / 人工 / 制造费用明细（仅留痕，可能为空） */
+    BigDecimal materialCostAmount;
+    BigDecimal laborCostAmount;
+    BigDecimal overheadCostAmount;
     BigDecimal oldPrice;
     BigDecimal newPrice;
     BigDecimal oldAmount;

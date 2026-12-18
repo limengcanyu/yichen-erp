@@ -22,6 +22,12 @@ public class CostAdjustResponse {
     private BigDecimal newAmount;
     /** 在手金额差额，可正可负 */
     private BigDecimal diffAmount;
+    /** 目标总成本（材料 + 人工 + 制造费用） */
+    private BigDecimal targetAmount;
+    /** 明细：材料 / 人工 / 制造费用（仅留痕，可能为空） */
+    private BigDecimal materialCostAmount;
+    private BigDecimal laborCostAmount;
+    private BigDecimal overheadCostAmount;
     /** 调整后该台账行的结存数量 */
     private BigDecimal balanceQty;
     /** true 表示差额 < 0.01 未动账 */

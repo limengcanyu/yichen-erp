@@ -47,13 +47,40 @@ public class OpenApiCostAdjustService {
         if (!StringUtils.hasText(req.getWorkOrderNo())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "workOrderNo（MES 工单号）必填");
         }
-        if (req.getMaterialCostAmount() == null
-                || req.getMaterialCostAmount().compareTo(java.math.BigDecimal.ZERO) <= 0) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "materialCostAmount（材料成本总额）必须大于 0");
+        // M22-C-3：targetAmount 是参与计算的总成本；不传时退回 materialCostAmount（兼容 M22-B 调用方）
+        java.math.BigDecimal target = req.getTargetAmount() != null
+                ? req.getTargetAmount() : req.getMaterialCostAmount();
+        if (target == null || target.compareTo(java.math.BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "targetAmount（目标总成本，模板：材料 + 人工 + 费用）必须大于 0");
+        }
+        // materialCostAmount 在 M22-B 里就是「总额」的同义词，只有调用方同时给了 targetAmount 或
+        // 人工 / 费用明细，才说明它这次是按分项发的；否则不能把它当材料明细落库，
+        // 否则老调用方的单据会多出一句「（材料 12.6）」这种把总额说成材料的假明细
+        boolean explicitBreakdown = req.getTargetAmount() != null
+                || req.getLaborCostAmount() != null || req.getOverheadCostAmount() != null;
+        java.math.BigDecimal materialPart = explicitBreakdown ? req.getMaterialCostAmount() : null;
+
+        // 有分项时必须自洽：三项和与总额差 ≤ 0.01。差得多说明调用方自己算错了，
+        // 此时按总额入账会让单据上的明细与金额自相矛盾，不如直接拒绝
+        java.math.BigDecimal sum = java.math.BigDecimal.ZERO;
+        boolean hasBreakdown = false;
+        for (java.math.BigDecimal part : new java.math.BigDecimal[]{
+                materialPart, req.getLaborCostAmount(), req.getOverheadCostAmount()}) {
+            if (part != null) {
+                sum = sum.add(part);
+                hasBreakdown = true;
+            }
+        }
+        if (hasBreakdown && sum.subtract(target).abs().compareTo(new java.math.BigDecimal("0.01")) > 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "分项之和 " + sum.stripTrailingZeros().toPlainString()
+                            + " 与 targetAmount " + target.stripTrailingZeros().toPlainString()
+                            + " 相差超过 0.01，请核对");
         }
 
         String summary = "工单 " + req.getWorkOrderNo() + " 成本重估到 "
-                + req.getMaterialCostAmount().stripTrailingZeros().toPlainString();
+                + target.stripTrailingZeros().toPlainString();
         SysOpenIdempotency record = idempotency.begin(API, appKey, req.getIdempotencyKey(), requestHash,
                 null, summary);
         if (idempotency.isReplay(record)) {
@@ -62,8 +89,8 @@ public class OpenApiCostAdjustService {
             return cached;
         }
 
-        CostAdjustOutcome outcome = costAdjustService.adjustByWorkOrder(req.getWorkOrderNo(),
-                req.getMaterialCostAmount());
+        CostAdjustOutcome outcome = costAdjustService.adjustByWorkOrder(req.getWorkOrderNo(), target,
+                materialPart, req.getLaborCostAmount(), req.getOverheadCostAmount());
         CostAdjustResponse response = toResponse(outcome);
         // 幂等记录挂单据号：从「工单」能反查到被哪张成本调整单纠过账
         record.setDocNo(outcome.getDocNo());
@@ -83,6 +110,10 @@ public class OpenApiCostAdjustService {
         response.setOldAmount(outcome.getOldAmount());
         response.setNewAmount(outcome.getNewAmount());
         response.setDiffAmount(outcome.getDiffAmount());
+        response.setTargetAmount(outcome.getTargetAmount());
+        response.setMaterialCostAmount(outcome.getMaterialCostAmount());
+        response.setLaborCostAmount(outcome.getLaborCostAmount());
+        response.setOverheadCostAmount(outcome.getOverheadCostAmount());
         response.setBalanceQty(outcome.getBalanceQty());
         response.setSkipped(outcome.skipped());
         response.setSkippedReason(outcome.getSkippedReason());

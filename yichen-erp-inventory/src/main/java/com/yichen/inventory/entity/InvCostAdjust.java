@@ -15,7 +15,7 @@ import java.math.BigDecimal;
  *
  * <p>口径（详见 {@code docs/finished-goods-cost-revaluation-design.md}）：
  * <ul>
- *   <li>新单价 = 目标材料成本总额 / 原入库数量；</li>
+ *   <li>新单价 = 目标总成本（材料 + 人工 + 制造费用）/ 原入库数量；</li>
  *   <li>差额 = (新单价 − 旧单价) × <b>在手量</b>：已出库部分的成本已经结转，不追溯；</li>
  *   <li>原入库流水不改，调整另记一条 {@code COST_ADJ} 流水（quantity 0，cost_amount 差额）。</li>
  * </ul>
@@ -31,6 +31,14 @@ public class InvCostAdjust extends BaseEntity {
     private String batchNo;
     /** 原入库数量（新单价的分母） */
     private BigDecimal quantity;
+    /** 目标总成本（材料 + 人工 + 制造费用）：新单价 = 本值 / 原入库数量 */
+    private BigDecimal targetAmount;
+    /** 材料成本明细：仅留痕，不参与差额计算（老调用方未传分项时为空） */
+    private BigDecimal materialCostAmount;
+    /** 人工成本明细：仅留痕 */
+    private BigDecimal laborCostAmount;
+    /** 制造费用明细：仅留痕 */
+    private BigDecimal overheadCostAmount;
     /** 重估时的在手量（差额的乘数） */
     private BigDecimal revaluedQty;
     private BigDecimal oldPrice;

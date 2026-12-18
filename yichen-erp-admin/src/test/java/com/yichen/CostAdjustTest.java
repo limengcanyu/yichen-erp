@@ -235,6 +235,90 @@ class CostAdjustTest extends PostgresIntegrationTest {
         return costAdjustService.adjust(APP_KEY, request, "hash-" + idemKey);
     }
 
+    @Test
+    @DisplayName("C-3：总额走 targetAmount，分项写进单据并进备注，差额仍按总额算")
+    void breakdownRecordedOnDocument() {
+        inbound("CA-IN-7", "2", new BigDecimal("10"), "WO-CA-0007");
+
+        CostAdjustRequest request = new CostAdjustRequest();
+        request.setIdempotencyKey("CA:WO-CA-0007:12.6");
+        request.setWorkOrderNo("WO-CA-0007");
+        request.setTargetAmount(new BigDecimal("12.6"));
+        request.setMaterialCostAmount(new BigDecimal("6.6"));
+        request.setLaborCostAmount(new BigDecimal("4"));
+        request.setOverheadCostAmount(new BigDecimal("2"));
+        CostAdjustResponse resp = costAdjustService.adjust(APP_KEY, request, "hash-c3-a");
+
+        assertEquals("ADJUSTED", resp.getStatus());
+        assertEquals(0, new BigDecimal("6.3").compareTo(resp.getNewPrice()), "新单价 = 总额 12.6 / 2");
+        assertEquals(0, new BigDecimal("-7.4").compareTo(resp.getDiffAmount()), "差额按总额算，与分项无关");
+        assertEquals(0, new BigDecimal("12.6").compareTo(resp.getTargetAmount()), "响应回目标总额");
+
+        // 单据留痕
+        String sql = "SELECT target_amount || '|' || material_cost_amount || '|' || labor_cost_amount"
+                + " || '|' || overhead_cost_amount FROM inv_cost_adjust WHERE material_id = ?";
+        String cols = jdbc.queryForObject(sql, String.class, MATERIAL);
+        assertEquals("12.6000|6.6000|4.0000|2.0000", cols, "四个金额列都要落库：" + cols);
+
+        String remark = jdbc.queryForObject(
+                "SELECT remark FROM inv_cost_adjust WHERE material_id = ?", String.class, MATERIAL);
+        assertTrue(remark.contains("材料 6.6") && remark.contains("人工 4") && remark.contains("费用 2"),
+                "备注要点名三项：" + remark);
+    }
+
+    @Test
+    @DisplayName("C-3：老调用方只传 materialCostAmount 仍可用，总额退回材料金额、分项留空")
+    void legacyCallerWithoutTarget() {
+        inbound("CA-IN-8", "2", new BigDecimal("10"), "WO-CA-0008");
+
+        CostAdjustResponse resp = adjust("CA:WO-CA-0008:12.6", "WO-CA-0008", new BigDecimal("12.6"));
+
+        assertEquals("ADJUSTED", resp.getStatus());
+        assertEquals(0, new BigDecimal("12.6").compareTo(resp.getTargetAmount()), "targetAmount 退回 materialCostAmount");
+        assertNull(resp.getLaborCostAmount(), "没传就留空，不要补 0");
+        assertNull(resp.getOverheadCostAmount());
+        String remark = jdbc.queryForObject(
+                "SELECT remark FROM inv_cost_adjust WHERE material_id = ?", String.class, MATERIAL);
+        assertFalse(remark.contains("（材料"), "老调用方没有分项描述：" + remark);
+    }
+
+    @Test
+    @DisplayName("C-3：分项之和与总额差超 0.01 直接拒绝，且不动账")
+    void breakdownMismatchRejected() {
+        inbound("CA-IN-9", "2", new BigDecimal("10"), "WO-CA-0009");
+
+        CostAdjustRequest request = new CostAdjustRequest();
+        request.setIdempotencyKey("CA:WO-CA-0009:12.6");
+        request.setWorkOrderNo("WO-CA-0009");
+        request.setTargetAmount(new BigDecimal("12.6"));
+        request.setMaterialCostAmount(new BigDecimal("6"));
+        request.setLaborCostAmount(new BigDecimal("4"));   // 和 10 ≠ 12.6
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> costAdjustService.adjust(APP_KEY, request, "hash-c3-b"));
+
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertTrue(ex.getMessage().contains("0.01"), "报错要说明容差：" + ex.getMessage());
+        assertEquals(0, new BigDecimal("20").compareTo(stockAmount()), "校验失败不许动账");
+        Integer rows = jdbc.queryForObject(
+                "SELECT count(*) FROM inv_cost_adjust WHERE material_id = ?", Integer.class, MATERIAL);
+        assertEquals(0, rows, "校验失败不落单据");
+    }
+
+    @Test
+    @DisplayName("C-3：总额与分项都不传时报参数错误（不能按 0 重估把成本抹平）")
+    void targetRequired() {
+        inbound("CA-IN-10", "2", new BigDecimal("10"), "WO-CA-0010");
+
+        CostAdjustRequest request = new CostAdjustRequest();
+        request.setIdempotencyKey("CA:WO-CA-0010:0");
+        request.setWorkOrderNo("WO-CA-0010");
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> costAdjustService.adjust(APP_KEY, request, "hash-c3-c"));
+
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
+        assertEquals(0, new BigDecimal("20").compareTo(stockAmount()));
+    }
+
     private BigDecimal stockAmount() {
         return jdbc.queryForObject(
                 "SELECT round(quantity * cost_price, 4) FROM inv_stock WHERE material_id = ? AND warehouse_id = ?",
