@@ -134,15 +134,18 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：126 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：130 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
-**MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
+**MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → `materialCostAmount`（M22-A 工单材料成本总额，按数量折单价）→ 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
 **空壳或未做**：`yichen-erp-workflow`（Flowable 未引入）、税务电子发票对接。
 
 **阶段明细**：每次改动的范围、验收口径与踩坑已拆到 `docs/progress-log.md`，需要追溯时再查。
 
 **关键坑（新增）：**
+- **`InventoryService.increase` 没有 remark 参数，想给流水留痕只能事后回写**：带批重载 11 参依次是 `…, QualityTag, stockStatus`，第 11 个是库存状态不是备注，硬塞会把它写进 `stock_status` 把货变「冻结」。入库成功后按 `(bizType, bizId, transType)` 定位唯一那条流水再 UPDATE `remark`（M22-A 的「材料成本归集 X」就是这么落的）
+- **成本类入参传总额不传单价**：MES 只知道自己这张工单耗了多少金额，不知道 ERP 的入库数量会怎么拆；传 `materialCostAmount` 由 ERP 折单价，尾差能在这边统一算进 remark。反过来两边各折一次，金额对不上时无法判断是谁的舍入
+- **「成本没算出来」不能当 0 传**：MES 有未回填成本的领料行时传 0，成品成本被系统性打低且事后无从区分「真 0」与「没算」；正确做法是带 `costPending` 标记不传金额，由 ERP 退回默认价（M22-A）
 - **测试库必须与生产同源（M13-A 已解决）**：此前用手写 `schema.sql` 模拟 PG，`sales_delivery/sales_delivery_item`（V7 就存在）长期缺失，导致销售出库链路一个 `@Test` 都没有。现在 `schema.sql` 已删除，所有测试继承 `com.yichen.support.PostgresIntegrationTest`（Testcontainers + Flyway），加表只需写迁移脚本
 - **Testcontainers 版本必须 ≥ 1.21**：Boot 3.2.5 默认 1.19.7 连不上 Docker Desktop 4.39+，报 `Could not find a valid Docker environment`（daemon 的 MinAPIVersion 升到 1.40，老 docker-java 发的 API 版本太低，`/info` 直接 400）。而且 Boot BOM 里是**嵌套 import** testcontainers-bom，覆盖 `testcontainers.version` 属性无效——必须在根 pom 的 `dependencyManagement` 里把 `testcontainers-bom:1.21.4` **排在 spring-boot-dependencies 之前**导入
 - **已在表里的关系不要为「展示」再加冗余列**：入库单与采购订单是 1:1 且 `order_id` 从 V5 就在，加 `source_order_no` 只会多一个同步点；用 `@TableField(exist=false)` 展示字段 + 批量回填即可，代价是一次 `in` 查询
@@ -252,6 +255,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 - [x] 物料保质期与 MES 完工带效期（M17，V32）：`base_material.shelf_life_days`（SAP MHDHB）+ `BatchService.ensureBatch` 在调用方没给保质期时取物料主数据，按「生产日期 + 保质期」推算失效日期；MES 完工载荷带 `completedDate`（取 `actualEndTime`）→ 请求体 `productionDate`；两仓 `StockWriteRequest` 字段对齐（122 tests，MES 180 tests，真机 MES 完工 → ERP 批次自动带效期，浏览器回归通过）
 - [x] 开放平台成本回读（M21-A，无迁移）：`StockWriteResponse` 加 `unitCost`/`costAmount`（出库取 `IssueResult.totalCostAmount`、跨批 `unitCost` 是加权均价；入库取实际落账价），新增 `GET /api/v1/open/v1/inventory/costs?bizNos=`（`SCOPE_inventory:read`，上限 50，返回流水列表，缺失单号不补空行，超限抛 10001），金额统一「正数量 + 正金额 + direction」；**幂等命中回放首次成本**（`sys_open_idempotency.response_json` 存快照，期间成本变动不影响历史金额，126 tests，真机跨批 5×10+3×20=110 / 均价 13.75、抬价到 50 后重放仍 110）
+- [x] 产成品按工单材料成本定价（M22-A，无迁移）：`StockWriteRequest` 加 `materialCostAmount`（**总额不是单价**，单价由 `amount / quantity` 四位舍入），入库定价优先级插入在 `req.price` 之后：**显式 price > 材料成本 > 沿用结存成本 > 0**。定价来源写进流水 `remark`（「材料成本归集 X」，尾差 ≥0.01 追加「，入账 Y（尾差 Z）」）——`InventoryService.increase` 的第 10 参是 `stockStatus` 不是备注，要留痕只能入库成功后按 `bizType/bizId/transType` 回写流水（130 tests，真机 `MI20261218-001` 1 件 `cost_amount 3.2000` + remark 归集 3.2）
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
 **下一步（按顺序）：**

@@ -7,7 +7,10 @@ import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.inventory.dto.QualityTag;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.yichen.inventory.entity.InvStock;
+import com.yichen.inventory.entity.InvTransaction;
+import com.yichen.inventory.mapper.InvTransactionMapper;
 import com.yichen.inventory.service.InventoryService;
 import com.yichen.openapi.dto.StockWriteRequest;
 import com.yichen.openapi.dto.StockWriteResponse;
@@ -18,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -46,6 +50,7 @@ public class OpenApiWriteService {
     private final InventoryService inventoryService;
     private final BaseMaterialMapper materialMapper;
     private final BaseWarehouseMapper warehouseMapper;
+    private final InvTransactionMapper transactionMapper;
 
     @Transactional
     public StockWriteResponse write(String appKey, String api, StockWriteRequest req, String requestHash) {
@@ -73,6 +78,22 @@ public class OpenApiWriteService {
             // 未传价格时沿用当前结存成本：MES 领料红冲只知道数量、不知道成本，
             // 若按 0 入账会把移动加权成本直接稀释，账面金额凭空变小。
             BigDecimal price = req.getPrice();
+            // M22-A：完工入库按工单实际材料成本定价。MES 传的是「总额」而不是单价——
+            // 两边各算一次单价必然舍入出两个数，金额对不上；这里除一次、尾差后头留痕
+            String costRemark = null;
+            if (price == null && req.getMaterialCostAmount() != null
+                    && req.getMaterialCostAmount().compareTo(BigDecimal.ZERO) > 0
+                    && req.getQuantity() != null && req.getQuantity().compareTo(BigDecimal.ZERO) > 0) {
+                price = req.getMaterialCostAmount()
+                        .divide(req.getQuantity(), 4, RoundingMode.HALF_UP);
+                BigDecimal booked = price.multiply(req.getQuantity());
+                BigDecimal diff = booked.subtract(req.getMaterialCostAmount()).abs();
+                costRemark = "材料成本归集 " + req.getMaterialCostAmount().stripTrailingZeros().toPlainString();
+                if (diff.compareTo(new BigDecimal("0.01")) >= 0) {
+                    costRemark += "，入账 " + booked.stripTrailingZeros().toPlainString()
+                            + "（尾差 " + booked.subtract(req.getMaterialCostAmount()).stripTrailingZeros().toPlainString() + "）";
+                }
+            }
             // 退料/红冲带原出库单号时按原发料成本回冲，避免结存成本在这期间变过而把价差灌进存货金额
             if (price == null && StringUtils.hasText(req.getSourceBizNo())) {
                 price = inventoryService.findOutboundUnitCost(req.getSourceBizNo(), req.getMaterialId(),
@@ -100,6 +121,15 @@ public class OpenApiWriteService {
                     qualityTag, null);
             unitCost = price;
             costAmount = price.multiply(req.getQuantity());
+            if (costRemark != null) {
+                // 尾差与归集口径必须留痕：成品金额与工单材料成本的差异要能被追到，
+                // 不能只存在于本次响应的内存里（increase 的入参没有备注位，这里按业务键回写）
+                transactionMapper.update(null, Wrappers.<InvTransaction>lambdaUpdate()
+                        .set(InvTransaction::getRemark, costRemark)
+                        .eq(InvTransaction::getBizType, "MES_WORK_ORDER")
+                        .eq(InvTransaction::getBizId, record.getId())
+                        .eq(InvTransaction::getTransType, "MES_IN"));
+            }
         } else {
             // M16-B：未传批次时跨批 FIFO 分配（MES 领料单没有批次概念，靠这里兜底）
             com.yichen.inventory.dto.IssueResult issue = inventoryService.issue(req.getMaterialId(),

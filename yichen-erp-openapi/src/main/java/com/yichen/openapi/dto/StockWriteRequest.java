@@ -33,6 +33,11 @@ public class StockWriteRequest {
     private BigDecimal quantity;
     /** 入库成本单价（入库必填或沿用物料采购价；出库忽略） */
     private BigDecimal price;
+    /**
+     * 生产订单材料成本净额（M22-A，入库可选）：MES 工单归集的实际耗用金额（总额，不是单价）。
+     * 有值时 ERP 自己除数量算单价；与 price 同时传以 price 为准。
+     */
+    private BigDecimal materialCostAmount;
     /** 本次入库冲销的原出库业务单号（退料/红冲用），有值时按原出库成本入账 */
     private String sourceBizNo;
     /** 外部业务单号（工单号/领料单号），写入库存流水 biz_no */
