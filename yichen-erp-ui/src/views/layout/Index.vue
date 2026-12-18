@@ -357,7 +357,8 @@ const menus: MenuNode[] = [
       { path: '/inventory/warehouses', title: '仓库管理', permission: 'inv:warehouse', keywords: 'ckgl warehouse' },
       { path: '/inventory/checks', title: '库存盘点', permission: 'inv:check', keywords: 'kcpd check' },
       { path: '/inventory/transfers', title: '库存调拨', permission: 'inv:transfer', keywords: 'kcdb transfer' },
-      { path: '/inventory/status-transfers', title: '库存状态转移', permission: 'inv:status', keywords: 'kcztzy status transfer zj' }
+      { path: '/inventory/status-transfers', title: '库存状态转移', permission: 'inv:status', keywords: 'kcztzy status transfer zj' },
+      { path: '/inventory/cost-adjusts', title: '成本重估单', permission: 'inv:stock', keywords: 'cbzgzt cost adjust adjust' }
     ]
   },
   {

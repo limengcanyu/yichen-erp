@@ -1,0 +1,235 @@
+package com.yichen;
+
+import com.yichen.base.entity.BaseMaterial;
+import com.yichen.base.entity.BaseWarehouse;
+import com.yichen.base.mapper.BaseMaterialMapper;
+import com.yichen.base.mapper.BaseWarehouseMapper;
+import com.yichen.common.BusinessException;
+import com.yichen.common.ErrorCode;
+import com.yichen.framework.config.TenantContext;
+import com.yichen.openapi.dto.CostAdjustRequest;
+import com.yichen.openapi.dto.CostAdjustResponse;
+import com.yichen.openapi.dto.StockWriteRequest;
+import com.yichen.openapi.service.OpenApiCostAdjustService;
+import com.yichen.openapi.service.OpenApiWriteService;
+import com.yichen.support.PostgresIntegrationTest;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+
+import java.math.BigDecimal;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * M22-B 产成品成本重估：M22-A 存在「成本没算出来 → 按默认价入库」的降级路径，
+ * 事后成本补齐时要把已入库的成品金额纠正过来。
+ *
+ * 口径（见 docs/finished-goods-cost-revaluation-design.md §3）：
+ *   - 新单价 = 目标材料成本总额 / 原入库数量（不改数量，只改单价）；
+ *   - 差额 = (新单价 − 旧单价) × 在手量，已出库部分不追溯；
+ *   - 原入库流水不动，另记一条 COST_ADJ / quantity=0 / cost_amount=差额 的流水；
+ *   - 差额 < 0.01 落 SKIPPED 单不动账；幂等命中不再改账。
+ */
+class CostAdjustTest extends PostgresIntegrationTest {
+
+    private static final Long MATERIAL = 880501L;
+    private static final Long WAREHOUSE = 880502L;
+    private static final String APP_KEY = "ak_cost_adjust_test";
+
+    @Autowired private OpenApiWriteService writeService;
+    @Autowired private OpenApiCostAdjustService costAdjustService;
+    @Autowired private BaseMaterialMapper materialMapper;
+    @Autowired private BaseWarehouseMapper warehouseMapper;
+
+    @BeforeEach
+    void setUp() {
+        TenantContext.setTenantId(1L);
+        jdbc.update("DELETE FROM sys_open_idempotency WHERE app_key = ?", APP_KEY);
+        jdbc.update("DELETE FROM inv_cost_adjust WHERE material_id = ?", MATERIAL);
+        jdbc.update("DELETE FROM inv_transaction WHERE material_id = ?", MATERIAL);
+        jdbc.update("DELETE FROM inv_stock WHERE material_id = ?", MATERIAL);
+        jdbc.update("DELETE FROM inv_stock_daily WHERE material_id = ?", MATERIAL);
+        if (materialMapper.selectById(MATERIAL) == null) {
+            BaseMaterial material = new BaseMaterial();
+            material.setId(MATERIAL);
+            material.setCode("CA-TEST-MAT");
+            material.setName("成本重估测试成品");
+            material.setUnit("PCS");
+            material.setStatus("ENABLED");
+            material.setDeleted(false);
+            materialMapper.insert(material);
+        }
+        if (warehouseMapper.selectById(WAREHOUSE) == null) {
+            BaseWarehouse warehouse = new BaseWarehouse();
+            warehouse.setId(WAREHOUSE);
+            warehouse.setCode("CA-TEST-WH");
+            warehouse.setName("成本重估测试仓");
+            warehouse.setStatus("ENABLED");
+            warehouse.setDeleted(false);
+            warehouseMapper.insert(warehouse);
+        }
+    }
+
+    @AfterEach
+    void tearDown() {
+        TenantContext.clear();
+    }
+
+    @Test
+    @DisplayName("默认价 10 入 2 件，重估到 12.6：单价 6.3、金额 12.6、差额 -7.4、COST_ADJ 流水一条")
+    void revalueAllOnHand() {
+        inbound("CA-IN-1", "2", new BigDecimal("10"), "WO-CA-0001");
+        assertEquals(0, new BigDecimal("20").compareTo(stockAmount()), "入库后台账 20");
+
+        CostAdjustResponse resp = adjust("CA:WO-CA-0001:12.6", "WO-CA-0001", new BigDecimal("12.6"));
+
+        assertEquals("ADJUSTED", resp.getStatus());
+        assertFalse(resp.isSkipped());
+        assertNotNull(resp.getDocNo());
+        assertTrue(resp.getDocNo().startsWith("CA"), "单号前缀 CA：" + resp.getDocNo());
+        assertEquals(0, new BigDecimal("6.3").compareTo(resp.getNewPrice()), "新单价 = 12.6 / 2");
+        assertEquals(0, new BigDecimal("-7.4").compareTo(resp.getDiffAmount()), "差额 (6.3-10)×2");
+        assertEquals(0, new BigDecimal("2").compareTo(resp.getRevaluedQty()), "在手量 2");
+        assertEquals(0, new BigDecimal("12.6").compareTo(stockAmount()), "台账金额被纠正到目标");
+        assertEquals(0, new BigDecimal("6.3").compareTo(stockPrice()), "台账单价同步");
+
+        // 原入库流水不动，另记一条金额调整流水
+        BigDecimal inboundAmount = jdbc.queryForObject(
+                "SELECT cost_amount FROM inv_transaction WHERE material_id = ? AND trans_type = 'MES_IN'",
+                BigDecimal.class, MATERIAL);
+        assertEquals(0, new BigDecimal("20").compareTo(inboundAmount), "原入库流水金额不改写历史");
+        Integer adjRows = jdbc.queryForObject(
+                "SELECT count(*) FROM inv_transaction WHERE material_id = ? AND trans_type = 'COST_ADJ'",
+                Integer.class, MATERIAL);
+        assertEquals(1, adjRows, "COST_ADJ 只记一条");
+        BigDecimal adjAmount = jdbc.queryForObject(
+                "SELECT cost_amount FROM inv_transaction WHERE material_id = ? AND trans_type = 'COST_ADJ'",
+                BigDecimal.class, MATERIAL);
+        assertEquals(0, new BigDecimal("-7.4").compareTo(adjAmount), "调整流水记差额");
+        BigDecimal adjQty = jdbc.queryForObject(
+                "SELECT quantity FROM inv_transaction WHERE material_id = ? AND trans_type = 'COST_ADJ'",
+                BigDecimal.class, MATERIAL);
+        assertEquals(0, BigDecimal.ZERO.compareTo(adjQty), "只调金额不调数量");
+    }
+
+    @Test
+    @DisplayName("已出 1 件只剩 1 件在手：差额只算在手量，(6.3-10)×1 = -3.7")
+    void onlyOnHandIsRevalued() {
+        inbound("CA-IN-2", "2", new BigDecimal("10"), "WO-CA-0002");
+        // 出库 1 件（走开放平台出库，等价于发货）
+        StockWriteRequest out = new StockWriteRequest();
+        out.setIdempotencyKey("CA-OUT-1");
+        out.setMaterialId(MATERIAL);
+        out.setWarehouseId(WAREHOUSE);
+        out.setQuantity(BigDecimal.ONE);
+        writeService.write(APP_KEY, OpenApiWriteService.API_OUTBOUND, out, "h-ca-out-1");
+        assertEquals(0, new BigDecimal("1").compareTo(stockQty()), "在手 1 件");
+
+        CostAdjustResponse resp = adjust("CA:WO-CA-0002:12.6", "WO-CA-0002", new BigDecimal("12.6"));
+
+        assertEquals(0, new BigDecimal("1").compareTo(resp.getRevaluedQty()), "只在手 1 件参与重估");
+        assertEquals(0, new BigDecimal("-3.7").compareTo(resp.getDiffAmount()), "差额 (6.3-10)×1");
+        assertEquals(0, new BigDecimal("6.3").compareTo(stockPrice()));
+        // 台账金额 = 10（剩 1 件旧价） - 3.7 = 6.3，恰等于 1 件新价
+        assertEquals(0, new BigDecimal("6.3").compareTo(stockAmount()));
+    }
+
+    @Test
+    @DisplayName("目标金额与已入账一致（差 < 0.01）：落 SKIPPED 单、不写流水、不改台账")
+    void skipWhenSameAmount() {
+        inbound("CA-IN-3", "2", new BigDecimal("10"), "WO-CA-0003");
+
+        CostAdjustResponse resp = adjust("CA:WO-CA-0003:20", "WO-CA-0003", new BigDecimal("20"));
+
+        assertTrue(resp.isSkipped(), "差额 0 应跳过");
+        assertEquals("SKIPPED", resp.getStatus());
+        assertEquals(0, new BigDecimal("20").compareTo(stockAmount()), "台账不动");
+        Integer adjRows = jdbc.queryForObject(
+                "SELECT count(*) FROM inv_transaction WHERE material_id = ? AND trans_type = 'COST_ADJ'",
+                Integer.class, MATERIAL);
+        assertEquals(0, adjRows, "跳过时不写流水");
+        Integer docRows = jdbc.queryForObject(
+                "SELECT count(*) FROM inv_cost_adjust WHERE work_order_no = 'WO-CA-0003' AND status = 'SKIPPED'",
+                Integer.class);
+        assertEquals(1, docRows, "跳过也要留单，回答「为什么没改金额」");
+    }
+
+    @Test
+    @DisplayName("同一幂等键重复调用：idempotent=true 且台账金额不再变化")
+    void idempotentReplay() {
+        inbound("CA-IN-4", "2", new BigDecimal("10"), "WO-CA-0004");
+        CostAdjustResponse first = adjust("CA:WO-CA-0004:12.6", "WO-CA-0004", new BigDecimal("12.6"));
+        assertEquals(0, new BigDecimal("12.6").compareTo(stockAmount()));
+
+        CostAdjustResponse second = adjust("CA:WO-CA-0004:12.6", "WO-CA-0004", new BigDecimal("12.6"));
+        assertTrue(second.isIdempotent(), "重投命中幂等");
+        assertEquals(first.getDocNo(), second.getDocNo(), "回放同一张单");
+        assertEquals(0, new BigDecimal("12.6").compareTo(stockAmount()), "金额不再变化");
+        Integer adjRows = jdbc.queryForObject(
+                "SELECT count(*) FROM inv_transaction WHERE material_id = ? AND trans_type = 'COST_ADJ'",
+                Integer.class, MATERIAL);
+        assertEquals(1, adjRows, "不重复写调整流水");
+    }
+
+    @Test
+    @DisplayName("工单无入库流水 → 40004；在手量为 0 → 30002")
+    void notFoundAndNoStock() {
+        BusinessException noFlow = assertThrows(BusinessException.class,
+                () -> adjust("CA:WO-CA-NONE:1", "WO-CA-NONE", BigDecimal.ONE));
+        assertEquals(ErrorCode.NOT_FOUND.getCode(), noFlow.getCode(), "10004：查不到入库流水不能凭空造账");
+
+        inbound("CA-IN-5", "1", new BigDecimal("10"), "WO-CA-0005");
+        StockWriteRequest out = new StockWriteRequest();
+        out.setIdempotencyKey("CA-OUT-5");
+        out.setMaterialId(MATERIAL);
+        out.setWarehouseId(WAREHOUSE);
+        out.setQuantity(BigDecimal.ONE);
+        writeService.write(APP_KEY, OpenApiWriteService.API_OUTBOUND, out, "h-ca-out-5");
+
+        BusinessException noStock = assertThrows(BusinessException.class,
+                () -> adjust("CA:WO-CA-0005:99", "WO-CA-0005", new BigDecimal("99")));
+        assertEquals(ErrorCode.INVALID_DOC_STATUS.getCode(), noStock.getCode(), "30002：全部出库后没有可重估的量");
+    }
+
+    // ---------------------------------------------------------------- 辅助
+
+    private void inbound(String idemKey, String qty, BigDecimal price, String externalNo) {
+        StockWriteRequest request = new StockWriteRequest();
+        request.setIdempotencyKey(idemKey);
+        request.setMaterialId(MATERIAL);
+        request.setWarehouseId(WAREHOUSE);
+        request.setQuantity(new BigDecimal(qty));
+        request.setPrice(price);
+        request.setExternalNo(externalNo);
+        writeService.write(APP_KEY, OpenApiWriteService.API_INBOUND, request, "h-" + idemKey);
+    }
+
+    private CostAdjustResponse adjust(String idemKey, String workOrderNo, BigDecimal target) {
+        CostAdjustRequest request = new CostAdjustRequest();
+        request.setIdempotencyKey(idemKey);
+        request.setWorkOrderNo(workOrderNo);
+        request.setMaterialCostAmount(target);
+        return costAdjustService.adjust(APP_KEY, request, "hash-" + idemKey);
+    }
+
+    private BigDecimal stockAmount() {
+        return jdbc.queryForObject(
+                "SELECT round(quantity * cost_price, 4) FROM inv_stock WHERE material_id = ? AND warehouse_id = ?",
+                BigDecimal.class, MATERIAL, WAREHOUSE);
+    }
+
+    private BigDecimal stockPrice() {
+        return jdbc.queryForObject(
+                "SELECT cost_price FROM inv_stock WHERE material_id = ? AND warehouse_id = ?",
+                BigDecimal.class, MATERIAL, WAREHOUSE);
+    }
+
+    private BigDecimal stockQty() {
+        return jdbc.queryForObject(
+                "SELECT quantity FROM inv_stock WHERE material_id = ? AND warehouse_id = ?",
+                BigDecimal.class, MATERIAL, WAREHOUSE);
+    }
+}

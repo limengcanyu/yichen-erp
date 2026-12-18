@@ -212,3 +212,14 @@ export function approveStockTransfer(id: number) {
 export function deleteStockTransfer(id: number) {
   return request.delete(`/v1/inventory/stock-transfers/${id}`)
 }
+
+/** 产成品成本重估单（M22-B）：由 MES 成本补齐后自动生成，管理端只读 */
+export function listCostAdjusts(params: {
+  pageNum: number; pageSize: number; workOrderNo?: string; docNo?: string; status?: string
+}) {
+  return request.get('/v1/inventory/cost-adjusts', { params })
+}
+
+export function getCostAdjust(id: number) {
+  return request.get(`/v1/inventory/cost-adjusts/${id}`)
+}

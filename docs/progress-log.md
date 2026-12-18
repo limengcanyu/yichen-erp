@@ -536,3 +536,20 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
   - ERP 批次档案：`M17-EXP-001 / 生产 2026-12-17 / 失效 2027-06-15 / 保质期 180 / PRODUCTION / WO202612170001`（180 天推算正确）
   - 批次列表接口 `remainingDays=180`、`qty=5`
 - 浏览器回归（Edge headless）：9 项断言全 true、`problems: []`（物料页「保质期」列与 180 天、编辑弹窗有保质期输入、批次页 M17-EXP-001 的生产/失效日期与剩余天数、追溯抽屉显示来源工单 `WO202612170001`、采购入库页未被破坏）
+
+## M22-B 产成品成本重估（V33，2026-12-18）
+
+设计：`docs/finished-goods-cost-revaluation-design.md`。M22-A 让完工入库按工单材料成本定价，但「成本没算出来」时只能按默认价暂估 —— 那是**错的金额已经落进存货**。M22-B 补齐纠正链路（对标 SAP MR22 / 用友成本调整单）。
+
+- **V33**：新表 `inv_cost_adjust`（`doc_no` 唯一、`work_order_no` 索引），无草稿态：重估是纠正，不需要二次确认
+- **两个分母不能混**：新单价 = 目标材料成本总额 ÷ **原入库数量**（单位成本是工单属性）；差额 = (新单价 − 旧单价) × **在手量**（已出库部分成本已结转并出凭证，按入库量重估等于改历史账，留给 M21-C）
+- **不改历史流水**：原 `MES_IN` 行不动，另记 `trans_type=COST_ADJ / quantity=0 / cost_amount=差额`（`balance_qty` 不动）—— 账能对上，也能追溯
+- **差额 < 0.01 落 `SKIPPED` 单不动账**：直接 return 会让「这条工单为什么没调整」无从回答
+- **分层**：`InventoryService.adjustCost` 只碰台账与流水，`InvCostAdjustService` 只出单 —— 库存层不依赖单据表
+- 开放平台 `POST /open/v1/inventory/cost-adjust`（scope `inventory:write`，幂等 `CA:{工单号}:{金额}`，命中回放首次结果，跳过也缓存）
+- 管理端 `GET /api/v1/inventory/cost-adjusts`（只读，权限沿用 `inv:stock`）+ 前端新页「成本重估单」（列表 + 详情抽屉 + URL 同步筛选）
+- 验收（ERP `mvn clean package` **135 tests 全绿**，MES 208 tests 全绿）：
+  - `CostAdjustTest` 5 例：全量在手重估 / 只调在手量 / 差额 0 跳过 / 幂等重放 / 无流水 40004 与在手 0 30002
+  - 真机：`WO202612180002`（批次 `M22B-TEST-001`）先把领料成本清零 → 完工按 10 暂估入账（`MI20261218-002`）→ 补回 3.20 → 重估 `CA20261218-001` `10.0000 → 3.2000`、差额 `-6.8`、`COST_ADJ` 流水、台账 3.2000；再调 30001
+  - 浏览器（`/tmp/pw/browser-m22b.cjs`）：11 断言全绿，零 pageerror 零 4xx
+

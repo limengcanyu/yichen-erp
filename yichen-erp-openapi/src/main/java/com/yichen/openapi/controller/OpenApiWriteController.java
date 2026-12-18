@@ -1,12 +1,15 @@
 package com.yichen.openapi.controller;
 
 import com.yichen.common.Result;
+import com.yichen.openapi.dto.CostAdjustRequest;
+import com.yichen.openapi.dto.CostAdjustResponse;
 import com.yichen.openapi.dto.QualityReleaseRequest;
 import com.yichen.openapi.dto.QualityReleaseResponse;
 import com.yichen.openapi.dto.RequisitionWriteRequest;
 import com.yichen.openapi.dto.RequisitionWriteResponse;
 import com.yichen.openapi.dto.StockWriteRequest;
 import com.yichen.openapi.dto.StockWriteResponse;
+import com.yichen.openapi.service.OpenApiCostAdjustService;
 import com.yichen.openapi.service.OpenApiQualityReleaseService;
 import com.yichen.openapi.service.OpenApiRequisitionService;
 import com.yichen.openapi.service.OpenApiWriteService;
@@ -27,6 +30,7 @@ public class OpenApiWriteController {
     private final OpenApiWriteService writeService;
     private final OpenApiRequisitionService requisitionService;
     private final OpenApiQualityReleaseService qualityReleaseService;
+    private final OpenApiCostAdjustService costAdjustService;
 
     /** MES 工单完工入库 */
     @PostMapping("/inventory/inbound")
@@ -55,6 +59,17 @@ public class OpenApiWriteController {
     public Result<QualityReleaseResponse> qualityRelease(@RequestBody QualityReleaseRequest req,
                                                          HttpServletRequest request) {
         return Result.ok(qualityReleaseService.release(appKey(request), req, bodyHash(request)));
+    }
+
+    /**
+     * 产成品成本重估（M22-B）：MES 事后补齐领料成本后，把已按默认价入库的成品金额
+     * 纠正到工单实际材料成本（只调金额不调数量，另记 COST_ADJ 流水与调整单）
+     */
+    @PostMapping("/inventory/cost-adjust")
+    @PreAuthorize("hasAuthority('SCOPE_inventory:write')")
+    public Result<CostAdjustResponse> costAdjust(@RequestBody CostAdjustRequest req,
+                                                 HttpServletRequest request) {
+        return Result.ok(costAdjustService.adjust(appKey(request), req, bodyHash(request)));
     }
 
     /** MES 净需求 → ERP 采购申请（请购单） */

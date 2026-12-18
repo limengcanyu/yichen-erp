@@ -145,6 +145,9 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 **关键坑（新增）：**
 - **`InventoryService.increase` 没有 remark 参数，想给流水留痕只能事后回写**：带批重载 11 参依次是 `…, QualityTag, stockStatus`，第 11 个是库存状态不是备注，硬塞会把它写进 `stock_status` 把货变「冻结」。入库成功后按 `(bizType, bizId, transType)` 定位唯一那条流水再 UPDATE `remark`（M22-A 的「材料成本归集 X」就是这么落的）
 - **成本类入参传总额不传单价**：MES 只知道自己这张工单耗了多少金额，不知道 ERP 的入库数量会怎么拆；传 `materialCostAmount` 由 ERP 折单价，尾差能在这边统一算进 remark。反过来两边各折一次，金额对不上时无法判断是谁的舍入
+- **成本重估的差额乘「在手量」不是「入库量」**：已出库部分成本已结转并出了凭证，按入库量重估等于改历史账；新单价却必须除**原入库数量**（单位成本是工单属性，与还剩多少无关）。两个分母搞混，重估后单价与金额会自相矛盾
+- **重估要留 SKIPPED 单，不能悄悄不动**：差额 <0.01 时直接 return 会让「这条工单为什么没调整」无从回答，运维只能靠猜；落一张 `status=SKIPPED` 的单据，跳过也是事实
+- **自动重估只在「已归集=空」时触发，且失败只 WARN**：算准过一次就不再自动改（否则每来一笔退料都重估、成本随补料节奏跳），要改走手工接口；重估挂在领料投递之后，ERP 暂时不可用时不能反过来把领料投递拖成失败
 - **「成本没算出来」不能当 0 传**：MES 有未回填成本的领料行时传 0，成品成本被系统性打低且事后无从区分「真 0」与「没算」；正确做法是带 `costPending` 标记不传金额，由 ERP 退回默认价（M22-A）
 - **测试库必须与生产同源（M13-A 已解决）**：此前用手写 `schema.sql` 模拟 PG，`sales_delivery/sales_delivery_item`（V7 就存在）长期缺失，导致销售出库链路一个 `@Test` 都没有。现在 `schema.sql` 已删除，所有测试继承 `com.yichen.support.PostgresIntegrationTest`（Testcontainers + Flyway），加表只需写迁移脚本
 - **Testcontainers 版本必须 ≥ 1.21**：Boot 3.2.5 默认 1.19.7 连不上 Docker Desktop 4.39+，报 `Could not find a valid Docker environment`（daemon 的 MinAPIVersion 升到 1.40，老 docker-java 发的 API 版本太低，`/info` 直接 400）。而且 Boot BOM 里是**嵌套 import** testcontainers-bom，覆盖 `testcontainers.version` 属性无效——必须在根 pom 的 `dependencyManagement` 里把 `testcontainers-bom:1.21.4` **排在 spring-boot-dependencies 之前**导入
@@ -256,6 +259,8 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - [x] 物料保质期与 MES 完工带效期（M17，V32）：`base_material.shelf_life_days`（SAP MHDHB）+ `BatchService.ensureBatch` 在调用方没给保质期时取物料主数据，按「生产日期 + 保质期」推算失效日期；MES 完工载荷带 `completedDate`（取 `actualEndTime`）→ 请求体 `productionDate`；两仓 `StockWriteRequest` 字段对齐（122 tests，MES 180 tests，真机 MES 完工 → ERP 批次自动带效期，浏览器回归通过）
 - [x] 开放平台成本回读（M21-A，无迁移）：`StockWriteResponse` 加 `unitCost`/`costAmount`（出库取 `IssueResult.totalCostAmount`、跨批 `unitCost` 是加权均价；入库取实际落账价），新增 `GET /api/v1/open/v1/inventory/costs?bizNos=`（`SCOPE_inventory:read`，上限 50，返回流水列表，缺失单号不补空行，超限抛 10001），金额统一「正数量 + 正金额 + direction」；**幂等命中回放首次成本**（`sys_open_idempotency.response_json` 存快照，期间成本变动不影响历史金额，126 tests，真机跨批 5×10+3×20=110 / 均价 13.75、抬价到 50 后重放仍 110）
 - [x] 产成品按工单材料成本定价（M22-A，无迁移）：`StockWriteRequest` 加 `materialCostAmount`（**总额不是单价**，单价由 `amount / quantity` 四位舍入），入库定价优先级插入在 `req.price` 之后：**显式 price > 材料成本 > 沿用结存成本 > 0**。定价来源写进流水 `remark`（「材料成本归集 X」，尾差 ≥0.01 追加「，入账 Y（尾差 Z）」）——`InventoryService.increase` 的第 10 参是 `stockStatus` 不是备注，要留痕只能入库成功后按 `bizType/bizId/transType` 回写流水（130 tests，真机 `MI20261218-001` 1 件 `cost_amount 3.2000` + remark 归集 3.2）
+- [x] 产成品成本重估（M22-B，V33）：M22-A 的「成本没算出来按默认价入库」留下了错账，这张单把它纠正回来（对标 SAP MR22 / 用友成本调整单）。新表 `inv_cost_adjust`（`CA`+日期+3 位流水），**新单价 = 目标材料成本总额 / 原入库数量**、**差额 = (新单价 − 旧单价) × 在手量**（已出库不追溯，留给 M21-C）；原入库流水不动，另记 `trans_type=COST_ADJ / quantity=0 / cost_amount=差额`；差额 <0.01 落 `SKIPPED` 单不动账（「为什么没改金额」有据可查）。`InventoryService.adjustCost` 只碰台账与流水、`InvCostAdjustService` 只出单，库存层不依赖单据表。开放平台 `POST /open/v1/inventory/cost-adjust`（幂等 `CA:{工单号}:{金额}`、命中回放首次结果）；管理端 `GET /api/v1/inventory/cost-adjusts`（只读，权限沿用 `inv:stock`）+ 新页「成本重估单」（135 tests，真机 `CA20261218-001` 10.0000→3.2000 / 差额 −6.8 / 台账 3.2 / `COST_ADJ` 流水，浏览器 11 断言全绿）
+
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
 **下一步（按顺序）：**

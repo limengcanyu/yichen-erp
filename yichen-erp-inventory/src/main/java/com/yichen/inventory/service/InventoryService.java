@@ -6,6 +6,7 @@ import com.yichen.base.service.BatchService;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.inventory.dto.BatchInfo;
+import com.yichen.inventory.dto.CostAdjustResult;
 import com.yichen.inventory.dto.IssueResult;
 import com.yichen.inventory.dto.QualityTag;
 import com.yichen.inventory.entity.InvStock;
@@ -17,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import java.time.LocalDate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -712,10 +714,66 @@ public class InventoryService {
         return stock;
     }
 
-    private void writeTransaction(Long materialId, Long warehouseId, String batchNo,
+    /**
+     * 成本重估（M22-B）：只改台账单价、只写一条 {@code COST_ADJ} 流水，不动数量。
+     *
+     * <p>口径（{@code docs/finished-goods-cost-revaluation-design.md} §3）：
+     * 差额 = (新单价 − 旧单价) × <b>在手量</b>。已出库部分的成本已经结转进销售成本，
+     * 这里追溯会把已生成的凭证改得自相矛盾，那部分差异留给 M21-C 的差异分摊。
+     *
+     * <p>必须传新单价而不是目标总额：总额除以入库量是「工单单位成本」，只有调用方
+     * 知道入库量是多少（台账上的在手量可能已经出库了一部分）。
+     */
+    @Transactional
+    public CostAdjustResult adjustCost(Long materialId, Long warehouseId, String batchNo, BigDecimal newPrice,
+                                       String transType, String bizType, Long bizId, String bizNo, String remark) {
+        if (materialId == null || warehouseId == null || newPrice == null
+                || newPrice.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "物料、仓库、新单价不能为空且不能为负");
+        }
+        String batch = normalizeBatch(batchNo);
+        InvStock stock = getStock(materialId, warehouseId, batch);
+        if (stock == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "台账行不存在，无法重估成本");
+        }
+        BigDecimal totalQty = nz(stock.getQuantity()).add(nz(stock.getQcQty())).add(nz(stock.getBlockedQty()));
+        if (totalQty.compareTo(BigDecimal.ZERO) <= 0) {
+            // 货已经发完：按在手量重估没有意义，也不能靠它去改历史已结转的金额
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "该批次当前在手量 0，无法重估成本");
+        }
+        BigDecimal oldPrice = nz(stock.getCostPrice());
+        BigDecimal oldAmount = oldPrice.multiply(totalQty).setScale(4, RoundingMode.HALF_UP);
+        BigDecimal newAmount = newPrice.multiply(totalQty).setScale(4, RoundingMode.HALF_UP);
+        BigDecimal diff = newAmount.subtract(oldAmount);
+
+        stock.setCostPrice(newPrice);
+        stockMapper.updateById(stock); // @Version 乐观锁：并发改同一行会更新 0 行并抛异常整单回滚
+
+        Long transId = writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
+                BigDecimal.ZERO, diff, totalQty, null, null, remark);
+        return CostAdjustResult.builder()
+                .revaluedQty(totalQty)
+                .oldPrice(oldPrice)
+                .newPrice(newPrice)
+                .oldAmount(oldAmount)
+                .newAmount(newAmount)
+                .diffAmount(diff)
+                .transId(transId)
+                .build();
+    }
+
+    private Long writeTransaction(Long materialId, Long warehouseId, String batchNo,
                                   String transType, String bizType,
                                   Long bizId, String bizNo, BigDecimal quantity, BigDecimal costAmount,
                                   BigDecimal balanceQty, QualityTag qualityTag, String stockStatus) {
+        return writeTransaction(materialId, warehouseId, batchNo, transType, bizType, bizId, bizNo,
+                quantity, costAmount, balanceQty, qualityTag, stockStatus, null);
+    }
+
+    private Long writeTransaction(Long materialId, Long warehouseId, String batchNo,
+                                  String transType, String bizType,
+                                  Long bizId, String bizNo, BigDecimal quantity, BigDecimal costAmount,
+                                  BigDecimal balanceQty, QualityTag qualityTag, String stockStatus, String remark) {
         InvTransaction tx = new InvTransaction();
         tx.setMaterialId(materialId);
         tx.setWarehouseId(warehouseId);
@@ -733,7 +791,11 @@ public class InventoryService {
             tx.setInspectionNo(qualityTag.getInspectionNo());
         }
         tx.setTransTime(LocalDateTime.now());
+        if (StringUtils.hasText(remark)) {
+            tx.setRemark(remark);
+        }
         transactionMapper.insert(tx);
+        return tx.getId();
     }
 
     private static BigDecimal nz(BigDecimal v) {
