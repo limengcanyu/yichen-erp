@@ -30,8 +30,10 @@ import java.time.format.DateTimeFormatter;
  *
  * <p>三个口径（{@code docs/finished-goods-cost-revaluation-design.md}）：
  * <ul>
- *   <li>新单价 = 目标材料成本总额 / <b>原入库数量</b>（单位成本是工单属性，与在手量无关）；</li>
- *   <li>差额 = (新单价 − 旧单价) × 在手量（已出库部分已结转，不追溯）；</li>
+ *   <li>新单价 = 目标成本总额 / <b>原入库数量</b>（单位成本是工单属性，与在手量无关）；</li>
+ *   <li>差额 = (新单价 − 原入库单价) × <b>min(原入库数量, 当前在手量)</b>——
+ *       同一批次常叠着多张入库单，按整批在手量算会把别的单的成本一起改掉（M22-C-1 真机修正）；
+ *       已出库部分已结转，不追溯，留给 M21-C 的差异分摊；</li>
  *   <li>|目标 − 原入库金额| &lt; 0.01 时落 SKIPPED 单、不动账，让「为什么没改」有据可查。</li>
  * </ul>
  */
@@ -93,10 +95,17 @@ public class InvCostAdjustService {
         }
 
         BigDecimal newPrice = targetAmount.divide(inbound.getQuantity(), 4, RoundingMode.HALF_UP);
-        String remark = "成本重估：工单 " + workOrderNo.trim() + " 材料成本归集 "
+        // 原入库单价取这张单自己的（cost_amount / quantity），不能用结存均价：
+        // 结存均价是整批的平均数，多单混批时它代表不了这张单的成本
+        BigDecimal inboundUnitPrice = nz(inbound.getCostAmount()).abs()
+                .divide(inbound.getQuantity(), 4, RoundingMode.HALF_UP);
+        // M22-C：金额是「材料 + 人工 + 费用」的制造成本合计，文案不再写「材料成本」，
+        // 否则人工重估后单据上仍写着材料，对账时会误判成「人工没进去」
+        String remark = "成本重估：工单 " + workOrderNo.trim() + " 目标成本 "
                 + targetAmount.stripTrailingZeros().toPlainString();
         CostAdjustResult result = inventoryService.adjustCost(inbound.getMaterialId(), inbound.getWarehouseId(),
-                batch, newPrice, "COST_ADJ", "MES_WORK_ORDER", inbound.getId(), workOrderNo.trim(), remark);
+                batch, inbound.getQuantity(), inboundUnitPrice, newPrice,
+                "COST_ADJ", "MES_WORK_ORDER", inbound.getId(), workOrderNo.trim(), remark);
 
         String docNo = generateDocNo();
         InvCostAdjust entity = buildEntity(docNo, workOrderNo, inbound, batch, result.getRevaluedQty(),

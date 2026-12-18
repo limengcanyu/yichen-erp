@@ -38,6 +38,13 @@ public class StockWriteRequest {
      * 有值时 ERP 自己除数量算单价；与 price 同时传以 price 为准。
      */
     private BigDecimal materialCostAmount;
+    /**
+     * 工单人工成本总额（M22-C，入库可选）。与 materialCostAmount 一起构成成品的制造成本，
+     * ERP 按「（材料 + 人工 + 费用）/ 数量」定价；三项任一有值即视为工单成本定价。
+     */
+    private BigDecimal laborCostAmount;
+    /** 工单制造费用总额（M22-C，入库可选）：按人工成本附加率在 MES 侧算出，ERP 只入账不再分摊 */
+    private BigDecimal overheadCostAmount;
     /** 本次入库冲销的原出库业务单号（退料/红冲用），有值时按原出库成本入账 */
     private String sourceBizNo;
     /** 外部业务单号（工单号/领料单号），写入库存流水 biz_no */

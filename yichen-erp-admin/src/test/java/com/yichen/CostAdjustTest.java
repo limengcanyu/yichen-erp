@@ -116,6 +116,26 @@ class CostAdjustTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("同批次叠两张入库单：只调本单那 1 件，别人的成本不被拖下水（M22-C-1 真机修正）")
+    void multiInboundSameBatchOnlyOwnQty() {
+        // 同物料同仓同批：A 单 1 件 @20（工单 A），B 单 2 件 @10（工单 B）
+        inbound("CA-IN-M1", "1", new BigDecimal("20"), "WO-CA-M1");
+        inbound("CA-IN-M2", "2", new BigDecimal("10"), "WO-CA-M2");
+        // 入库两次走移动平均：均价 40/3 = 13.3333，整批金额 3×13.3333 = 39.9999（四位舍入的尾差）
+        assertEquals(0, new BigDecimal("39.9999").compareTo(stockAmount()), "整批 39.9999（20 + 20 摊到 3 件）");
+
+        CostAdjustResponse resp = adjust("CA:WO-CA-M1:26", "WO-CA-M1", new BigDecimal("26"));
+
+        // 新单价 = 26 / 1 = 26；差额 = (26 − 20) × 1 件（本单原入库量，不是整批 3 件）
+        assertEquals(0, new BigDecimal("26").compareTo(resp.getNewPrice()), "新单价按本单入库量算");
+        assertEquals(0, new BigDecimal("6").compareTo(resp.getDiffAmount()), "差额只算本单 1 件");
+        assertEquals(0, new BigDecimal("1").compareTo(resp.getRevaluedQty()), "参与调整的数量是本单量");
+        assertEquals(0, new BigDecimal("45.9999").compareTo(stockAmount()), "整批金额 39.9999 + 6，B 单那份原样保留");
+        // 均价 = 46 / 3，不是被直接置成 26（那是把整批都当成 A 单的成本）
+        assertEquals(0, new BigDecimal("15.3333").compareTo(stockPrice()), "均价按整批金额重算");
+    }
+
+    @Test
     @DisplayName("已出 1 件只剩 1 件在手：差额只算在手量，(6.3-10)×1 = -3.7")
     void onlyOnHandIsRevalued() {
         inbound("CA-IN-2", "2", new BigDecimal("10"), "WO-CA-0002");

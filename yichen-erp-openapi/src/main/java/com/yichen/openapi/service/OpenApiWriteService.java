@@ -78,20 +78,21 @@ public class OpenApiWriteService {
             // 未传价格时沿用当前结存成本：MES 领料红冲只知道数量、不知道成本，
             // 若按 0 入账会把移动加权成本直接稀释，账面金额凭空变小。
             BigDecimal price = req.getPrice();
-            // M22-A：完工入库按工单实际材料成本定价。MES 传的是「总额」而不是单价——
-            // 两边各算一次单价必然舍入出两个数，金额对不上；这里除一次、尾差后头留痕
+            // M22-A：完工入库按工单实际成本定价。MES 传的是「总额」而不是单价——
+            // 两边各算一次单价必然舍入出两个数，金额对不上；这里除一次、尾差后头留痕。
+            // M22-C：材料 / 人工 / 制造费用三项合计定价，任一项缺失按 0（人工未归集是常态，不该阻断入库）
             String costRemark = null;
-            if (price == null && req.getMaterialCostAmount() != null
-                    && req.getMaterialCostAmount().compareTo(BigDecimal.ZERO) > 0
+            BigDecimal workOrderCost = sumWorkOrderCost(req);
+            if (price == null && workOrderCost != null
+                    && workOrderCost.compareTo(BigDecimal.ZERO) > 0
                     && req.getQuantity() != null && req.getQuantity().compareTo(BigDecimal.ZERO) > 0) {
-                price = req.getMaterialCostAmount()
-                        .divide(req.getQuantity(), 4, RoundingMode.HALF_UP);
+                price = workOrderCost.divide(req.getQuantity(), 4, RoundingMode.HALF_UP);
                 BigDecimal booked = price.multiply(req.getQuantity());
-                BigDecimal diff = booked.subtract(req.getMaterialCostAmount()).abs();
-                costRemark = "材料成本归集 " + req.getMaterialCostAmount().stripTrailingZeros().toPlainString();
+                BigDecimal diff = booked.subtract(workOrderCost).abs();
+                costRemark = costBreakdown(req);
                 if (diff.compareTo(new BigDecimal("0.01")) >= 0) {
                     costRemark += "，入账 " + booked.stripTrailingZeros().toPlainString()
-                            + "（尾差 " + booked.subtract(req.getMaterialCostAmount()).stripTrailingZeros().toPlainString() + "）";
+                            + "（尾差 " + booked.subtract(workOrderCost).stripTrailingZeros().toPlainString() + "）";
                 }
             }
             // 退料/红冲带原出库单号时按原发料成本回冲，避免结存成本在这期间变过而把价差灌进存货金额
@@ -182,6 +183,42 @@ public class OpenApiWriteService {
         if (warehouseMapper.selectById(req.getWarehouseId()) == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "仓库不存在");
         }
+    }
+
+    /**
+     * 工单成本合计（M22-C）：材料 + 人工 + 制造费用，缺项按 0；三项全空返回 null（表示「没归集」而不是 0）。
+     * 返回 null 与返回 0 的差别很关键：0 会被当成「成本就是 0」入账，null 才会退回沿用结存成本。
+     */
+    private BigDecimal sumWorkOrderCost(StockWriteRequest req) {
+        BigDecimal material = zeroIfNull(req.getMaterialCostAmount());
+        BigDecimal labor = zeroIfNull(req.getLaborCostAmount());
+        BigDecimal overhead = zeroIfNull(req.getOverheadCostAmount());
+        if (material.signum() == 0 && labor.signum() == 0 && overhead.signum() == 0) {
+            return null;
+        }
+        return material.add(labor).add(overhead);
+    }
+
+    /** 成本分项备注：只写非 0 项，全 0 情形上面已经提前返回，这里至少有一项 */
+    private String costBreakdown(StockWriteRequest req) {
+        StringBuilder sb = new StringBuilder("工单成本归集");
+        BigDecimal material = zeroIfNull(req.getMaterialCostAmount());
+        BigDecimal labor = zeroIfNull(req.getLaborCostAmount());
+        BigDecimal overhead = zeroIfNull(req.getOverheadCostAmount());
+        if (material.signum() > 0) {
+            sb.append(" 材料 ").append(material.stripTrailingZeros().toPlainString());
+        }
+        if (labor.signum() > 0) {
+            sb.append(" + 人工 ").append(labor.stripTrailingZeros().toPlainString());
+        }
+        if (overhead.signum() > 0) {
+            sb.append(" + 费用 ").append(overhead.stripTrailingZeros().toPlainString());
+        }
+        return sb.toString();
+    }
+
+    private static BigDecimal zeroIfNull(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
     }
 
     private String buildRemark(StockWriteRequest req) {

@@ -725,11 +725,28 @@ public class InventoryService {
      * 知道入库量是多少（台账上的在手量可能已经出库了一部分）。
      */
     @Transactional
-    public CostAdjustResult adjustCost(Long materialId, Long warehouseId, String batchNo, BigDecimal newPrice,
+    /**
+     * 成本重估（M22-B / M22-C-1）。
+     *
+     * <p><b>为什么按「入库单数量 × 单价差」而不是「整批在手量」</b>：同一批次（同物料同仓同批）
+     * 往往叠着多张入库单，各自的入库单价不同。按整批在手量算差额并直接把 cost_price 置成新单价，
+     * 等于把别的单的成本一起改掉（真机实测：重估工单 A 的 1 件，把同批 20 件全按 A 的目标单价重算）。
+     * 移动平均下正确做法是只把「本单未出库部分」的差价计入库存金额，均价由新金额 / 在手量重算。
+     *
+     * <p>已出库部分不追溯：数量取 min(原入库数量, 当前在手量)，出库部分的差价留给 M21-C 的差异分摊。
+     */
+    public CostAdjustResult adjustCost(Long materialId, Long warehouseId, String batchNo,
+                                       BigDecimal adjustQty, BigDecimal oldUnitPrice, BigDecimal newUnitPrice,
                                        String transType, String bizType, Long bizId, String bizNo, String remark) {
-        if (materialId == null || warehouseId == null || newPrice == null
-                || newPrice.compareTo(BigDecimal.ZERO) < 0) {
+        if (materialId == null || warehouseId == null || newUnitPrice == null
+                || newUnitPrice.compareTo(BigDecimal.ZERO) < 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "物料、仓库、新单价不能为空且不能为负");
+        }
+        if (adjustQty == null || adjustQty.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "调整数量必须大于 0");
+        }
+        if (oldUnitPrice == null || oldUnitPrice.compareTo(BigDecimal.ZERO) < 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "原单价不能为空且不能为负");
         }
         String batch = normalizeBatch(batchNo);
         InvStock stock = getStock(materialId, warehouseId, batch);
@@ -738,26 +755,34 @@ public class InventoryService {
         }
         BigDecimal totalQty = nz(stock.getQuantity()).add(nz(stock.getQcQty())).add(nz(stock.getBlockedQty()));
         if (totalQty.compareTo(BigDecimal.ZERO) <= 0) {
-            // 货已经发完：按在手量重估没有意义，也不能靠它去改历史已结转的金额
+            // 货已经发完：没有可调整的量，也不能靠它去改历史已结转的金额
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "该批次当前在手量 0，无法重估成本");
         }
-        BigDecimal oldPrice = nz(stock.getCostPrice());
-        BigDecimal oldAmount = oldPrice.multiply(totalQty).setScale(4, RoundingMode.HALF_UP);
-        BigDecimal newAmount = newPrice.multiply(totalQty).setScale(4, RoundingMode.HALF_UP);
-        BigDecimal diff = newAmount.subtract(oldAmount);
+        // 已出库部分不追溯：只调整还在库里的那些
+        BigDecimal qty = adjustQty.min(totalQty);
+        BigDecimal oldStockAmount = nz(stock.getCostPrice()).multiply(totalQty).setScale(4, RoundingMode.HALF_UP);
+        BigDecimal diff = newUnitPrice.subtract(oldUnitPrice).multiply(qty).setScale(4, RoundingMode.HALF_UP);
+        BigDecimal newStockAmount = oldStockAmount.add(diff);
+        if (newStockAmount.signum() < 0) {
+            // 负差额大于整批结存金额（原单价远高于均价且本单占满整批）：金额封底 0，差额随之收敛
+            newStockAmount = BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP);
+            diff = newStockAmount.subtract(oldStockAmount);
+        }
+        BigDecimal newAvgPrice = newStockAmount.divide(totalQty, 4, RoundingMode.HALF_UP);
 
-        stock.setCostPrice(newPrice);
+        stock.setCostPrice(newAvgPrice);
         stockMapper.updateById(stock); // @Version 乐观锁：并发改同一行会更新 0 行并抛异常整单回滚
 
         Long transId = writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
                 BigDecimal.ZERO, diff, totalQty, null, null, remark);
         return CostAdjustResult.builder()
-                .revaluedQty(totalQty)
-                .oldPrice(oldPrice)
-                .newPrice(newPrice)
-                .oldAmount(oldAmount)
-                .newAmount(newAmount)
+                .revaluedQty(qty)
+                .oldPrice(oldUnitPrice)
+                .newPrice(newUnitPrice)
+                .oldAmount(oldUnitPrice.multiply(qty).setScale(4, RoundingMode.HALF_UP))
+                .newAmount(newUnitPrice.multiply(qty).setScale(4, RoundingMode.HALF_UP))
                 .diffAmount(diff)
+                .stockAvgPrice(newAvgPrice)
                 .transId(transId)
                 .build();
     }

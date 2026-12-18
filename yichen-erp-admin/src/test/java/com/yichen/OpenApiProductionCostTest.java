@@ -89,7 +89,7 @@ class OpenApiProductionCostTest extends PostgresIntegrationTest {
                 "SELECT remark FROM inv_transaction WHERE material_id = ? AND biz_no = ?",
                 String.class, MATERIAL, "WO-COST-0001");
         assertNotNull(remark);
-        assertTrue(remark.contains("材料成本归集 100"), "归集金额要留痕，实际：" + remark);
+        assertTrue(remark.contains("材料 100"), "归集金额要留痕，实际：" + remark);
     }
 
     @Test
@@ -103,7 +103,7 @@ class OpenApiProductionCostTest extends PostgresIntegrationTest {
                 "SELECT remark FROM inv_transaction WHERE material_id = ? AND biz_no = ?",
                 String.class, MATERIAL, "WO-COST-0002");
         assertNotNull(remark);
-        assertTrue(remark.contains("材料成本归集 1000"), "归集金额：" + remark);
+        assertTrue(remark.contains("材料 1000"), "归集金额：" + remark);
         assertTrue(remark.contains("入账 999.99"), "分位尾差必须写出来：" + remark);
         assertTrue(remark.contains("尾差 -0.01"), "尾差符号与数值：" + remark);
     }
@@ -119,7 +119,41 @@ class OpenApiProductionCostTest extends PostgresIntegrationTest {
         String remark = jdbc.queryForObject(
                 "SELECT remark FROM inv_transaction WHERE material_id = ? AND biz_no = ?",
                 String.class, MATERIAL, "WO-COST-0003");
-        assertFalse(remark != null && remark.contains("材料成本归集"), "以显式价入账时不写归集说明");
+        assertFalse(remark != null && remark.contains("工单成本归集"), "以显式价入账时不写归集说明");
+    }
+
+    @Test
+    @DisplayName("三项成本合计定价（M22-C）：材料 + 人工 + 费用一起摊到数量上")
+    void workOrderFullCost() {
+        // (3.2 + 8 + 1.6) / 2 = 6.4
+        StockWriteRequest req = request("PC-IN-7", "2", null, new BigDecimal("3.2"), "WO-COST-0007");
+        req.setLaborCostAmount(new BigDecimal("8"));
+        req.setOverheadCostAmount(new BigDecimal("1.6"));
+        StockWriteResponse resp = writeService.write(APP_KEY, OpenApiWriteService.API_INBOUND, req, "h-pc-7");
+
+        assertEquals(0, new BigDecimal("6.4").compareTo(resp.getUnitCost()), "含人工与费用的单价");
+        assertEquals(0, new BigDecimal("12.8").compareTo(resp.getCostAmount()));
+        String remark = jdbc.queryForObject(
+                "SELECT remark FROM inv_transaction WHERE material_id = ? AND biz_no = ?",
+                String.class, MATERIAL, "WO-COST-0007");
+        assertTrue(remark.contains("材料 3.2"), "材料分项：" + remark);
+        assertTrue(remark.contains("人工 8"), "人工分项要能看出是多少：" + remark);
+        assertTrue(remark.contains("费用 1.6"), "费用分项：" + remark);
+    }
+
+    @Test
+    @DisplayName("只有人工也要定价：材料未归集不等于整单没成本")
+    void laborOnlyStillPrices() {
+        StockWriteRequest req = request("PC-IN-8", "4", null, null, "WO-COST-0008");
+        req.setLaborCostAmount(new BigDecimal("20"));
+        StockWriteResponse resp = writeService.write(APP_KEY, OpenApiWriteService.API_INBOUND, req, "h-pc-8");
+
+        assertEquals(0, new BigDecimal("5").compareTo(resp.getUnitCost()), "20 / 4 = 5");
+        String remark = jdbc.queryForObject(
+                "SELECT remark FROM inv_transaction WHERE material_id = ? AND biz_no = ?",
+                String.class, MATERIAL, "WO-COST-0008");
+        assertTrue(remark.contains("人工 20"), "只有人工时不应出现材料分项：" + remark);
+        assertFalse(remark.contains("材料"), "材料为 0 不写分项：" + remark);
     }
 
     @Test
