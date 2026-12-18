@@ -41,6 +41,10 @@ public class InvCostAdjust extends BaseEntity {
     private BigDecimal overheadCostAmount;
     /** 重估时的在手量（差额的乘数） */
     private BigDecimal revaluedQty;
+    /** 本单已离开库存的数量（入库量 − 在手量），已实现差异的乘数 */
+    private BigDecimal realizedQty;
+    /** 已实现差异 = (新单价 − 原入库单价) × 已出库数量，进 6401；不改历史出库流水 */
+    private BigDecimal realizedDiffAmount;
     private BigDecimal oldPrice;
     private BigDecimal newPrice;
     private BigDecimal oldAmount;

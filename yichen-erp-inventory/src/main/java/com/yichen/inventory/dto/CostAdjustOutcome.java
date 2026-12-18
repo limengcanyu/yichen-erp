@@ -22,6 +22,10 @@ public class CostAdjustOutcome {
     BigDecimal quantity;
     /** 重估时的在手量 */
     BigDecimal revaluedQty;
+    /** 本单已离开库存的数量（入库量 − 在手量） */
+    BigDecimal realizedQty;
+    /** 已实现差异（进销售成本，不改历史出库） */
+    BigDecimal realizedDiffAmount;
     /** 目标总成本（材料 + 人工 + 制造费用） */
     BigDecimal targetAmount;
     /** 材料 / 人工 / 制造费用明细（仅留痕，可能为空） */

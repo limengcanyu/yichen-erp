@@ -70,6 +70,12 @@
         <el-descriptions-item label="批次">{{ current.batchNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="原入库数量">{{ $qty(current.quantity) }}</el-descriptions-item>
         <el-descriptions-item label="重估在手量">{{ $qty(current.revaluedQty) }}</el-descriptions-item>
+        <el-descriptions-item label="已出库数量">{{ $qty(current.realizedQty) }}</el-descriptions-item>
+        <el-descriptions-item label="已实现差额">
+          <span :class="{ 'diff-neg': Number(current.realizedDiffAmount) < 0 }">
+            {{ $money(current.realizedDiffAmount) }}
+          </span>
+        </el-descriptions-item>
         <el-descriptions-item label="目标总成本">{{ $money(current.targetAmount) }}</el-descriptions-item>
         <el-descriptions-item label="成本构成">
           <span v-if="hasBreakdown(current)">{{ breakdownText(current) }}</span>
@@ -84,6 +90,7 @@
       <p class="hint">
         新单价 = 目标总成本 ÷ 原入库数量；差额只按「在手量」计入，已出库部分不追溯（留给差异分摊）。
         分项（材料 / 人工 / 费用）只用于留痕，不参与差额计算。
+        已实现差额 = 单价差 × 已出库数量，进「主营业务成本」，不改历史出库流水。
       </p>
     </el-drawer>
   </el-card>
@@ -104,6 +111,8 @@ interface CostAdjustRow {
   batchNo?: string
   quantity?: number
   revaluedQty?: number
+  realizedQty?: number
+  realizedDiffAmount?: number
   targetAmount?: number
   materialCostAmount?: number
   laborCostAmount?: number

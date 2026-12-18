@@ -20,8 +20,12 @@ public class CostAdjustResponse {
     private BigDecimal newPrice;
     private BigDecimal oldAmount;
     private BigDecimal newAmount;
-    /** 在手金额差额，可正可负 */
+    /** 在手金额差额，可正可负（只调还在手的部分） */
     private BigDecimal diffAmount;
+    /** 本单已离开库存的数量（入库量 − 在手量） */
+    private BigDecimal realizedQty;
+    /** 已实现差额（进 6401 主营业务成本，不改历史出库） */
+    private BigDecimal realizedDiffAmount;
     /** 目标总成本（材料 + 人工 + 制造费用） */
     private BigDecimal targetAmount;
     /** 明细：材料 / 人工 / 制造费用（仅留痕，可能为空） */

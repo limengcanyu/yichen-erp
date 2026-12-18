@@ -582,3 +582,19 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
   - 真机：直接调接口 `CA20261218-004`（133.2 = 3.2 + 80 + 50，差额 +34）；MES 手工重估链路 `CA20261218-005`（费率改 60 → 147.2 = 3.2 + 120 + 24，差额 +48，台账 439.0008 → 520.9995、均价 24.8095）
   - 浏览器（`/tmp/pw/browser-m22c3.cjs`）：10 断言全绿（详情「目标总成本 133.20」「成本构成 材料 3.20 + 人工 80.00 + 费用 50.00」、历史单分项显示 `-`），零 pageerror
 - 踩坑：**写 `ALTER TABLE ... RENAME COLUMN` 前必须先 `\d` 看一眼真表**。V34 首版本想「把漂移的 `material_cost_amount` 改名」，实际这列从来不存在，迁移在测试库直接 `column does not exist`
+
+## M21-C-1 成本差异凭证（V35，2026-12-18）
+
+设计：`docs/cost-variance-voucher-design.md`。M22-B/C 只把差异调进存货，总账上没有对应的「差异去了哪」；本段给每张重估单补一张凭证，并把「货已经卖掉那部分的差异」从存货里摘出来。
+
+- **一张 CA 单拆两段差额**：`Δs = diffAmount`（还在手，进 `1405 库存商品`）、`Δr = (新单价 − 旧单价) × 已出库数量`（货已卖出，进 `6401 主营业务成本`），对方科目统一 `5001 生产成本差异`（记反向净额）。全部在手时就是两行，部分已出库时三行
+- **「已实现差异」不是追溯已出库成本**：历史出库流水与已结转成本一律不改，只把单价差本身记进当期 6401 —— 与 M22-B「不追溯已出库」的口径不冲突
+- **表（V35）**：`fin_account` 插 `5001 生产成本差异`（`id=6`，EXPENSE，`WHERE NOT EXISTS` 兜重复）；`inv_cost_adjust` 加 `realized_qty` / `realized_diff_amount`
+- **模块边界**：`common.spi.CostAdjustVoucherPort` + finance 实现 `CostAdjustVoucherPoster`，inventory 用 `ObjectProvider` 可选注入——不让 inventory 反向依赖 finance
+- **幂等与失败**：靠 `FinanceService.post` 的 `(biz_type, biz_id)` 唯一；凭证与 CA 单同事务，记账失败整单回滚（宁可重估失败，不留「存货动了、总账没动」的单）；`SKIPPED` 或差额为 0 不出凭证
+- 开放平台响应 / `inv_cost_adjust` / 前端详情同步带出 `realizedQty`、`realizedDiffAmount`；详情提示补「已实现差额 = 单价差 × 已出库数量，进主营业务成本，不改历史出库流水」
+- 验收（ERP `mvn clean package` **147 tests 全绿**，MES 219 tests 不变）：
+  - `CostAdjustTest` 10 → 15 例：全部在手两行（贷 1405 / 借 5001）/ 入 2 出 1 三行（贷 1405 3.7、贷 6401 3.7、借 5001 7.4）/ 调高时方向相反（借 1405 / 贷 5001）/ `SKIPPED` 不出凭证 / 同一 adjustId 重复 `post` 仍一张凭证
+  - 真机：入 2@10 → 出库 1 件 → 重估 12.6 → `CA20261218-006`（`newPrice 6.3`、`realizedQty 1`、`realizedDiff -3.7`）+ 凭证 `PZ20261218-001`（借 5001 7.4 / 贷 1405 3.7 / 贷 6401 3.7）；台账 1 件 6.3、原 `MES_IN` 流水不动另记 `COST_ADJ -3.7`；同 key 重放 `idempotent=true` 凭证不增；`CA20261218-007` 目标一致 → `SKIPPED` 无凭证
+  - 浏览器（`/tmp/pw/browser-m21c1.cjs`）：11 断言全绿
+- 踩坑：**「已实现差额」的乘数是「原入库量 − 在手量」，不是出库流水数量**。中途做过退料/调拨时两者不等，用出库流水求和会把别的单据的移动算进来；`realizedQty = quantity − revaluedQty`（下限 0）是唯一稳妥口径

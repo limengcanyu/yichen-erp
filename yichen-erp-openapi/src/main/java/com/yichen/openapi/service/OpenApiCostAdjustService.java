@@ -110,6 +110,8 @@ public class OpenApiCostAdjustService {
         response.setOldAmount(outcome.getOldAmount());
         response.setNewAmount(outcome.getNewAmount());
         response.setDiffAmount(outcome.getDiffAmount());
+        response.setRealizedQty(outcome.getRealizedQty());
+        response.setRealizedDiffAmount(outcome.getRealizedDiffAmount());
         response.setTargetAmount(outcome.getTargetAmount());
         response.setMaterialCostAmount(outcome.getMaterialCostAmount());
         response.setLaborCostAmount(outcome.getLaborCostAmount());

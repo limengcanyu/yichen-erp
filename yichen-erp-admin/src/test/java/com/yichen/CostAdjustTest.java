@@ -6,7 +6,9 @@ import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.finance.service.CostAdjustVoucherPoster;
 import com.yichen.framework.config.TenantContext;
+import com.yichen.inventory.service.InventoryService;
 import com.yichen.openapi.dto.CostAdjustRequest;
 import com.yichen.openapi.dto.CostAdjustResponse;
 import com.yichen.openapi.dto.StockWriteRequest;
@@ -20,6 +22,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -43,6 +47,8 @@ class CostAdjustTest extends PostgresIntegrationTest {
     @Autowired private OpenApiCostAdjustService costAdjustService;
     @Autowired private BaseMaterialMapper materialMapper;
     @Autowired private BaseWarehouseMapper warehouseMapper;
+    @Autowired private InventoryService inventoryService;
+    @Autowired private CostAdjustVoucherPoster voucherPoster;
 
     @BeforeEach
     void setUp() {
@@ -317,6 +323,122 @@ class CostAdjustTest extends PostgresIntegrationTest {
 
         assertEquals(ErrorCode.PARAM_ERROR.getCode(), ex.getCode());
         assertEquals(0, new BigDecimal("20").compareTo(stockAmount()));
+    }
+
+    @Test
+    @DisplayName("M21-C：全部在手时凭证两行，贷 1405 / 借 5001，金额 = 在手差额")
+    void voucherBookedOnStockOnly() {
+        inbound("CA-IN-11", "2", new BigDecimal("10"), "WO-CA-0011");
+
+        CostAdjustResponse resp = adjust("CA:WO-CA-0011:12.6", "WO-CA-0011", new BigDecimal("12.6"));
+        assertEquals("ADJUSTED", resp.getStatus());
+
+        assertEquals(1, voucherCount(resp.getDocNo()), "一张 CA 单一张凭证");
+        List<Map<String, Object>> lines = voucherLines(resp.getDocNo());
+        assertEquals(2, lines.size(), "只在手调整：1405 + 5001 两行");
+        assertLine(lines, "1405", null, new BigDecimal("7.4"));
+        assertLine(lines, "5001", new BigDecimal("7.4"), null);
+        assertVoucherBalanced(resp.getDocNo());
+    }
+
+    @Test
+    @DisplayName("M21-C：已出库 1 件时拆两段——贷 1405 3.7、贷 6401 3.7、借 5001 7.4")
+    void voucherSplitsRealized() {
+        inbound("CA-IN-12", "2", new BigDecimal("10"), "WO-CA-0012");
+        // 出库 1 件：货已经离开库存，这部分的差额不能再回存货
+        inventoryService.decrease(MATERIAL, WAREHOUSE, new BigDecimal("1"),
+                "SALES_OUT", "TEST", 0L, "OUT-CA-0012");
+        assertEquals(0, new BigDecimal("1").compareTo(stockQty()), "出库后在手 1 件");
+
+        CostAdjustResponse resp = adjust("CA:WO-CA-0012:12.6", "WO-CA-0012", new BigDecimal("12.6"));
+        assertEquals("ADJUSTED", resp.getStatus());
+        assertEquals(0, new BigDecimal("1").compareTo(resp.getRealizedQty()), "已出库 1 件");
+        assertEquals(0, new BigDecimal("-3.7").compareTo(resp.getRealizedDiffAmount()), "(6.3-10)×1");
+        assertEquals(0, new BigDecimal("-3.7").compareTo(resp.getDiffAmount()), "在手差额同额");
+
+        List<Map<String, Object>> lines = voucherLines(resp.getDocNo());
+        assertEquals(3, lines.size(), "1405 + 6401 + 5001 三行");
+        assertLine(lines, "1405", null, new BigDecimal("3.7"));
+        assertLine(lines, "6401", null, new BigDecimal("3.7"));
+        assertLine(lines, "5001", new BigDecimal("7.4"), null);
+        assertVoucherBalanced(resp.getDocNo());
+        assertEquals(0, new BigDecimal("6.3").compareTo(stockAmount()), "存货只按在手量调整");
+    }
+
+    @Test
+    @DisplayName("M21-C：成本调高时 1405 在借方、5001 在贷方（方向不能反）")
+    void voucherPositiveDiff() {
+        inbound("CA-IN-13", "2", new BigDecimal("5"), "WO-CA-0013");
+
+        CostAdjustResponse resp = adjust("CA:WO-CA-0013:12.6", "WO-CA-0013", new BigDecimal("12.6"));
+        assertEquals(0, new BigDecimal("2.6").compareTo(resp.getDiffAmount()), "(6.3-5)×2");
+
+        List<Map<String, Object>> lines = voucherLines(resp.getDocNo());
+        assertLine(lines, "1405", new BigDecimal("2.6"), null);
+        assertLine(lines, "5001", null, new BigDecimal("2.6"));
+        assertVoucherBalanced(resp.getDocNo());
+    }
+
+    @Test
+    @DisplayName("M21-C：差额 <0.01 的 SKIPPED 单不出凭证")
+    void skippedNoVoucher() {
+        inbound("CA-IN-14", "2", new BigDecimal("10"), "WO-CA-0014");
+
+        CostAdjustResponse resp = adjust("CA:WO-CA-0014:20", "WO-CA-0014", new BigDecimal("20"));
+        assertEquals("SKIPPED", resp.getStatus());
+        assertTrue(resp.isSkipped());
+        assertEquals(0, voucherCount(resp.getDocNo()), "没动账就没有凭证");
+    }
+
+    @Test
+    @DisplayName("M21-C：同一张 CA 单重复记账只留一张凭证（幂等）")
+    void voucherIdempotent() {
+        inbound("CA-IN-15", "2", new BigDecimal("10"), "WO-CA-0015");
+        CostAdjustResponse resp = adjust("CA:WO-CA-0015:12.6", "WO-CA-0015", new BigDecimal("12.6"));
+        assertEquals(1, voucherCount(resp.getDocNo()));
+
+        Long adjustId = jdbc.queryForObject(
+                "SELECT id FROM inv_cost_adjust WHERE doc_no = ?", Long.class, resp.getDocNo());
+        // 直接再投一次（模拟 MES 重试 / 人工重复点）
+        voucherPoster.postCostAdjust(new com.yichen.common.spi.CostAdjustVoucherPort.CostAdjustVoucher(
+                adjustId, resp.getDocNo(), "WO-CA-0015", java.time.LocalDate.now(),
+                resp.getDiffAmount(), resp.getRealizedDiffAmount()));
+
+        assertEquals(1, voucherCount(resp.getDocNo()), "凭证仍是 1 张");
+        assertEquals(2, voucherLines(resp.getDocNo()).size(), "分录没有追加");
+    }
+
+    private int voucherCount(String docNo) {
+        Integer n = jdbc.queryForObject(
+                "SELECT count(*) FROM fin_voucher WHERE biz_type = 'COST_ADJUST' AND biz_no = ?",
+                Integer.class, docNo);
+        return n == null ? 0 : n;
+    }
+
+    private List<Map<String, Object>> voucherLines(String docNo) {
+        return jdbc.queryForList("SELECT l.subject_code, l.debit_amount, l.credit_amount"
+                + " FROM fin_voucher_line l JOIN fin_voucher v ON v.id = l.voucher_id"
+                + " WHERE v.biz_type = 'COST_ADJUST' AND v.biz_no = ? ORDER BY l.line_no", docNo);
+    }
+
+    private void assertLine(List<Map<String, Object>> lines, String subject, BigDecimal debit, BigDecimal credit) {
+        Map<String, Object> line = lines.stream()
+                .filter(l -> subject.equals(l.get("subject_code"))).findFirst()
+                .orElseThrow(() -> new AssertionError("缺少科目 " + subject + " 的分录：" + lines));
+        BigDecimal actualDebit = (BigDecimal) line.get("debit_amount");
+        BigDecimal actualCredit = (BigDecimal) line.get("credit_amount");
+        assertEquals(0, (debit == null ? BigDecimal.ZERO : debit).compareTo(actualDebit),
+                subject + " 借方，实际 " + actualDebit);
+        assertEquals(0, (credit == null ? BigDecimal.ZERO : credit).compareTo(actualCredit),
+                subject + " 贷方，实际 " + actualCredit);
+    }
+
+    private void assertVoucherBalanced(String docNo) {
+        Map<String, Object> sums = jdbc.queryForMap("SELECT sum(l.debit_amount) d, sum(l.credit_amount) c"
+                + " FROM fin_voucher_line l JOIN fin_voucher v ON v.id = l.voucher_id"
+                + " WHERE v.biz_type = 'COST_ADJUST' AND v.biz_no = ?", docNo);
+        assertEquals(0, ((BigDecimal) sums.get("d")).compareTo((BigDecimal) sums.get("c")),
+                "借贷必须平衡：" + sums);
     }
 
     private BigDecimal stockAmount() {

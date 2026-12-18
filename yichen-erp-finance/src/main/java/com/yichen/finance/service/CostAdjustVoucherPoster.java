@@ -1,0 +1,93 @@
+package com.yichen.finance.service;
+
+import com.yichen.common.spi.CostAdjustVoucherPort;
+import com.yichen.finance.dto.VoucherPostRequest;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 成本重估单自动记账（M21-C-1，见 {@code docs/cost-variance-voucher-design.md}）。
+ *
+ * <p>存货与销售成本按各自差额调方向，对方科目统一是 5001 生产成本差异：
+ * <ul>
+ *   <li>在手差额 &gt; 0 → 借 1405 库存商品；&lt; 0 → 贷 1405；</li>
+ *   <li>已实现差额 &gt; 0 → 借 6401 主营业务成本；&lt; 0 → 贷 6401；</li>
+ *   <li>5001 记反向净额（成本超支在借方、节约在贷方，与 SAP PRD / 用友「生产成本—成本差异」同向）。</li>
+ * </ul>
+ *
+ * <p>幂等由 {@link FinanceService#post} 的 {@code biz_type + biz_id} 唯一保证：
+ * MES 重复重估、人工重复点都不会多记一张凭证。
+ */
+@Service
+@RequiredArgsConstructor
+public class CostAdjustVoucherPoster implements CostAdjustVoucherPort {
+
+    static final String BIZ_TYPE = "COST_ADJUST";
+    private static final String STOCK = "1405";
+    private static final String COGS = "6401";
+    private static final String VARIANCE = "5001";
+
+    private final FinanceService financeService;
+
+    @Override
+    public void postCostAdjust(CostAdjustVoucher voucher) {
+        BigDecimal stockDiff = nz(voucher.stockDiff());
+        BigDecimal realizedDiff = nz(voucher.realizedDiff());
+        if (stockDiff.signum() == 0 && realizedDiff.signum() == 0) {
+            // 差额为 0 没有金额可记：SKIPPED 单与「刚好一致」的调整单都不该留空白凭证
+            return;
+        }
+        String summary = "成本重估-" + voucher.docNo();
+        List<VoucherPostRequest.Line> lines = new ArrayList<>();
+        addDiffLine(lines, STOCK, summary, stockDiff);
+        addDiffLine(lines, COGS, summary, realizedDiff);
+
+        BigDecimal net = stockDiff.add(realizedDiff);
+        if (net.signum() != 0) {
+            VoucherPostRequest.Line variance = new VoucherPostRequest.Line();
+            variance.setSubjectCode(VARIANCE);
+            variance.setSummary(summary);
+            if (net.signum() > 0) {
+                variance.setCreditAmount(net);
+            } else {
+                variance.setDebitAmount(net.negate());
+            }
+            lines.add(variance);
+        }
+
+        VoucherPostRequest req = new VoucherPostRequest();
+        req.setBizType(BIZ_TYPE);
+        req.setBizId(voucher.adjustId());
+        req.setBizNo(voucher.docNo());
+        req.setVoucherDate(voucher.voucherDate());
+        req.setRemark("成本重估自动记账：" + voucher.docNo()
+                + (voucher.workOrderNo() == null ? "" : "（工单 " + voucher.workOrderNo() + "）"));
+        req.setLines(lines);
+        financeService.post(req);
+    }
+
+    /** 差额为正记借方、为负记贷方；为 0 不出分录 */
+    private static void addDiffLine(List<VoucherPostRequest.Line> lines, String subject,
+                                    String summary, BigDecimal diff) {
+        if (diff.signum() == 0) {
+            return;
+        }
+        VoucherPostRequest.Line line = new VoucherPostRequest.Line();
+        line.setSubjectCode(subject);
+        line.setSummary(summary);
+        if (diff.signum() > 0) {
+            line.setDebitAmount(diff);
+        } else {
+            line.setCreditAmount(diff.negate());
+        }
+        lines.add(line);
+    }
+
+    private static BigDecimal nz(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
+    }
+}

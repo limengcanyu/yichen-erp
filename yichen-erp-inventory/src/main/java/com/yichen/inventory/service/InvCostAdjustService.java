@@ -3,6 +3,7 @@ package com.yichen.inventory.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.spi.CostAdjustVoucherPort;
 import com.yichen.framework.config.TenantContext;
 import com.yichen.inventory.dto.CostAdjustResult;
 import com.yichen.inventory.dto.CostAdjustOutcome;
@@ -12,6 +13,7 @@ import com.yichen.inventory.entity.InvTransaction;
 import com.yichen.inventory.mapper.InvCostAdjustMapper;
 import com.yichen.inventory.mapper.InvTransactionMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -48,6 +50,8 @@ public class InvCostAdjustService {
     private final InvCostAdjustMapper adjustMapper;
     private final InvTransactionMapper transactionMapper;
     private final InventoryService inventoryService;
+    /** 记账出口：finance 提供实现；单独跑 inventory（无 finance）时为空，降级为只改存货 */
+    private final ObjectProvider<CostAdjustVoucherPort> voucherPortProvider;
 
     /**
      * 按工单把已入库的成品金额重估到目标总成本（M22-B 兼容签名：分项明细未知）。
@@ -122,14 +126,32 @@ public class InvCostAdjustService {
                 batch, inbound.getQuantity(), inboundUnitPrice, newPrice,
                 "COST_ADJ", "MES_WORK_ORDER", inbound.getId(), workOrderNo.trim(), remark);
 
+        // M21-C-1：本单入库后可能已经发出去一部分。库存只调在手那部分（M22-B 口径），
+        // 已出库部分的差额不是不存在——货已卖、成本按旧价结转，要在当期补进销售成本
+        BigDecimal realizedQty = inbound.getQuantity().subtract(nz(result.getRevaluedQty())).max(BigDecimal.ZERO);
+        BigDecimal realizedDiff = nz(result.getNewPrice()).subtract(nz(result.getOldPrice()))
+                .multiply(realizedQty).setScale(4, RoundingMode.HALF_UP);
+
         String docNo = generateDocNo();
         InvCostAdjust entity = buildEntity(docNo, workOrderNo, inbound, batch, result.getRevaluedQty(),
                 result.getOldPrice(), result.getNewPrice(), result.getOldAmount(), result.getNewAmount(),
                 result.getDiffAmount(), result.getTransId(), "ADJUSTED",
                 targetAmount, materialCostAmount, laborCostAmount, overheadCostAmount);
+        entity.setRealizedQty(realizedQty);
+        entity.setRealizedDiffAmount(realizedDiff);
         entity.setRemark(remark + "（原 " + result.getOldAmount().stripTrailingZeros().toPlainString()
-                + "，差 " + result.getDiffAmount().stripTrailingZeros().toPlainString() + "）");
+                + "，差 " + result.getDiffAmount().stripTrailingZeros().toPlainString()
+                + (realizedQty.signum() > 0
+                    ? "；已出库 " + realizedQty.stripTrailingZeros().toPlainString()
+                      + " 件差 " + realizedDiff.stripTrailingZeros().toPlainString() : "")
+                + "）");
         adjustMapper.insert(entity);
+        // 存货与总账对齐：失败即整单回滚（宁可让 MES 重估失败，也不留「存货动了、总账没动」）
+        CostAdjustVoucherPort voucherPort = voucherPortProvider.getIfAvailable();
+        if (voucherPort != null) {
+            voucherPort.postCostAdjust(new CostAdjustVoucherPort.CostAdjustVoucher(entity.getId(), docNo,
+                    workOrderNo.trim(), LocalDate.now(), result.getDiffAmount(), realizedDiff));
+        }
         return outcome(entity, inbound, result.getRevaluedQty(), null);
     }
 
@@ -181,6 +203,8 @@ public class InvCostAdjustService {
                 .batchNo(entity.getBatchNo())
                 .quantity(entity.getQuantity())
                 .revaluedQty(onHand)
+                .realizedQty(entity.getRealizedQty())
+                .realizedDiffAmount(entity.getRealizedDiffAmount())
                 .oldPrice(entity.getOldPrice())
                 .newPrice(entity.getNewPrice())
                 .oldAmount(entity.getOldAmount())
