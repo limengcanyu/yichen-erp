@@ -22,6 +22,11 @@
     <el-table :data="records" v-loading="loading" border>
       <el-table-column prop="docNo" label="单据号" min-width="150" />
       <el-table-column prop="orderDate" label="订单日期" width="120" />
+      <el-table-column prop="deliveryDate" label="交期" width="120">
+        <template #default="{ row }">
+          <span :class="{ 'date-fallback': !row.deliveryDate }">{{ row.deliveryDate || '—' }}</span>
+        </template>
+      </el-table-column>
       <el-table-column label="客户" min-width="140">
         <template #default="{ row }">{{ customerMap[row.customerId] || row.customerId }}</template>
       </el-table-column>
@@ -143,6 +148,12 @@
                 <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false" style="width: 100%" />
               </template>
             </el-table-column>
+            <el-table-column label="交期" width="150">
+              <template #default="{ row }">
+                <el-date-picker v-model="row.deliveryDate" type="date" value-format="YYYY-MM-DD"
+                                placeholder="默认订单日期" :clearable="false" style="width: 100%" />
+              </template>
+            </el-table-column>
             <el-table-column label="金额" width="120" align="right" class-name="amount">
               <template #default="{ row }">¥ {{ $money((row.quantity || 0) * (row.price || 0)) }}</template>
             </el-table-column>
@@ -209,6 +220,9 @@
             </el-table-column>
             <el-table-column label="已发" width="78" align="right">
               <template #default="{ row }">{{ $qty(row.deliveredQty || 0) }}</template>
+            </el-table-column>
+            <el-table-column label="交期" width="110" align="center">
+              <template #default="{ row }">{{ row.deliveryDate || '—' }}</template>
             </el-table-column>
             <el-table-column label="金额" width="104" align="right" class-name="amount">
               <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
@@ -311,6 +325,7 @@ async function exportCsv() {
     const columns: CsvColumn<SalesOrder>[] = [
       { title: '单据号', value: row => row.docNo },
       { title: '订单日期', value: row => row.orderDate },
+      { title: '交期', value: row => row.deliveryDate },
       { title: '客户', value: row => customerMap.value[row.customerId!] || row.customerId },
       { title: '总金额', value: row => row.totalAmount ?? 0, digits: 2 },
       { title: '状态', value: row => STATUS_LABELS[row.status as string] || row.status },
@@ -335,12 +350,14 @@ async function loadOptions() {
   materials.value = mRes.records
 }
 
+/** 行交期默认跟随订单日期：MRP 每行都要有需求日，留空后端也会兜底，但界面上得看得见 */
 function addItem() {
-  form.value.items.push({ materialId: undefined, quantity: 1, price: 0 })
+  form.value.items.push({ materialId: undefined, quantity: 1, price: 0, deliveryDate: form.value.orderDate })
 }
 
 function openCreate() {
-  form.value = { customerId: undefined, orderDate: today(), remark: '', items: [{ materialId: undefined, quantity: 1, price: 0 }] }
+  form.value = { customerId: undefined, orderDate: today(), remark: '',
+    items: [{ materialId: undefined, quantity: 1, price: 0, deliveryDate: today() }] }
   formVisible.value = true
 }
 
@@ -349,7 +366,8 @@ async function openEdit(row: SalesOrder) {
   form.value = {
     ...resp.order,
     items: (resp.items || []).map((it: any) => ({
-      materialId: it.materialId, quantity: Number(it.quantity), price: Number(it.price), remark: it.remark
+      materialId: it.materialId, quantity: Number(it.quantity), price: Number(it.price),
+      deliveryDate: it.deliveryDate || resp.order.orderDate, remark: it.remark
     }))
   }
   formVisible.value = true

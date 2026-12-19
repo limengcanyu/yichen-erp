@@ -598,3 +598,26 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
   - 真机：入 2@10 → 出库 1 件 → 重估 12.6 → `CA20261218-006`（`newPrice 6.3`、`realizedQty 1`、`realizedDiff -3.7`）+ 凭证 `PZ20261218-001`（借 5001 7.4 / 贷 1405 3.7 / 贷 6401 3.7）；台账 1 件 6.3、原 `MES_IN` 流水不动另记 `COST_ADJ -3.7`；同 key 重放 `idempotent=true` 凭证不增；`CA20261218-007` 目标一致 → `SKIPPED` 无凭证
   - 浏览器（`/tmp/pw/browser-m21c1.cjs`）：11 断言全绿
 - 踩坑：**「已实现差额」的乘数是「原入库量 − 在手量」，不是出库流水数量**。中途做过退料/调拨时两者不等，用出库流水求和会把别的单据的移动算进来；`realizedQty = quantity − revaluedQty`（下限 0）是唯一稳妥口径
+
+## M24-A 销售订单交期与待交销售行读接口（V36，2026-12-19）
+
+**背景**：MES 侧要做销售订单驱动的 MRP 毛需求，需求源是「已审核销售订单里还没交完的行」，并且要按**交期**筛窗口。ERP 的 `sales_order` 从 V7 起就没有交期字段，开放平台也只有订单头的 `/sales/orders`。
+
+**改动**
+- `V36__sales_order_delivery_date.sql`：`sales_order_item.delivery_date`、`sales_order.delivery_date` + 注释 + 两个索引；历史回填行取 `order_date`、头取行最早（`UPDATE … FROM (SELECT MIN(delivery_date) …)`）。
+- 实体/DTO：`SalesOrderItem.deliveryDate`、`SalesOrder.deliveryDate`；`SalesOrderRequest.Item.deliveryDate`。**头交期不放进请求 DTO**——它是行交期的冗余派生值，允许外部传就等于允许伪造。
+- `SalesOrderService`：`saveItems` 时行交期缺省取 `head.getOrderDate()`（再兜 `LocalDate.now()`）；`create` / `update` 之后调私有 `earliestDelivery(orderId)` 回写头冗余。
+- `OpenApiQueryService.openSalesItems(pageNum, pageSize, from, to)`：先查 `APPROVED` 订单 → `in` 查明细 → `apply("COALESCE(delivered_qty,0) < quantity")` → 手工分页（`MAX_PAGE_SIZE=200`）；物料/客户 `selectBatchIds` 批量回填。
+- `OpenSalesItemView` + `OpenApiController` `GET /api/v1/open/v1/sales/open-items`（`SCOPE_sales:read`，`from`/`to` 用 `@DateTimeFormat(iso=DATE)`，`to<from` 抛 10001）。
+- 前端：销售订单列表「交期」列、明细行交期选择器（`value-format="YYYY-MM-DD"`、占位「默认订单日期」）、详情明细列、CSV 列。
+
+**口径**
+- 行交期是**唯一真值**，头交期只做筛选冗余；任何改单都走 service 重算，不做「只 UPDATE 头」。
+- 只回 `APPROVED` 且未交完的行：没审核的单还没承诺交期，交完的行不再产生需求。
+
+**踩坑**
+- jdbc 直接给 `DATE`/`NUMERIC` 列传字符串参数会报 `column "order_date" is of type date but expression is of type character varying`，测试夹具要么 `CAST(? AS DATE)`，要么用 `LocalDate`/`BigDecimal` 参数。
+- 测试夹具不要用 `docNo.hashCode()` 造 id（可负、可碰撞），显式传 id。
+- ERP 分页响应的 `total` 是字符串（`Long` 序列化），MES 客户端翻页只看 `records`。
+
+**验收**：`mvn test` 154 tests / 28 类全绿（+7：`OpenApiSalesItemsTest` 4、`SalesOrderDeliveryDateTest` 3）；真机 V36 迁移成功、签名 GET 回 2 行且 `dateFallback=false`、API 建单审核后头交期自动落最早 12-22；MES MRP 毛需求结果与手算一致（`MAT-001 25`、`MES-E2E-001 10`、`MAT-002 35`），浏览器 27 断言全绿。

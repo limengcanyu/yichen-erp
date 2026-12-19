@@ -4,6 +4,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -21,6 +22,8 @@ public class SalesOrderRequest {
         private Long materialId;
         private BigDecimal quantity;
         private BigDecimal price;
+        /** 行交货期：空 = 取订单日期（MRP 的需求日） */
+        private LocalDate deliveryDate;
         private String remark;
     }
 }

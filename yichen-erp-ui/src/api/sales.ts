@@ -7,6 +7,7 @@ export interface SalesItem {
   price?: number
   amount?: number
   deliveredQty?: number
+  deliveryDate?: string
   remark?: string
 }
 
@@ -15,6 +16,7 @@ export interface SalesOrder {
   docNo?: string
   customerId?: number
   orderDate?: string
+  deliveryDate?: string
   totalAmount?: number
   status?: string
   auditTime?: string

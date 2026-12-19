@@ -134,7 +134,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：147 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：154 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → `materialCostAmount`（M22-A 工单材料成本总额，按数量折单价）→ 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -272,6 +272,8 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
+- [x] 销售订单交期与待交销售行读接口（M24-A，V36）：`sales_order_item.delivery_date`（行交期，真值）+ `sales_order.delivery_date`（头级冗余，取行最早，改单一律走 `SalesOrderService.earliestDelivery` 重算）+ 两个索引进库，历史回填行取 `order_date`、头取行最早。`GET /api/v1/open/v1/sales/open-items`（`SCOPE_sales:read`，`from`/`to` 按交期过滤，`pageSize` 上限 200，只回 `APPROVED` 且 `delivered_qty < quantity` 的行，行交期为空时 `dateFallback=true` 并退回订单日期）。**行的 `deliveryDate` 不放进请求 DTO 之外的地方**，头交期故意不接收请求值（防伪造冗余）。物料/客户用 `selectBatchIds` 批量取，不做 N+1。前端销售订单列表加「交期」列、明细可编辑交期（占位「默认订单日期」）、详情与 CSV 同步（154 tests，真机 `V36` 迁移 → 签名 GET 回 2 行 → 头交期自动落最早 12-22 → MES MRP 毛需求与手算一致，浏览器 27 断言全绿）
+
 **下一步（按顺序）：**
 
 > 批次能力三期路线（`docs/batch-management-design.md`）**全部完成**：M16-A 录入侧（V29）、M16-B 出库侧（V30）、M16-C 主数据与效期（V31，`docs/batch-master-design.md`）。当前能力：入库按批、台账按批、状态转移与质检放行按批、销售出库/调拨/盘点/开放平台出库按批（未指定批次走 FIFO，可选 FEFO）、批次档案含效期与冻结、批次正反向追溯。**M16-C 之后批次侧只剩扩展项**：批次序列号/拆分合并、保质期百分比检查点（SAP SLED）、按批次库存报表细化。
@@ -279,7 +281,8 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 1. MES 二期扩展：BOM 倒冲领料驱动与退料冲销（完工回写带质检状态已由 MES M8-F 上线，ERP 侧 M14 已把质检库存做成库存维度）
 2. 税务集成（电子发票平台对接与税费凭证，需确认服务商接口）
 3. 快照按仓库/批次维度细化（当前只按物料跨仓汇总）；大表场景考虑日报汇总表替代查询时回补
-4. （M13-D 候选，已决定暂缓）ERP+MES 合并部署：共享 external network + 顶层 `deploy-all.sh` + 开放平台应用种子，等有交付需求再做，方案见 `docs/deploy-design.md` §5
+4. 销售交期与 MRP 支撑（M24-A，V36）：`sales_order(_item).delivery_date` + `GET /api/v1/open/v1/sales/open-items`（`SCOPE_sales:read`，只回已审核未交完的行）；MRP 引擎在 MES，ERP 只提供需求源，**不新建 ERP BOM**
+5. （M13-D 候选，已决定暂缓）ERP+MES 合并部署：共享 external network + 顶层 `deploy-all.sh` + 开放平台应用种子，等有交付需求再做，方案见 `docs/deploy-design.md` §5
 
 ## 8. AI 开发工作流约定
 

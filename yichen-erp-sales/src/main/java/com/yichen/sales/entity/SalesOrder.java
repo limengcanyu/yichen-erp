@@ -18,6 +18,8 @@ import java.time.LocalDateTime;
 public class SalesOrder extends BaseEntity {
     private Long customerId;
     private LocalDate orderDate;
+    /** 头级冗余：明细最早交期，真值在行 */
+    private LocalDate deliveryDate;
     private BigDecimal totalAmount;
     private Long auditorId;
     private LocalDateTime auditTime;

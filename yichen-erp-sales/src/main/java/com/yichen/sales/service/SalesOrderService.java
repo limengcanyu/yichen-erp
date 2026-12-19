@@ -28,6 +28,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -74,6 +75,8 @@ public class SalesOrderService {
 
         BigDecimal total = saveItems(order.getId(), req.getItems());
         order.setTotalAmount(total);
+        // 头级交期只做冗余，真值在行；必须由 service 重算，禁止页面直接写头
+        order.setDeliveryDate(earliestDelivery(order.getId()));
         orderMapper.updateById(order);
         return order;
     }
@@ -96,6 +99,7 @@ public class SalesOrderService {
         itemMapper.delete(new LambdaQueryWrapper<SalesOrderItem>().eq(SalesOrderItem::getOrderId, id));
         BigDecimal total = saveItems(id, req.getItems());
         order.setTotalAmount(total);
+        order.setDeliveryDate(earliestDelivery(id));
         orderMapper.updateById(order);
         return detail(id);
     }
@@ -186,6 +190,15 @@ public class SalesOrderService {
                 .orderByAsc(SalesOrderItem::getId));
     }
 
+    /** 明细最早交期：头级冗余的唯一来源 */
+    private LocalDate earliestDelivery(Long orderId) {
+        return listItems(orderId).stream()
+                .map(SalesOrderItem::getDeliveryDate)
+                .filter(Objects::nonNull)
+                .min(LocalDate::compareTo)
+                .orElse(null);
+    }
+
     private void validateRequest(SalesOrderRequest req) {
         if (req.getCustomerId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "客户不能为空");
@@ -220,6 +233,7 @@ public class SalesOrderService {
 
     /** 保存明细并计算总金额 */
     private BigDecimal saveItems(Long orderId, List<SalesOrderRequest.Item> items) {
+        SalesOrder head = orderMapper.selectById(orderId);
         BigDecimal total = BigDecimal.ZERO;
         for (SalesOrderRequest.Item req : items) {
             SalesOrderItem item = new SalesOrderItem();
@@ -229,6 +243,9 @@ public class SalesOrderService {
             item.setPrice(req.getPrice());
             item.setAmount(req.getQuantity().multiply(req.getPrice()));
             item.setDeliveredQty(BigDecimal.ZERO);
+            // 行交期留空 = 取订单日期：MRP 必须每行都有需求日，空值会让需求在某次查询里凭空消失
+            item.setDeliveryDate(req.getDeliveryDate() != null ? req.getDeliveryDate()
+                    : (head != null && head.getOrderDate() != null ? head.getOrderDate() : LocalDate.now()));
             item.setRemark(req.getRemark());
             item.setRowStatus("NORMAL");
             itemMapper.insert(item);

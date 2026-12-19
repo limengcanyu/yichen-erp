@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 /**
  * 销售订单明细
@@ -20,5 +21,7 @@ public class SalesOrderItem extends BaseEntity {
     private BigDecimal price;
     private BigDecimal amount;
     private BigDecimal deliveredQty;
+    /** 行级交货期（客户要求到货日） */
+    private LocalDate deliveryDate;
     private String rowStatus;
 }

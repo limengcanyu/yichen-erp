@@ -17,6 +17,7 @@ import com.yichen.inventory.entity.InvTransaction;
 import com.yichen.inventory.mapper.InvStockMapper;
 import com.yichen.inventory.mapper.InvTransactionMapper;
 import com.yichen.openapi.dto.InventoryCostView;
+import com.yichen.openapi.dto.OpenSalesItemView;
 import com.yichen.openapi.dto.OpenPage;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
@@ -29,12 +30,15 @@ import com.yichen.purchase.mapper.PurchaseOrderMapper;
 import com.yichen.purchase.mapper.PurchaseRequisitionItemMapper;
 import com.yichen.purchase.mapper.PurchaseRequisitionMapper;
 import com.yichen.sales.entity.SalesOrder;
+import com.yichen.sales.entity.SalesOrderItem;
+import com.yichen.sales.mapper.SalesOrderItemMapper;
 import com.yichen.sales.mapper.SalesOrderMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -65,6 +69,7 @@ public class OpenApiQueryService {
     private final InvTransactionMapper transactionMapper;
     private final PurchaseOrderMapper purchaseOrderMapper;
     private final SalesOrderMapper salesOrderMapper;
+    private final SalesOrderItemMapper salesOrderItemMapper;
     private final PurchaseRequisitionMapper requisitionMapper;
     private final PurchaseRequisitionItemMapper requisitionItemMapper;
     private final PurchaseOrderItemMapper purchaseOrderItemMapper;
@@ -183,6 +188,103 @@ public class OpenApiQueryService {
         if (StringUtils.hasText(status)) w.eq(SalesOrder::getStatus, status);
         applyTime(w, after, SalesOrder::getUpdatedTime);
         return OpenPage.of(salesOrderMapper.selectPage(page(pageNum, pageSize), w));
+    }
+
+    /**
+     * 待交销售订单行（M24-A）：已审核订单里仍有未交量的行，按交期区间筛。
+     *
+     * <p>需求日取行交期；行为空时退回订单日期并置 dateFallback=true——MRP 每行都必须有需求日，
+     * 「交期空」被静默过滤掉会让需求在两次查询里凭空消失。
+     * 已交完（openQty ≤ 0）、订单非 APPROVED、行已关闭的一律不回。
+     */
+    public OpenPage<OpenSalesItemView> openSalesItems(long pageNum, long pageSize,
+                                                     LocalDate from, LocalDate to) {
+        LambdaQueryWrapper<SalesOrder> orderW = new LambdaQueryWrapper<SalesOrder>()
+                .eq(SalesOrder::getStatus, "APPROVED")
+                .orderByAsc(SalesOrder::getId);
+        List<SalesOrder> orders = salesOrderMapper.selectList(orderW);
+        if (orders.isEmpty()) {
+            return emptyPage(pageNum, pageSize);
+        }
+        Map<Long, SalesOrder> orderById = orders.stream()
+                .collect(Collectors.toMap(SalesOrder::getId, o -> o, (a, b) -> a));
+
+        LambdaQueryWrapper<SalesOrderItem> itemW = new LambdaQueryWrapper<SalesOrderItem>()
+                .in(SalesOrderItem::getOrderId, orderById.keySet())
+                .apply("COALESCE(delivered_qty, 0) < quantity")
+                .orderByAsc(SalesOrderItem::getId);
+        List<SalesOrderItem> items = salesOrderItemMapper.selectList(itemW);
+        if (items.isEmpty()) {
+            return emptyPage(pageNum, pageSize);
+        }
+
+        Set<Long> materialIds = items.stream().map(SalesOrderItem::getMaterialId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, BaseMaterial> materials = materialIds.isEmpty() ? Map.of()
+                : materialMapper.selectBatchIds(materialIds).stream()
+                        .collect(Collectors.toMap(BaseMaterial::getId, m -> m, (a, b) -> a));
+        Set<Long> customerIds = orders.stream().map(SalesOrder::getCustomerId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, BaseCustomer> customers = customerIds.isEmpty() ? Map.of()
+                : customerMapper.selectBatchIds(customerIds).stream()
+                        .collect(Collectors.toMap(BaseCustomer::getId, c -> c, (a, b) -> a));
+        List<OpenSalesItemView> views = new ArrayList<>();
+        for (SalesOrderItem item : items) {
+            SalesOrder order = orderById.get(item.getOrderId());
+            if (order == null) {
+                continue;
+            }
+            LocalDate needDate = item.getDeliveryDate() != null ? item.getDeliveryDate() : order.getOrderDate();
+            boolean fallback = item.getDeliveryDate() == null;
+            if (needDate == null) {
+                // 行交期与订单日期都缺失：没有需求日就没法排先后，直接跳过（历史脏数据兜底）
+                continue;
+            }
+            if (from != null && needDate.isBefore(from)) {
+                continue;
+            }
+            if (to != null && needDate.isAfter(to)) {
+                continue;
+            }
+            BaseMaterial material = materials.get(item.getMaterialId());
+            BaseCustomer customer = customers.get(order.getCustomerId());
+            OpenSalesItemView v = new OpenSalesItemView();
+            v.setOrderNo(order.getDocNo());
+            v.setItemId(item.getId());
+            v.setMaterialId(item.getMaterialId());
+            v.setMaterialCode(material == null ? null : material.getCode());
+            v.setMaterialName(material == null ? null : material.getName());
+            v.setUnit(material == null ? null : material.getUnit());
+            v.setOrderQty(item.getQuantity());
+            v.setDeliveredQty(item.getDeliveredQty() == null ? BigDecimal.ZERO : item.getDeliveredQty());
+            v.setOpenQty(item.getQuantity().subtract(v.getDeliveredQty()));
+            v.setDeliveryDate(needDate);
+            v.setDateFallback(fallback);
+            v.setCustomerCode(customer == null ? null : customer.getCode());
+            v.setCustomerName(customer == null ? null : customer.getName());
+            v.setPrice(item.getPrice());
+            views.add(v);
+        }
+        long total = views.size();
+        long size = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
+        long current = Math.max(pageNum, 1);
+        int start = (int) Math.min((current - 1) * size, total);
+        int stop = (int) Math.min(start + size, total);
+        OpenPage<OpenSalesItemView> page = new OpenPage<>();
+        page.setRecords(views.subList(start, stop));
+        page.setTotal(total);
+        page.setPageNum(current);
+        page.setPageSize(size);
+        return page;
+    }
+
+    private <T> OpenPage<T> emptyPage(long pageNum, long pageSize) {
+        OpenPage<T> page = new OpenPage<>();
+        page.setRecords(List.of());
+        page.setTotal(0);
+        page.setPageNum(Math.max(pageNum, 1));
+        page.setPageSize(Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE));
+        return page;
     }
 
     private <T> void applyTime(LambdaQueryWrapper<T> w, LocalDateTime after,

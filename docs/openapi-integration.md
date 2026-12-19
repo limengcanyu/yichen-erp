@@ -71,7 +71,7 @@ curl "https://erp.example.com/api/v1/open/v1/base/materials?pageNum=1&pageSize=5
 | `base:read` | `/base/materials`、`/base/customers`、`/base/suppliers`、`/base/warehouses` |
 | `inventory:read` | `/inventory/stocks` |
 | `purchase:read` | `/purchase/orders` |
-| `sales:read` | `/sales/orders` |
+| `sales:read` | `/sales/orders`、`/sales/open-items` |
 | `inventory:write` | `POST /inventory/inbound`、`POST /inventory/outbound`（写操作，需幂等键） |
 
 `/ping` 不要求 scope，用于连通性检查。写 scope 应与读 scope 分开授予，遵循最小权限原则。
@@ -90,9 +90,12 @@ curl "https://erp.example.com/api/v1/open/v1/base/materials?pageNum=1&pageSize=5
 | GET | `/inventory/stocks` | `pageNum`、`pageSize`、`materialId`、`warehouseId`、`updatedTimeAfter` |
 | GET | `/purchase/orders` | `pageNum`、`pageSize`、`keyword`、`status`、`updatedTimeAfter` |
 | GET | `/sales/orders` | 同上 |
+| GET | `/sales/open-items` | `pageNum`、`pageSize`、`from`、`to`（按行交期过滤，ISO 日期） |
 | GET | `/inventory/costs` | `bizNos`（逗号分隔业务单号，最多 50 个） |
 | POST | `/inventory/inbound` | JSON 请求体，见 §4.1（MES 工单完工入库） |
 | POST | `/inventory/outbound` | JSON 请求体，见 §4.1（领料出库） |
+
+`/sales/open-items` 只返回**已审核且未交完**（`delivered_qty < quantity`）的销售订单行，供 MES MRP 做需求源；`deliveryDate` 取行交期（为空时退回订单日期并置 `dateFallback=true`）。注意响应里的 `total` 是字符串。
 
 分页：`pageSize` 最大 200，默认 50。  
 增量：`updatedTimeAfter` 为 ISO-8601，如 `2026-12-14T00:00:00`；传入后按更新时间升序返回。

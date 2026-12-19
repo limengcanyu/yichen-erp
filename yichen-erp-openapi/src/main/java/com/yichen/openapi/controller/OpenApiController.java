@@ -4,11 +4,14 @@ import com.yichen.base.entity.BaseCustomer;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseSupplier;
 import com.yichen.base.entity.BaseWarehouse;
+import com.yichen.common.BusinessException;
+import com.yichen.common.ErrorCode;
 import com.yichen.common.Result;
 import com.yichen.framework.config.TenantContext;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.openapi.dto.InventoryCostView;
 import com.yichen.openapi.dto.OpenPage;
+import com.yichen.openapi.dto.OpenSalesItemView;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.openapi.service.OpenApiQueryService;
@@ -20,6 +23,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -146,6 +150,23 @@ public class OpenApiController {
             @RequestParam(defaultValue = "") String bizNos) {
         List<String> wanted = bizNos.isBlank() ? List.of() : List.of(bizNos.split(","));
         return Result.ok(queryService.transactionCosts(wanted));
+    }
+
+    /**
+     * 待交销售订单行（M24-A）：MRP 的需求源。只回已审核订单里还有未交量的行。
+     * 行交期为空时退回订单日期并置 dateFallback=true。
+     */
+    @GetMapping("/sales/open-items")
+    @PreAuthorize("hasAuthority('SCOPE_sales:read')")
+    public Result<OpenPage<OpenSalesItemView>> openSalesItems(
+            @RequestParam(defaultValue = "1") long pageNum,
+            @RequestParam(defaultValue = "200") long pageSize,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        if (from != null && to != null && to.isBefore(from)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "结束日期不能早于开始日期");
+        }
+        return Result.ok(queryService.openSalesItems(pageNum, pageSize, from, to));
     }
 
     @GetMapping("/sales/orders")
