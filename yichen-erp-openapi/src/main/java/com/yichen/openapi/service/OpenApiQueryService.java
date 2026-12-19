@@ -19,6 +19,7 @@ import com.yichen.inventory.mapper.InvTransactionMapper;
 import com.yichen.openapi.dto.InventoryCostView;
 import com.yichen.openapi.dto.OpenSalesItemView;
 import com.yichen.openapi.dto.OpenPage;
+import com.yichen.openapi.dto.OpenStockSummaryView;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.purchase.entity.PurchaseOrder;
@@ -123,6 +124,46 @@ public class OpenApiQueryService {
         if (warehouseId != null) w.eq(InvStock::getWarehouseId, warehouseId);
         applyTime(w, after, InvStock::getUpdatedTime);
         return OpenPage.of(stockMapper.selectPage(page(pageNum, pageSize), w));
+    }
+
+    /**
+     * 按物料批量汇总库存（M24-B）：MRP 净需求抵减的第一来源。
+     *
+     * <p>跨仓跨批求和，只回<b>有台账行</b>的物料——没返回 = 结存 0，这是库存的业务语义，
+     * 与「成本回读缺失单号不补空行」不同。可用量只算 {@code quantity}（非限制），
+     * 质检/冻结单独返回、不进可用量；不扣 {@code locked_qty}，与库存台账「可用量」列同口径。
+     *
+     * <p>超过 50 个直接报错而不是静默截断——「以为抵了库存其实只抵了一半」比查不出来更糟。
+     */
+    public List<OpenStockSummaryView> stockSummary(List<Long> materialIds) {
+        List<Long> wanted = materialIds == null ? List.of() : materialIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (wanted.isEmpty()) {
+            return List.of();
+        }
+        if (wanted.size() > 50) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "物料最多 50 个，本次 " + wanted.size() + " 个");
+        }
+        List<InvStock> rows = stockMapper.selectList(new LambdaQueryWrapper<InvStock>()
+                .in(InvStock::getMaterialId, wanted));
+        Map<Long, OpenStockSummaryView> map = new LinkedHashMap<>();
+        for (InvStock row : rows) {
+            OpenStockSummaryView view = map.computeIfAbsent(row.getMaterialId(), id -> {
+                OpenStockSummaryView v = new OpenStockSummaryView();
+                v.setMaterialId(id);
+                return v;
+            });
+            view.setAvailableQty(view.getAvailableQty().add(nz(row.getQuantity())));
+            view.setQcQty(view.getQcQty().add(nz(row.getQcQty())));
+            view.setBlockedQty(view.getBlockedQty().add(nz(row.getBlockedQty())));
+        }
+        return new ArrayList<>(map.values());
+    }
+
+    private static BigDecimal nz(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
     }
 
     /**
@@ -478,7 +519,9 @@ public class OpenApiQueryService {
             }
         }
 
-        // PR：待审批/已审批都还没变成 PO，按全量算；已转单的交给 PO，不重复
+        // PR：待审批/已审批的都还没全部变成 PO，只算「尚未转单的剩余量」。
+        // 部分转单（M12-F）后 converted_qty > 0，按全量计会把已转成 PO 的那部分重复算一遍
+        // （PO 差额已经在上面计过），真机曾因此把 MAT-002 的在途高估 37。
         Map<Long, BigDecimal> requisitionQty = new HashMap<>();
         List<Long> openRequisitionIds = requisitionMapper.selectList(
                         new LambdaQueryWrapper<PurchaseRequisition>()
@@ -490,8 +533,13 @@ public class OpenApiQueryService {
                     new LambdaQueryWrapper<PurchaseRequisitionItem>()
                             .in(PurchaseRequisitionItem::getRequisitionId, openRequisitionIds)
                             .in(PurchaseRequisitionItem::getMaterialId, wanted))) {
-                requisitionQty.merge(item.getMaterialId(),
-                        item.getQuantity() == null ? BigDecimal.ZERO : item.getQuantity(), BigDecimal::add);
+                BigDecimal remaining = item.getQuantity() == null ? BigDecimal.ZERO : item.getQuantity();
+                if (item.getConvertedQty() != null) {
+                    remaining = remaining.subtract(item.getConvertedQty());
+                }
+                if (remaining.compareTo(BigDecimal.ZERO) > 0) {
+                    requisitionQty.merge(item.getMaterialId(), remaining, BigDecimal::add);
+                }
             }
         }
 

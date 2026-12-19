@@ -12,6 +12,7 @@ import com.yichen.inventory.entity.InvStock;
 import com.yichen.openapi.dto.InventoryCostView;
 import com.yichen.openapi.dto.OpenPage;
 import com.yichen.openapi.dto.OpenSalesItemView;
+import com.yichen.openapi.dto.OpenStockSummaryView;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.openapi.service.OpenApiQueryService;
@@ -102,6 +103,20 @@ public class OpenApiController {
             @RequestParam(required = false) Long warehouseId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime updatedTimeAfter) {
         return Result.ok(queryService.stocks(pageNum, pageSize, materialId, warehouseId, updatedTimeAfter));
+    }
+
+    /**
+     * 按物料批量汇总库存（M24-B）：MRP 净需求抵减用。跨仓跨批求和，只回有台账行的物料（没返回 = 结存 0）。
+     * 物料最多 50 个，超出抛 10001 而不是静默截断。
+     */
+    @GetMapping("/inventory/stock-summary")
+    @PreAuthorize("hasAuthority('SCOPE_inventory:read')")
+    public Result<List<OpenStockSummaryView>> stockSummary(
+            @RequestParam(defaultValue = "") String materialIds) {
+        List<Long> wanted = materialIds.isBlank() ? List.of()
+                : java.util.Arrays.stream(materialIds.split(",")).map(String::trim)
+                        .filter(s -> !s.isEmpty()).map(Long::valueOf).toList();
+        return Result.ok(queryService.stockSummary(wanted));
     }
 
     @GetMapping("/purchase/orders")

@@ -621,3 +621,23 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - ERP 分页响应的 `total` 是字符串（`Long` 序列化），MES 客户端翻页只看 `records`。
 
 **验收**：`mvn test` 154 tests / 28 类全绿（+7：`OpenApiSalesItemsTest` 4、`SalesOrderDeliveryDateTest` 3）；真机 V36 迁移成功、签名 GET 回 2 行且 `dateFallback=false`、API 建单审核后头交期自动落最早 12-22；MES MRP 毛需求结果与手算一致（`MAT-001 25`、`MES-E2E-001 10`、`MAT-002 35`），浏览器 27 断言全绿。
+
+## M24-B MRP 净需求抵减（ERP 侧，无迁移，2026-12-19）
+
+**背景**：M24-A 出的毛需求只看「要多少」，计划员下单前还得自己翻库存和采购在途。M24-B 在 MES 侧把供给抵减掉，ERP 这边只补一个**按物料聚合的库存读数**（原 `/inventory/stocks` 是分页明细，按仓按批一行，调用方自己汇总既慢又容易算错口径）。
+
+**改动**
+- `OpenStockSummaryView`：`materialId / quantity / qcQty / blockedQty`（可用量只算非限制，质检与冻结单独透出）。
+- `OpenApiQueryService.stockSummary(List<Long> materialIds)`：`in` 一次查 `inv_stock` 后在 Java 内按物料聚合（跨仓跨批求和），入参去重、上限 50（超了抛 10001），`nz()` 兜 null；**只返回有台账行的物料**——没返回即结存 0，与「查询失败」区分。
+- `OpenApiController GET /api/v1/open/v1/inventory/stock-summary`（`SCOPE_inventory:read`）。
+- 修 `OpenApiQueryService.purchaseInTransit` 的 PR 汇总口径（M12-B 遗留，见踩坑）。
+
+**口径**
+- 不扣 `locked_qty`：与库存台账「可用量」同口径（锁定量是业务占用，不是物理不可用），两处口径必须一致，否则计划员看到的可用量与净需求对不上。
+- 质检 / 冻结不进可用：货在库里但发不出去，按可用抵减会让净需求偏小、到了领料才发现不能用。
+
+**踩坑**
+- **在途的「未转单请购量」必须扣 `converted_qty`**：M12-F 后请购行可部分转单，`quantity` 是原申请量、`converted_qty` 是已变成 PO 的量。按 `quantity` 求和会把已转部分在 PR 与 PO 差额里各算一次——真机 `MAT-002` 在途报 364（实际 327），MES 净需求因此被低估 37。凡「申请量 → 在途」的汇总一律 `quantity − converted_qty`，剩余 ≤ 0 的行不计。
+- **只回有台账行的物料**：调用方靠「没返回」判断结存 0；补 0 行会让 50 条上限被无台账物料吃掉，反而查不到真正有货的。
+
+**验收**：`mvn test` 159 tests / 29 类全绿（+5：`OpenApiStockSummaryTest` 4、`PurchaseInTransitTest` 补 1 例部分转单）；真机签名 GET `stock-summary` 回 `MES-E2E-001 112 / MAT-001 264 / MAT-002 244`，与库表逐行对账一致；`in-transit` 修后 `MAT-002` 回 327（270 PO 未收 + 57 PR 未转）；MES 净需求逐行与手算一致（87 / 761 / 964），浏览器 21 断言全绿。

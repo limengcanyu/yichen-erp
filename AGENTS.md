@@ -134,7 +134,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：154 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：159 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → `materialCostAmount`（M22-A 工单材料成本总额，按数量折单价）→ 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -232,6 +232,10 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - **出库明细的 `batchNo` 空值必须存 `null`，不能 normalize 成 `DEFAULT`**：存 DEFAULT 等于把单据钉死在默认桶，FIFO 永远不触发；`null` 才是「审核时再分配」的语义
 - **`increase` 的带批重载要保留 8 参版本**：调拨转入这类内部场景不需要质量标签，只留 11 参会逼调用方传 `null, null`，签名一长就容易错位
 
+- **按「申请量」汇总在途必须扣已转单量（`converted_qty`）**：M12-F 让请购单可以部分转单，行上的 `quantity` 是原申请量、`converted_qty` 才是已经变成 PO 的部分。按 `quantity` 求和会让已转部分在「PR 全量」与「PO 未收差额」里各算一次——真机 `MAT-002` 在途报 364（实际 327），MES 净需求被低估 37，而单测当时只造了整单转/未转两种，漏了部分转。凡「申请量 → 在途」的汇总一律 `quantity − converted_qty`，剩余 ≤ 0 的行不计
+- **开放平台 scope 少授一个，表现是「业务数据未知」而不是报错**：接口回「无权限访问」，客户端按设计降级成「该项未知」，页面上只是一片「—」，日志里一条 WARN。换应用密钥或部署新环境后先核对 `sys_open_app.scopes`（MES 读接口要 `base:read,inventory:read,purchase:read,sales:read`）
+- **聚合读接口「只回有数据的行」既是契约也是上限保护**：`stock-summary` / `in-transit` 都只回有台账/在途的物料，调用方靠「没返回」判断为 0。反过来若给无数据物料补 0 行，50 个的上限会被空行吃掉，真正有货的物料反而查不到
+
 **待办清单（体验 / 工程加固，2026-12-15）：**
 - [x] 用户管理页（sys:user）—— 权限 / 筛选 / 角色分配 / 重置密码 / 启停保护（提交 `8d0226d`）
 - [x] 工作台骨架屏 —— 去掉整页遮罩，按真实布局占位（提交 `cde924f`）
@@ -273,6 +277,8 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 > 约定：完成一项就把对应 `[ ]` 改为 `[x]` 并补提交号 / 验收摘要；新增页面或接口同步补测试与「当前进度」条目。
 
 - [x] 销售订单交期与待交销售行读接口（M24-A，V36）：`sales_order_item.delivery_date`（行交期，真值）+ `sales_order.delivery_date`（头级冗余，取行最早，改单一律走 `SalesOrderService.earliestDelivery` 重算）+ 两个索引进库，历史回填行取 `order_date`、头取行最早。`GET /api/v1/open/v1/sales/open-items`（`SCOPE_sales:read`，`from`/`to` 按交期过滤，`pageSize` 上限 200，只回 `APPROVED` 且 `delivered_qty < quantity` 的行，行交期为空时 `dateFallback=true` 并退回订单日期）。**行的 `deliveryDate` 不放进请求 DTO 之外的地方**，头交期故意不接收请求值（防伪造冗余）。物料/客户用 `selectBatchIds` 批量取，不做 N+1。前端销售订单列表加「交期」列、明细可编辑交期（占位「默认订单日期」）、详情与 CSV 同步（154 tests，真机 `V36` 迁移 → 签名 GET 回 2 行 → 头交期自动落最早 12-22 → MES MRP 毛需求与手算一致，浏览器 27 断言全绿）
+
+- [x] 开放平台库存汇总读接口 + 在途口径修正（M24-B，无迁移）：`GET /api/v1/open/v1/inventory/stock-summary?materialIds=`（`SCOPE_inventory:read`，Java 内按物料聚合跨仓跨批结存，去重后上限 50、超限抛 10001，**只回有台账行的物料**=没返回即结存 0；`quantity` 只算非限制，`qcQty`/`blockedQty` 单独透出但不进可用，**不扣 `locked_qty`** 与库存台账「可用量」同口径）。**顺带修 M12-B 遗留缺陷**：`purchaseInTransit` 对请购行按 `quantity` 全量求和，而 M12-F 部分转单后 `converted_qty > 0`，已转部分在 PR 与 PO 差额里各算一次（真机 `MAT-002` 在途 364 vs 实际 327，MES 净需求被低估 37），改为 `quantity − converted_qty` 的剩余量、剩余 ≤ 0 的行不计，`PurchaseInTransitTest` 补第三例锁死（159 tests，真机 `stock-summary` 回 112/264/244 与库表一致、`in-transit` 修后 327，MES 净需求 87/761/964 与手算一致，浏览器 21 断言全绿）
 
 **下一步（按顺序）：**
 

@@ -95,6 +95,30 @@ class PurchaseInTransitTest extends PostgresIntegrationTest {
         assertTrue(queryService.purchaseInTransit(List.of()).isEmpty());
     }
 
+    @Test
+    @DisplayName("部分转单的 PR 只算未转剩余量，已转部分不重复计入（真机 MAT-002 曾高估 37）")
+    void partiallyConvertedRequisitionCountsRemainingOnly() {
+        insertRequisition(8804311L, "PR-INTRANSIT-011", "APPROVED");
+        // 84 件里已转 37（converted_qty），PO 差额单独算，PR 侧只剩 47
+        insertRequisitionItem(8804411L, 8804311L, MATERIAL_A, "84", "37");
+        // 完全未转的行照常全量
+        insertRequisitionItem(8804412L, 8804311L, MATERIAL_C, "10", "0");
+        // 已全部转完（剩余 0）不应贡献在途
+        insertRequisitionItem(8804413L, 8804311L, MATERIAL_B, "5", "5");
+
+        List<PurchaseInTransitView> views = queryService.purchaseInTransit(
+                List.of(MATERIAL_A, MATERIAL_B, MATERIAL_C));
+
+        assertEquals(2, views.size(), "B 剩余 0 不该出现");
+        PurchaseInTransitView a = views.stream()
+                .filter(v -> MATERIAL_A.equals(v.getMaterialId())).findFirst().orElseThrow();
+        assertEquals(0, new BigDecimal("47").compareTo(a.getRequisitionQty()),
+                "只算未转剩余量，实际=" + a.getRequisitionQty());
+        PurchaseInTransitView c = views.stream()
+                .filter(v -> MATERIAL_C.equals(v.getMaterialId())).findFirst().orElseThrow();
+        assertEquals(0, new BigDecimal("10").compareTo(c.getRequisitionQty()));
+    }
+
     private void insertOrder(Long id, String docNo, String status) {
         jdbc.update("INSERT INTO purchase_order (id, tenant_id, doc_no, supplier_id, order_date, total_amount, "
                         + "status, version, deleted) VALUES (?, 1, ?, ?, ?, 0, ?, 0, FALSE)",
@@ -115,9 +139,15 @@ class PurchaseInTransitTest extends PostgresIntegrationTest {
     }
 
     private void insertRequisitionItem(Long id, Long requisitionId, Long materialId, String quantity) {
+        insertRequisitionItem(id, requisitionId, materialId, quantity, "0");
+    }
+
+    private void insertRequisitionItem(Long id, Long requisitionId, Long materialId, String quantity,
+                                       String convertedQty) {
         jdbc.update("INSERT INTO pur_requisition_item (id, tenant_id, requisition_id, line_no, material_id, "
-                        + "quantity, price, amount, status, version, deleted) "
-                        + "VALUES (?, 1, ?, 1, ?, ?, 1, ?, 'ENABLED', 0, FALSE)",
-                id, requisitionId, materialId, new BigDecimal(quantity), new BigDecimal(quantity));
+                        + "quantity, converted_qty, price, amount, status, version, deleted) "
+                        + "VALUES (?, 1, ?, 1, ?, ?, ?, 1, ?, 'ENABLED', 0, FALSE)",
+                id, requisitionId, materialId, new BigDecimal(quantity), new BigDecimal(convertedQty),
+                new BigDecimal(quantity));
     }
 }

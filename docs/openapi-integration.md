@@ -69,10 +69,13 @@ curl "https://erp.example.com/api/v1/open/v1/base/materials?pageNum=1&pageSize=5
 | Scope | 可访问接口 |
 |---|---|
 | `base:read` | `/base/materials`、`/base/customers`、`/base/suppliers`、`/base/warehouses` |
-| `inventory:read` | `/inventory/stocks` |
-| `purchase:read` | `/purchase/orders` |
+| `inventory:read` | `/inventory/stocks`、`/inventory/stock-summary`、`/inventory/costs` |
+| `purchase:read` | `/purchase/orders`、`/purchase/requisitions/status`、`/purchase/in-transit` |
 | `sales:read` | `/sales/orders`、`/sales/open-items` |
 | `inventory:write` | `POST /inventory/inbound`、`POST /inventory/outbound`（写操作，需幂等键） |
+| `purchase:write` | `POST /purchase/requisitions`（MES 净需求 → 请购单，需幂等键） |
+
+**MES 读接口需要的 scope**：`base:read,inventory:read,purchase:read,sales:read`；写接口另按最小权限授予（`inventory:write` / `purchase:write`），真机上 MES 把读与写拆成两个应用（读应用 `ak_edc8…` 只多给 `inventory:write`，请购单推送用另一个应用）。**少授一个不会报配置错，只会让对应接口回「无权限访问」，客户端降级成「该项未知」**——例如缺 `purchase:read` 时 MES 净需求页的采购件全部显示「—」，排查时先查 `sys_open_app.scopes`。
 
 `/ping` 不要求 scope，用于连通性检查。写 scope 应与读 scope 分开授予，遵循最小权限原则。
 
@@ -88,12 +91,20 @@ curl "https://erp.example.com/api/v1/open/v1/base/materials?pageNum=1&pageSize=5
 | GET | `/base/suppliers` | 同上 |
 | GET | `/base/warehouses` | 同上 |
 | GET | `/inventory/stocks` | `pageNum`、`pageSize`、`materialId`、`warehouseId`、`updatedTimeAfter` |
+| GET | `/inventory/stock-summary` | `materialIds`（逗号分隔，最多 50 个） |
 | GET | `/purchase/orders` | `pageNum`、`pageSize`、`keyword`、`status`、`updatedTimeAfter` |
+| GET | `/purchase/requisitions/status` | `docNos`（逗号分隔，最多 20 个） |
+| GET | `/purchase/in-transit` | `materialIds`（逗号分隔，最多 50 个） |
 | GET | `/sales/orders` | 同上 |
 | GET | `/sales/open-items` | `pageNum`、`pageSize`、`from`、`to`（按行交期过滤，ISO 日期） |
 | GET | `/inventory/costs` | `bizNos`（逗号分隔业务单号，最多 50 个） |
 | POST | `/inventory/inbound` | JSON 请求体，见 §4.1（MES 工单完工入库） |
 | POST | `/inventory/outbound` | JSON 请求体，见 §4.1（领料出库） |
+| POST | `/inventory/quality-release` | JSON 请求体（检验单号 + 判定；合格/让步搬非限制、不合格搬冻结，无流水时 `skipped=true`） |
+| POST | `/inventory/cost-adjust` | JSON 请求体（工单号 + 目标金额或分项成本，只调金额不调数量） |
+| POST | `/purchase/requisitions` | JSON 请求体（MES 净需求推送，`sourceBizNo` + 行明细） |
+
+`/inventory/stock-summary` 按 `materialId` 聚合**跨仓跨批**的结存：`quantity` 只算**非限制**状态（质检 / 冻结单独返回但不进可用），**不扣 `locked_qty`**（与库存台账「可用量」同口径）。**只回有台账行的物料**——没返回即该物料结存为 0（不是「查不到」）；单个物料可能同时有多仓多批，调用方不要自己再按仓去重加总。`/purchase/in-transit` 同理只回有在途的物料：已审核 PO 的未收差额 + 待审批/已审批请购单**尚未转单的剩余量**（`quantity − converted_qty`，已转单部分不重复计入），**没有交期字段**，因此调用方不能按时间分桶。
 
 `/sales/open-items` 只返回**已审核且未交完**（`delivered_qty < quantity`）的销售订单行，供 MES MRP 做需求源；`deliveryDate` 取行交期（为空时退回订单日期并置 `dateFallback=true`）。注意响应里的 `total` 是字符串。
 
