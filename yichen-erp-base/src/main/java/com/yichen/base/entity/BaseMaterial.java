@@ -30,4 +30,12 @@ public class BaseMaterial extends BaseEntity {
 
     /** 保质期天数（SAP MHDHB）：入库只给生产日期时据此推算失效日期，0/空 = 不按效期管控 */
     private Integer shelfLifeDays;
+
+    /**
+     * 安全库存（SAP MARC-EISBE）：MES 侧 MRP 净需求按「毛需求 + 安全库存 − 供给」计算。
+     *
+     * <p>真值只在 ERP，MES 通过物料增量同步落只读镜像；DDL 为 {@code NOT NULL DEFAULT 0}，
+     * 所以不存在「未知」语义（0 = 不设安全库存）。
+     */
+    private BigDecimal safetyStock;
 }

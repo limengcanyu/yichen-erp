@@ -126,9 +126,11 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 18. **作废（关闭）与删除是两个层次，别混着放开**：`close` 放开到 `SUBMITTED/APPROVED/CONVERTED`，`delete` 只放开到 `DRAFT/REJECTED`——已提交的单据必须在台账里留痕，否则审计追不到。状态守卫的报错文案要按状态分开写（草稿请直接删除 / 已关闭请勿重复），统一一句「不允许关闭」会让用户没法处理
 19. **开放平台 GET 的 query 值在签名串里要 URL 编码（逗号 → `%2C`）**：`OpenApiSignatureFilter.canonicalQuery` 对 key/value 做 `URLEncoder.encode` 后按 key 排序。手工脚本调 `docNos=A,B` 若传裸逗号，服务端按 `docNos=A%2CB` 算签名，必然 401「签名不匹配」——先怀疑编码，别急着换密钥。MES 客户端 `ErpOpenApiClient.canonicalQuery` 已自动编码
 
-## 7. 当前进度（2026-12-17）
+## 7. 当前进度（2026-12-19）
 
 **已闭环的业务链路**：MES 净需求 → 采购申请（请购单）→ 审批 → 转采购订单 → 采购入库 → 开票 → 自动记账 → 应收应付核销 → 经营报表；销售侧为销售下单 → 出库 → 开票 → 记账。库存侧含安全库存预警、盘点、调拨、日结快照与标准周转；对外有开放平台读接口（基础资料/库存/采购/销售增量）与写接口（完工入库/领料出库/采购请购单推送，HMAC 签名 + 请求体幂等键）。
+
+**物料主数据补全（M24-D，V37）**：`base_material` 加 `safety_stock DECIMAL(18,4) NOT NULL DEFAULT 0`（对标 SAP `MARC-EISBE`），物料页表单/列表/CSV 同步；开放物料接口直接回实体，加字段即自动透出，MES 侧靠既有物料增量同步落镜像 `md_material.safety_stock` 并在 MRP 净需求里按「毛需求 + 安全库存 − 供给」使用。**`NOT NULL DEFAULT 0` 有意不留「空」语义**：MRP 侧不存在「安全库存未知」——物料没同步过来时 BOM 都展不开，轮不到算这一项。
 
 **基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、24 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 

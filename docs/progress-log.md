@@ -641,3 +641,22 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - **只回有台账行的物料**：调用方靠「没返回」判断结存 0；补 0 行会让 50 条上限被无台账物料吃掉，反而查不到真正有货的。
 
 **验收**：`mvn test` 159 tests / 29 类全绿（+5：`OpenApiStockSummaryTest` 4、`PurchaseInTransitTest` 补 1 例部分转单）；真机签名 GET `stock-summary` 回 `MES-E2E-001 112 / MAT-001 264 / MAT-002 244`，与库表逐行对账一致；`in-transit` 修后 `MAT-002` 回 327（270 PO 未收 + 57 PR 未转）；MES 净需求逐行与手算一致（87 / 761 / 964），浏览器 21 断言全绿。
+
+
+## M24-D 物料安全库存（V37）
+
+**范围**
+- `base_material.safety_stock DECIMAL(18,4) NOT NULL DEFAULT 0` + 列注释（`V37__material_safety_stock.sql`）。
+- `BaseMaterial` 加 `safetyStock`（`BigDecimal`）；开放平台 `/open/v1/base/materials` 直接回实体，无需改 Controller / Service。
+- 前端物料页三处：列表加「安全库存」列（0 显示 `—`）、表单加数字输入（精度 4、最小 0）、`emptyForm` 补默认 0。
+
+**口径**
+- 真值只在 ERP：安全库存是物料主数据，与 `lead_time_days`（M12-D）、`shelf_life_days`（M17）同构；MES 只落只读镜像，避免采购侧与 MES 各维护一套。
+- `NOT NULL DEFAULT 0`：不给「空」留语义，调用方不必区分 null / 0；MRP 侧因此不需要 `safetyStockUnknown` 标志。
+- 不复用 `remark`、不建独立表：它是物料属性，不是一张业务单据。
+
+**踩坑**
+- **改物料不能只改库**：MES 物料同步按 `erp_updated_time` 水位增量拉，直接 `UPDATE base_material` 不会前移水位，MES 永远拉不到。真机验收必须走业务接口（`PUT /base/materials/{id}`）让 `updated_time` 自动更新。
+- **物料页没有 `GET /{id}`**：编辑用的是列表行对象，写接口直接 `PUT` 整个实体；新增字段后前端 `emptyForm` 不补默认值会提交 `undefined`，被 MyBatis-Plus 跳过、库里留 0——看起来正常但编辑框是空的。
+
+**验收**：`MaterialSafetyStockTest` 2 例（接口默认 0 不为 null、设 50 后精度不丢）；真机 `PUT` 后 `base_material.safety_stock=50.0000`，MES 同步 `updated 1` → `md_material.safety_stock=50.0000`，MES 净需求 `MAT-001` 由 0 抬到 50（详见 `yichen-mes/docs/mrp-safety-stock-fence-design.md` §11.1）。
