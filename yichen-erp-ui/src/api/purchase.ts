@@ -172,6 +172,8 @@ export interface RequisitionItem {
   quantity?: number
   price?: number
   amount?: number
+  /** 需求到货日（可空）：MES 采购在途按它分档，空 = 随时可用 */
+  deliveryDate?: string
   remark?: string
 }
 
@@ -190,6 +192,8 @@ export interface PurchaseRequisition {
   /** 拆单后的全部采购订单号（逗号分隔），convertedOrderNo 是首张 */
   convertedOrderNos?: string
   convertTime?: string
+  /** 明细里最早的需求到货日（后端回填，不落库） */
+  earliestDeliveryDate?: string
   remark?: string
   items?: RequisitionItem[]
 }
@@ -200,6 +204,11 @@ export interface RequisitionPageParams {
   keyword?: string
   status?: string
   sourceType?: string
+  /** 交期区间（按明细 delivery_date 过滤，ISO 日期） */
+  deliveryFrom?: string
+  deliveryTo?: string
+  /** true = 只看没有交期的单（这些单在 MRP 里只能按「随时可用」算在途） */
+  noDelivery?: boolean
 }
 
 export function listRequisitions(params: RequisitionPageParams) {

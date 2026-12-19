@@ -15,7 +15,7 @@ const columns = [
   { prop: 'unit', label: '单位', width: 80 },
   { prop: 'purchasePrice', label: '采购价', width: 110, price: true },
   { prop: 'salePrice', label: '销售价', width: 110, price: true },
-  { prop: 'safetyStock', label: '安全库存', width: 105, price: true, formatter: (v: number) => (Number(v) ? v : '—') },
+  { prop: 'safetyStock', label: '安全库存', width: 105, price: true, formatter: (v: number) => (Number(v) ? String(v) : '—') },
   { prop: 'shelfLifeDays', label: '保质期', width: 95, formatter: (v: number) => (v ? `${v} 天` : '—') }
 ]
 

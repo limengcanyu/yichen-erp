@@ -20,6 +20,7 @@ import com.yichen.openapi.dto.InventoryCostView;
 import com.yichen.openapi.dto.OpenSalesItemView;
 import com.yichen.openapi.dto.OpenPage;
 import com.yichen.openapi.dto.OpenStockSummaryView;
+import com.yichen.openapi.dto.PurchaseInTransitBucketView;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.purchase.entity.PurchaseOrder;
@@ -43,6 +44,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -484,24 +486,109 @@ public class OpenApiQueryService {
     }
 
     /**
-     * 采购在途：已审核未收货的 PO 差额 + 未转单的 PR 量，按物料聚合。
+     * 采购在途（按物料聚合，M12-B 契约不变）：已审核未收货的 PO 差额 + 未转单的 PR 量。
      *
      * <p>只回有在途的物料——「没返回」比「返回 0」更能表达「不需要看这一行」，
      * 但也意味着调用方必须把接口失败与真正无在途分开处理（MES 侧用 inTransitUnknown 标记）。
      */
     public List<PurchaseInTransitView> purchaseInTransit(List<Long> materialIds) {
-        List<Long> wanted = materialIds == null ? List.of() : materialIds.stream()
+        InTransitRaw raw = loadInTransit(normalizeWanted(materialIds));
+        List<PurchaseInTransitView> result = new ArrayList<>();
+        for (Long materialId : raw.wanted) {
+            BigDecimal po = sumByDate(raw.poByDate.get(materialId));
+            BigDecimal pr = sumByDate(raw.prByDate.get(materialId));
+            BigDecimal total = po.add(pr);
+            if (total.compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            PurchaseInTransitView view = new PurchaseInTransitView();
+            view.setMaterialId(materialId);
+            view.setPurchaseOrderQty(po);
+            view.setRequisitionQty(pr);
+            view.setInTransitQty(total);
+            view.setOpenOrderCount(raw.orderIds.getOrDefault(materialId, Set.of()).size());
+            result.add(view);
+        }
+        return result;
+    }
+
+    /**
+     * 采购在途按到货日分档（M24-F）：一行 = 一个「物料 + 到货日」桶，{@code dueDate=null} 表示未指定交期。
+     *
+     * <p>与 {@link #purchaseInTransit} 共用同一段取数，所以「Σ 分档量 == 汇总在途」是构造保证，
+     * 不是靠两处各写一遍再对齐（两处各写必然漂移，M12-F 的 converted_qty 就是那次教训）。
+     *
+     * <p>只回有在途的桶，不补空行；桶数超上限直接抛错，不截断也不静默合并
+     * （合并会让最后一桶的日期变成假值，MRP 会据此少算缺口）。
+     */
+    public List<PurchaseInTransitBucketView> purchaseInTransitDated(List<Long> materialIds) {
+        InTransitRaw raw = loadInTransit(normalizeWanted(materialIds));
+        int bucketCount = 0;
+        for (Long materialId : raw.wanted) {
+            bucketCount += raw.dateKeys(materialId).size();
+        }
+        if (bucketCount > MAX_IN_TRANSIT_BUCKETS) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "在途日期桶过多（" + bucketCount + " > " + MAX_IN_TRANSIT_BUCKETS + "），请收窄物料范围");
+        }
+        List<PurchaseInTransitBucketView> result = new ArrayList<>();
+        for (Long materialId : raw.wanted) {
+            for (LocalDate dueDate : raw.dateKeys(materialId)) {
+                BigDecimal po = dateQty(raw.poByDate.get(materialId), dueDate);
+                BigDecimal pr = dateQty(raw.prByDate.get(materialId), dueDate);
+                BigDecimal qty = po.add(pr);
+                if (qty.compareTo(BigDecimal.ZERO) <= 0) {
+                    continue;
+                }
+                PurchaseInTransitBucketView view = new PurchaseInTransitBucketView();
+                view.setMaterialId(materialId);
+                view.setDueDate(dueDate);
+                view.setPurchaseOrderQty(po);
+                view.setRequisitionQty(pr);
+                view.setQty(qty);
+                result.add(view);
+            }
+        }
+        return result;
+    }
+
+    private static final int MAX_IN_TRANSIT_BUCKETS = 500;
+
+    private static final int MAX_IN_TRANSIT_MATERIALS = 50;
+
+    private List<Long> normalizeWanted(List<Long> materialIds) {
+        return materialIds == null ? List.of() : materialIds.stream()
                 .filter(java.util.Objects::nonNull)
                 .distinct()
-                .limit(50)
+                .limit(MAX_IN_TRANSIT_MATERIALS)
                 .toList();
-        if (wanted.isEmpty()) {
-            return List.of();
-        }
-        Map<Long, BigDecimal> orderQty = new HashMap<>();
-        Map<Long, Set<Long>> orderIdsByMaterial = new HashMap<>();
+    }
 
-        // PO：已审核且行未收满，差额即未到货量
+    private static BigDecimal sumByDate(Map<LocalDate, BigDecimal> byDate) {
+        return byDate == null ? BigDecimal.ZERO
+                : byDate.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private static BigDecimal dateQty(Map<LocalDate, BigDecimal> byDate, LocalDate date) {
+        if (byDate == null) {
+            return BigDecimal.ZERO;
+        }
+        // HashMap 允许 null key，「无交期」就是 dueDate=null 那一桶
+        return byDate.getOrDefault(date, BigDecimal.ZERO);
+    }
+
+    /**
+     * 采购在途取数（M24-F 抽出）：PO 看行 {@code delivery_date}，PR 看行 {@code delivery_date}（V38 新增）。
+     *
+     * <p>PR 只算「尚未转单的剩余量」：部分转单（M12-F）后 {@code converted_qty > 0}，按全量计会把
+     * 已转成 PO 的那部分重复算一遍（PO 差额在上面已经计过），真机曾因此把 MAT-002 的在途高估 37。
+     */
+    private InTransitRaw loadInTransit(List<Long> wanted) {
+        InTransitRaw raw = new InTransitRaw(wanted);
+        if (wanted.isEmpty()) {
+            return raw;
+        }
+
         List<Long> approvedOrderIds = purchaseOrderMapper.selectList(
                         new LambdaQueryWrapper<PurchaseOrder>().eq(PurchaseOrder::getStatus, "APPROVED")
                                 .select(PurchaseOrder::getId))
@@ -514,15 +601,11 @@ public class OpenApiQueryService {
                             .apply("quantity > COALESCE(received_qty, 0)"))) {
                 BigDecimal diff = item.getQuantity()
                         .subtract(item.getReceivedQty() == null ? BigDecimal.ZERO : item.getReceivedQty());
-                orderQty.merge(item.getMaterialId(), diff, BigDecimal::add);
-                orderIdsByMaterial.computeIfAbsent(item.getMaterialId(), k -> new HashSet<>()).add(item.getOrderId());
+                raw.addPo(item.getMaterialId(), item.getDeliveryDate(), diff);
+                raw.orderIds.computeIfAbsent(item.getMaterialId(), k -> new HashSet<>()).add(item.getOrderId());
             }
         }
 
-        // PR：待审批/已审批的都还没全部变成 PO，只算「尚未转单的剩余量」。
-        // 部分转单（M12-F）后 converted_qty > 0，按全量计会把已转成 PO 的那部分重复算一遍
-        // （PO 差额已经在上面计过），真机曾因此把 MAT-002 的在途高估 37。
-        Map<Long, BigDecimal> requisitionQty = new HashMap<>();
         List<Long> openRequisitionIds = requisitionMapper.selectList(
                         new LambdaQueryWrapper<PurchaseRequisition>()
                                 .in(PurchaseRequisition::getStatus, List.of("SUBMITTED", "APPROVED"))
@@ -538,28 +621,49 @@ public class OpenApiQueryService {
                     remaining = remaining.subtract(item.getConvertedQty());
                 }
                 if (remaining.compareTo(BigDecimal.ZERO) > 0) {
-                    requisitionQty.merge(item.getMaterialId(), remaining, BigDecimal::add);
+                    raw.addPr(item.getMaterialId(), item.getDeliveryDate(), remaining);
                 }
             }
         }
+        return raw;
+    }
 
-        List<PurchaseInTransitView> result = new ArrayList<>();
-        for (Long materialId : wanted) {
-            BigDecimal po = orderQty.getOrDefault(materialId, BigDecimal.ZERO);
-            BigDecimal pr = requisitionQty.getOrDefault(materialId, BigDecimal.ZERO);
-            BigDecimal total = po.add(pr);
-            if (total.compareTo(BigDecimal.ZERO) <= 0) {
-                continue;
-            }
-            PurchaseInTransitView view = new PurchaseInTransitView();
-            view.setMaterialId(materialId);
-            view.setPurchaseOrderQty(po);
-            view.setRequisitionQty(pr);
-            view.setInTransitQty(total);
-            view.setOpenOrderCount(orderIdsByMaterial.getOrDefault(materialId, Set.of()).size());
-            result.add(view);
+    /** 在途原始数据：物料 → 到货日（null = 未指定）→ 数量，PO 与 PR 分开留，接口各自决定怎么合并 */
+    private static final class InTransitRaw {
+
+        private final List<Long> wanted;
+
+        private final Map<Long, Map<LocalDate, BigDecimal>> poByDate = new HashMap<>();
+
+        private final Map<Long, Map<LocalDate, BigDecimal>> prByDate = new HashMap<>();
+
+        private final Map<Long, Set<Long>> orderIds = new HashMap<>();
+
+        private InTransitRaw(List<Long> wanted) {
+            this.wanted = wanted;
         }
-        return result;
+
+        private void addPo(Long materialId, LocalDate dueDate, BigDecimal qty) {
+            poByDate.computeIfAbsent(materialId, k -> new HashMap<>()).merge(dueDate, qty, BigDecimal::add);
+        }
+
+        private void addPr(Long materialId, LocalDate dueDate, BigDecimal qty) {
+            prByDate.computeIfAbsent(materialId, k -> new HashMap<>()).merge(dueDate, qty, BigDecimal::add);
+        }
+
+        /** 该物料出现过的全部到货日（含 null），按日期升序、null 排最后 */
+        private List<LocalDate> dateKeys(Long materialId) {
+            Set<LocalDate> keys = new java.util.TreeSet<>(Comparator.nullsLast(Comparator.<LocalDate>naturalOrder()));
+            Map<LocalDate, BigDecimal> po = poByDate.get(materialId);
+            if (po != null) {
+                keys.addAll(po.keySet());
+            }
+            Map<LocalDate, BigDecimal> pr = prByDate.get(materialId);
+            if (pr != null) {
+                keys.addAll(pr.keySet());
+            }
+            return new ArrayList<>(keys);
+        }
     }
 
     private RequisitionProgressView missing(String docNo) {

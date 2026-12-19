@@ -28,6 +28,8 @@ public class RequisitionWriteRequest {
     public static class Line {
         private Long materialId;
         private BigDecimal quantity;
+        /** 需求到货日（M24-F，可空）：MES 按 MRP 需求日传，MRP 回读在途时据此分档 */
+        private LocalDate deliveryDate;
         /** 建议单价：MES 带物料采购价，可空（ERP 转单时取主数据价） */
         private BigDecimal price;
         private String remark;

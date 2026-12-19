@@ -472,7 +472,7 @@ public class PurchaseOrderService {
         if (req.getItems() == null || req.getItems().isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "采购明细不能为空");
         }
-        Set<Long> seen = new HashSet<>();
+        Set<String> seen = new HashSet<>();
         for (PurchaseOrderRequest.Item item : req.getItems()) {
             if (item.getMaterialId() == null) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "明细物料不能为空");
@@ -487,8 +487,11 @@ public class PurchaseOrderService {
             if (item.getPrice() == null || item.getPrice().compareTo(BigDecimal.ZERO) < 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "明细单价不能为负数");
             }
-            if (!seen.add(item.getMaterialId())) {
-                throw new BusinessException(ErrorCode.PARAM_ERROR, "同一物料不能重复出现多条明细");
+            // 同物料允许多行（不同交期）：请购单按需求日拆行转单时必然出现，
+            // 只有「同物料 + 同交期」才算重复
+            if (!seen.add(item.getMaterialId() + "@" + item.getDeliveryDate())) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "同一物料同一交期不能重复出现多条明细");
             }
         }
     }

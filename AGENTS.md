@@ -132,11 +132,13 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **物料主数据补全（M24-D，V37）**：`base_material` 加 `safety_stock DECIMAL(18,4) NOT NULL DEFAULT 0`（对标 SAP `MARC-EISBE`），物料页表单/列表/CSV 同步；开放物料接口直接回实体，加字段即自动透出，MES 侧靠既有物料增量同步落镜像 `md_material.safety_stock` 并在 MRP 净需求里按「毛需求 + 安全库存 − 供给」使用。**`NOT NULL DEFAULT 0` 有意不留「空」语义**：MRP 侧不存在「安全库存未知」——物料没同步过来时 BOM 都展不开，轮不到算这一项。
 
+**请购行需求到货日 + 在途按交期分档（M24-F，V38）**：`pur_requisition_item` 加 `delivery_date DATE`（对标 SAP `EBAN-LFDAT`、Odoo `purchase.order.line.date_planned`），手工建单/改单与开放平台推送两个入口都能落，转采购订单时按行继承；列表加「需求到货」列（头级冗余 `earliestDeliveryDate` 由明细 `min` 回填）+ 区间筛选 + 「只看无交期」，CSV 同步。新增 `GET /api/v1/open/v1/purchase/in-transit/dated`（`SCOPE_purchase:read`，最多 500 个日期桶），把在途拆成「物料 + 到货日（含 null=无交期）」的桶，**`Σ dated.qty` 与原 `/purchase/in-transit` 的汇总值恒等**——两者共用私有 `loadInTransit`，只是出口不同，改取数口径必须只改这一处。MES 侧据它让「晚于本行需求日才到」的采购在途不再抵减本期缺口（只进「后续到货」列提示）。配套修掉一个真缺陷：请购/采购订单的明细去重键从「物料」改为「物料 + 到货日」（`materialId@deliveryDate`），否则 M24-E 拆行后同一物料多个交期推 PR 必被拒（`40001`）。**销售订单的同名校验刻意不动**——它没有交期维度。
+
 **基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、24 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：159 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：174 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → `materialCostAmount`（M22-A 工单材料成本总额，按数量折单价）→ 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
@@ -146,6 +148,10 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 **阶段明细**：每次改动的范围、验收口径与踩坑已拆到 `docs/progress-log.md`，需要追溯时再查。
 
 **关键坑（新增）：**
+- **「同一物料不能重复出现」的校验键要跟着单据维度走**：M24-E 让 MES 按需求日拆行后，请购/采购订单里同一物料多个交期是**合法**的，原按物料的去重直接把它判成 40001。键改成 `materialId + "@" + deliveryDate`（空交期归一成同一档），报错文案按「同一物料同一到货日 / 同一交期」分开写。销售订单保持按物料（它没有交期维度），别顺手统一
+- **JDBC 读 `DATE` 列拿到的是 `java.sql.Date`，与 `LocalDate` 用 `equals` 永恒不等**：测试断言交期必须 `((java.sql.Date) row.get("delivery_date")).toLocalDate()`；业务代码本来就该用实体字段（MyBatis 已转 `LocalDate`），只有 jdbc 直查的测试要显式转
+- **同一个取数要输出两种口径时，抽一个私有方法只换出口**：`/purchase/in-transit`（物料汇总）与 `/purchase/in-transit/dated`（物料 × 到货日）共用 `loadInTransit`，靠 `Σ dated.qty == summary.inTransitQty` 自证一致。各写一套 SQL 迟早出现「两个页面在途数不一样」，而对账时无法判断谁对
+- **日期桶要显式带上 null（无交期）那一档**：历史 PO/PR 没有交期，按「有日期的才算在途」会让它们在 MES 侧直接消失（M24-B 真机就少算过 2761）。ERP 侧 `TreeSet(nullsLast(...))` 保留 null 桶，MES 侧把 null 桶当「无日期供给」抵所有行
 - **重估的差额乘「整批在手量」会把别人的成本一起改**：同一 `(物料,仓库,批次)` 常叠着多张入库单、单价各不相同。按整批在手量算差额、并把 `cost_price` 置成新单价，等于用一张工单的目标单价给整批重新定价（真机 `10 → 1664`）。正确做法：调整数量 = `min(本单入库量, 在手量)`、原单价取**本单流水**的 `|cost_amount| / quantity`、台账只加差额、均价按 `新金额 / 在手量` 重算。凡是「按单据重估/调整」的金额计算，原单价一律回单据本身取，不要用结存均价代替
 - **分项成本缺失时不能按 0 相加定价**：ERP 侧三个分项各自 null 当 0 是必须的（口径单一），但**调用方**必须保证不会「材料没算出来却先传人工」——否则成品成本被系统性打低且事后无从区分「真 0」与「没算」。MES 侧因此要求材料 `costPending` 时整单走默认价暂估、人工也不单独入账，等材料回填后由重估一并补
 - **`updateById` 跳过 null，而「空 = 用全局默认」有语义**：费率/上限这类「留空表示回退默认」的字段，清空必须补一次 `lambdaUpdate().set(列, null)`，否则前端删了值、后端仍保留旧值，界面上看着清空了、算成本还在用旧费率

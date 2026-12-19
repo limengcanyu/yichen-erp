@@ -80,6 +80,7 @@ public class OpenApiRequisitionService {
             PurchaseRequisitionRequest.Item item = new PurchaseRequisitionRequest.Item();
             item.setMaterialId(line.getMaterialId());
             item.setQuantity(line.getQuantity());
+            item.setDeliveryDate(line.getDeliveryDate());
             item.setPrice(line.getPrice());
             item.setRemark(line.getRemark());
             items.add(item);

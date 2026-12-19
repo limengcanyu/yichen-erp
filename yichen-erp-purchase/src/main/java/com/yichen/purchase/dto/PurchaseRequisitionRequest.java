@@ -25,6 +25,8 @@ public class PurchaseRequisitionRequest {
     public static class Item {
         private Long materialId;
         private BigDecimal quantity;
+        /** 需求到货日（可空）：留空 = 未指定，MRP 侧按无日期供给 */
+        private java.time.LocalDate deliveryDate;
         private BigDecimal price;
         private String remark;
     }

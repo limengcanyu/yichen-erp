@@ -13,6 +13,7 @@ import com.yichen.openapi.dto.InventoryCostView;
 import com.yichen.openapi.dto.OpenPage;
 import com.yichen.openapi.dto.OpenSalesItemView;
 import com.yichen.openapi.dto.OpenStockSummaryView;
+import com.yichen.openapi.dto.PurchaseInTransitBucketView;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.openapi.service.OpenApiQueryService;
@@ -153,6 +154,22 @@ public class OpenApiController {
                 : java.util.Arrays.stream(materialIds.split(",")).map(String::trim)
                         .filter(s -> !s.isEmpty()).map(Long::valueOf).toList();
         return Result.ok(queryService.purchaseInTransit(wanted));
+    }
+
+    /**
+     * 采购在途按到货日分档（M24-F）：MES 的 MRP 用它在需求日的维度上抵减在途。
+     *
+     * <p>与 {@code /purchase/in-transit} 并行存在：老 MES 继续读汇总口径，新 MES 读分档，
+     * 升级窗口内不会出现「旧客户端把新结构读成 0」的静默错算。
+     */
+    @GetMapping("/purchase/in-transit/dated")
+    @PreAuthorize("hasAuthority('SCOPE_purchase:read')")
+    public Result<List<PurchaseInTransitBucketView>> purchaseInTransitDated(
+            @RequestParam(defaultValue = "") String materialIds) {
+        List<Long> wanted = materialIds.isBlank() ? List.of()
+                : java.util.Arrays.stream(materialIds.split(",")).map(String::trim)
+                        .filter(s -> !s.isEmpty()).map(Long::valueOf).toList();
+        return Result.ok(queryService.purchaseInTransitDated(wanted));
     }
 
     /**

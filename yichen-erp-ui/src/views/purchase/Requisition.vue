@@ -16,6 +16,18 @@
         <el-option label="人工申请" value="MANUAL" />
         <el-option label="MES 推送" value="MES" />
       </el-select>
+      <el-date-picker
+        v-model="deliveryRange"
+        type="daterange"
+        value-format="YYYY-MM-DD"
+        range-separator="~"
+        start-placeholder="到货起"
+        end-placeholder="到货止"
+        clearable
+        style="width: 240px; margin-right: 12px"
+        @change="load(1)"
+      />
+      <el-checkbox v-model="noDelivery" style="margin-right: 12px" @change="load(1)">只看无交期</el-checkbox>
       <el-button @click="load(1)">搜索</el-button>
       <el-button :loading="exporting" style="margin-left: auto" @click="exportCsv">导出 CSV</el-button>
       <el-button v-if="hasPerm('purchase:requisition:edit')" type="primary" @click="openCreate">
@@ -26,6 +38,13 @@
     <el-table :data="records" v-loading="loading" border>
       <el-table-column prop="docNo" label="请购单号" min-width="150" />
       <el-table-column prop="requestDate" label="请购日期" width="120" />
+      <el-table-column label="需求到货" width="110">
+        <template #default="{ row }">
+          <span :class="row.earliestDeliveryDate ? '' : 'no-due'">
+            {{ row.earliestDeliveryDate || '未定' }}
+          </span>
+        </template>
+      </el-table-column>
       <el-table-column label="来源" width="110">
         <template #default="{ row }">
           <el-tag size="small" :type="row.sourceType === 'MES' ? 'warning' : 'info'" effect="plain">
@@ -159,6 +178,17 @@
                 <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false" style="width: 100%" />
               </template>
             </el-table-column>
+            <el-table-column label="需求到货日" width="150">
+              <template #default="{ row }">
+                <el-date-picker
+                  v-model="row.deliveryDate"
+                  type="date"
+                  value-format="YYYY-MM-DD"
+                  placeholder="可空"
+                  style="width: 100%"
+                />
+              </template>
+            </el-table-column>
             <el-table-column label="金额" width="120" align="right" class-name="amount">
               <template #default="{ row }">¥ {{ $money((row.quantity || 0) * (row.price || 0)) }}</template>
             </el-table-column>
@@ -255,6 +285,11 @@
         <el-descriptions-item label="转单">
           {{ detail?.convertedOrderNos || detail?.convertedOrderNo || '-' }}
         </el-descriptions-item>
+        <el-descriptions-item label="需求到货（最早）">
+          <span :class="detail?.earliestDeliveryDate ? '' : 'no-due'">
+            {{ detail?.earliestDeliveryDate || '未定' }}
+          </span>
+        </el-descriptions-item>
         <el-descriptions-item label="备注" :span="2">{{ detail?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
@@ -274,6 +309,11 @@
             </el-table-column>
             <el-table-column label="剩余" width="80" align="right">
               <template #default="{ row }">{{ remaining(row) }}</template>
+            </el-table-column>
+            <el-table-column label="需求到货日" width="110">
+              <template #default="{ row }">
+                <span :class="row.deliveryDate ? '' : 'no-due'">{{ row.deliveryDate || '未定' }}</span>
+              </template>
             </el-table-column>
             <el-table-column label="建议单价" width="96" align="right">
               <template #default="{ row }">{{ $money(row.price) }}</template>
@@ -331,6 +371,10 @@ const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = u
   filters: { keyword: 'string', status: 'string', sourceType: 'string' }
 })
 
+/** 到货日区间：选「无交期」时与区间互斥（区间按有交期的行过滤） */
+const deliveryRange = ref<[string, string] | null>(null)
+const noDelivery = ref(false)
+
 const suppliers = ref<BaseData[]>([])
 const materials = ref<BaseData[]>([])
 
@@ -359,7 +403,10 @@ function params() {
   return {
     keyword: filters.keyword ? String(filters.keyword) : undefined,
     status: filters.status ? String(filters.status) : undefined,
-    sourceType: filters.sourceType ? String(filters.sourceType) : undefined
+    sourceType: filters.sourceType ? String(filters.sourceType) : undefined,
+    deliveryFrom: !noDelivery.value && deliveryRange.value ? deliveryRange.value[0] : undefined,
+    deliveryTo: !noDelivery.value && deliveryRange.value ? deliveryRange.value[1] : undefined,
+    noDelivery: noDelivery.value || undefined
   }
 }
 
@@ -386,6 +433,7 @@ async function exportCsv() {
     const columns: CsvColumn<PurchaseRequisition>[] = [
       { title: '请购单号', value: row => row.docNo },
       { title: '请购日期', value: row => row.requestDate },
+      { title: '需求到货日', value: row => row.earliestDeliveryDate },
       { title: '来源', value: row => SOURCE_LABELS[row.sourceType as string] || row.sourceType },
       { title: '外部单号', value: row => row.externalNo },
       { title: '建议金额', value: row => row.totalAmount ?? 0, digits: 2 },
@@ -425,7 +473,8 @@ async function openEdit(row: PurchaseRequisition) {
   form.value = {
     ...resp.requisition,
     items: (resp.items || []).map((it: any) => ({
-      materialId: it.materialId, quantity: Number(it.quantity), price: Number(it.price), remark: it.remark
+      materialId: it.materialId, quantity: Number(it.quantity), price: Number(it.price),
+      deliveryDate: it.deliveryDate || undefined, remark: it.remark
     }))
   }
   formVisible.value = true
@@ -586,6 +635,11 @@ function onSizeChange(size: number) {
 </script>
 
 <style scoped>
+/* 无交期的单在 MRP 里只能按「随时可用」算在途，标黄提醒补齐 */
+.no-due {
+  color: var(--el-color-warning);
+}
+
 .doc-hint {
   margin-top: 6px;
   font-size: 12px;

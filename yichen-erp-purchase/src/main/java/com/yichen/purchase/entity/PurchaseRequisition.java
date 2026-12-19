@@ -1,5 +1,6 @@
 package com.yichen.purchase.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.yichen.common.BaseEntity;
 import lombok.Data;
@@ -43,4 +44,11 @@ public class PurchaseRequisition extends BaseEntity {
     private String convertedOrderNos;
 
     private LocalDateTime convertTime;
+
+    /**
+     * 明细里最早的需求到货日（展示用，不落库）：MES 采购在途按交期分档时，
+     * 「这张单有没有交期」直接决定它在 MRP 里算不算可用供给。
+     */
+    @TableField(exist = false)
+    private LocalDate earliestDeliveryDate;
 }

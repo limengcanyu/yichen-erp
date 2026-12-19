@@ -9,6 +9,8 @@ import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.purchase.entity.PurchaseRequisition;
 import com.yichen.purchase.service.PurchaseRequisitionService;
 import lombok.RequiredArgsConstructor;
+import java.time.LocalDate;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -29,8 +31,16 @@ public class PurchaseRequisitionController {
                                                    @RequestParam(defaultValue = "20") long pageSize,
                                                    @RequestParam(required = false) String keyword,
                                                    @RequestParam(required = false) String status,
-                                                   @RequestParam(required = false) String sourceType) {
-        return Result.ok(service.page(pageNum, pageSize, keyword, status, sourceType));
+                                                   @RequestParam(required = false) String sourceType,
+                                                   @RequestParam(required = false)
+                                                   @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+                                                   LocalDate deliveryFrom,
+                                                   @RequestParam(required = false)
+                                                   @DateTimeFormat(iso = DateTimeFormat.ISO.DATE)
+                                                   LocalDate deliveryTo,
+                                                   @RequestParam(required = false) Boolean noDelivery) {
+        return Result.ok(service.page(pageNum, pageSize, keyword, status, sourceType,
+                deliveryFrom, deliveryTo, noDelivery));
     }
 
     @GetMapping("/{id}")

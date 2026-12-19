@@ -32,6 +32,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,7 +66,9 @@ public class PurchaseRequisitionService {
     private final PurchaseOrderService purchaseOrderService;
 
     public IPage<PurchaseRequisition> page(long pageNum, long pageSize, String keyword,
-                                           String status, String sourceType) {
+                                           String status, String sourceType,
+                                           LocalDate deliveryFrom, LocalDate deliveryTo,
+                                           Boolean noDelivery) {
         LambdaQueryWrapper<PurchaseRequisition> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(keyword)) {
             wrapper.and(w -> w.like(PurchaseRequisition::getDocNo, keyword)
@@ -77,14 +80,58 @@ public class PurchaseRequisitionService {
         if (StringUtils.hasText(sourceType)) {
             wrapper.eq(PurchaseRequisition::getSourceType, sourceType);
         }
+        // 交期筛选走明细子查询（头表没有交期列，requestDate 是申请日、不是到货日）；
+        // 用 apply + {n} 占位，日期以参数绑定传下去，不拼字符串
+        if (Boolean.TRUE.equals(noDelivery)) {
+            wrapper.notInSql(PurchaseRequisition::getId,
+                    "SELECT requisition_id FROM pur_requisition_item "
+                            + "WHERE deleted = FALSE AND delivery_date IS NOT NULL");
+        } else if (deliveryFrom != null && deliveryTo != null) {
+            wrapper.apply("id IN (SELECT requisition_id FROM pur_requisition_item "
+                    + "WHERE deleted = FALSE AND delivery_date BETWEEN {0} AND {1})",
+                    deliveryFrom, deliveryTo);
+        } else if (deliveryFrom != null) {
+            wrapper.apply("id IN (SELECT requisition_id FROM pur_requisition_item "
+                    + "WHERE deleted = FALSE AND delivery_date >= {0})", deliveryFrom);
+        } else if (deliveryTo != null) {
+            wrapper.apply("id IN (SELECT requisition_id FROM pur_requisition_item "
+                    + "WHERE deleted = FALSE AND delivery_date <= {0})", deliveryTo);
+        }
         wrapper.orderByDesc(PurchaseRequisition::getCreatedTime).orderByDesc(PurchaseRequisition::getId);
-        return requisitionMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        IPage<PurchaseRequisition> page = requisitionMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        fillEarliestDelivery(page.getRecords());
+        return page;
+    }
+
+    /** 回填明细最早到货日：一次 in 查询，别做 N+1（M12-I 同款做法） */
+    private void fillEarliestDelivery(List<PurchaseRequisition> records) {
+        if (records == null || records.isEmpty()) {
+            return;
+        }
+        List<Long> ids = records.stream().map(PurchaseRequisition::getId).toList();
+        List<PurchaseRequisitionItem> items = itemMapper.selectList(
+                new LambdaQueryWrapper<PurchaseRequisitionItem>()
+                        .select(PurchaseRequisitionItem::getRequisitionId,
+                                PurchaseRequisitionItem::getDeliveryDate)
+                        .in(PurchaseRequisitionItem::getRequisitionId, ids)
+                        .isNotNull(PurchaseRequisitionItem::getDeliveryDate));
+        Map<Long, LocalDate> earliest = new HashMap<>();
+        for (PurchaseRequisitionItem item : items) {
+            earliest.merge(item.getRequisitionId(), item.getDeliveryDate(),
+                    (a, b) -> a.isBefore(b) ? a : b);
+        }
+        for (PurchaseRequisition requisition : records) {
+            requisition.setEarliestDeliveryDate(earliest.get(requisition.getId()));
+        }
     }
 
     public PurchaseRequisitionResponse detail(Long id) {
         PurchaseRequisition requisition = requireRequisition(id);
         List<PurchaseRequisitionItem> items = listItems(id);
-        return PurchaseRequisitionResponse.of(requisition, items, loadMaterials(items));
+        PurchaseRequisitionResponse resp = PurchaseRequisitionResponse.of(requisition, items, loadMaterials(items));
+        // 头级「最早到货日」在详情里也要有：转 PO 前的交期核对就靠它
+        fillEarliestDelivery(List.of(requisition));
+        return resp;
     }
 
     /** 人工建单：草稿，记录请购人 */
@@ -374,6 +421,9 @@ public class PurchaseRequisitionService {
             PurchaseOrderRequest.Item orderItem = new PurchaseOrderRequest.Item();
             orderItem.setMaterialId(line.getMaterialId());
             orderItem.setQuantity(qty);
+            // M24-F：需求到货日带到 PO 行；PO 侧 resolveDeliveryDate 是「显式优先 → 否则订单日+提前期」，
+            // 所以这里给了就覆盖默认值。PR 没填则保持 null，由默认规则推算。
+            orderItem.setDeliveryDate(line.getDeliveryDate());
             orderItem.setPrice(resolvePrice(line));
             orderItem.setRemark(line.getRemark());
             orderItems.add(orderItem);
@@ -469,7 +519,7 @@ public class PurchaseRequisitionService {
         if (req == null || req.getItems() == null || req.getItems().isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "请购明细不能为空");
         }
-        Set<Long> seen = new HashSet<>();
+        Set<String> seen = new HashSet<>();
         for (PurchaseRequisitionRequest.Item item : req.getItems()) {
             if (item.getMaterialId() == null) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "明细物料不能为空");
@@ -483,8 +533,11 @@ public class PurchaseRequisitionService {
             if (item.getPrice() != null && item.getPrice().compareTo(BigDecimal.ZERO) < 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "明细单价不能为负数");
             }
-            if (!seen.add(item.getMaterialId())) {
-                throw new BusinessException(ErrorCode.PARAM_ERROR, "同一物料不能重复出现多条明细");
+            // 同物料允许多行（不同需求到货日是正常业务：MES 按需求日拆行推单），
+            // 只有「同物料 + 同到货日」才是真重复——合并后信息量为零
+            if (!seen.add(item.getMaterialId() + "@" + item.getDeliveryDate())) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "同一物料同一需求到货日不能重复出现多条明细");
             }
         }
     }
@@ -499,6 +552,7 @@ public class PurchaseRequisitionService {
             item.setLineNo(lineNo++);
             item.setMaterialId(req.getMaterialId());
             item.setQuantity(req.getQuantity());
+            item.setDeliveryDate(req.getDeliveryDate());
             item.setPrice(price);
             item.setAmount(req.getQuantity().multiply(price));
             item.setRemark(req.getRemark());

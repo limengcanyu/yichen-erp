@@ -660,3 +660,30 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - **物料页没有 `GET /{id}`**：编辑用的是列表行对象，写接口直接 `PUT` 整个实体；新增字段后前端 `emptyForm` 不补默认值会提交 `undefined`，被 MyBatis-Plus 跳过、库里留 0——看起来正常但编辑框是空的。
 
 **验收**：`MaterialSafetyStockTest` 2 例（接口默认 0 不为 null、设 50 后精度不丢）；真机 `PUT` 后 `base_material.safety_stock=50.0000`，MES 同步 `updated 1` → `md_material.safety_stock=50.0000`，MES 净需求 `MAT-001` 由 0 抬到 50（详见 `yichen-mes/docs/mrp-safety-stock-fence-design.md` §11.1）。
+
+
+## M24-F 请购行需求到货日 + 采购在途按交期分档（V38）
+
+**范围**
+- `pur_requisition_item.delivery_date DATE`（可空，V38）；`PurchaseRequisitionItem` 加 `deliveryDate`，`PurchaseRequisitionRequest.Item` / 开放平台 `RequisitionWriteRequest.Line` 同步。
+- 两个入口落交期：手工建单/改单（`saveItems`）、开放平台推送（`OpenApiRequisitionService`）；`createOrder` 转采购订单时按行继承到 `purchase_order_item.delivery_date`。
+- 列表：`PurchaseRequisition` 加 `@TableField(exist=false) earliestDeliveryDate`，`page()` 新增 `deliveryFrom/deliveryTo/noDelivery` 三参与 `fillEarliestDelivery()`（一次 `in` 批量回填，不做 N+1），`detail()` 同样回填。
+- 新接口 `GET /api/v1/open/v1/purchase/in-transit/dated?materialIds=`（`SCOPE_purchase:read`，上限 500 个日期桶），返回 `materialId / dueDate(可空) / purchaseOrderQty / requisitionQty / qty`。
+- 与 `/purchase/in-transit` 共用私有 `loadInTransit` + `InTransitRaw`，只是出口不同：**`Σ dated.qty` 恒等于汇总值**。
+- 前端：列表「需求到货」列（空显示「未定」）、区间筛选 + 「只看无交期」互斥开关、编辑弹窗明细日期列、详情头级「需求到货（最早）」+ 明细列、CSV 加列。
+- 顺带：`Material.vue` 的 `formatter` 返回 `number|string` 与 `Column.formatter` 不兼容（tsc 报错），改 `String(v)`。
+
+**口径**
+- 头级 `earliestDeliveryDate` 只做展示/筛选冗余，真值在行（与 M12-D 采购订单交期同构）；改交期只走 service，由明细回填，不直接 UPDATE 头。
+- 在途的「未转单请购量」仍是 `quantity − converted_qty`（M12-B 口径不变），分档只是在它之上再按 `delivery_date` 切桶。
+- 只回有量的桶与物料：调用方靠「没返回」判断 0，补 0 桶会吃掉 500 上限。
+
+**踩坑**
+- **去重键必须跟着单据维度走**：请购单按「物料」去重，MES 按需求日拆行后同物料多行必然被拒（真机 `40001 同一物料不能重复出现多条明细`）。改成 `materialId@deliveryDate`，采购订单同款改「物料 + 交期」，销售订单不动。
+- **JDBC 读 `DATE` 是 `java.sql.Date`**，与 `LocalDate` 比较恒不等，测试里要 `.toLocalDate()`。
+- **测试 SQL 漏 `deleted = FALSE` 会读出已删明细**（改单是先删后插）：`rowDeliveryDate` 补上过滤 + `ORDER BY line_no`。
+- **开放平台推 PR 建单已是 `SUBMITTED`**，测试里再调一次 `submit` 会报「不允许提交」，直接 `approve` 即可。
+- **Docker VM 内部磁盘满会让测试全 ERROR**（58.4G / 0 可用，报错藏在 `Migration ... could not extend file`）：`docker builder prune -f` + `docker image prune -f` 回收后恢复。
+- **并行会话会互删测试容器**：另一个 agent 也在执行「IT 后清 `org.testcontainers=true`」，双方同时跑测试必然 `Connection refused` + 每例 30s 超时。规避：单类跑、错开窗口。
+
+**验收**：ERP 12 例（`PurchaseInTransitDatedTest` 6 + `RequisitionWriteDeliveryDateTest` 6）、MES 11 例（`MrpDatedInTransitTest`）全绿；真机 `PR20261219-003` 同物料两行 30@12-25 + 1500@12-28 → `PO20261219-001` 交期继承一致；MES `net-demand` 分档 `12-25 行 transit 30 / later 1500`、`12-24 行 transit 2761 / later 1530`；浏览器 19 断言全绿（MES 后续到货列 + ERP 需求到货列/无交期筛选/编辑弹窗/详情）。
