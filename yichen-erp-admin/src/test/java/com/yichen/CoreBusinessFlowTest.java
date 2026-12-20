@@ -109,7 +109,7 @@ class CoreBusinessFlowTest extends PostgresIntegrationTest {
         orderService.submit(order.getId());
         assertEquals("SUBMITTED", reloadOrder(order.getId()).getStatus());
 
-        orderService.reject(order.getId());
+        orderService.reject(order.getId(), "价格偏高，重新谈");
         PurchaseOrder rejected = reloadOrder(order.getId());
         assertEquals("REJECTED", rejected.getStatus());
         assertNotNull(rejected.getAuditTime(), "驳回要留审核时间");

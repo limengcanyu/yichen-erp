@@ -9,12 +9,14 @@ import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.spi.ApprovalBizType;
 import com.yichen.inventory.dto.CheckRequest;
 import com.yichen.inventory.dto.CheckResponse;
 import com.yichen.inventory.entity.InvCheck;
 import com.yichen.inventory.entity.InvCheckItem;
 import com.yichen.inventory.mapper.InvCheckItemMapper;
 import com.yichen.inventory.mapper.InvCheckMapper;
+import com.yichen.workflow.service.ApprovalEngine;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -43,6 +45,9 @@ public class InvCheckService {
     private final BaseWarehouseMapper warehouseMapper;
     private final BaseMaterialMapper materialMapper;
     private final InventoryService inventoryService;
+    private final ApprovalEngine approvalEngine;
+
+    private static final String BIZ = ApprovalBizType.INV_CHECK;
 
     public IPage<InvCheck> page(long pageNum, long pageSize, String keyword, String status) {
         LambdaQueryWrapper<InvCheck> wrapper = new LambdaQueryWrapper<>();
@@ -152,16 +157,61 @@ public class InvCheckService {
     }
 
     /**
-     * 审核盘点：按差异修正台账（盘盈 CHECK_IN、盘亏 CHECK_OUT）
+     * 「审核」按钮：草稿先按规则起流程（命中则挂 SUBMITTED 等审），已提交则完成我这一步。
+     * 没配规则时仍是点一次直接调账，既有链路不受影响。
      */
     @Transactional
     public void approve(Long id) {
-        InvCheck check = checkMapper.selectById(id);
-        if (check == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "盘点单不存在");
+        InvCheck check = requireCheck(id);
+        if ("SUBMITTED".equals(check.getStatus())) {
+            approvalEngine.approve(BIZ, id, null);
+            return;
         }
         if (!"DRAFT".equals(check.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的盘点单才能审核");
+        }
+        if (!approvalEngine.start(BIZ, id, check.getDocNo(), diffAmount(id),
+                ApprovalBizType.SOURCE_MANUAL)) {
+            markApproved(id);
+            return;
+        }
+        check.setStatus("SUBMITTED");
+        checkMapper.updateById(check);
+    }
+
+    /**
+     * 驳回：有在途流程就走审批驳回（意见必填、流程终止）；没有流程（该单据未配规则）
+     * 则直接打回 REJECTED，与接入审批前一致。
+     */
+    @Transactional
+    public void reject(Long id, String comment) {
+        if (approvalEngine.findRunning(BIZ, id) != null) {
+            approvalEngine.reject(BIZ, id, comment);
+        } else {
+            markRejected(id, comment);
+        }
+    }
+
+    @Transactional
+    public void markRejected(Long id, String comment) {
+        InvCheck check = requireCheck(id);
+        if (!"SUBMITTED".equals(check.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有待审批的盘点单才能驳回");
+        }
+        check.setStatus("REJECTED");
+        check.setAuditorId(currentUserId());
+        check.setAuditTime(LocalDateTime.now());
+        checkMapper.updateById(check);
+    }
+
+    /**
+     * 审核盘点：按差异修正台账（盘盈 CHECK_IN、盘亏 CHECK_OUT）
+     */
+    @Transactional
+    public void markApproved(Long id) {
+        InvCheck check = requireCheck(id);
+        if (!"DRAFT".equals(check.getStatus()) && !"SUBMITTED".equals(check.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿或待审批状态的盘点单才能审核");
         }
         List<InvCheckItem> items = checkItemMapper.selectList(
                 new LambdaQueryWrapper<InvCheckItem>().eq(InvCheckItem::getCheckId, id));
@@ -190,14 +240,32 @@ public class InvCheckService {
         checkMapper.updateById(check);
     }
 
+    private InvCheck requireCheck(Long id) {
+        InvCheck check = checkMapper.selectById(id);
+        if (check == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "盘点单不存在");
+        }
+        return check;
+    }
+
+    /** 审批门槛金额：按差异绝对值 × 单价汇总（盘盈盘亏都算影响金额） */
+    private BigDecimal diffAmount(Long id) {
+        return checkItemMapper.selectList(new LambdaQueryWrapper<InvCheckItem>()
+                        .eq(InvCheckItem::getCheckId, id))
+                .stream()
+                .map(item -> (item.getDiffQty() == null ? BigDecimal.ZERO : item.getDiffQty().abs())
+                        .multiply(item.getPrice() == null ? BigDecimal.ZERO : item.getPrice()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
     @Transactional
     public void delete(Long id) {
         InvCheck check = checkMapper.selectById(id);
         if (check == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "盘点单不存在");
         }
-        if (!"DRAFT".equals(check.getStatus())) {
-            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的盘点单才能删除");
+        if (!"DRAFT".equals(check.getStatus()) && !"REJECTED".equals(check.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿或被驳回的盘点单才能删除");
         }
         checkItemMapper.delete(new LambdaQueryWrapper<InvCheckItem>()
                 .eq(InvCheckItem::getCheckId, id));

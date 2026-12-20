@@ -8,6 +8,8 @@ import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.spi.ApprovalBizType;
+import com.yichen.workflow.service.ApprovalEngine;
 import com.yichen.finance.service.InvoiceQueryService;
 import com.yichen.purchase.dto.DeliveryAlertView;
 import com.yichen.purchase.dto.PurchaseOrderRequest;
@@ -64,6 +66,9 @@ public class PurchaseOrderService {
     private final PurchaseReceiveMapper receiveMapper;
     private final com.yichen.purchase.mapper.PurchaseReceiveItemMapper receiveItemMapper;
     private final InvoiceQueryService invoiceQueryService;
+    private final ApprovalEngine approvalEngine;
+
+    private static final String BIZ = ApprovalBizType.PURCHASE_ORDER;
 
     /**
      * 列表：可按到货状态筛「逾期未到 / N 日内到期」。
@@ -386,14 +391,50 @@ public class PurchaseOrderService {
         orderMapper.deleteById(id);
     }
 
+    /**
+     * 提交：单据先落 SUBMITTED（审批在途也是这个状态，C1），再按规则起流程。
+     *
+     * <p>没有匹配规则时**不起流程、单据停在 SUBMITTED**，由有审核权限的人点「通过」直接落地——
+     * 「提交」和「审核」始终是两个动作、两个人，提交人不能替审核人把单子批掉（C3）。</p>
+     */
     @Transactional
     public void submit(Long id) {
         PurchaseOrder order = requireOrder(id);
         transition(order, "DRAFT", "REJECTED", "SUBMITTED");
+        approvalEngine.start(BIZ, id, order.getDocNo(), order.getTotalAmount(),
+                ApprovalBizType.SOURCE_MANUAL);
     }
 
+    /**
+     * 审批通过：有在途流程就完成我名下这一步（最后一步由回调落 {@link #markApproved(Long)}）；
+     * 没有在途流程（该单据没配规则）就直接落地——这就是接入审批前的老路径。
+     */
     @Transactional
     public void approve(Long id) {
+        if (approvalEngine.findRunning(BIZ, id) != null) {
+            approvalEngine.approve(BIZ, id, null);
+        } else {
+            markApproved(id);
+        }
+    }
+
+    /** 驳回：意见必填，流程终止，由回调落 {@link #markRejected(Long, String)} */
+    /**
+     * 驳回：有在途流程就走审批驳回（意见必填、流程终止）；没有流程（该单据未配规则）
+     * 则直接打回 REJECTED，与接入审批前一致。
+     */
+    @Transactional
+    public void reject(Long id, String comment) {
+        if (approvalEngine.findRunning(BIZ, id) != null) {
+            approvalEngine.reject(BIZ, id, comment);
+        } else {
+            markRejected(id, comment);
+        }
+    }
+
+    /** 审批链走完后的真实落地（改造前的 approve 方法体）。系统代审也走这里 */
+    @Transactional
+    public void markApproved(Long id) {
         PurchaseOrder order = requireOrder(id);
         transition(order, "SUBMITTED", "APPROVED");
         order.setAuditorId(currentUserId());
@@ -402,7 +443,7 @@ public class PurchaseOrderService {
     }
 
     @Transactional
-    public void reject(Long id) {
+    public void markRejected(Long id, String comment) {
         PurchaseOrder order = requireOrder(id);
         transition(order, "SUBMITTED", "REJECTED");
         order.setAuditorId(currentUserId());
@@ -425,7 +466,9 @@ public class PurchaseOrderService {
     @Transactional
     public void close(Long id) {
         PurchaseOrder order = requireOrder(id);
-        transition(order, "APPROVED", "CLOSED");
+        transition(order, "APPROVED", "SUBMITTED", "CLOSED");
+        // 在途流程必须一起撤掉：否则待办里还挂着这张已作废的单（C14）
+        approvalEngine.cancel(BIZ, id, "单据作废");
     }
 
     // ---------------- 私有方法 ----------------

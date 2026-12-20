@@ -35,6 +35,15 @@ public final class ApprovalBizType {
     /** 规则匹配用：不限来源 */
     public static final String SOURCE_ALL = "ALL";
 
+    /**
+     * 引擎单测专用类型：8 类真实单据接入后各有真实回调，测试再用同名类型会「重复注册」。
+     *
+     * <p><b>刻意不进 {@link #ALL}</b>——规则页下拉不出现、真实业务不会拿它建规则；
+     * 它的审批权限码是 {@code unmapped:TEST_APPROVAL}（任何角色都拿不到），
+     * 即使误配了规则，效果也只是「这张单谁也审不了」，不会造成越权。</p>
+     */
+    public static final String TEST_APPROVAL = "TEST_APPROVAL";
+
     private ApprovalBizType() {
     }
 }

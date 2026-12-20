@@ -8,6 +8,7 @@ import com.yichen.sales.entity.SalesOrder;
 import com.yichen.sales.service.SalesOrderService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import com.yichen.workflow.dto.ApprovalActionRequest;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -69,10 +70,12 @@ public class SalesOrderController {
         return Result.ok();
     }
 
+    /** 驳回：意见必填（M30 起走审批链） */
     @PostMapping("/{id}/reject")
     @PreAuthorize("hasAuthority('sales:order:audit')")
-    public Result<Void> reject(@PathVariable Long id) {
-        orderService.reject(id);
+    public Result<Void> reject(@PathVariable Long id,
+                               @RequestBody(required = false) ApprovalActionRequest req) {
+        orderService.reject(id, req == null ? null : req.getComment());
         return Result.ok();
     }
 

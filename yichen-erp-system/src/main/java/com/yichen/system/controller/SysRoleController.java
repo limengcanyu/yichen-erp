@@ -78,7 +78,7 @@ public class SysRoleController {
         if (id == 1L) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "内置超级管理员角色不允许删除");
         }
-        roleService.removeById(id);
+        roleService.deleteRole(id);
         return Result.ok();
     }
 

@@ -134,7 +134,9 @@ public class OpenApiQualityReleaseService {
         transferReq.setItems(List.of(item));
 
         InvStatusTransfer transfer = transferService.create(transferReq);
-        transferService.approve(transfer.getId());
+        // 系统代审必须走 markApproved，不能走 approve：approve 现在会先按规则起审批流，
+        // 一旦管理员给「库存状态转移」配了规则，MES 的质量放行就会静默变成「等人审」（设计文档 §11 测试 #22）
+        transferService.markApproved(transfer.getId());
         // 幂等记录挂转移单号，便于从「检验单」反查到「哪几张库存单被改过」
         record.setDocNo(transfer.getDocNo());
 

@@ -8,6 +8,7 @@ import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.purchase.service.PurchaseOrderService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import com.yichen.workflow.dto.ApprovalActionRequest;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -81,10 +82,12 @@ public class PurchaseOrderController {
         return Result.ok();
     }
 
+    /** 驳回：意见必填（M30 起走审批链，意见落在审批历史里） */
     @PostMapping("/{id}/reject")
     @PreAuthorize("hasAuthority('purchase:order:audit')")
-    public Result<Void> reject(@PathVariable Long id) {
-        orderService.reject(id);
+    public Result<Void> reject(@PathVariable Long id,
+                               @RequestBody(required = false) ApprovalActionRequest req) {
+        orderService.reject(id, req == null ? null : req.getComment());
         return Result.ok();
     }
 

@@ -8,6 +8,7 @@ import com.yichen.sales.entity.SalesDelivery;
 import com.yichen.sales.service.SalesDeliveryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import com.yichen.workflow.dto.ApprovalActionRequest;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -42,10 +43,19 @@ public class SalesDeliveryController {
         return Result.ok(deliveryService.create(req));
     }
 
+    /** 审核：草稿首次点击按规则起流程，待审批时完成我这一步（M30） */
     @PostMapping("/{id}/approve")
     @PreAuthorize("hasAuthority('sales:delivery:audit')")
     public Result<Void> approve(@PathVariable Long id) {
         deliveryService.approve(id);
+        return Result.ok();
+    }
+
+    @PostMapping("/{id}/reject")
+    @PreAuthorize("hasAuthority('sales:delivery:audit')")
+    public Result<Void> reject(@PathVariable Long id,
+                               @RequestBody(required = false) ApprovalActionRequest req) {
+        deliveryService.reject(id, req == null ? null : req.getComment());
         return Result.ok();
     }
 

@@ -1,0 +1,57 @@
+package com.yichen.purchase.support;
+
+import com.yichen.common.spi.ApprovalBizType;
+import com.yichen.common.spi.ApprovalCallback;
+import com.yichen.purchase.service.PurchaseOrderService;
+import com.yichen.purchase.service.PurchaseReceiveService;
+import com.yichen.purchase.service.PurchaseRequisitionService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+
+/**
+ * 采购三张单据的审批落地（M30）：请购单 / 采购订单 / 采购入库单。
+ *
+ * <p>三类单据共享一套「状态 + 审核人」落地逻辑，所以一个回调类覆盖三种 bizType，
+ * 而不是拆成三个几乎一样的类。{@code bizType} 用来区分落到哪个 service。</p>
+ */
+@Component
+@RequiredArgsConstructor
+public class PurchaseApprovalCallback implements ApprovalCallback {
+
+    private final PurchaseRequisitionService requisitionService;
+    private final PurchaseOrderService orderService;
+    private final PurchaseReceiveService receiveService;
+
+    @Override
+    public String bizType() {
+        return ApprovalBizType.PURCHASE_ORDER;
+    }
+
+    @Override
+    public List<String> bizTypes() {
+        return List.of(ApprovalBizType.PURCHASE_REQUISITION, ApprovalBizType.PURCHASE_ORDER,
+                ApprovalBizType.PURCHASE_RECEIVE);
+    }
+
+    @Override
+    public void onApproved(String bizType, Long bizId) {
+        switch (bizType) {
+            case ApprovalBizType.PURCHASE_REQUISITION -> requisitionService.markApproved(bizId);
+            case ApprovalBizType.PURCHASE_ORDER -> orderService.markApproved(bizId);
+            case ApprovalBizType.PURCHASE_RECEIVE -> receiveService.markApproved(bizId);
+            default -> throw new IllegalStateException("采购模块收到未接入的单据类型：" + bizType);
+        }
+    }
+
+    @Override
+    public void onRejected(String bizType, Long bizId, String comment) {
+        switch (bizType) {
+            case ApprovalBizType.PURCHASE_REQUISITION -> requisitionService.markRejected(bizId, comment);
+            case ApprovalBizType.PURCHASE_ORDER -> orderService.markRejected(bizId, comment);
+            case ApprovalBizType.PURCHASE_RECEIVE -> receiveService.markRejected(bizId, comment);
+            default -> throw new IllegalStateException("采购模块收到未接入的单据类型：" + bizType);
+        }
+    }
+}

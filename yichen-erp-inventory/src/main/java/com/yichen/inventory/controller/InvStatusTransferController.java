@@ -8,6 +8,7 @@ import com.yichen.inventory.entity.InvStatusTransfer;
 import com.yichen.inventory.service.InvStatusTransferService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
+import com.yichen.workflow.dto.ApprovalActionRequest;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -50,10 +51,19 @@ public class InvStatusTransferController {
         return Result.ok();
     }
 
+    /** 审核：草稿首次点击按规则起流程，待审批时完成我这一步（M30） */
     @PostMapping("/{id}/approve")
     @PreAuthorize("hasAuthority('inv:status:audit')")
     public Result<Void> approve(@PathVariable Long id) {
         transferService.approve(id);
+        return Result.ok();
+    }
+
+    @PostMapping("/{id}/reject")
+    @PreAuthorize("hasAuthority('inv:status:audit')")
+    public Result<Void> reject(@PathVariable Long id,
+                               @RequestBody(required = false) ApprovalActionRequest req) {
+        transferService.reject(id, req == null ? null : req.getComment());
         return Result.ok();
     }
 }

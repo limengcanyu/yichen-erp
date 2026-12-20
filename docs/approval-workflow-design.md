@@ -238,9 +238,10 @@ repositoryService.createDeployment()
 
 ```
 start(doc):
-  前置：doc.status == SUBMITTED，否则 30002
+  前置：可提交状态（PR/PO/SO 的 submit 只放 DRAFT/REJECTED；入库/出库/盘点/
+        调拨/状态转移是「首次点审核」直接发起，另有 DRAFT→APPROVED 老路径）
   rule ← 匹配（§5.1 金额 + source + 区间 + priority）
-  rule == null → 直接 markApproved(doc)                     // C3
+  rule == null → 不起流程、不建 link，单据停在 SUBMITTED 等人点「通过」   // C3 v2
   key  ← 签名；按 tenant 部署（幂等）
   insert link(RUNNING, 快照)                                // 唯一索引兜并发
   runtimeService.startProcessInstanceByKeyAndTenantId(key, bizId, tenantId, vars)
@@ -285,18 +286,46 @@ purchase/sales/inventory             // 依赖 workflow + 实现 ApprovalCallbac
 
 ### 7.2 每个单据 service 拆两半
 
+**三类单据两种形状**，接入时不能一刀切：
+
 ```java
-// 人工入口：Controller 的 /approve 调它
+// ① PR / PO / SO：有独立 submit，提交与审批是两个人干的两件事
+public void submit(Long id) {
+    Doc doc = requireDoc(id);
+    transition(doc, "DRAFT", "REJECTED", "SUBMITTED");
+    approvalEngine.start(bizType(), id, doc.getDocNo(), amountOf(doc), sourceOf(doc));  // 无规则啥也不做
+}
+public void approve(Long id) {
+    if (approvalEngine.findRunning(bizType(), id) != null) {
+        approvalEngine.approve(bizType(), id, null);   // 有在途流程：完成我这一步
+    } else {
+        markApproved(id);                              // 没规则：老路径，一次落地
+    }
+}
+public void reject(Long id, String comment) {
+    if (approvalEngine.findRunning(bizType(), id) != null) {
+        approvalEngine.reject(bizType(), id, comment);  // 意见必填
+    } else {
+        markRejected(id, comment);
+    }
+}
+
+// ② 入库 / 出库 / 盘点 / 调拨 / 状态转移：老链路只有 DRAFT→APPROVED 一跳，
+//    「首次点审核」既可能是发起、也可能直接落地，所以按状态与在途流程分流
 public void approve(Long id) {
     Doc doc = requireDoc(id);
-    approvalEngine.start(bizType(), id, doc.getDocNo(), amountOf(doc), sourceOf(doc), doc.getStatus());
+    if (approvalEngine.findRunning(bizType(), id) != null) { approvalEngine.approve(...); return; }
+    if (!"DRAFT".equals(doc.getStatus())) { markApproved(id); return; }   // 没规则，老路径
+    if (!approvalEngine.start(bizType(), ...)) { markApproved(id); return; }  // 起了流程就当提交
+    doc.setStatus("SUBMITTED"); docMapper.updateById(doc);               // 停在待审
 }
-// 落地：原 approve 方法体搬进来，也是 ApprovalCallback.onApproved 的实现
-public void markApproved(Long id) { transition(doc, "SUBMITTED", "APPROVED"); ... }
-public void markRejected(Long id, String comment) { ... }   // 原 reject 方法体
+
+// ③ 落地（原 approve 方法体），也是 ApprovalCallback 的实现
+public void markApproved(Long id) { transition(doc, "SUBMITTED", "APPROVED"); ... }  // ②类还接受 DRAFT
+public void markRejected(Long id, String comment) { ... }
 ```
 
-**必须保住系统代审那条路**：M15 质量放行的 `InvStatusTransferService.approve()` 是程序自动调用，改成走流程会让自动放行静默变成待审批。所以 `approve(id)` ＝人工入口走流程、`markApproved(id)` ＝真状态落地，**M15 改调 `markApproved`**，注释写明「系统代审，不经审批流」。只改这一处调用方。
+**必须保住系统代审那条路**：M15 质量放行的 `InvStatusTransferService.approve()` 是程序自动调用，改成走流程会让自动放行静默变成待审批。所以 `approve(id)` ＝人工入口走流程、`markApproved(id)` ＝真状态落地，**M15 改调 `markApproved`**，注释写明「系统代审，不经审批流」。只改这一处调用方（测试 #22 专测）。
 
 ### 7.3 单据列表显示审批进度（不进业务表）
 
@@ -344,7 +373,14 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 
 - **C1 状态机不变**：审批不引入新单据状态，在途期间单据仍是 `SUBMITTED`。
 - **C2 审批进度不进业务表**：9 张表零迁移，列表进度走展示字段 + 批量回填（`link.current_step` 冗余一份）。
-- **C3 无匹配规则 = 直接通过**：保持旧行为。否则上线当天所有单据（含 MES 推送）一起卡死。
+- **C3 无匹配规则 = 不起流程、单据停 `SUBMITTED` 等人点「通过」**（v2 口径，v1 的「直接自动通过」已废弃）。
+  理由两条：① 语义上「提交」和「审核」不该由同一个人在一步里完成——没配规则不等于「免审」，
+  而是「没有审批链要走」，仍要有人点一次；② 一改就自动通过会让 200 例既有测试（断言 `submit → SUBMITTED`）
+  与 MES 推送单（`createFromSystem`）全部改变行为。落地形态：`submit` 只调 `engine.start`，
+  不判断返回值；没规则时引擎不建 link、不起实例，单据就停在 `SUBMITTED`；
+  有 `xxx:audit` 权限的人点「通过」时走 `findRunning == null` 分支直接 `markApproved`——即接入审批前的老路径。
+  **只有一跳的单据（入库/出库/盘点/调拨/状态转移）例外**：它们没有独立 submit，首次点「审核」时
+  `start` 返回 false 才直接落地（否则这类单据会永远停在无人可点的 `SUBMITTED`）。
 - **C4 `source` 三值**：`ALL` / `MANUAL` / `EXTERNAL`，MES 推送算 `EXTERNAL`，手工建单算 `MANUAL`。
 - **C5 审批人是双条件**：`xxx:audit` 权限 ∩ 当前步骤角色。
 - **C6 或签不做出会签**：同角色任一人审批即生效（`candidateGroups` 不设 assignee），并发靠 Flowable 的 `REV_` 乐观锁。
@@ -371,7 +407,7 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 
 | # | 用例 | 覆盖 |
 |---|------|------|
-| 1 | 无规则 → `submit` 后直接 `APPROVED` | C3 |
+| 1 | 无规则 → `submit` 后仍 `SUBMITTED`，再点通过才 `APPROVED` | C3 v2 |
 | 2 | 单步规则 → 提交后单据仍 `SUBMITTED`，link `RUNNING/1` | C1 |
 | 3 | 单步通过 → 单据 `APPROVED` + 历史里记审批人与时间 | 主链路 |
 | 4 | 两步规则 → 第一步通过后仍 `SUBMITTED`，`current_step=2` | 逐步推进 |
@@ -450,7 +486,7 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 | 1 | ~~日志降噪~~ **已完成**：`StdOutImpl → Slf4jImpl`、关 async executor、`org.flowable` 压 WARN；测试基类排除 `act_/flw_/databasechangelog`；既有 200 例全绿，真机启动日志 97 行、`ACT_RU_JOB` 0 次 |
 | 2 | ~~V41 建 3 张表 + 权限种子~~ **已完成**：3 张表 + 表达式唯一索引 + 权限 `sys:approval`(id=129) + 菜单（挂系统管理 sort 6）+ ADMIN 授权；真库迁移成功，索引行为已实测（见 §4.1） |
 | 3 | ~~引擎核心~~ **已完成**：`common.spi.ApprovalCallback`/`ApprovalBizType`/`ApprovalRolePort`/`UserDisplayPort`/`ApprovalRoleUsagePort`；`workflow` 模块实体 3 张 + Mapper + `ApprovalRuleService`（CRUD、重叠校验、匹配排序）+ `ApprovalEngine`（按租户部署 BPMN、start/approve/reject/cancel、待办、历史留痕）+ 两个 Controller；`ApprovalEngineTest` 17 例全绿（见 §15） |
-| 4 | 9 类单据接入；M15 调用方改 `markApproved`；`RoleService.delete` 加引用校验 |
+| 4 | ~~8 类单据接入~~ **已完成**：PR/PO/采购入库/SO/销售出库/盘点/调拨/状态转移共 8 类接审批链，M15 调用方改 `markApproved`；3 个业务模块各一个 `ApprovalCallback`；`ApprovalIntegrationTest` 14 例全绿；`SysRoleService.deleteRole` 补上规则引用校验（见 §15.2） |
 | 5 | 前端：规则页、待办箱、单据详情审批记录、顶栏红点、列表审批列 |
 | 6 | 测试 24 例 + 测试基类 KEEP `ACT_*` + 既有全量回归 |
 | 7 | 真机：配两级审批 → 建单 → 两级审 → 核对状态与留痕；再验 MES 推送单不被 `MANUAL` 规则拦 |
@@ -525,3 +561,69 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 
 1. **Mockito 在本机 Java 25 上不能 mock `ApprovalCallbackRegistry`**：`@MockBean` 会让整个 Spring 上下文加载失败（`Mockito cannot mock this class`，inline mock 改造 `java.lang.Object` 失败）。测试改用 `@TestConfiguration` + 真实现记录类。
 2. **测试里的角色 id 不能用真机值**：Testcontainers 是空库 + Flyway 种子，只有 `ADMIN`（V2 建，`tenant_id=1`）；且 **`sys_role` 不在租户忽略清单**，插入必须写 `tenant_id=1`，否则 `selectById` 被拦截器拼条件查不到。admin 用户 id 也要从库里查（雪花，每次建库都不同）。
+
+### 15.2 步骤 4：8 类单据接入审批链（2026-12-20）
+
+**接入清单（8 类，发票不接）**
+
+| bizType | Service | 形状 | 金额口径 |
+|---|---|---|---|
+| `PURCHASE_REQUISITION` | `PurchaseRequisitionService` | ①（独立 submit，`createFromSystem` 只 start） | `totalAmount` |
+| `PURCHASE_ORDER` | `PurchaseOrderService` | ① | `totalAmount` |
+| `PURCHASE_RECEIVE` | `PurchaseReceiveService` | ②（首次点审核＝发起） | 明细合计 |
+| `SALES_ORDER` | `SalesOrderService` | ① | `totalAmount` |
+| `SALES_DELIVERY` | `SalesDeliveryService` | ② | 明细合计 |
+| `INV_CHECK` | `InvCheckService` | ② | `Σ|差异|×单价`（盘盈盘亏绝对值） |
+| `INV_TRANSFER` | `InvTransferService` | ② | `Σ数量×单价` |
+| `INV_STATUS_TRANSFER` | `InvStatusTransferService` | ②（M15 走 `markApproved`） | 恒 `0`（C17） |
+
+**新增文件**：`purchase/support/PurchaseApprovalCallback`、`sales/support/SalesApprovalCallback`、`inventory/support/InventoryApprovalCallback`（各覆盖本模块多类单据，`bizTypes()` 一次声明、`switch` 分发）、`workflow/dto/ApprovalActionRequest`（`{comment}`）、`ApprovalIntegrationTest`。
+
+**改动**：3 个业务模块 `pom.xml` 加 `yichen-erp-workflow`；`ApprovalCallback` 加 `default List<String> bizTypes()` 且 `onApproved/onRejected` 首参 `bizType`（一个模块一个回调类，否则要写 8 个几乎一样的类）；`ApprovalCallbackRegistry` 改 `ObjectProvider` 懒解析（见下方踩坑 1）；`ApprovalSupport.auditPermission` 未知类型返回 `unmapped:<bizType>`；9 个 Controller 的 `reject` 收 `@RequestBody(required=false) ApprovalActionRequest`；`OpenApiQualityReleaseService` 改调 `markApproved`。
+
+**实测验证（`ApprovalIntegrationTest`，14 例，真实 PG18 + 真 Flowable + 真实 Service）**
+
+| # | 用例 | 结论 |
+|---|------|------|
+| 1 | PO 无规则 | `submit → SUBMITTED` 且无 link；再点通过才 `APPROVED` 并落 `auditor_id`（C3 v2） |
+| 2 | PO 两级规则 | 一审后仍 `SUBMITTED`、`current_step=2`；二审才 `APPROVED`，`auditor_id` = 最后一步审批人 |
+| 3 | PO 驳回 | `REJECTED`，`state.rejectReason` 能读出「单价偏高，重新谈」 |
+| 4 | PO 作废 | `CLOSED` + 在途实例被删 + link `CANCELLED`（C14） |
+| 5 | PR（MES 推送）命中 `EXTERNAL` 规则 | `SUBMITTED` 且起流程（C4） |
+| 6 | 只配 `MANUAL` 规则 | MES 推送单不起流程（来源过滤生效） |
+| 7 | SO 配规则 | 审批后才 `APPROVED` |
+| 8 | 销售出库配规则 | 待审期间库存 10 件不动；通过后才扣到 6 件 |
+| 9 | 采购入库无规则 | 点一次审核直接过账，库存 3 件 |
+| 10 | 采购入库配规则 | 待审期间无台账行（不入库）；通过后入库 3 件 |
+| 11 | 库存调拨配规则 | 待审期间调出仓仍 8 件、调入仓无台账 |
+| 12 | M15 质量放行 | 配了状态转移规则也 `APPROVED`、不建 link（系统代审走 `markApproved`） |
+| 13 | 走流程时驳回无意见 | `10001`，单据仍 `SUBMITTED`（C8） |
+| 14 | 删角色被规则拦住 | 角色被规则引用时 `10001` 且角色还在；规则删掉后可删 |
+
+**五条被测出来的实现约束**
+
+1. **构造注入回调列表会成环**：`engine → registry → PurchaseApprovalCallback → PurchaseOrderService → engine`，Spring 直接 `BeanCurrentlyInCreationException`，13 例全挂（上下文加载失败）。改 `ApprovalCallbackRegistry` 注入 `ObjectProvider<ApprovalCallback>`，把解析推迟到第一次 `require()`（审批到最后一步）——那时 Bean 全就绪。启动期一律不碰回调，`has()` 也走懒解析。
+2. **测试用的假回调必须换专属 bizType**：真实 8 类都注册了回调，`ApprovalEngineTest` 再用 `PURCHASE_ORDER` 会「重复注册」启动失败。改成 `ApprovalBizType.TEST_APPROVAL`（**刻意不进 `ALL`**，规则页下拉不出现），对应权限码取 `ApprovalSupport.auditPermission` 的 `unmapped:TEST_APPROVAL`（任何角色都不会持有，语义正好是「未知类型谁也审不了」）。`ApprovalRuleServiceImpl.normalize` 的 bizType 白名单必须为它单独放行，否则「不支持的单据类型：TEST_APPROVAL」会把 17 例引擎用例全判死。
+3. **`approve` 不能对 `DRAFT` 单直接调**：PO/SO 的 `markApproved` 只接受 `SUBMITTED`，测试造数必须 `submit` 后再 `approve`；而入库/出库/盘点/调拨/状态转移的 `markApproved` 额外接受 `DRAFT`（老链路一跳）。写测试时先把这两类形状分清，否则全是「单据状态为 DRAFT，不允许流转到 APPROVED」。
+4. **两个审批测试类不能共用角色 code**：`sys_role` 在基类 KEEP 清单里（跨类不清），而「幂等插入」是按 `code` 判重的——`ApprovalEngineTest` 与 `ApprovalIntegrationTest` 都用 `TEST_WAREHOUSE` 时，先跑的那个插进去，后跑的插入被跳过、却仍拿自己写的 id 去建规则，报「第 1 步的角色不存在」。两条解法一起用：**各自用独立 code**（`TEST_WAREHOUSE` / `TEST_APPR_INT_WH`）+ **插完按 code 回查真实 id**。凡是「测试自己造 + 基类保留」的主数据，都按这个套路写。
+5. **出库/入库「首次点审核」就是发起，所以发起人不能同时是审批人**：用同一个账号先点审核再审批，会被 `assertNotSubmitter` 拦成 10003（C7 起作用，不是 bug）。测试里发起用 `SUBMITTER`、审批用 `APPROVER`。
+
+**另外两个容易踩的事实**：库存状态是 `inv_stock` 上的**列**（`quantity` 非限制 / `qc_qty` 质检 / `blocked_qty` 冻结，对标 SAP MARD），没有 `stock_status` 列，造假数据要搬列，不是 UPDATE 一个状态字段；`qc_qty` 不参与可用量，所以状态转移「QC→非限制」前后 `quantity` 从 0 变 5 才算真放行。
+
+#### 角色删除前的引用校验（同批补齐）
+
+`SysRoleServiceImpl.deleteRole(roleId)` 取代 controller 里的 `removeById`：`ObjectProvider<ApprovalRoleUsagePort>` 可选注入，`countRuleReference(roleId) > 0` 时抛 `10001 该角色仍是审批规则的审批人：<规则名>，请先调整规则`。**停用的规则也算引用**——停用随时会被启用，启用后同样让单据提交失败。role 逻辑删除前先清 `sys_role_permission`，避免残留绑定。workflow 模块没装时 `getIfAvailable()` 为 null，按「无引用」放行（不因为审批没装就删不了角色）。新增用例「角色仍被规则当审批人时删不掉；规则删掉后可以删」——测试用**专用临时角色**，不能借 `roleId`：本类其他用例依赖它，删掉后 `@BeforeEach` 的按 code 幂等插入会因「已逻辑删除的行存在」而跳过，后续用例的角色就悬空了。
+
+#### 真机接口冒烟（18080，admin + `test_approver`，21 项全过）
+
+真机已有两条 `PURCHASE_ORDER` 规则（≥5 万两级 priority=100、≥8 万三步 priority=10），冒烟账号 `test_approver` 绑定 ADMIN + WAREHOUSE 双角色，专门用来满足「非提交人 + 当前步骤角色」双条件。
+
+| 段 | 断言 | 结论 |
+|---|---|---|
+| A 无规则（1 千元单） | 提交后停 `SUBMITTED`、无 link；点通过直接 `APPROVED` 且 `auditor_id` 落库 | 老链路零变化（C3 v2） |
+| B 命中两级规则（6 万元单） | 提交后 `RUNNING 1/2`；提交人自审 `10003`；一级通过仍 `SUBMITTED`、`currentStep=2`；二级通过才 `APPROVED`，两步记录都带步骤名与审批人姓名 | 逐级推进 + 禁止自审 |
+| C 驳回 | 无意见 `10001`；有意见 `REJECTED` 且 `state.rejectReason` 可读 | C8/C9 |
+| D 作废 | `CLOSED` + 在途实例被删 + link `CANCELLED` | C14 |
+| E 待办箱 | `GET /workflow/todo` 可用，回到历史遗留的 `SUBMITTED` 单（PO20261220-003） | 待办 = 「已提交未落地」 |
+
+冒烟脚本踩到两处**接口形状**（不是缺陷，写前端时按此约定）：`GET /purchase/orders/{id}` 返回 `data.order` + `data.items`（订单嵌一层）；`GET /workflow/{bizType}/{bizId}/state` 的逐级明细字段是 **`records`**，动作值是 `APPROVED` / `REJECTED` / `PENDING` / `CANCELLED`（不带 `ACTION_` 前缀），当步未审的那条 `action=PENDING`。

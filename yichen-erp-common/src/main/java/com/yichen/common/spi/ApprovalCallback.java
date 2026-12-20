@@ -15,11 +15,19 @@ public interface ApprovalCallback {
     String bizType();
 
     /**
+     * 一个回调类可以覆盖多类单据（同一个模块通常共享一份落地逻辑），默认只注册 {@link #bizType()}。
+     * 覆盖后 {@link #bizType()} 仍要返回其中一个，Registry 按本方法的全集注册。
+     */
+    default java.util.List<String> bizTypes() {
+        return java.util.List.of(bizType());
+    }
+
+    /**
      * 全部步骤通过后落地：把单据从 SUBMITTED 推到 APPROVED 并记审核人。
      * 这就是改造前 {@code approve(id)} 的原有方法体。
      */
-    void onApproved(Long bizId);
+    void onApproved(String bizType, Long bizId);
 
     /** 任一步驳回后落地：单据转 REJECTED。{@code comment} 是驳回意见（必填） */
-    void onRejected(Long bizId, String comment);
+    void onRejected(String bizType, Long bizId, String comment);
 }

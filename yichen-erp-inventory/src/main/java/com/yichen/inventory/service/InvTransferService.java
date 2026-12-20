@@ -9,12 +9,14 @@ import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.spi.ApprovalBizType;
 import com.yichen.inventory.dto.TransferRequest;
 import com.yichen.inventory.dto.TransferResponse;
 import com.yichen.inventory.entity.InvTransfer;
 import com.yichen.inventory.entity.InvTransferItem;
 import com.yichen.inventory.mapper.InvTransferItemMapper;
 import com.yichen.inventory.mapper.InvTransferMapper;
+import com.yichen.workflow.service.ApprovalEngine;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -43,6 +45,9 @@ public class InvTransferService {
     private final BaseWarehouseMapper warehouseMapper;
     private final BaseMaterialMapper materialMapper;
     private final InventoryService inventoryService;
+    private final ApprovalEngine approvalEngine;
+
+    private static final String BIZ = ApprovalBizType.INV_TRANSFER;
 
     public IPage<InvTransfer> page(long pageNum, long pageSize, String keyword, String status) {
         LambdaQueryWrapper<InvTransfer> wrapper = new LambdaQueryWrapper<>();
@@ -131,16 +136,60 @@ public class InvTransferService {
     }
 
     /**
-     * 审核调拨：先扣调出仓（不足抛 30001 事务回滚），再按源仓成本加到调入仓
+     * 「审核」按钮：草稿先按规则起流程（命中则挂 SUBMITTED 等审），已提交则完成我这一步。
      */
     @Transactional
     public void approve(Long id) {
-        InvTransfer transfer = transferMapper.selectById(id);
-        if (transfer == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "调拨单不存在");
+        InvTransfer transfer = requireTransfer(id);
+        if ("SUBMITTED".equals(transfer.getStatus())) {
+            approvalEngine.approve(BIZ, id, null);
+            return;
         }
         if (!"DRAFT".equals(transfer.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的调拨单才能审核");
+        }
+        if (!approvalEngine.start(BIZ, id, transfer.getDocNo(), qtyAmount(id),
+                ApprovalBizType.SOURCE_MANUAL)) {
+            markApproved(id);
+            return;
+        }
+        transfer.setStatus("SUBMITTED");
+        transferMapper.updateById(transfer);
+    }
+
+    /**
+     * 驳回：有在途流程就走审批驳回（意见必填、流程终止）；没有流程（该单据未配规则）
+     * 则直接打回 REJECTED，与接入审批前一致。
+     */
+    @Transactional
+    public void reject(Long id, String comment) {
+        if (approvalEngine.findRunning(BIZ, id) != null) {
+            approvalEngine.reject(BIZ, id, comment);
+        } else {
+            markRejected(id, comment);
+        }
+    }
+
+    @Transactional
+    public void markRejected(Long id, String comment) {
+        InvTransfer transfer = requireTransfer(id);
+        if (!"SUBMITTED".equals(transfer.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有待审批的调拨单才能驳回");
+        }
+        transfer.setStatus("REJECTED");
+        transfer.setAuditorId(currentUserId());
+        transfer.setAuditTime(LocalDateTime.now());
+        transferMapper.updateById(transfer);
+    }
+
+    /**
+     * 审核调拨：先扣调出仓（不足抛 30001 事务回滚），再按源仓成本加到调入仓
+     */
+    @Transactional
+    public void markApproved(Long id) {
+        InvTransfer transfer = requireTransfer(id);
+        if (!"DRAFT".equals(transfer.getStatus()) && !"SUBMITTED".equals(transfer.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿或待审批状态的调拨单才能审核");
         }
         List<InvTransferItem> items = transferItemMapper.selectList(
                 new LambdaQueryWrapper<InvTransferItem>().eq(InvTransferItem::getTransferId, id));
@@ -171,14 +220,32 @@ public class InvTransferService {
         transferMapper.updateById(transfer);
     }
 
+    private InvTransfer requireTransfer(Long id) {
+        InvTransfer transfer = transferMapper.selectById(id);
+        if (transfer == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "调拨单不存在");
+        }
+        return transfer;
+    }
+
+    /** 审批门槛金额：明细金额缺失时按余量×单价（调拨本身不产生金额，仅用于门槛判定） */
+    private BigDecimal qtyAmount(Long id) {
+        return transferItemMapper.selectList(new LambdaQueryWrapper<InvTransferItem>()
+                        .eq(InvTransferItem::getTransferId, id))
+                .stream()
+                .map(item -> (item.getQuantity() == null ? BigDecimal.ZERO : item.getQuantity())
+                        .multiply(item.getPrice() == null ? BigDecimal.ZERO : item.getPrice()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
     @Transactional
     public void delete(Long id) {
         InvTransfer transfer = transferMapper.selectById(id);
         if (transfer == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "调拨单不存在");
         }
-        if (!"DRAFT".equals(transfer.getStatus())) {
-            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的调拨单才能删除");
+        if (!"DRAFT".equals(transfer.getStatus()) && !"REJECTED".equals(transfer.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿或被驳回的调拨单才能删除");
         }
         transferItemMapper.delete(new LambdaQueryWrapper<InvTransferItem>()
                 .eq(InvTransferItem::getTransferId, id));

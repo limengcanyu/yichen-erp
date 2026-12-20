@@ -205,7 +205,7 @@ class PurchaseRequisitionTest extends PostgresIntegrationTest {
         PurchaseRequisition requisition = service.create(
                 request(new BigDecimal("4"), new BigDecimal("1"), null, null));
         service.submit(requisition.getId());
-        service.reject(requisition.getId());
+        service.reject(requisition.getId(), "数量不对，重新报");
 
         PurchaseRequisition rejected = service.detail(requisition.getId()).getRequisition();
         assertEquals("REJECTED", rejected.getStatus());
@@ -331,7 +331,7 @@ class PurchaseRequisitionTest extends PostgresIntegrationTest {
         PurchaseRequisition rejected = service.create(
                 request(new BigDecimal("4"), BigDecimal.ONE, null, null));
         service.submit(rejected.getId());
-        service.reject(rejected.getId());
+        service.reject(rejected.getId(), "重复提交");
         service.delete(rejected.getId());
         // 删后按 id 查不到（10004 不存在）
         assertEquals(10004, assertThrows(BusinessException.class,

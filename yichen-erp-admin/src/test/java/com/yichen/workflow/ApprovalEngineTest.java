@@ -66,8 +66,12 @@ class ApprovalEngineTest extends PostgresIntegrationTest {
     private static final Long WAREHOUSE_ROLE_ID = 9000101L;
     private static final String WAREHOUSE_ROLE_CODE = "TEST_WAREHOUSE";
 
-    private static final String BIZ = ApprovalBizType.PURCHASE_ORDER;
-    private static final String AUDIT_PERMISSION = "purchase:order:audit";
+    /**
+     * 引擎测试用专属单据类型：8 类真实单据在步骤 4 接入后各自有真实回调，
+     * 这里再注册一个同名假回调会触发「重复注册」启动失败。所以造一个只存在于测试里的类型。
+     */
+    private static final String BIZ = "TEST_APPROVAL";
+    private static final String AUDIT_PERMISSION = "unmapped:" + BIZ;
 
     @Autowired
     private ApprovalEngine engine;
@@ -490,12 +494,12 @@ class ApprovalEngineTest extends PostgresIntegrationTest {
         }
 
         @Override
-        public void onApproved(Long bizId) {
+        public void onApproved(String bizType, Long bizId) {
             approved.add(bizId);
         }
 
         @Override
-        public void onRejected(Long bizId, String comment) {
+        public void onRejected(String bizType, Long bizId, String comment) {
             rejected.add(new Object[]{bizId, comment});
         }
     }

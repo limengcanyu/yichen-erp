@@ -7,6 +7,8 @@ import com.yichen.base.entity.BaseWarehouse;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.spi.ApprovalBizType;
+import com.yichen.workflow.service.ApprovalEngine;
 import com.yichen.finance.dto.ArapCreateRequest;
 import com.yichen.finance.dto.VoucherPostRequest;
 import com.yichen.finance.service.ArapService;
@@ -53,6 +55,9 @@ public class PurchaseReceiveService {
     private final InventoryService inventoryService;
     private final FinanceService financeService;
     private final ArapService arapService;
+    private final ApprovalEngine approvalEngine;
+
+    private static final String BIZ = ApprovalBizType.PURCHASE_RECEIVE;
 
     public IPage<PurchaseReceive> page(long pageNum, long pageSize, String keyword, String status) {
         return page(pageNum, pageSize, keyword, status, null);
@@ -189,16 +194,64 @@ public class PurchaseReceiveService {
     }
 
     /**
-     * 审核入库：DRAFT -> APPROVED，增加库存、写流水、回写订单行已收数量
+     * 「审核」按钮：草稿先按规则起流程（命中则挂 SUBMITTED 等审），已提交则完成我这一步。
+     *
+     * <p>入库单原本只有 DRAFT→APPROVED 一跳，接审批后多一个 SUBMITTED 中间态——
+     * 只有配了规则才会出现，没配规则时仍是点一次就过账（既有链路与测试不受影响）。</p>
      */
     @Transactional
     public void approve(Long id) {
-        PurchaseReceive receive = receiveMapper.selectById(id);
-        if (receive == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "入库单不存在");
+        PurchaseReceive receive = requireReceive(id);
+        if ("SUBMITTED".equals(receive.getStatus())) {
+            approvalEngine.approve(BIZ, id, null);
+            return;
         }
         if (!"DRAFT".equals(receive.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的入库单才能审核");
+        }
+        if (!approvalEngine.start(BIZ, id, receive.getDocNo(), totalAmount(id),
+                ApprovalBizType.SOURCE_MANUAL)) {
+            markApproved(id);
+            return;
+        }
+        receive.setStatus("SUBMITTED");
+        receiveMapper.updateById(receive);
+    }
+
+    /** 驳回：审批链终止后入库单转 REJECTED，可删除后重开 */
+    /**
+     * 驳回：有在途流程就走审批驳回（意见必填、流程终止）；没有流程（该单据未配规则）
+     * 则直接打回 REJECTED，与接入审批前一致。
+     */
+    @Transactional
+    public void reject(Long id, String comment) {
+        if (approvalEngine.findRunning(BIZ, id) != null) {
+            approvalEngine.reject(BIZ, id, comment);
+        } else {
+            markRejected(id, comment);
+        }
+    }
+
+    @Transactional
+    public void markRejected(Long id, String comment) {
+        PurchaseReceive receive = requireReceive(id);
+        if (!"SUBMITTED".equals(receive.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有待审批的入库单才能驳回");
+        }
+        receive.setStatus("REJECTED");
+        receive.setAuditorId(currentUserId());
+        receive.setAuditTime(LocalDateTime.now());
+        receiveMapper.updateById(receive);
+    }
+
+    /**
+     * 过账入库：DRAFT/SUBMITTED -> APPROVED，增加库存、写流水、回写订单行已收数量
+     */
+    @Transactional
+    public void markApproved(Long id) {
+        PurchaseReceive receive = requireReceive(id);
+        if (!"DRAFT".equals(receive.getStatus()) && !"SUBMITTED".equals(receive.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿或待审批状态的入库单才能审核");
         }
         List<PurchaseReceiveItem> items = receiveItemMapper.selectList(
                 new LambdaQueryWrapper<PurchaseReceiveItem>().eq(PurchaseReceiveItem::getReceiveId, id));
@@ -279,16 +332,31 @@ public class PurchaseReceiveService {
 
     @Transactional
     public void delete(Long id) {
-        PurchaseReceive receive = receiveMapper.selectById(id);
-        if (receive == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "入库单不存在");
-        }
-        if (!"DRAFT".equals(receive.getStatus())) {
-            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的入库单才能删除");
+        PurchaseReceive receive = requireReceive(id);
+        // 被驳回的单可删（与请购单/采购订单同口径）：已提交的单必须在台账留痕
+        if (!"DRAFT".equals(receive.getStatus()) && !"REJECTED".equals(receive.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿或被驳回的入库单才能删除");
         }
         receiveItemMapper.delete(new LambdaQueryWrapper<PurchaseReceiveItem>()
                 .eq(PurchaseReceiveItem::getReceiveId, id));
         receiveMapper.deleteById(id);
+    }
+
+    private PurchaseReceive requireReceive(Long id) {
+        PurchaseReceive receive = receiveMapper.selectById(id);
+        if (receive == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "入库单不存在");
+        }
+        return receive;
+    }
+
+    /** 审批规则的金额门槛按明细金额合计（入库单头没有金额列，口径与凭证/应付一致） */
+    private BigDecimal totalAmount(Long id) {
+        return receiveItemMapper.selectList(new LambdaQueryWrapper<PurchaseReceiveItem>()
+                        .eq(PurchaseReceiveItem::getReceiveId, id))
+                .stream()
+                .map(item -> item.getAmount() == null ? BigDecimal.ZERO : item.getAmount())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     /** 入库单号：RK + yyyyMMdd + 3 位流水 */

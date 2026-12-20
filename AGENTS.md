@@ -25,7 +25,7 @@
 |----|------|------|
 | 后端 | Spring Boot + Spring Security + JWT(jjwt) | 3.2.5 |
 | ORM | MyBatis-Plus | 3.5.5（不要升级到 3.5.17+，见踩坑） |
-| 工作流 | Flowable（引擎执行 + 自建规则层；M30 引擎核心已交付，单据接入中） | 7.0.0 |
+| 工作流 | Flowable（引擎执行 + 自建规则层；M30 引擎与 8 类单据接入已交付，前端待做） | 7.0.0 |
 | 数据库 | PostgreSQL | 18（alpine） |
 | 缓存 | Redis | 7 |
 | 文件存储 | MinIO（compose 已配置，镜像未拉取） | - |
@@ -41,7 +41,7 @@ yichen-erp/
 ├── yichen-erp-common/         # Result/ErrorCode/BusinessException/BaseEntity
 ├── yichen-erp-framework/      # JWT、Security 配置、MyBatis-Plus 配置、多租户、全局异常
 ├── yichen-erp-system/         # 平台底座：认证、用户、角色权限、组织
-├── yichen-erp-workflow/       # 工作流：Flowable 执行引擎 + 审批规则/实例桥接（M30 进行中）
+├── yichen-erp-workflow/       # 工作流：Flowable 执行引擎 + 审批规则/实例桥接（M30 引擎与 8 类单据接入已交付，前端待做）
 ├── yichen-erp-base/           # 基础资料：物料/客户/供应商（下一阶段）
 ├── yichen-erp-purchase/       # 采购
 ├── yichen-erp-sales/          # 销售
@@ -135,6 +135,10 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 26. **本机 Java 25 上 Mockito 的 inline mock 会连 Spring 上下文一起弄挂**：`@MockBean ApprovalCallbackRegistry` 直接报 `Mockito cannot mock this class ... Could not modify all classes [class java.lang.Object, ...]`，17 个用例全部 error 且看不出根因（外层只有 `ApplicationContext failure threshold exceeded`）。要记记录型依赖时用 `@TestConfiguration` + 一个真实现记录类，别跟 Mockito 较劲
 27. **`sys_role` 不在租户忽略清单里**：`sys_user_role` / `sys_role_permission` 在，`sys_role` 不在，所以 `SysRoleMapper.selectById` 会被拼上 `tenant_id = ?`。测试里造角色必须写 `tenant_id=1`（V2 种子的 ADMIN 就是 1），写 0 会让「角色存在但查不到」，表现为规则保存时报「第 N 步的角色不存在」
 28. **测试里不能用真机的雪花 id**：`@SpringBootTest` 跑的是 Testcontainers 空库，admin 用户 id 每次建库都不同、业务角色（WAREHOUSE 等）根本不存在。要用 `SELECT id FROM sys_user WHERE username='admin'` 现查，角色自己造（幂等 `INSERT ... WHERE NOT EXISTS`）；`sys_role` 在 KEEP 清单里，跨用例不会清
+29. **「引擎 → 回调注册表 → 回调 → 业务 Service → 引擎」是天然构造环，只能懒解析**：M30 步骤 4 把注册表写成构造注入 `List<ApprovalCallback>`，一启动就 `BeanCurrentlyInCreationException`（13 例全挂、报错链 7 层长、最底层是 `approvalEngineImpl`）。改成注入 `ObjectProvider<ApprovalCallback>`，把 `orderedStream()` 推迟到第一次 `require()`（审批走到最后一步），启动期一律不碰回调。**这类「回调/扩展点注册表」在 Spring 里默认就该懒解析**，否则只要有一个扩展实现依赖回来就炸
+30. **测试里的假回调必须换一个只存在于测试的 bizType**：真实 8 类单据都注册了 `ApprovalCallback` 后，`ApprovalEngineTest` 继续用 `PURCHASE_ORDER` 会「审批回调重复注册」启动失败。改用 `TEST_APPROVAL`，权限码取 `ApprovalSupport.auditPermission` 的 `unmapped:TEST_APPROVAL`（任何角色都拿不到 = 未知类型谁也审不了，语义正好）
+31. **`approve` 的适用范围按「单据形状」分两档，测试造数必须分清**：PR/PO/SO 的 `markApproved` 只接受 `SUBMITTED`（必须 `submit` 再 `approve`）；入库/出库/盘点/调拨/状态转移的 `markApproved` 额外接受 `DRAFT`（老链路一跳）。写成「对 DRAFT 单直接 approve」会得到「单据状态为 DRAFT，不允许流转到 APPROVED」，看起来像接入把状态机改坏了，其实是用例不符合单据形状。另外出库/入库这类「首次点审核＝发起」的单据，**发起人不能再当审批人**（C7 会拦成 10003），测试里发起用提交人账号、审批用另一账号
+32. **删角色的测试不能借「本类共用角色」**：`sys_role` 在测试基类 KEEP 清单里（跨类不清），`@BeforeEach` 的按 code 幂等插入遇到「已逻辑删除的行」会跳过插入、也不会把 `deleted` 改回来。所以「删角色」的用例必须自己造一个**专用临时角色**（独立 code），否则跑完后本类其他用例的审批人会变成「角色已删」。同理：任何「删除/停用共享主数据」的测试都先问一句「别的用例还依赖它吗」
 
 ## 7. 当前进度（2026-12-20）
 
@@ -148,7 +152,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：218 个后端 `@Test`（surefire 实际执行 217 例，1 个注解未计入执行数）（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡；M28 新增 `SalesPromiseWriteTest` 13 例、M29 新增 `SalesPromiseAttainmentTest` 14 例、M30 步骤 3 新增 `ApprovalEngineTest` 17 例）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：231 个后端 `@Test`（surefire 实际执行 231 例）（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡；M28 新增 `SalesPromiseWriteTest` 13 例、M29 新增 `SalesPromiseAttainmentTest` 14 例、M30 新增 `ApprovalEngineTest` 17 例 + `ApprovalIntegrationTest` 14 例）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **销售承诺日回写（M28，V39）**：MES 算出的交期承诺日要能落到 ERP——`sales_order_item` 加 `promised_date DATE`（V39 + `idx_so_item_promised`），新增 `POST /api/v1/open/v1/sales/promises`（`SCOPE_sales:write`，写入方是 MES）。四条口径：① **承诺日与客户要求日并存**，写承诺只改 `promised_date`、绝不动 `delivery_date`（改要求日是商务动作，承诺日是计划动作）；② **承诺日不参与 MRP 需求日**，否则「承诺一次就把需求往后推一次」，缺口会被自己的承诺抹平；③ **只接受 `APPROVED` 单、拒过去日期、拒已交完行**，批量 ≤50 且全成功或全失败（这是一次页面操作，不是跨系统对账批次），幂等键由 MES 生成（`MES-PROMISE-<分钟>-<内容指纹>`）；④ 写回走「只带 `id + version + promisedDate` 的 patch + `updateById`」，靠乐观锁兜并发，更新 0 行报 `30002`「已被他人修改」。读侧：`open-items` 增 `promisedDate`（该接口是手写映射，**加字段必须显式 set，不会自动透出**）；销售订单列表加 `latestPromiseDate` / `promiseLateCount`（`@TableField(exist=false)` + 一次 `in` 批量回填，不做 N+1）、页面加「承诺日」列（拖延标「晚 N」）、详情明细列与 CSV 列。`ALLOWED_SCOPES` 同批补了此前漏登记的 `purchase:write`。设计见 `yichen-mes/docs/sales-promise-writeback-design.md`
 
@@ -165,7 +169,9 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → `materialCostAmount`（M22-A 工单材料成本总额，按数量折单价）→ 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
 
-**空壳或未做**：税务电子发票对接。（`yichen-erp-workflow` 已不再是空壳：M30 引擎核心已交付，剩 9 类单据接入与前端）
+**空壳或未做**：税务电子发票对接。（`yichen-erp-workflow` 已不是空壳：M30 引擎核心 + 8 类单据接入 + 角色删除引用校验已交付，**剩前端（规则页/待办箱/详情审批记录/顶栏红点/列表审批列）**）
+
+**单据审批流（M30，Flowable 7 只做执行引擎）**：`ACT_*` + `flw_*` 47 张表由 Flowable 自建自升级（**Flyway 原则的唯一例外**）；`sys_approval_rule` / `sys_approval_step` / `sys_approval_link`（V41）是我们自己的规则与留痕，线性步骤链在提交时动态生成极简 BPMN（`userTask + candidateGroups`，或签、无网关）。8 类单据接入（PR/PO/采购入库/SO/销售出库/盘点/调拨/状态转移，发票不接），每条链的审批权限码 = `<模块>:<单据>:audit`，`biz_type → 权限码` 映射写死在 `ApprovalSupport`（新增单据类型要同步改两处）。**四条口径最容易被改坏**：① **无匹配规则 = 不起流程、单据停 `SUBMITTED` 等人点「通过」**，不是自动通过（C3 v2，改动它会连带改掉 200 例既有断言与 MES 推送单行为）；② **业务落地与最后一步审批同事务**，回调抛异常则整单回滚、任务仍待办；③ **M15 质量放行走 `markApproved`（系统代审）**，绝不能改回 `approve`——否则一旦给状态转移配了规则，MES 放行会静默变成「等人审」；④ **单据作废（close）必须一并 `cancel` 流程**，否则待办里挂着已作废的单。设计见 `docs/approval-workflow-design.md`。**接口契约**：`GET /workflow/{bizType}/{bizId}/state` 的逐级明细字段是 `records`，动作值是 `APPROVED` / `REJECTED` / `PENDING` / `CANCELLED`（**不带 `ACTION_` 前缀**），当步未审的那条 `action=PENDING`；`GET /purchase/orders/{id}` 返回 `data.order` + `data.items`（订单嵌一层）。删角色走 `SysRoleService.deleteRole`（`ObjectProvider<ApprovalRoleUsagePort>` 可选注入、workflow 未装则放行），仍被规则当审批人时抛 `10001`——**停用的规则也算引用**，停用随时会启用
 
 **阶段明细**：每次改动的范围、验收口径与踩坑已拆到 `docs/progress-log.md`，需要追溯时再查。
 

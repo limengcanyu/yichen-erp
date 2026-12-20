@@ -7,6 +7,8 @@ import com.yichen.base.entity.BaseWarehouse;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.spi.ApprovalBizType;
+import com.yichen.workflow.service.ApprovalEngine;
 import com.yichen.finance.dto.ArapCreateRequest;
 import com.yichen.finance.dto.VoucherPostRequest;
 import com.yichen.finance.service.ArapService;
@@ -52,6 +54,9 @@ public class SalesDeliveryService {
     private final InventoryService inventoryService;
     private final FinanceService financeService;
     private final ArapService arapService;
+    private final ApprovalEngine approvalEngine;
+
+    private static final String BIZ = ApprovalBizType.SALES_DELIVERY;
 
     public IPage<SalesDelivery> page(long pageNum, long pageSize, String keyword, String status) {
         return page(pageNum, pageSize, keyword, status, null);
@@ -186,16 +191,61 @@ public class SalesDeliveryService {
     }
 
     /**
-     * 审核出库：DRAFT -> APPROVED，扣减库存（不足报 30001）、写流水、回写订单行已发数量
+     * 「审核」按钮：草稿先按规则起流程（命中则挂 SUBMITTED 等审），已提交则完成我这一步。
+     * 没配规则时仍是点一次直接出库，既有链路不受影响。
      */
     @Transactional
     public void approve(Long id) {
-        SalesDelivery delivery = deliveryMapper.selectById(id);
-        if (delivery == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "出库单不存在");
+        SalesDelivery delivery = requireDelivery(id);
+        if ("SUBMITTED".equals(delivery.getStatus())) {
+            approvalEngine.approve(BIZ, id, null);
+            return;
         }
         if (!"DRAFT".equals(delivery.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的出库单才能审核");
+        }
+        if (!approvalEngine.start(BIZ, id, delivery.getDocNo(), totalAmount(id),
+                ApprovalBizType.SOURCE_MANUAL)) {
+            markApproved(id);
+            return;
+        }
+        delivery.setStatus("SUBMITTED");
+        deliveryMapper.updateById(delivery);
+    }
+
+    /**
+     * 驳回：有在途流程就走审批驳回（意见必填、流程终止）；没有流程（该单据未配规则）
+     * 则直接打回 REJECTED，与接入审批前一致。
+     */
+    @Transactional
+    public void reject(Long id, String comment) {
+        if (approvalEngine.findRunning(BIZ, id) != null) {
+            approvalEngine.reject(BIZ, id, comment);
+        } else {
+            markRejected(id, comment);
+        }
+    }
+
+    @Transactional
+    public void markRejected(Long id, String comment) {
+        SalesDelivery delivery = requireDelivery(id);
+        if (!"SUBMITTED".equals(delivery.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有待审批的出库单才能驳回");
+        }
+        delivery.setStatus("REJECTED");
+        delivery.setAuditorId(currentUserId());
+        delivery.setAuditTime(LocalDateTime.now());
+        deliveryMapper.updateById(delivery);
+    }
+
+    /**
+     * 过账出库：DRAFT/SUBMITTED -> APPROVED，扣减库存（不足报 30001）、写流水、回写订单行已发数量
+     */
+    @Transactional
+    public void markApproved(Long id) {
+        SalesDelivery delivery = requireDelivery(id);
+        if (!"DRAFT".equals(delivery.getStatus()) && !"SUBMITTED".equals(delivery.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿或待审批状态的出库单才能审核");
         }
         List<SalesDeliveryItem> items = deliveryItemMapper.selectList(
                 new LambdaQueryWrapper<SalesDeliveryItem>().eq(SalesDeliveryItem::getDeliveryId, id));
@@ -295,16 +345,31 @@ public class SalesDeliveryService {
 
     @Transactional
     public void delete(Long id) {
-        SalesDelivery delivery = deliveryMapper.selectById(id);
-        if (delivery == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "出库单不存在");
-        }
-        if (!"DRAFT".equals(delivery.getStatus())) {
-            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的出库单才能删除");
+        SalesDelivery delivery = requireDelivery(id);
+        // 被驳回的单可删：已提交的单必须在台账留痕
+        if (!"DRAFT".equals(delivery.getStatus()) && !"REJECTED".equals(delivery.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿或被驳回的出库单才能删除");
         }
         deliveryItemMapper.delete(new LambdaQueryWrapper<SalesDeliveryItem>()
                 .eq(SalesDeliveryItem::getDeliveryId, id));
         deliveryMapper.deleteById(id);
+    }
+
+    private SalesDelivery requireDelivery(Long id) {
+        SalesDelivery delivery = deliveryMapper.selectById(id);
+        if (delivery == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "出库单不存在");
+        }
+        return delivery;
+    }
+
+    /** 审批规则的金额门槛按明细金额合计（出库单头只有数量，与采购入库同口径） */
+    private BigDecimal totalAmount(Long id) {
+        return deliveryItemMapper.selectList(new LambdaQueryWrapper<SalesDeliveryItem>()
+                        .eq(SalesDeliveryItem::getDeliveryId, id))
+                .stream()
+                .map(item -> item.getAmount() == null ? BigDecimal.ZERO : item.getAmount())
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     /** 出库单号：SD + yyyyMMdd + 3 位流水 */

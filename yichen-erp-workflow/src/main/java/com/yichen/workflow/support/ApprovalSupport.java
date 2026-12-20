@@ -43,12 +43,13 @@ public final class ApprovalSupport {
     private ApprovalSupport() {
     }
 
+    /**
+     * 审批动作权限码。未知类型返回 {@code unmapped:<bizType>} 而不是抛错：
+     * 这个码不可能被授给任何角色，效果就是「这张单谁也审不了」，同时日志里能看出是映射漏了。
+     * （测试也会用专用类型跑引擎逻辑，不能因为不在映射表里就起不来。）
+     */
     public static String auditPermission(String bizType) {
-        String permission = AUDIT_PERMISSION.get(bizType);
-        if (permission == null) {
-            throw new IllegalArgumentException("未知单据类型：" + bizType);
-        }
-        return permission;
+        return AUDIT_PERMISSION.getOrDefault(bizType, "unmapped:" + bizType);
     }
 
     public static String bizTypeName(String bizType) {

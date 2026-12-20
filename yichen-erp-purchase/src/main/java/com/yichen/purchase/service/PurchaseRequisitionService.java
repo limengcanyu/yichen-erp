@@ -9,7 +9,9 @@ import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.mapper.BaseSupplierMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.spi.ApprovalBizType;
 import com.yichen.framework.config.TenantContext;
+import com.yichen.workflow.service.ApprovalEngine;
 import com.yichen.purchase.dto.PurchaseOrderRequest;
 import com.yichen.purchase.dto.PurchaseRequisitionRequest;
 import com.yichen.purchase.dto.RequisitionConvertRequest;
@@ -64,6 +66,9 @@ public class PurchaseRequisitionService {
     private final BaseMaterialMapper materialMapper;
     private final BaseSupplierMapper supplierMapper;
     private final PurchaseOrderService purchaseOrderService;
+    private final ApprovalEngine approvalEngine;
+
+    private static final String BIZ = ApprovalBizType.PURCHASE_REQUISITION;
 
     public IPage<PurchaseRequisition> page(long pageNum, long pageSize, String keyword,
                                            String status, String sourceType,
@@ -140,10 +145,19 @@ public class PurchaseRequisitionService {
         return createInternal(req, "MANUAL", null, DRAFT);
     }
 
-    /** 开放平台 / 系统推送：直接进审批队列（调用方是系统不是人，草稿没有意义） */
+    /**
+     * 开放平台 / 系统推送：直接进审批队列（调用方是系统不是人，草稿没有意义）。
+     *
+     * <p>与手工提交走同一条审批链：命中 EXTERNAL/ALL 规则的进流程等人工审，
+     * 没有匹配规则就直接通过——MES 侧靠返回的 status 区分（设计文档 §7.2）。</p>
+     */
     @Transactional
     public PurchaseRequisition createFromSystem(PurchaseRequisitionRequest req, String externalNo) {
-        return createInternal(req, "MES", externalNo, SUBMITTED);
+        PurchaseRequisition requisition = createInternal(req, "MES", externalNo, SUBMITTED);
+        // 命中 EXTERNAL/ALL 规则就进流程；没配规则则停在 SUBMITTED 等人工审核（与接入审批前一致）
+        approvalEngine.start(BIZ, requisition.getId(), requisition.getDocNo(),
+                requisition.getTotalAmount(), ApprovalBizType.SOURCE_EXTERNAL);
+        return requisition;
     }
 
     private PurchaseRequisition createInternal(PurchaseRequisitionRequest req, String sourceType,
@@ -211,6 +225,7 @@ public class PurchaseRequisitionService {
         requisitionMapper.deleteById(id);
     }
 
+    /** 提交：先落 SUBMITTED 再按规则起流程；无匹配规则则停在 SUBMITTED 等人工审核（C1/C3） */
     @Transactional
     public void submit(Long id) {
         PurchaseRequisition requisition = requireRequisition(id);
@@ -223,10 +238,37 @@ public class PurchaseRequisitionService {
         }
         requisition.setStatus(SUBMITTED);
         requisitionMapper.updateById(requisition);
+        approvalEngine.start(BIZ, id, requisition.getDocNo(), requisition.getTotalAmount(),
+                sourceOf(requisition));
     }
 
+    /** 审批通过：有在途流程就完成我这一步，没有（未配规则）就直接落地 */
     @Transactional
     public void approve(Long id) {
+        if (approvalEngine.findRunning(BIZ, id) != null) {
+            approvalEngine.approve(BIZ, id, null);
+        } else {
+            markApproved(id);
+        }
+    }
+
+    /** 驳回：意见必填 */
+    /**
+     * 驳回：有在途流程就走审批驳回（意见必填、流程终止）；没有流程（该单据未配规则）
+     * 则直接打回 REJECTED，与接入审批前一致。
+     */
+    @Transactional
+    public void reject(Long id, String comment) {
+        if (approvalEngine.findRunning(BIZ, id) != null) {
+            approvalEngine.reject(BIZ, id, comment);
+        } else {
+            markRejected(id, comment);
+        }
+    }
+
+    /** 审批链走完后的真实落地（改造前的 approve 方法体） */
+    @Transactional
+    public void markApproved(Long id) {
         PurchaseRequisition requisition = requireRequisition(id);
         requireStatus(requisition, SUBMITTED);
         requisition.setStatus(APPROVED);
@@ -236,13 +278,19 @@ public class PurchaseRequisitionService {
     }
 
     @Transactional
-    public void reject(Long id) {
+    public void markRejected(Long id, String comment) {
         PurchaseRequisition requisition = requireRequisition(id);
         requireStatus(requisition, SUBMITTED);
         requisition.setStatus(REJECTED);
         requisition.setAuditorId(currentUserId());
         requisition.setAuditTime(LocalDateTime.now());
         requisitionMapper.updateById(requisition);
+    }
+
+    /** 来源按单据自身的 sourceType 判定：MES 推送的请购单和手工单可以配不同的规则（C4） */
+    private String sourceOf(PurchaseRequisition requisition) {
+        return "MANUAL".equals(requisition.getSourceType())
+                ? ApprovalBizType.SOURCE_MANUAL : ApprovalBizType.SOURCE_EXTERNAL;
     }
 
     /** 驳回回草稿：清空审核痕迹，便于重新编辑 */
@@ -499,6 +547,7 @@ public class PurchaseRequisitionService {
         }
         requisition.setStatus(CLOSED);
         requisitionMapper.updateById(requisition);
+        approvalEngine.cancel(BIZ, id, "单据作废");
     }
 
     // ---------------------------------------------------------------- 内部

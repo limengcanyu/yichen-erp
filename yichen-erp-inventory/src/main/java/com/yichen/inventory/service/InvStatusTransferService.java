@@ -9,6 +9,7 @@ import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.spi.ApprovalBizType;
 import com.yichen.framework.config.TenantContext;
 import com.yichen.inventory.dto.StatusTransferRequest;
 import com.yichen.inventory.dto.StatusTransferResponse;
@@ -17,6 +18,7 @@ import com.yichen.inventory.entity.InvStatusTransferItem;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.mapper.InvStatusTransferItemMapper;
 import com.yichen.inventory.mapper.InvStatusTransferMapper;
+import com.yichen.workflow.service.ApprovalEngine;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -65,6 +67,9 @@ public class InvStatusTransferService {
     private final BaseMaterialMapper materialMapper;
     private final BaseWarehouseMapper warehouseMapper;
     private final InventoryService inventoryService;
+    private final ApprovalEngine approvalEngine;
+
+    private static final String BIZ = ApprovalBizType.INV_STATUS_TRANSFER;
 
     public IPage<InvStatusTransfer> page(long pageNum, long pageSize, String keyword, String status,
                                         String fromStatus, String toStatus) {
@@ -167,17 +172,65 @@ public class InvStatusTransferService {
     }
 
     /**
-     * 审核：逐行搬数量。源状态不足时 transferStatus 的条件更新会失败并整单回滚，
-     * 避免两张草稿排队时都以为库存够用。
+     * 「审核」按钮：草稿先按规则起流程（命中则挂 SUBMITTED 等审），已提交则完成我这一步。
+     *
+     * <p>MES 质量判定的自动放行**不走这里**，它直接调 {@link #markApproved(Long)}——系统代审不该排队等人工。</p>
      */
     @Transactional
     public void approve(Long id) {
-        InvStatusTransfer transfer = transferMapper.selectById(id);
-        if (transfer == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "状态转移单不存在");
+        InvStatusTransfer transfer = requireTransfer(id);
+        if ("SUBMITTED".equals(transfer.getStatus())) {
+            approvalEngine.approve(BIZ, id, null);
+            return;
         }
         if (!"DRAFT".equals(transfer.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的转移单才能审核");
+        }
+        if (!approvalEngine.start(BIZ, id, transfer.getDocNo(), BigDecimal.ZERO,
+                ApprovalBizType.SOURCE_MANUAL)) {
+            markApproved(id);
+            return;
+        }
+        transfer.setStatus("SUBMITTED");
+        transferMapper.updateById(transfer);
+    }
+
+    /**
+     * 驳回：有在途流程就走审批驳回（意见必填、流程终止）；没有流程（该单据未配规则）
+     * 则直接打回 REJECTED，与接入审批前一致。
+     */
+    @Transactional
+    public void reject(Long id, String comment) {
+        if (approvalEngine.findRunning(BIZ, id) != null) {
+            approvalEngine.reject(BIZ, id, comment);
+        } else {
+            markRejected(id, comment);
+        }
+    }
+
+    @Transactional
+    public void markRejected(Long id, String comment) {
+        InvStatusTransfer transfer = requireTransfer(id);
+        if (!"SUBMITTED".equals(transfer.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有待审批的转移单才能驳回");
+        }
+        transfer.setStatus("REJECTED");
+        transfer.setAuditorId(currentUserId());
+        transfer.setAuditTime(LocalDateTime.now());
+        transferMapper.updateById(transfer);
+    }
+
+    /**
+     * 审核：逐行搬数量。源状态不足时 transferStatus 的条件更新会失败并整单回滚，
+     * 避免两张草稿排队时都以为库存够用。
+     *
+     * <p>金额传 0 的后果：只能命中「无金额门槛」的规则（C17），质量放行这类自动单本来也不该配金额门槛。</p>
+     */
+    @Transactional
+    public void markApproved(Long id) {
+        InvStatusTransfer transfer = requireTransfer(id);
+        if (!"DRAFT".equals(transfer.getStatus()) && !"SUBMITTED".equals(transfer.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿或待审批状态的转移单才能审核");
         }
         List<InvStatusTransferItem> items = itemMapper.selectList(
                 new LambdaQueryWrapper<InvStatusTransferItem>()
@@ -202,14 +255,22 @@ public class InvStatusTransferService {
         transferMapper.updateById(transfer);
     }
 
+    private InvStatusTransfer requireTransfer(Long id) {
+        InvStatusTransfer transfer = transferMapper.selectById(id);
+        if (transfer == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "状态转移单不存在");
+        }
+        return transfer;
+    }
+
     @Transactional
     public void delete(Long id) {
         InvStatusTransfer transfer = transferMapper.selectById(id);
         if (transfer == null) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "状态转移单不存在");
         }
-        if (!"DRAFT".equals(transfer.getStatus())) {
-            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿状态的转移单才能删除");
+        if (!"DRAFT".equals(transfer.getStatus()) && !"REJECTED".equals(transfer.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿或被驳回的转移单才能删除");
         }
         itemMapper.delete(new LambdaQueryWrapper<InvStatusTransferItem>()
                 .eq(InvStatusTransferItem::getTransferId, id));

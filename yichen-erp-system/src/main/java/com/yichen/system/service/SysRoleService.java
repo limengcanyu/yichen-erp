@@ -10,4 +10,7 @@ public interface SysRoleService extends IService<SysRole> {
 
     /** 重新绑定角色的权限（全量覆盖） */
     void assignPermissions(Long roleId, java.util.List<Long> permissionIds);
+
+    /** 删除角色；仍被审批规则当作某一级审批人时拒绝（M30） */
+    void deleteRole(Long roleId);
 }

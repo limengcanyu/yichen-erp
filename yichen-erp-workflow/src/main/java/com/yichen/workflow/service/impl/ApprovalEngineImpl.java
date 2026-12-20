@@ -171,7 +171,7 @@ public class ApprovalEngineImpl implements ApprovalEngine {
 
         if (finished(link.getProcessInstanceId())) {
             // 最后一步：业务落地与审批同事务，落地失败整体回滚，任务留在待办（C12）
-            callbackRegistry.require(bizType).onApproved(bizId);
+            callbackRegistry.require(bizType).onApproved(bizType, bizId);
             closeLink(link, SysApprovalLink.APPROVED, link.getTotalSteps());
         } else {
             closeLink(link, null, Math.min(link.getTotalSteps(), currentStepOf(link) + 1));
@@ -195,7 +195,7 @@ public class ApprovalEngineImpl implements ApprovalEngine {
         // 意见落在 ACT_HI_COMMENT：驳回后实例被删除，但仍要能回答"为什么被驳回"
         taskService.addComment(task.getId(), link.getProcessInstanceId(), REJECT_PREFIX + comment.trim());
         runtimeService.deleteProcessInstance(link.getProcessInstanceId(), REJECT_PREFIX + comment.trim());
-        callbackRegistry.require(bizType).onRejected(bizId, comment.trim());
+        callbackRegistry.require(bizType).onRejected(bizType, bizId, comment.trim());
         closeLink(link, SysApprovalLink.REJECTED, stepNoOf(task.getTaskDefinitionKey()));
     }
 

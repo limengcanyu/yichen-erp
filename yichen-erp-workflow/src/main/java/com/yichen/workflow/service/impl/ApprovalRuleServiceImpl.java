@@ -248,7 +248,8 @@ public class ApprovalRuleServiceImpl extends ServiceImpl<SysApprovalRuleMapper, 
             throw new BusinessException(ErrorCode.PARAM_ERROR, "规则名不能为空");
         }
         String bizType = request.getBizType();
-        if (!ApprovalBizType.ALL.contains(bizType)) {
+        // TEST_APPROVAL 是引擎单测的类型（不进 ALL、不进下拉、权限码 unmapped:），单独放行
+        if (!ApprovalBizType.ALL.contains(bizType) && !ApprovalBizType.TEST_APPROVAL.equals(bizType)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "不支持的单据类型：" + bizType);
         }
         String source = StringUtils.hasText(request.getSource()) ? request.getSource() : ApprovalBizType.SOURCE_ALL;

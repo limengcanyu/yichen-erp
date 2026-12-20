@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import java.time.LocalDate;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
+import com.yichen.workflow.dto.ApprovalActionRequest;
 import org.springframework.web.bind.annotation.*;
 
 /**
@@ -83,10 +84,12 @@ public class PurchaseRequisitionController {
         return Result.ok();
     }
 
+    /** 驳回：意见必填（M30 起走审批链） */
     @PostMapping("/{id}/reject")
     @PreAuthorize("hasAuthority('purchase:requisition:audit')")
-    public Result<Void> reject(@PathVariable Long id) {
-        service.reject(id);
+    public Result<Void> reject(@PathVariable Long id,
+                               @RequestBody(required = false) ApprovalActionRequest req) {
+        service.reject(id, req == null ? null : req.getComment());
         return Result.ok();
     }
 

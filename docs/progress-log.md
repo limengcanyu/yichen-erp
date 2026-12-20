@@ -819,4 +819,21 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - **`sys_role` 不在租户忽略清单**（清单里只有 `sys_user_role`/`sys_role_permission`），`selectById` 会被拼 `tenant_id=?`。测试造角色必须写 `tenant_id=1`，写 0 会「角色存在但查不到」，表象是「第 N 步角色不存在」。
 - **测试里不能用真机雪花 id**：Testcontainers 空库只有 V2 种子 + DataInitializer 的 admin，id 每次建库都不同，业务角色（WAREHOUSE 等）根本不存在。
 
-**未做（步骤 4~9）**：9 类单据接入（10 个 `approve` 入口拆 `markApproved`）、**M15 质量放行必须改调 `markApproved`**（最大回归风险，否则系统代审会静默变成待审批）、角色删除引用校验、前端（规则页/待办箱/审批记录/顶栏红点）、浏览器回归。
+**步骤 4（本次）8 类单据接入审批链**：PR / PO / 采购入库 / SO / 销售出库 / 盘点 / 调拨 / 状态转移共 8 类接进审批链（发票不接），3 个业务模块各一个 `ApprovalCallback`（`bizTypes()` 一次声明、`switch` 分发），M15 质量放行改调 `markApproved`。`ApprovalIntegrationTest` 14 例全绿（含角色删除引用校验一例）。
+- **接入形状分两类，不能一刀切**：PR/PO/SO 有独立 `submit`，`submit` 只调 `engine.start` 不判断返回值——**没规则时引擎什么也不做，单据停在 `SUBMITTED`**，由有 `audit` 权限的人点「通过」时走 `findRunning == null` 分支落地（这就是接入前的老路径）；入库/出库/盘点/调拨/状态转移老链路只有 `DRAFT→APPROVED` 一跳，**首次点「审核」既可能是发起也可能是落地**，所以按「在途流程 → 状态 → `start` 返回值」三级分流，`start` 返回 true 才把单据置 `SUBMITTED`。
+- **C3 口径在这次被改了**：设计文档 v1 写「无匹配规则 = 直接通过（自动 markApproved）」，一编译就发现会同时破坏 200 例既有断言（全是 `submit → SUBMITTED`）和语义（「提交」与「审核」不该由一个人一步完成）。改为「无规则 = 不起流程、停 `SUBMITTED` 等人审」，文档 C3/§6/§7.2/§11 一并订正。
+- **回调接口随真实接入扩了两处**：`ApprovalCallback.bizTypes()`（一个模块一个回调类，否则要写 8 个几乎一样的类）、`onApproved/onRejected` 首参加 `bizType`（多类型必须能区分）。
+- **金额口径各自取「最能代表这张单」的数**：盘点 `Σ|差异|×单价`（盘盈盘亏都算浮亏浮盈）、调拨 `Σ数量×单价`、状态转移恒 0（C17：只能命中无金额门槛的规则）、入库/出库明细合计。
+
+**步骤 4 踩到的坑（已写进 `AGENTS.md` 29/30/31）**
+- **「引擎 → 回调注册表 → 回调 → 业务 Service → 引擎」是天然构造环**：注册表构造注入 `List<ApprovalCallback>` 直接 `BeanCurrentlyInCreationException`，13 例全挂、报错链 7 层长。改 `ObjectProvider` + 懒解析（第一次 `require()` 才 `orderedStream()`，即审批到最后一步）。这类「扩展点注册表」默认就该懒解析。
+- **测试假回调必须换只存在于测试的 bizType**：8 类真实回调都注册后，`ApprovalEngineTest` 再用 `PURCHASE_ORDER` 会「重复注册」启动失败；改 `TEST_APPROVAL` + 权限码 `unmapped:TEST_APPROVAL`（谁也拿不到 = 未知类型谁也审不了）。
+- **`approve` 的适用范围按单据形状分两档**：PR/PO/SO 的 `markApproved` 只接受 `SUBMITTED`（造数必须先 `submit`）；入库/出库/盘点/调拨/状态转移额外接受 `DRAFT`。测试写成「对 DRAFT 单直接 approve」会得到「单据状态为 DRAFT，不允许流转到 APPROVED」，看着像状态机被改坏了。
+- **出库/入库「首次点审核＝发起」，所以发起人不能同时是审批人**：同一账号先点审核再审批，被 C7 拦成 10003。
+- **库存状态是 `inv_stock` 上的列不是状态字段**：`quantity` 非限制 / `qc_qty` 质检 / `blocked_qty` 冻结（对标 SAP MARD），没有 `stock_status` 列。造假数据要搬列；`qc_qty` 不参与可用量，所以「QC→非限制」放行前后 `quantity` 从 0 变 5 才算真放行。
+
+**同批补齐：角色删除引用校验**：`SysRoleServiceImpl.deleteRole` 取代 controller 的裸 `removeById`，`ObjectProvider<ApprovalRoleUsagePort>` 可选注入（workflow 未装则放行），仍被规则当审批人时 `10001`。**停用规则也算引用**——停用随时会启用，启用后同样让单据提交失败。role 逻辑删除前先清 `sys_role_permission`。用例「角色仍被规则当审批人时删不掉；规则删掉后可以删」用**专用临时角色**：借本类共用的 `roleId` 会把它删掉，而 `@BeforeEach` 的按 code 幂等插入遇到「已逻辑删除的行」会跳过，后续用例的角色就悬空（已写进 `AGENTS.md` 踩坑 32）。
+
+**真机接口冒烟（18080，admin + `test_approver`，21 项全过）**：真机已有两条 PO 规则（≥5 万两级 / ≥8 万三步），冒烟账号绑 ADMIN + WAREHOUSE 双角色满足「非提交人 + 当前步骤角色」。A 无规则 1 千元单：提交停 `SUBMITTED`、无 link、点通过直接 `APPROVED` 且落 `auditor_id`；B 6 万元单：`RUNNING 1/2` → 提交人自审 `10003` → 一审后仍 `SUBMITTED` 且 `currentStep=2` → 二审 `APPROVED`、两步记录带步骤名与审批人姓名；C 驳回：无意见 `10001`、有意见 `REJECTED` 且 `rejectReason` 可读；D 作废：`CLOSED` + 实例被删 + link `CANCELLED`；E 待办箱回到历史遗留的 `SUBMITTED` 单。**两处接口形状**（写前端按此）：`GET /purchase/orders/{id}` 是 `data.order` + `data.items`；`state` 的逐级明细字段是 `records`，动作值 `APPROVED`/`REJECTED`/`PENDING`/`CANCELLED`（不带 `ACTION_` 前缀）。
+
+**未做（步骤 5~9）**：前端（规则页 `/system/approval-rules`、待办箱 `/workflow/todos`、单据详情审批记录、顶栏红点、列表审批列）；真机 MES 推送单不被 `MANUAL` 规则拦（单体脚本已验证来源过滤，待 MES 真机联调核对）；浏览器回归；文档与截图收尾。
