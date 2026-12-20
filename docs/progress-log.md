@@ -728,3 +728,21 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 **未来若对接 SAP RCCP / 用友粗能力**：口径是「工作中心 × 日期 × 负荷分钟 + 产能分钟」，MES 的 `RcpCell`（`stationType/date/loadMinutes/capacityMinutes/utilization/overloaded`）就是它的瘦端子集；对外走开放平台 REST + Outbox 即可，ERP 不加表。
 
 **验收**：MES 单测 9 例 + 集成 11 例 + 真机 7 条 + 浏览器 21 断言（详见 `yichen-mes/docs/mrp-rough-cut-capacity-design.md` §12）；ERP 侧 174 例 `@Test` 未受影响。
+
+## M27 交期承诺 ATP/CTP（2026-12-20，ERP 零改动）
+
+**范围**：MES 新增「交期承诺」页（`/execution/atp-check`），回答「客户问 12-30 要 243 件，我到底哪天能交」。ERP **没有代码、迁移、测试改动**。
+
+**ERP 侧为什么不用动**
+- 三个输入全是既有读接口：`stock-summary`（M24-B，跨仓跨批的非限制可用量）、`in-transit/dated`（M24-F，按到货日分桶）、`sales/open-items`（M24-A，已审核未交完的销售行）。ATP 只是把它们按日期滚成一条余额曲线，没有新的取数口径。
+- 本轮真机复验：`MAT-001` 现有 264、无交期在途 53、未结工单 1000/20/1030，MES 投影出 `12-22 +741`、`12-24 +1030`、`12-25 +20` 与 ERP 单据逐笔对得上；承诺 10 件落在今天、文案「现有 264 已可满足，承诺后最低余额 244」。
+- `sales/open-items` 的 `itemId` 被用来做「排除本单」，说明这个字段已经从「展示用」变成契约一部分，后续改接口不能删。
+
+**三条跨仓口径（写进 MES 的坑，也可回看）**
+- **无日期在途必须出现在分桶里**：MES 把 `dueDate=null` 归「无日期供给」，只点名不参与承诺。若 ERP 侧哪天把 null 桶过滤掉（M24-F 当初就是特意 `nullsLast` 保留的），MES 会静默少算在途——真机 M24-B 已经因此少算过 2761。
+- **安全库存不参与承诺**：`base_material.safety_stock` 在 MES 已是第三处消费（MRP 净需求、ATP 提示、页面展示），语义始终是「不参与运算的保底线」。
+- **CTP 的产能基线只取 B 源**（MES 已落单未排程），与 MRP 净需求不叠加；ERP 这边不提供任何产能数据，也不需要。
+
+**未来若对接 SAP `CO09` / Odoo `forecasted_quantity`**：对接口径是「物料 × 日期 × 可用量曲线」，MES 的 `AtpProjectionPoint(date/supply/demand/balance)` 就是它的子集；对外仍走开放平台 REST + Outbox，ERP 不加表。
+
+**验收**：MES 单测 8 例 + 集成 18 例 + M26 回归 20 例 + 全量 435 例、真机 5 组（现有够 / CTP 产能 / 缺料不可行 / ATP_ONLY / 参数校验）、浏览器 31 断言全绿（详见 `yichen-mes/docs/atp-ctp-design.md` §12）；ERP 侧 174 例 `@Test` 未受影响。

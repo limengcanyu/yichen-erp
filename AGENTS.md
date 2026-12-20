@@ -140,6 +140,8 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **验证手段**：174 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
+**交期承诺 ATP/CTP 被 MES 消费（M27，ERP 零改动）**：MES 新增「交期承诺」页（`/execution/atp-check`），按「现有 + 有日期在途 + 未结工单余量 − 已审核销售待交」逐日投影算最早可交日（ATP），库存/在途不够时再按单层 BOM 材料齐套 + 剩余产能正排（CTP）。**ERP 没有代码、迁移、测试改动**——它只是三个既有开放接口的读方：`stock-summary`（可用量）、`in-transit/dated`（按到货日分桶的在途）、`sales/open-items`（已审核销售待交行，往前兜 365 天，逾期未交也算占用）。三条与 ERP 相关的口径：① **无日期在途不参与承诺**（历史 PO/PR/手工急件落 `undatedSupply` 单列），所以 ERP 侧「`dueDate=null` 也要出现在分桶里」的契约是这条功能可用的前提，缺了它 MES 会把在途当不存在；② 安全库存不参与 ATP 承诺（`base_material.safety_stock` 只做提示），这是 ERP 已有字段在 MES 的第二处消费；③ 已承诺销售行必须能按 `itemId` 排除自身，否则正在报的这张单会把自己算成占用。真要接 SAP 的 `CO09`（可用性检查）或 Odoo 的 `forecasted_quantity`，对接口径是「物料 × 日期 × 可用量」，MES 的 `AtpProjectionPoint` 就是它的子集。
+
 **粗能力计划被 MES 消费（M26，ERP 零改动）**：MES 新增 RCCP 页（`/execution/mrp/rough-cut`，资源粒度 = 工位类型，需求源 = MRP 净需求 + 未排程/已下达工单），把未来 N 天（默认 14、上限 62）的工序工时按工位类型折算成日负荷，回答「这份计划哪组会爆」。**ERP 没有代码、迁移、测试改动**——它的输入全部是 MES 自己的净需求与工单，产能口径取自 MES 的 `base_station`/`base_calendar`。唯一与 ERP 沾边的间接链路：净需求里的「供给」含 ERP 的库存汇总（`stock-summary`）与采购在途（`in-transit`/`in-transit/dated`），也就是说 ERP 多到货 1 件，MES 的粗能力负荷就自动少 1 件——两边不需要额外通知，`AGENTS.md` 里「聚合读接口只回有数据的行」的契约靠这条链路自证。真要接 SAP 的 RCCP（`CM01`/`CM21` 工作中心负荷），对接口径是「工作中心 × 日期 × 负荷分钟」，MES 侧现在的 `RcpCell` 就是它的瘦端子集。
 
 **预测与独立需求被 MES 消费（M25，ERP 零改动）**：MES MRP 加第二需求源（`mrp_demand`，预测 `FC` / 独立需求 `IR`），并按「同物料、需求日 ± 7 天」用 ERP 已审核销售订单的待交行（`/api/v1/open/v1/sales/open-items`）**实时冲销**预测、结果不落库。ERP 侧无改动；将来对接 SAP `MD61` PIR 之类只需在 MES 的 `mrp_demand.external_no` 上落外部单号，ERP 不加表。
