@@ -746,3 +746,27 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 **未来若对接 SAP `CO09` / Odoo `forecasted_quantity`**：对接口径是「物料 × 日期 × 可用量曲线」，MES 的 `AtpProjectionPoint(date/supply/demand/balance)` 就是它的子集；对外仍走开放平台 REST + Outbox，ERP 不加表。
 
 **验收**：MES 单测 8 例 + 集成 18 例 + M26 回归 20 例 + 全量 435 例、真机 5 组（现有够 / CTP 产能 / 缺料不可行 / ATP_ONLY / 参数校验）、浏览器 31 断言全绿（详见 `yichen-mes/docs/atp-ctp-design.md` §12）；ERP 侧 174 例 `@Test` 未受影响。
+
+## M28 销售承诺日回写（V39，2026-12-20）
+
+**范围**：MES 算出的承诺日要能落回 ERP 销售订单行——`sales_order_item` 加 `promised_date`，新增开放平台写接口 `POST /api/v1/open/v1/sales/promises`（`SCOPE_sales:write`），销售订单列表/详情/CSV 展示承诺日。
+
+**四条口径**
+- **承诺日与客户要求日并存**：写承诺只改 `promised_date`，`delivery_date` 一律不动（真机核对：承诺 12-27 后要求日仍是 12-23）。改要求日是商务动作、承诺日是计划动作，混在一个字段里就再也说不清「客户要的」和「我们能给的」。
+- **承诺日不参与 MRP 需求日**：否则承诺一次就把需求往后推一次，缺口被自己的承诺抹平，越算越松。
+- **算不出日期时不写 `null`**：`promised_date IS NULL` 固定表示「还没承诺过」；撤回承诺不做（需要「谁在何时为什么撤回」的记录才说得清，留到做承诺历史时一起做）。
+- **批量 ≤50 且全成功或全失败**：这是「一次页面操作」，不是跨系统对账批次；部分成功会让页面上的已承诺/未承诺统计与 ERP 不一致。
+
+**写服务为什么这么写**
+- 前置校验分两层：形状（非空/≤50/缺 itemId/缺日期/重复 itemId）→ 业务（明细不存在 `10004`、订单非 `APPROVED` `30002`、已交完 `30002`、承诺日早于今天 `10001`）。先查明细与订单**批量**取，不做 N+1。
+- 落库只带 `id + version + promisedDate` 的 patch 走 `updateById`：**乐观锁兜并发**，更新 0 行报「已被他人修改」。带整实体更新会把页面上的旧 `delivery_date` 一起写回去。
+- 幂等键由 MES 生成（`MES-PROMISE-<yyyyMMddHHmm>-<内容指纹 8 位>`），ERP 侧沿用既有 `OpenApiIdempotencySupport`，同键同内容回放首次结果。
+
+**读侧容易漏的一处**
+`open-items` 是**手写映射**（不是实体直出），加字段必须显式 `v.setPromisedDate(...)`；漏了就是「库里写了、接口不返回」，页面永远显示未承诺。
+
+**同批修掉的两个小问题**
+- `ALLOWED_SCOPES` 此前漏登记 `purchase:write`（MES 推请购单用的就是它），新建应用勾不到这个 scope。
+- MES 侧把 `SalesOpenItemView.materialId` 填成了 `md_material.id`，真机表现为「有 264 件现货却全部窗口内给不出」——**MES 全域 materialId 就是 ERP 物料 id**（`erp_material_id`），详见 `yichen-mes/docs/sales-promise-writeback-design.md` §12.5。
+
+**验收**：`SalesPromiseWriteTest` 13 例 + 既有 `OpenApiSalesItemsTest`/`SalesOrderDeliveryDateTest`/`SalesTraceabilityTest` 8 例全绿；真机写成功 / 同键回放 / 过去日期 10001 / 不存在行 10004 / `open-items` 读回 / 订单列表 `latestPromiseDate` 六项通过；ERP 浏览器回归 10/10。
