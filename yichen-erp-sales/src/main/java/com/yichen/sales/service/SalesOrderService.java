@@ -46,14 +46,34 @@ public class SalesOrderService {
     private final SalesOrderItemMapper itemMapper;
     private final BaseMaterialMapper materialMapper;
     private final BaseCustomerMapper customerMapper;
+    private final SalesPromiseReportService promiseReportService;
 
     public IPage<SalesOrder> page(long pageNum, long pageSize, String keyword, String status) {
+        return page(pageNum, pageSize, keyword, status, null);
+    }
+
+    /**
+     * 列表分页（M29 加承诺状态筛选）。
+     *
+     * <p>{@code promiseStatus} 有值时先算出满足条件的订单 id 再 {@code IN}：列表分页在库上做，
+     * 不能先拉全量订单在内存里筛。**id 集合为空必须直接返回空页**——退化成不筛会让用户
+     * 以为筛了其实看到的是全量，比筛不出来更糟。
+     */
+    public IPage<SalesOrder> page(long pageNum, long pageSize, String keyword, String status,
+                                  String promiseStatus) {
         LambdaQueryWrapper<SalesOrder> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(keyword)) {
             wrapper.like(SalesOrder::getDocNo, keyword);
         }
         if (StringUtils.hasText(status)) {
             wrapper.eq(SalesOrder::getStatus, status);
+        }
+        if (StringUtils.hasText(promiseStatus)) {
+            Set<Long> ids = promiseReportService.orderIdsByPromiseStatus(promiseStatus, null);
+            if (ids.isEmpty()) {
+                return new Page<>(pageNum, pageSize, 0);
+            }
+            wrapper.in(SalesOrder::getId, ids);
         }
         wrapper.orderByDesc(SalesOrder::getCreatedTime);
         IPage<SalesOrder> page = orderMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
@@ -62,11 +82,15 @@ public class SalesOrderService {
     }
 
     /**
-     * 回填承诺日展示字段（M28）：一次 in 查询算完，避免每行再查明细。
+     * 回填承诺日展示字段（M28/M29）：一次 in 查询算完，避免每行再查明细。
      *
-     * <p>口径：{@code latestPromiseDate} 取明细已承诺行里最晚的一天（全未承诺则为 null），
+     * <p>M28 口径：{@code latestPromiseDate} 取明细已承诺行里最晚的一天（全未承诺则为 null），
      * {@code promiseLateCount} 数「承诺日晚于客户要求日」的行数——要求日为空按订单日期比，
-     * 与 open-items 的兜底一致。只做展示，不改任何落库字段。
+     * 与 open-items 的兜底一致。
+     *
+     * <p>M29 追加：{@code promiseOverdueCount} / {@code promiseOverdueDays} 是「<b>未交完</b>且承诺日已过」
+     * 的行数与最大逾期天数。已交完的行不算逾期——它归达成率，两处语义不能混。
+     * 只做展示，不改任何落库字段。
      */
     private void fillPromises(List<SalesOrder> orders) {
         if (orders == null || orders.isEmpty()) {
@@ -77,7 +101,10 @@ public class SalesOrderService {
                 .in(SalesOrderItem::getOrderId, orderIds));
         Map<Long, LocalDate> latest = new HashMap<>();
         Map<Long, Integer> lateCount = new HashMap<>();
+        Map<Long, Integer> overdueCount = new HashMap<>();
+        Map<Long, Integer> overdueDays = new HashMap<>();
         Map<Long, LocalDate> orderDate = new HashMap<>();
+        LocalDate today = LocalDate.now();
         for (SalesOrder o : orders) {
             orderDate.put(o.getId(), o.getOrderDate());
         }
@@ -91,10 +118,20 @@ public class SalesOrderService {
             if (request != null && it.getPromisedDate().isAfter(request)) {
                 lateCount.merge(it.getOrderId(), 1, Integer::sum);
             }
+            // 未交完 + 承诺日已过 = 承诺逾期（该追的）
+            BigDecimal delivered = it.getDeliveredQty() == null ? BigDecimal.ZERO : it.getDeliveredQty();
+            BigDecimal quantity = it.getQuantity() == null ? BigDecimal.ZERO : it.getQuantity();
+            if (delivered.compareTo(quantity) < 0 && it.getPromisedDate().isBefore(today)) {
+                overdueCount.merge(it.getOrderId(), 1, Integer::sum);
+                int days = (int) java.time.temporal.ChronoUnit.DAYS.between(it.getPromisedDate(), today);
+                overdueDays.merge(it.getOrderId(), days, Math::max);
+            }
         }
         for (SalesOrder o : orders) {
             o.setLatestPromiseDate(latest.get(o.getId()));
             o.setPromiseLateCount(lateCount.getOrDefault(o.getId(), 0));
+            o.setPromiseOverdueCount(overdueCount.getOrDefault(o.getId(), 0));
+            o.setPromiseOverdueDays(overdueDays.getOrDefault(o.getId(), 0));
         }
     }
 

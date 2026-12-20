@@ -32,6 +32,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'inventory/status-transfers', component: () => import('@/views/inventory/StatusTransfer.vue'), meta: { title: '库存状态转移', permission: 'inv:status', desc: '非限制 / 质检 / 冻结库存之间的数量转移' } },
       { path: 'inventory/cost-adjusts', component: () => import('@/views/inventory/CostAdjust.vue'), meta: { title: '成本重估单', permission: 'inv:stock', desc: '产成品入库成本事后重估（MES 成本补齐后自动生成）' } },
       { path: 'sales/orders', component: () => import('@/views/sales/SalesOrder.vue'), meta: { title: '销售订单', permission: 'sales:order', desc: '销售订单的创建、审批与履约' } },
+      { path: 'sales/promises', component: () => import('@/views/sales/PromiseBoard.vue'), meta: { title: '承诺履约', permission: 'sales:order', desc: '销售承诺达成率与承诺日逾期/临期预警' } },
       { path: 'sales/deliveries', component: () => import('@/views/sales/Delivery.vue'), meta: { title: '销售出库单', permission: 'sales:delivery', desc: '销售出库单与成本结转' } },
       { path: 'finance/vouchers', component: () => import('@/views/finance/VoucherList.vue'), meta: { title: '财务凭证', permission: 'fin:voucher', desc: '自动记账凭证与冲销记录' } },
       { path: 'finance/balance', component: () => import('@/views/finance/SubjectBalance.vue'), meta: { title: '科目余额表', permission: 'fin:report', desc: '按科目汇总借贷发生额与余额' } },

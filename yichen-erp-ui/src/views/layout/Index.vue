@@ -365,6 +365,7 @@ const menus: MenuNode[] = [
     path: '/sales', title: '销售管理', icon: Sell, permission: 'biz:sales', keywords: 'xs sales', group: 'biz',
     children: [
       { path: '/sales/orders', title: '销售订单', permission: 'sales:order', keywords: 'xsdd order' },
+      { path: '/sales/promises', title: '承诺履约', permission: 'sales:order', keywords: 'cnly promise attainment 达成率 逾期' },
       { path: '/sales/deliveries', title: '销售出库单', permission: 'sales:delivery', keywords: 'xsckd delivery' }
     ]
   },

@@ -25,8 +25,9 @@ public class SalesOrderController {
     public Result<IPage<SalesOrder>> list(@RequestParam(defaultValue = "1") long pageNum,
                                           @RequestParam(defaultValue = "20") long pageSize,
                                           @RequestParam(required = false) String keyword,
-                                          @RequestParam(required = false) String status) {
-        return Result.ok(orderService.page(pageNum, pageSize, keyword, status));
+                                          @RequestParam(required = false) String status,
+                                          @RequestParam(required = false) String promiseStatus) {
+        return Result.ok(orderService.page(pageNum, pageSize, keyword, status, promiseStatus));
     }
 
     @GetMapping("/{id}")

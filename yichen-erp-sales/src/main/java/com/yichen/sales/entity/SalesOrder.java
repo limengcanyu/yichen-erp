@@ -32,4 +32,12 @@ public class SalesOrder extends BaseEntity {
     /** 展示字段：承诺日晚于客户要求日的行数（销售一眼看出哪些单承诺拖延） */
     @TableField(exist = false)
     private Integer promiseLateCount;
+
+    /** 展示字段（M29）：未交完且承诺日已过的行数——该追的就是这些 */
+    @TableField(exist = false)
+    private Integer promiseOverdueCount;
+
+    /** 展示字段（M29）：上述逾期行里最大的逾期天数；0 表示无逾期 */
+    @TableField(exist = false)
+    private Integer promiseOverdueDays;
 }

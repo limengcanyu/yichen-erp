@@ -12,6 +12,10 @@
       <el-select v-model="filters.status" placeholder="全部状态" clearable style="width: 140px; margin-right: 12px" @change="load(1)">
         <el-option v-for="(label, key) in STATUS_LABELS" :key="key" :label="label" :value="key" />
       </el-select>
+      <el-select v-model="filters.promiseStatus" placeholder="承诺状态" clearable style="width: 140px; margin-right: 12px" @change="load(1)">
+        <el-option label="承诺逾期" value="OVERDUE" />
+        <el-option label="承诺临期" value="DUE_SOON" />
+      </el-select>
       <el-button @click="load(1)">搜索</el-button>
       <el-button :loading="exporting" style="margin-left: auto" @click="exportCsv">导出 CSV</el-button>
       <el-button v-if="hasPerm('sales:order:edit')" type="primary" @click="openCreate">
@@ -27,12 +31,15 @@
           <span :class="{ 'date-fallback': !row.deliveryDate }">{{ row.deliveryDate || '—' }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="承诺日" width="130">
+      <el-table-column label="承诺日" width="185">
         <template #default="{ row }">
           <template v-if="row.latestPromiseDate">
             <span :class="{ 'promise-late': row.promiseLateCount > 0 }">{{ row.latestPromiseDate }}</span>
             <el-tooltip v-if="row.promiseLateCount > 0" :content="`有 ${row.promiseLateCount} 行承诺晚于客户要求交期`">
               <el-tag type="danger" size="small" effect="plain" style="margin-left: 4px">晚{{ row.promiseLateCount }}</el-tag>
+            </el-tooltip>
+            <el-tooltip v-if="row.promiseOverdueCount > 0" :content="`有 ${row.promiseOverdueCount} 行已过承诺日仍未交完`">
+              <el-tag type="danger" size="small" style="margin-left: 4px">逾期{{ row.promiseOverdueDays }}天</el-tag>
             </el-tooltip>
           </template>
           <span v-else class="date-fallback">未承诺</span>
@@ -292,7 +299,7 @@ const total = ref(0)
 const loading = ref(false)
 const exporting = ref(false)
 const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = useListQuery({
-  filters: { keyword: 'string', status: 'string' }
+  filters: { keyword: 'string', status: 'string', promiseStatus: 'string' }
 })
 
 const customers = ref<BaseData[]>([])
@@ -326,7 +333,8 @@ async function load(page = 1) {
       pageNum: pageNum.value,
       pageSize: pageSize.value,
       keyword: filters.keyword ? String(filters.keyword) : undefined,
-      status: filters.status ? String(filters.status) : undefined
+      status: filters.status ? String(filters.status) : undefined,
+      promiseStatus: filters.promiseStatus ? String(filters.promiseStatus) : undefined
     }) as any
     records.value = data.records
     total.value = Number(data.total)
@@ -342,13 +350,19 @@ async function exportCsv() {
   exporting.value = true
   try {
     const { rows, truncated } = await collectAll<SalesOrder>((pageNum, pageSize) =>
-      listSalesOrders({ pageNum, pageSize, keyword: filters.keyword ? String(filters.keyword) : undefined, status: filters.status ? String(filters.status) : undefined }) as any
+      listSalesOrders({
+        pageNum, pageSize,
+        keyword: filters.keyword ? String(filters.keyword) : undefined,
+        status: filters.status ? String(filters.status) : undefined,
+        promiseStatus: filters.promiseStatus ? String(filters.promiseStatus) : undefined
+      }) as any
     )
     const columns: CsvColumn<SalesOrder>[] = [
       { title: '单据号', value: row => row.docNo },
       { title: '订单日期', value: row => row.orderDate },
       { title: '交期', value: row => row.deliveryDate },
       { title: '承诺日', value: row => row.latestPromiseDate },
+      { title: '承诺逾期天数', value: row => row.promiseOverdueDays ?? 0 },
       { title: '客户', value: row => customerMap.value[row.customerId!] || row.customerId },
       { title: '总金额', value: row => row.totalAmount ?? 0, digits: 2 },
       { title: '状态', value: row => STATUS_LABELS[row.status as string] || row.status },

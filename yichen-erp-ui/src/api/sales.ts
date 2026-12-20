@@ -25,11 +25,85 @@ export interface SalesOrder {
   remark?: string
   latestPromiseDate?: string
   promiseLateCount?: number
+  /** 未交完且承诺日已过的行数（M29） */
+  promiseOverdueCount?: number
+  /** 上述逾期行里最大的逾期天数（M29）；0 表示无逾期 */
+  promiseOverdueDays?: number
   items?: SalesItem[]
 }
 
-export function listSalesOrders(params: { pageNum: number; pageSize: number; keyword?: string; status?: string }) {
+export function listSalesOrders(params: {
+  pageNum: number
+  pageSize: number
+  keyword?: string
+  status?: string
+  /** OVERDUE / DUE_SOON：按承诺状态筛订单（M29） */
+  promiseStatus?: string
+}) {
   return request.get('/v1/sales/orders', { params })
+}
+
+// ---------------- 承诺履约（M29） ----------------
+
+export interface LateBucket {
+  bucket: string
+  lines: number
+}
+
+export interface PromiseAttainment {
+  from?: string
+  to?: string
+  dueSoonDays?: number
+  promisedLines?: number
+  closedLines?: number
+  onTimeLines?: number
+  lateLines?: number
+  /** null 表示区间内没有已结案的承诺行（不是 0） */
+  attainmentRate?: number | null
+  avgLateDays?: number | null
+  maxLateDays?: number
+  openLines?: number
+  openOverdueLines?: number
+  openDueSoonLines?: number
+  noDeliveryDateLines?: number
+  byLateBucket?: LateBucket[]
+}
+
+export interface PromiseLine {
+  orderId?: number
+  orderNo?: string
+  orderDate?: string
+  orderStatus?: string
+  customerId?: number
+  customerName?: string
+  orderItemId?: number
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  unit?: string
+  quantity?: number
+  deliveredQty?: number
+  deliveryDate?: string
+  promisedDate?: string
+  lastDeliveryDate?: string
+  status?: string
+  overdueDays?: number
+}
+
+/** 达成率汇总：区间按承诺日归集 */
+export function promiseAttainment(params: { from?: string; to?: string }) {
+  return request.get('/v1/sales/promises/attainment', { params })
+}
+
+/** 承诺行清单（只回未结案的行） */
+export function promiseLines(params: {
+  status: string
+  dueSoonDays?: number
+  pageNum: number
+  pageSize: number
+  keyword?: string
+}) {
+  return request.get('/v1/sales/promises/lines', { params })
 }
 
 export function getSalesOrder(id: number) {
