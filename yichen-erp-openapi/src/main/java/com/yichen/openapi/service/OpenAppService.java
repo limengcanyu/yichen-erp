@@ -28,7 +28,8 @@ import java.util.Set;
 public class OpenAppService {
 
     public static final Set<String> ALLOWED_SCOPES = Set.of(
-            "base:read", "inventory:read", "purchase:read", "sales:read", "inventory:write");
+            "base:read", "inventory:read", "purchase:read", "sales:read",
+            "inventory:write", "purchase:write", "sales:write");
 
     private final SysOpenAppMapper appMapper;
     private final OpenApiSecretCipher secretCipher;

@@ -8,6 +8,8 @@ export interface SalesItem {
   amount?: number
   deliveredQty?: number
   deliveryDate?: string
+  /** 承诺交货日（M28 由 MES 交期承诺回写，不参与 MRP） */
+  promisedDate?: string
   remark?: string
 }
 
@@ -21,6 +23,8 @@ export interface SalesOrder {
   status?: string
   auditTime?: string
   remark?: string
+  latestPromiseDate?: string
+  promiseLateCount?: number
   items?: SalesItem[]
 }
 

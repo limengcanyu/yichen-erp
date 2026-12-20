@@ -7,12 +7,15 @@ import com.yichen.openapi.dto.QualityReleaseRequest;
 import com.yichen.openapi.dto.QualityReleaseResponse;
 import com.yichen.openapi.dto.RequisitionWriteRequest;
 import com.yichen.openapi.dto.RequisitionWriteResponse;
+import com.yichen.openapi.dto.SalesPromiseWriteRequest;
+import com.yichen.openapi.dto.SalesPromiseWriteResponse;
 import com.yichen.openapi.dto.StockWriteRequest;
 import com.yichen.openapi.dto.StockWriteResponse;
 import com.yichen.openapi.service.OpenApiCostAdjustService;
 import com.yichen.openapi.service.OpenApiQualityReleaseService;
 import com.yichen.openapi.service.OpenApiRequisitionService;
 import com.yichen.openapi.service.OpenApiWriteService;
+import com.yichen.openapi.service.SalesPromiseWriteService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -31,6 +34,7 @@ public class OpenApiWriteController {
     private final OpenApiRequisitionService requisitionService;
     private final OpenApiQualityReleaseService qualityReleaseService;
     private final OpenApiCostAdjustService costAdjustService;
+    private final SalesPromiseWriteService salesPromiseService;
 
     /** MES 工单完工入库 */
     @PostMapping("/inventory/inbound")
@@ -78,6 +82,17 @@ public class OpenApiWriteController {
     public Result<RequisitionWriteResponse> requisition(@RequestBody RequisitionWriteRequest req,
                                                         HttpServletRequest request) {
         return Result.ok(requisitionService.write(appKey(request), req, bodyHash(request)));
+    }
+
+    /**
+     * 销售承诺日回写（M28）：MES 交期承诺算出能交的日子后落到销售订单行。
+     * 只更 promised_date 一列，且不参与 MRP 需求日——需求日永远取客户要求日。
+     */
+    @PostMapping("/sales/promises")
+    @PreAuthorize("hasAuthority('SCOPE_sales:write')")
+    public Result<SalesPromiseWriteResponse> salesPromises(@RequestBody SalesPromiseWriteRequest req,
+                                                           HttpServletRequest request) {
+        return Result.ok(salesPromiseService.write(appKey(request), req, bodyHash(request)));
     }
 
     private String appKey(HttpServletRequest request) {

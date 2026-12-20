@@ -38,8 +38,14 @@ public class OpenSalesItemView {
     /** 未交量 = orderQty - deliveredQty */
     private BigDecimal openQty;
 
-    /** 需求日（行交期；为空时取订单日期） */
+    /** 需求日（行交期；为空时取订单日期）——MRP 的需求日，永远是客户要求日 */
     private LocalDate deliveryDate;
+
+    /**
+     * 已承诺的交付日（M28，MES 交期承诺回写）；为空表示尚未承诺。
+     * 只是对客户的答复依据，**不参与 MRP 需求日**。
+     */
+    private LocalDate promisedDate;
 
     /** 交期是否由订单日期兜底得来 */
     private Boolean dateFallback;

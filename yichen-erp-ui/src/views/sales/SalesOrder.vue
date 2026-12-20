@@ -27,6 +27,17 @@
           <span :class="{ 'date-fallback': !row.deliveryDate }">{{ row.deliveryDate || '—' }}</span>
         </template>
       </el-table-column>
+      <el-table-column label="承诺日" width="130">
+        <template #default="{ row }">
+          <template v-if="row.latestPromiseDate">
+            <span :class="{ 'promise-late': row.promiseLateCount > 0 }">{{ row.latestPromiseDate }}</span>
+            <el-tooltip v-if="row.promiseLateCount > 0" :content="`有 ${row.promiseLateCount} 行承诺晚于客户要求交期`">
+              <el-tag type="danger" size="small" effect="plain" style="margin-left: 4px">晚{{ row.promiseLateCount }}</el-tag>
+            </el-tooltip>
+          </template>
+          <span v-else class="date-fallback">未承诺</span>
+        </template>
+      </el-table-column>
       <el-table-column label="客户" min-width="140">
         <template #default="{ row }">{{ customerMap[row.customerId] || row.customerId }}</template>
       </el-table-column>
@@ -224,6 +235,17 @@
             <el-table-column label="交期" width="110" align="center">
               <template #default="{ row }">{{ row.deliveryDate || '—' }}</template>
             </el-table-column>
+            <el-table-column label="承诺日" width="128" align="center">
+              <template #default="{ row }">
+                <template v-if="row.promisedDate">
+                  <span :class="{ 'promise-late': isPromiseLate(row) }">{{ row.promisedDate }}</span>
+                  <el-tooltip v-if="isPromiseLate(row)" content="承诺日晚于客户要求交期">
+                    <el-tag type="danger" size="small" effect="plain" style="margin-left: 4px">晚</el-tag>
+                  </el-tooltip>
+                </template>
+                <span v-else class="date-fallback">未承诺</span>
+              </template>
+            </el-table-column>
             <el-table-column label="金额" width="104" align="right" class-name="amount">
               <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
             </el-table-column>
@@ -326,6 +348,7 @@ async function exportCsv() {
       { title: '单据号', value: row => row.docNo },
       { title: '订单日期', value: row => row.orderDate },
       { title: '交期', value: row => row.deliveryDate },
+      { title: '承诺日', value: row => row.latestPromiseDate },
       { title: '客户', value: row => customerMap.value[row.customerId!] || row.customerId },
       { title: '总金额', value: row => row.totalAmount ?? 0, digits: 2 },
       { title: '状态', value: row => STATUS_LABELS[row.status as string] || row.status },
@@ -423,6 +446,13 @@ async function handleDeleteRaw(row: SalesOrder) {
 
 const handleDelete = rowLocked<any>('delete', handleDeleteRaw)
 
+/** 承诺日晚于客户要求交期（要求日为空按订单日期比，与后端口径一致；yyyy-MM-dd 可安全比串） */
+function isPromiseLate(row: SalesItem) {
+  if (!row.promisedDate) return false
+  const request = row.deliveryDate || detail.value?.orderDate
+  return !!request && row.promisedDate > request
+}
+
 function today() {
   return new Date().toISOString().slice(0, 10)
 }
@@ -438,3 +468,11 @@ function onSizeChange(size: number) {
   load(1)
 }
 </script>
+
+<style scoped>
+/* 承诺拖延用警示色，色值取主题令牌，换肤时自动跟随 */
+.promise-late {
+  color: var(--el-color-danger);
+  font-weight: 600;
+}
+</style>

@@ -25,7 +25,9 @@ export const OPEN_SCOPES = [
   { value: 'inventory:read', label: '库存', desc: '库存台账与安全库存' },
   { value: 'purchase:read', label: '采购订单', desc: '采购订单头信息' },
   { value: 'sales:read', label: '销售订单', desc: '销售订单头信息' },
-  { value: 'inventory:write', label: '库存写操作', desc: '完工入库 / 领料出库（需幂等键）' }
+  { value: 'inventory:write', label: '库存写操作', desc: '完工入库 / 领料出库（需幂等键）' },
+  { value: 'purchase:write', label: '采购写操作', desc: 'MES 净需求推送请购单（需幂等键）' },
+  { value: 'sales:write', label: '销售写操作', desc: 'MES 交期承诺回写承诺日（需幂等键）' }
 ]
 
 export function listOpenApps() {

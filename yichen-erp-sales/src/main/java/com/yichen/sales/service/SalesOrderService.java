@@ -26,8 +26,10 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -54,7 +56,46 @@ public class SalesOrderService {
             wrapper.eq(SalesOrder::getStatus, status);
         }
         wrapper.orderByDesc(SalesOrder::getCreatedTime);
-        return orderMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        IPage<SalesOrder> page = orderMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        fillPromises(page.getRecords());
+        return page;
+    }
+
+    /**
+     * 回填承诺日展示字段（M28）：一次 in 查询算完，避免每行再查明细。
+     *
+     * <p>口径：{@code latestPromiseDate} 取明细已承诺行里最晚的一天（全未承诺则为 null），
+     * {@code promiseLateCount} 数「承诺日晚于客户要求日」的行数——要求日为空按订单日期比，
+     * 与 open-items 的兜底一致。只做展示，不改任何落库字段。
+     */
+    private void fillPromises(List<SalesOrder> orders) {
+        if (orders == null || orders.isEmpty()) {
+            return;
+        }
+        List<Long> orderIds = orders.stream().map(SalesOrder::getId).toList();
+        List<SalesOrderItem> items = itemMapper.selectList(new LambdaQueryWrapper<SalesOrderItem>()
+                .in(SalesOrderItem::getOrderId, orderIds));
+        Map<Long, LocalDate> latest = new HashMap<>();
+        Map<Long, Integer> lateCount = new HashMap<>();
+        Map<Long, LocalDate> orderDate = new HashMap<>();
+        for (SalesOrder o : orders) {
+            orderDate.put(o.getId(), o.getOrderDate());
+        }
+        for (SalesOrderItem it : items) {
+            if (it.getPromisedDate() == null) {
+                continue;
+            }
+            latest.merge(it.getOrderId(), it.getPromisedDate(),
+                    (a, b) -> a.isAfter(b) ? a : b);
+            LocalDate request = it.getDeliveryDate() != null ? it.getDeliveryDate() : orderDate.get(it.getOrderId());
+            if (request != null && it.getPromisedDate().isAfter(request)) {
+                lateCount.merge(it.getOrderId(), 1, Integer::sum);
+            }
+        }
+        for (SalesOrder o : orders) {
+            o.setLatestPromiseDate(latest.get(o.getId()));
+            o.setPromiseLateCount(lateCount.getOrDefault(o.getId(), 0));
+        }
     }
 
     public SalesOrderResponse detail(Long id) {

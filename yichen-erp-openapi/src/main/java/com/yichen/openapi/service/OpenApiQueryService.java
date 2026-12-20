@@ -303,6 +303,7 @@ public class OpenApiQueryService {
             v.setOpenQty(item.getQuantity().subtract(v.getDeliveredQty()));
             v.setDeliveryDate(needDate);
             v.setDateFallback(fallback);
+            v.setPromisedDate(item.getPromisedDate());
             v.setCustomerCode(customer == null ? null : customer.getCode());
             v.setCustomerName(customer == null ? null : customer.getName());
             v.setPrice(item.getPrice());
