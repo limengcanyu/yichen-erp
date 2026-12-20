@@ -22,12 +22,28 @@ spring:
 mybatis-plus:
   configuration:
     map-underscore-to-camel-case: true
-    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+    # 不用 StdOutImpl：它会绕过日志框架直接打 stdout，Flowable 引擎的轮询 SQL 会被刷屏。
+    # 开发期想看 SQL 加启动参数：--logging.level.com.yichen.<模块>.mapper=DEBUG
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
   global-config:
     db-config:
       logic-delete-field: deleted
       logic-delete-value: true
       logic-not-delete-value: false
+
+flowable:
+  # 表结构由引擎自建（39 张 ACT_*，不归 Flyway，见 docs/approval-workflow-design.md §4.3）
+  database-schema-update: true
+  # 不用定时器/异步任务（审批链只有 userTask），关掉避免每 10 秒空转轮询 ACT_RU_JOB
+  async-executor-activate: false
+  # 流程定义全部由代码动态生成并部署，不读 classpath:processes/
+  check-process-definitions: false
+
+logging:
+  level:
+    root: INFO
+    # Flowable 引擎内部日志在 INFO 下过多，只保留告警以上
+    org.flowable: WARN
 
 yichen:
   jwt:

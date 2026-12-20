@@ -63,23 +63,24 @@ v1 主张自研 4 张表实现线性审批，理由是不用为一条线引入 B
 
 | 验证项 | 结果 |
 |--------|------|
-| Flowable 7.0 在 **PostgreSQL 18** 上自建库表 | ✅ 自建 **39 张** `ACT_*` 表，方言检测无异常 |
+| Flowable 7.0 在 **PostgreSQL 18** 上自建库表 | ✅ 自建 **39 张** `ACT_*` + **8 张** `flw_*`（event registry），共 47 张 |
 | 动态生成 BPMN → 部署 → 启动 → 两级 `userTask` 流转 | ✅ 按 `candidateGroups` 查到待办，`businessKey` 可回溯 |
 | 多租户隔离 | ✅ `taskTenantId("2")` 查不到租户 1 的任务 |
 | 驳回 | ✅ `deleteProcessInstance(pid, reason)` 后历史实例保留，`deleteReason` 可读 |
-| Spring Boot 3.2.5 上下文共存（MyBatis-Plus + Security + Flyway） | ✅ 同一库内 39 张 `ACT_*` + 51 张业务表共存，`/actuator/health` UP、`/doc.html` 200 |
+| Spring Boot 3.2.5 上下文共存（MyBatis-Plus + Security + Flyway） | ✅ 同一库内 47 张 Flowable 表 + 51 张业务表共存，`/actuator/health` UP、`/doc.html` 200 |
 | 可执行 jar 体积 | ⚠️ 59.5 MB → **71.8 MB**（+12 MB） |
 
-**实测发现的两个必须记住的坑**：
+**实测发现的三个必须记住的坑**：
 
 - **流程定义要按租户部署**。部署时不带 `tenantId`，`startProcessInstanceByKeyAndTenantId(key, bizKey, "1")` 直接报 `Process definition ... was not found`。所以每个租户首次用到某条规则时要部署一份（§5.3）。
-- **Flowable 的 async executor 每 10 秒轮询 `ACT_RU_JOB`**，而这些 SQL 走了 `mybatis-plus.configuration.log-impl: StdOutImpl`，日志被刷屏。必须把日志实现改成 `Slf4jImpl` 并把 Flowable 包日志压到 WARN（§13 第 1 步）。
+- **Flowable 的 async executor 每 10 秒轮询 `ACT_RU_JOB`**，而这些 SQL 走了 `mybatis-plus.configuration.log-impl: StdOutImpl`，日志被刷屏。解法不是只压日志级别，而是**两件事一起做**：`async-executor-activate: false`（审批链只有 `userTask`，没有定时器/异步任务，执行器纯属空转）+ `log-impl: Slf4jImpl`。实测后启动日志 97 行、`ACT_RU_JOB` 出现 **0 次**。
+- **Flowable 7 还有一套 `flw_*` 表（event registry），不是 `ACT_*`**。它用 **Liquibase** 建表，changelog 表叫 `flw_ev_databasechangelog`。测试基类若按"非 `act_` 前缀就 TRUNCATE"清理，会清掉这张 changelog 表却留下 `flw_event_deployment` 等实体表；第二个 Spring 上下文初始化时 Liquibase 重放 changeset 1，报 `relation "flw_event_deployment" already exists`，**表现为 32 个测试类集体 error**（M30 步骤 1 实测踩到）。清理规则必须是 `act_ / flw_ / databasechangelog` 三个前缀全排除。
 
 ### 3.4 引入后要接受的三项成本
 
-1. **39 张 `ACT_*` 表不归 Flyway 管**：`flowable.database-schema-update=true`，由引擎自建自升级。这是「表结构只走 Flyway」原则的**唯一例外**，理由写在 §4.3。
-2. **jar 大 12 MB**、启动多约 3 秒、内存多约 60 MB（引擎缓存 + async executor）。
-3. **既有 201 个测试的上下文变重**：每个 `@SpringBootTest` 都会初始化 Flowable 引擎。测试基类要处理 `ACT_*` 表与引擎缓存（§11.2）。
+1. **47 张 Flowable 表不归 Flyway 管**（39 `ACT_*` + 8 `flw_*`）：`flowable.database-schema-update=true`，由引擎自建自升级。这是「表结构只走 Flyway」原则的**唯一例外**，理由写在 §4.3。
+2. **jar 大 8.5 MB**（59.5 → 68 MB）、启动多约 3 秒；关掉 async executor 后没有额外常驻线程与轮询开销。
+3. **既有 200 个测试的上下文变重**：每个 `@SpringBootTest` 都会初始化 Flowable 引擎。测试基类要排除 `act_ / flw_ / databasechangelog` 三类表（§11.2）。实测全量 200 例仍全绿。
 
 ---
 
@@ -144,11 +145,13 @@ v1 的 `sys_approval_instance` / `sys_approval_task` 全部取消——实例、
 
 **为什么不用 `ACT_HI_COMMENT` 存业务意见**：Flowable 的 comment 挂 task，正是"这一步的意见"，语义对得上，且它随流程历史一起保留。
 
-### 4.3 `ACT_*` 表交给引擎自管（原则的唯一例外）
+### 4.3 Flowable 的表交给引擎自管（原则的唯一例外）
 
-`flowable.database-schema-update=true`，39 张表由引擎初始化与升级，**不进 Flyway**。
+`flowable.database-schema-update=true`，**47 张表**（39 张 `ACT_*` 流程引擎 + 8 张 `flw_*` event registry）由引擎初始化与升级，**不进 Flyway**。
 
-理由：`ACT_*` 是第三方引擎的私有 schema，不是我们的业务表，它的版本与 Flowable jar 版本强绑定。硬把它抄进 Flyway，等于每次升级 Flowable 都要人工比对 39 张表的 DDL 差异——这份维护成本换不来任何可追溯性（Flowable 自己的 `ACT_GE_PROPERTY.schema.version` 已经记录了版本）。
+`flw_*` 这一组容易被忽略：Flowable 7 把 event registry 做成独立引擎，表前缀不是 `ACT_`，且**用 Liquibase 建表**（自带 `flw_ev_databasechangelog`）。我们不用 BPMN 的消息/信号事件，这套表用不到，但 `flowable-spring-boot-starter-process` 会无条件初始化它；关不掉也不值得为它引依赖排除（一旦排除，将来要用事件就又要加回来）。记进踩坑清单即可。
+
+理由：这些都是第三方引擎的私有 schema，不是我们的业务表，版本与 Flowable jar 强绑定。硬抄进 Flyway，等于每次升级 Flowable 都要人工比对 47 张表的 DDL 差异——这份维护成本换不来任何可追溯性（Flowable 自己的 `ACT_GE_PROPERTY.schema.version` 已记录版本）。
 
 这条要写进 `AGENTS.md` 的原则段作为**明确例外**，并注明：**除 `ACT_` 前缀外，任何新表一律走 Flyway**。
 
@@ -346,7 +349,8 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 - **C16 规则最多 5 步、金额区间左闭右开**：超过 5 步报 10001。用限制卡住设计缺陷，不靠"相信用户会配得合理"。
 - **C17 无金额单据只能配无金额门槛的规则**：出库/盘点/调拨/状态转移金额恒 0，配「≥5000 要审」永不生效；要么配 `min=0, max=NULL` 全量审，要么不配。规则页要有提示文案。
 - **C18 流程定义按租户部署且幂等**：实测不带 `tenantId` 部署会导致启动时报定义不存在。
-- **C19 `ACT_*` 表不归 Flyway**：`database-schema-update=true`，写进 `AGENTS.md` 作为原则的唯一例外。
+- **C19 Flowable 的表不归 Flyway**：`database-schema-update=true`，47 张（`act_` + `flw_`）由引擎自管，写进 `AGENTS.md` 作为原则的唯一例外。
+- **C20 关掉 async executor**：`flowable.async-executor-activate=false`。审批链只有 `userTask`，没有定时器/异步任务，开着只是每 10 秒空转轮询 `ACT_RU_JOB`。将来要用边界定时器或异步 service task 时再打开。
 
 ---
 
@@ -385,7 +389,8 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 
 `PostgresIntegrationTest` 是 static 单例容器 + `@BeforeEach` TRUNCATE 所有非 KEEP 表。引入 Flowable 后：
 
-1. **`ACT_*` 表加进 KEEP 不清**：清空它们会让引擎内存里的流程定义缓存与库不一致（缓存认为已部署，库里没有），表现为"测试 A 通过、测试 B 报定义不存在"。
+1. **`ACT_*` / `flw_*` 表加进 KEEP 不清**：清空它们会让引擎内存里的流程定义缓存与库不一致（缓存认为已部署，库里没有），表现为"测试 A 通过、测试 B 报定义不存在"。
+   **更要命的**：`flw_*` 那 8 张表由 Liquibase 建，changelog 表是 `flw_ev_databasechangelog`。如果只排除 `act_` 前缀，这张 changelog 表会被清掉而 `flw_event_deployment` 等实体表还在，第二个 Spring 上下文重放 changeset 直接报 `relation "flw_event_deployment" already exists`，**32 个测试类集体 error**。排除规则：`act_` / `flw_` / `databasechangelog` 三前缀。
 2. **测试内每次用唯一流程 key**（key 后缀加随机串，或直接部署到独立租户 id）：保证用例之间不共享流程定义，避免"上一条用例部署的 key 让这条用例走了缓存"。
 
 另外每个 `@SpringBootTest` 会初始化 Flowable 引擎，全量 201 例的耗时预计增加 60–120 秒，可接受但要预期。
@@ -394,7 +399,7 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 
 ## 12. 自审
 
-**Q1 为什么 v1 主张自研、现在改主意**：v1 的顾虑（39 张表、多租户两套体系、日志与体积）都是真的，但它们都是**一次性成本**；而"将来要做复杂审批"是**持续收益**。实测证明这些成本都能压住（§3.3/3.4），所以选收益。
+**Q1 为什么 v1 主张自研、现在改主意**：v1 的顾虑（47 张表、多租户两套体系、日志与体积）都是真的，但它们都是**一次性成本**；而"将来要做复杂审批"是**持续收益**。实测证明这些成本都能压住（§3.3/3.4），所以选收益。
 
 **Q2 引入 Flowable 会不会让简单的事变复杂**：会，但复杂度被关在 `workflow` 模块内。业务侧只看到 `ApprovalEngine.start/approve/reject/cancel` 四个方法，与 v1 完全一致；规则配置界面也一致。**用户不会看到 BPMN，也不会看到 ACT_ 表**。
 
@@ -430,7 +435,7 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 
 | 步骤 | 内容 |
 |------|------|
-| 1 | 日志降噪（`StdOutImpl → Slf4jImpl` + `org.flowable` 压 WARN），确认既有 201 例不受影响 |
+| 1 | ~~日志降噪~~ **已完成**：`StdOutImpl → Slf4jImpl`、关 async executor、`org.flowable` 压 WARN；测试基类排除 `act_/flw_/databasechangelog`；既有 200 例全绿，真机启动日志 97 行、`ACT_RU_JOB` 0 次 |
 | 2 | V41 建 3 张表 + 权限种子 `sys:approval`（id 先查真库 max，`WHERE NOT EXISTS` 兜重）+ 菜单 |
 | 3 | `common.spi.ApprovalCallback` + Registry；`workflow` 模块：实体/Mapper/`ApprovalEngine`（规则 CRUD、BPMN 生成与部署、start/approve/reject/cancel、待办与历史查询） |
 | 4 | 9 类单据接入；M15 调用方改 `markApproved`；`RoleService.delete` 加引用校验 |
@@ -440,7 +445,7 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 | 8 | 浏览器回归（规则 CRUD、待办通过/驳回、跳转、红点） |
 | 9 | 文档：`AGENTS.md`（工作流不再是空壳、`ACT_*` 例外、日志口径、踩坑）、`progress-log.md`、本文件 §15、截图 |
 
-**风险最高的四处**：① M15 自动放行被误拦（Q10）；② 10 个既有 `approve` 入口语义被改坏（出库扣库存、入库记账、发票联动）；③ 流程定义部署与事务的配合（部署失败要让整个提交回滚）；④ 测试基类清空 `ACT_*` 导致的缓存不一致。
+**风险最高的四处**：① M15 自动放行被误拦（Q10）；② 10 个既有 `approve` 入口语义被改坏（出库扣库存、入库记账、发票联动）；③ 流程定义部署与事务的配合（部署失败要让整个提交回滚）；④ 测试基类清空 `flw_*` 与 Liquibase changelog 导致的 schema 重建失败（步骤 1 已踩到并修好）。
 
 ---
 

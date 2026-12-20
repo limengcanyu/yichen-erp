@@ -15,6 +15,7 @@
 2. **多租户隔离**——所有业务表带 `tenant_id`，由 MyBatis-Plus 租户拦截器自动拼接条件，业务代码**不要**手写 tenant_id 条件。
 3. **金额一律 `BigDecimal` / `DECIMAL(18,4)`，绝对禁止 `double`/`float`**。
 4. **表结构变更只走 Flyway**（`yichen-erp-admin/src/main/resources/db/migration/`），禁止手动改库。
+   **唯一例外**：Flowable 引擎自己的 47 张表（`act_` 39 张 + `flw_` 8 张）由引擎 `database-schema-update=true` 自建自升级，不进 Flyway（理由见 `docs/approval-workflow-design.md` §4.3）。除这两个前缀外，任何新表一律写迁移脚本。
 5. **设计对标主流**：对象、术语、单据语义对齐 SAP / Oracle / 用友 / 金蝶 / Odoo（映射表见姊妹项目 `yichen-mes/docs/benchmark-alignment.md`），只对齐中小企业的核心流程，不追功能广度与配置化；
 6. **所有业务实体继承 `BaseEntity`**（id 雪花、tenant_id、version 乐观锁、审计字段、deleted 逻辑删除）。
 
@@ -24,7 +25,7 @@
 |----|------|------|
 | 后端 | Spring Boot + Spring Security + JWT(jjwt) | 3.2.5 |
 | ORM | MyBatis-Plus | 3.5.5（不要升级到 3.5.17+，见踩坑） |
-| 工作流 | Flowable（规划中，未引入） | - |
+| 工作流 | Flowable（引入中：引擎已接、审批流 M30 待实现） | 7.0.0 |
 | 数据库 | PostgreSQL | 18（alpine） |
 | 缓存 | Redis | 7 |
 | 文件存储 | MinIO（compose 已配置，镜像未拉取） | - |
@@ -40,7 +41,7 @@ yichen-erp/
 ├── yichen-erp-common/         # Result/ErrorCode/BusinessException/BaseEntity
 ├── yichen-erp-framework/      # JWT、Security 配置、MyBatis-Plus 配置、多租户、全局异常
 ├── yichen-erp-system/         # 平台底座：认证、用户、角色权限、组织
-├── yichen-erp-workflow/       # 工作流（空壳，预留）
+├── yichen-erp-workflow/       # 工作流：Flowable 7.0 引擎已接入，M30 审批流实现中
 ├── yichen-erp-base/           # 基础资料：物料/客户/供应商（下一阶段）
 ├── yichen-erp-purchase/       # 采购
 ├── yichen-erp-sales/          # 销售
@@ -125,6 +126,10 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 17. **逻辑删除会让「当天单号最大值」回退，下一张单直接撞唯一索引**：`BaseMapper` 查询带 `deleted = false`，删掉当天最后一张 `PR` 后 `max(doc_no)` 又指回上一条，而 `uk_pur_requisition_doc_no` 不区分 `deleted`，insert 直接 `DuplicateKeyException`（M11-D 加「驳回单可删」后第一次踩到）。单号生成必须走自定义 `@Select`（如 `PurchaseRequisitionMapper.selectMaxDocNoIncludeDeleted`）把已删行算进去；其它按 max 生成的单据（PO/MI/MO…）同样有此隐患，改到哪张查哪张
 18. **作废（关闭）与删除是两个层次，别混着放开**：`close` 放开到 `SUBMITTED/APPROVED/CONVERTED`，`delete` 只放开到 `DRAFT/REJECTED`——已提交的单据必须在台账里留痕，否则审计追不到。状态守卫的报错文案要按状态分开写（草稿请直接删除 / 已关闭请勿重复），统一一句「不允许关闭」会让用户没法处理
 19. **开放平台 GET 的 query 值在签名串里要 URL 编码（逗号 → `%2C`）**：`OpenApiSignatureFilter.canonicalQuery` 对 key/value 做 `URLEncoder.encode` 后按 key 排序。手工脚本调 `docNos=A,B` 若传裸逗号，服务端按 `docNos=A%2CB` 算签名，必然 401「签名不匹配」——先怀疑编码，别急着换密钥。MES 客户端 `ErpOpenApiClient.canonicalQuery` 已自动编码
+20. **`mybatis-plus.log-impl` 不能用 `StdOutImpl`**（M30 起已改 `Slf4jImpl`）：`StdOutImpl` 绕过日志框架直接打 stdout，任何走 MyBatis 的东西都会被看见——Flowable 的 async executor 每 10 秒轮询 `ACT_RU_JOB`，直接把启动日志刷成几万行。开发期要看 SQL 用 `--logging.level.com.yichen.<模块>.mapper=DEBUG`，不要改回 `StdOutImpl`
+21. **Flowable 7 的表不止 `ACT_*`，还有 8 张 `flw_*`（event registry），且它们是 Liquibase 建的**：changelog 表叫 `flw_ev_databasechangelog`。集成测试基类清表时若只排除 `act_` 前缀，会清掉 changelog 却留下 `flw_event_deployment` 等实体表，第二个 Spring 上下文重放 changeset 报 `relation "flw_event_deployment" already exists`，**表现为几十个测试类集体 error**。排除规则：`act_ / flw_ / databasechangelog` 三前缀
+22. **Flowable 的流程定义必须按租户部署**：`repositoryService.createDeployment().tenantId(String.valueOf(tenantId))`，少了它 `startProcessInstanceByKeyAndTenantId(key, bizKey, tenantId)` 直接报 `Process definition with key ... and tenantId ... was not found`（spike 第一轮 3 例挂 2 例就是这个）
+23. **审批链不需要 async executor**：`flowable.async-executor-activate=false`。只有 `userTask` 的流程开了它纯属每 10 秒空转查一次 `ACT_RU_JOB`；将来要用边界定时器/异步 service task 再打开
 
 ## 7. 当前进度（2026-12-20）
 
@@ -138,7 +143,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：201 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡；M28 新增 `SalesPromiseWriteTest` 13 例、M29 新增 `SalesPromiseAttainmentTest` 14 例）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：201 个后端 `@Test`（surefire 实际执行 200 例，1 个注解未计入执行数）（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡；M28 新增 `SalesPromiseWriteTest` 13 例、M29 新增 `SalesPromiseAttainmentTest` 14 例）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **销售承诺日回写（M28，V39）**：MES 算出的交期承诺日要能落到 ERP——`sales_order_item` 加 `promised_date DATE`（V39 + `idx_so_item_promised`），新增 `POST /api/v1/open/v1/sales/promises`（`SCOPE_sales:write`，写入方是 MES）。四条口径：① **承诺日与客户要求日并存**，写承诺只改 `promised_date`、绝不动 `delivery_date`（改要求日是商务动作，承诺日是计划动作）；② **承诺日不参与 MRP 需求日**，否则「承诺一次就把需求往后推一次」，缺口会被自己的承诺抹平；③ **只接受 `APPROVED` 单、拒过去日期、拒已交完行**，批量 ≤50 且全成功或全失败（这是一次页面操作，不是跨系统对账批次），幂等键由 MES 生成（`MES-PROMISE-<分钟>-<内容指纹>`）；④ 写回走「只带 `id + version + promisedDate` 的 patch + `updateById`」，靠乐观锁兜并发，更新 0 行报 `30002`「已被他人修改」。读侧：`open-items` 增 `promisedDate`（该接口是手写映射，**加字段必须显式 set，不会自动透出**）；销售订单列表加 `latestPromiseDate` / `promiseLateCount`（`@TableField(exist=false)` + 一次 `in` 批量回填，不做 N+1）、页面加「承诺日」列（拖延标「晚 N」）、详情明细列与 CSV 列。`ALLOWED_SCOPES` 同批补了此前漏登记的 `purchase:write`。设计见 `yichen-mes/docs/sales-promise-writeback-design.md`
 
@@ -155,7 +160,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → `materialCostAmount`（M22-A 工单材料成本总额，按数量折单价）→ 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
 
-**空壳或未做**：`yichen-erp-workflow`（Flowable 未引入）、税务电子发票对接。
+**空壳或未做**：`yichen-erp-workflow`（Flowable 引擎已接、审批流尚未实现）、税务电子发票对接。
 
 **阶段明细**：每次改动的范围、验收口径与踩坑已拆到 `docs/progress-log.md`，需要追溯时再查。
 

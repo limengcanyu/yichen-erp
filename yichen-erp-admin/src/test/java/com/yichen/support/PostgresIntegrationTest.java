@@ -75,9 +75,19 @@ public abstract class PostgresIntegrationTest {
                 "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename",
                 String.class);
         for (String table : tables) {
-            if (!KEEP_TABLES.contains(table)) {
-                jdbc.execute("TRUNCATE TABLE " + table + " CASCADE");
+            if (KEEP_TABLES.contains(table)) {
+                continue;
             }
+            // Flowable 管理的表一律不清：引擎在 JVM 内缓存了已部署的流程定义，清空 ACT_RE_PROCDEF /
+            // ACT_GE_BYTEARRAY 会让缓存与库不一致（表现为"上一条用例能启动、这条报定义不存在"）。
+            // 且 Flowable 用 Liquibase 建表，它自己的 changelog 表（act_databasechangelog /
+            // flw_ev_databasechangelog）一旦被清而表还在，第二个 Spring 上下文重建 schema 会报
+            // "relation flw_event_deployment already exists"（M30 实测踩到）。
+            // 用例之间用唯一流程 key 隔离，不靠清表。见 docs/approval-workflow-design.md §11.2
+            if (table.startsWith("act_") || table.startsWith("flw_") || table.startsWith("databasechangelog")) {
+                continue;
+            }
+            jdbc.execute("TRUNCATE TABLE " + table + " CASCADE");
         }
     }
 }
