@@ -17,6 +17,11 @@
             <groupId>com.yichen</groupId>
             <artifactId>yichen-erp-common</artifactId>
         </dependency>
+        <!-- 需要 TenantContext（按租户部署流程定义）与 SecurityContext（审批人身份） -->
+        <dependency>
+            <groupId>com.yichen</groupId>
+            <artifactId>yichen-erp-framework</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot3-starter</artifactId>

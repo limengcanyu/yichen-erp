@@ -25,7 +25,7 @@
 |----|------|------|
 | 后端 | Spring Boot + Spring Security + JWT(jjwt) | 3.2.5 |
 | ORM | MyBatis-Plus | 3.5.5（不要升级到 3.5.17+，见踩坑） |
-| 工作流 | Flowable（引入中：引擎已接、审批流 M30 待实现） | 7.0.0 |
+| 工作流 | Flowable（引擎执行 + 自建规则层；M30 引擎核心已交付，单据接入中） | 7.0.0 |
 | 数据库 | PostgreSQL | 18（alpine） |
 | 缓存 | Redis | 7 |
 | 文件存储 | MinIO（compose 已配置，镜像未拉取） | - |
@@ -41,7 +41,7 @@ yichen-erp/
 ├── yichen-erp-common/         # Result/ErrorCode/BusinessException/BaseEntity
 ├── yichen-erp-framework/      # JWT、Security 配置、MyBatis-Plus 配置、多租户、全局异常
 ├── yichen-erp-system/         # 平台底座：认证、用户、角色权限、组织
-├── yichen-erp-workflow/       # 工作流：Flowable 7.0 引擎已接入，M30 审批流实现中
+├── yichen-erp-workflow/       # 工作流：Flowable 执行引擎 + 审批规则/实例桥接（M30 进行中）
 ├── yichen-erp-base/           # 基础资料：物料/客户/供应商（下一阶段）
 ├── yichen-erp-purchase/       # 采购
 ├── yichen-erp-sales/          # 销售
@@ -132,6 +132,9 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 23. **审批链不需要 async executor**：`flowable.async-executor-activate=false`。只有 `userTask` 的流程开了它纯属每 10 秒空转查一次 `ACT_RU_JOB`；将来要用边界定时器/异步 service task 再打开
 24. **唯一索引只能挡「索引键完全相同」，挡不住「业务上的区间重叠」**：M30 审批规则索引是 `(tenant_id, biz_type, source, min_amount, COALESCE(max_amount, 999999999999.9999), priority)`。实测：两条完全相同的 `[0, NULL)` 会被拒；但 `[0, NULL)` 和 `[5000, NULL)` **都能插进去**（`min_amount` 不同 → 键不同），而它们对一笔 8000 元的单会同时命中。凡是「区间/范围」类配置（价格阶梯、金额门槛、折扣区间），唯一索引只作并发兜底，**重叠必须应用层校验**：`max(a.min, b.min) < min(a.max, b.max)`，NULL 当 +∞
 25. **`sys_approval_link` 的「一单只能有一个在途流程」靠部分唯一索引，不能靠先查后插**：`(tenant_id, biz_type, biz_id) WHERE status='RUNNING' AND deleted=FALSE`。Flowable 只知道流程实例，不知道「哪个业务单已经开始审批」，`businessKey` 上的查询在并发下两个请求会同时通过检查
+26. **本机 Java 25 上 Mockito 的 inline mock 会连 Spring 上下文一起弄挂**：`@MockBean ApprovalCallbackRegistry` 直接报 `Mockito cannot mock this class ... Could not modify all classes [class java.lang.Object, ...]`，17 个用例全部 error 且看不出根因（外层只有 `ApplicationContext failure threshold exceeded`）。要记记录型依赖时用 `@TestConfiguration` + 一个真实现记录类，别跟 Mockito 较劲
+27. **`sys_role` 不在租户忽略清单里**：`sys_user_role` / `sys_role_permission` 在，`sys_role` 不在，所以 `SysRoleMapper.selectById` 会被拼上 `tenant_id = ?`。测试里造角色必须写 `tenant_id=1`（V2 种子的 ADMIN 就是 1），写 0 会让「角色存在但查不到」，表现为规则保存时报「第 N 步的角色不存在」
+28. **测试里不能用真机的雪花 id**：`@SpringBootTest` 跑的是 Testcontainers 空库，admin 用户 id 每次建库都不同、业务角色（WAREHOUSE 等）根本不存在。要用 `SELECT id FROM sys_user WHERE username='admin'` 现查，角色自己造（幂等 `INSERT ... WHERE NOT EXISTS`）；`sys_role` 在 KEEP 清单里，跨用例不会清
 
 ## 7. 当前进度（2026-12-20）
 
@@ -145,7 +148,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：201 个后端 `@Test`（surefire 实际执行 200 例，1 个注解未计入执行数）（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡；M28 新增 `SalesPromiseWriteTest` 13 例、M29 新增 `SalesPromiseAttainmentTest` 14 例）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：218 个后端 `@Test`（surefire 实际执行 217 例，1 个注解未计入执行数）（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡；M28 新增 `SalesPromiseWriteTest` 13 例、M29 新增 `SalesPromiseAttainmentTest` 14 例、M30 步骤 3 新增 `ApprovalEngineTest` 17 例）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **销售承诺日回写（M28，V39）**：MES 算出的交期承诺日要能落到 ERP——`sales_order_item` 加 `promised_date DATE`（V39 + `idx_so_item_promised`），新增 `POST /api/v1/open/v1/sales/promises`（`SCOPE_sales:write`，写入方是 MES）。四条口径：① **承诺日与客户要求日并存**，写承诺只改 `promised_date`、绝不动 `delivery_date`（改要求日是商务动作，承诺日是计划动作）；② **承诺日不参与 MRP 需求日**，否则「承诺一次就把需求往后推一次」，缺口会被自己的承诺抹平；③ **只接受 `APPROVED` 单、拒过去日期、拒已交完行**，批量 ≤50 且全成功或全失败（这是一次页面操作，不是跨系统对账批次），幂等键由 MES 生成（`MES-PROMISE-<分钟>-<内容指纹>`）；④ 写回走「只带 `id + version + promisedDate` 的 patch + `updateById`」，靠乐观锁兜并发，更新 0 行报 `30002`「已被他人修改」。读侧：`open-items` 增 `promisedDate`（该接口是手写映射，**加字段必须显式 set，不会自动透出**）；销售订单列表加 `latestPromiseDate` / `promiseLateCount`（`@TableField(exist=false)` + 一次 `in` 批量回填，不做 N+1）、页面加「承诺日」列（拖延标「晚 N」）、详情明细列与 CSV 列。`ALLOWED_SCOPES` 同批补了此前漏登记的 `purchase:write`。设计见 `yichen-mes/docs/sales-promise-writeback-design.md`
 
@@ -162,7 +165,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → `materialCostAmount`（M22-A 工单材料成本总额，按数量折单价）→ 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
 
-**空壳或未做**：`yichen-erp-workflow`（Flowable 引擎已接、审批流尚未实现）、税务电子发票对接。
+**空壳或未做**：税务电子发票对接。（`yichen-erp-workflow` 已不再是空壳：M30 引擎核心已交付，剩 9 类单据接入与前端）
 
 **阶段明细**：每次改动的范围、验收口径与踩坑已拆到 `docs/progress-log.md`，需要追溯时再查。
 

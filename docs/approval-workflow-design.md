@@ -449,7 +449,7 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 |------|------|
 | 1 | ~~日志降噪~~ **已完成**：`StdOutImpl → Slf4jImpl`、关 async executor、`org.flowable` 压 WARN；测试基类排除 `act_/flw_/databasechangelog`；既有 200 例全绿，真机启动日志 97 行、`ACT_RU_JOB` 0 次 |
 | 2 | ~~V41 建 3 张表 + 权限种子~~ **已完成**：3 张表 + 表达式唯一索引 + 权限 `sys:approval`(id=129) + 菜单（挂系统管理 sort 6）+ ADMIN 授权；真库迁移成功，索引行为已实测（见 §4.1） |
-| 3 | `common.spi.ApprovalCallback` + Registry；`workflow` 模块：实体/Mapper/`ApprovalEngine`（规则 CRUD、BPMN 生成与部署、start/approve/reject/cancel、待办与历史查询） |
+| 3 | ~~引擎核心~~ **已完成**：`common.spi.ApprovalCallback`/`ApprovalBizType`/`ApprovalRolePort`/`UserDisplayPort`/`ApprovalRoleUsagePort`；`workflow` 模块实体 3 张 + Mapper + `ApprovalRuleService`（CRUD、重叠校验、匹配排序）+ `ApprovalEngine`（按租户部署 BPMN、start/approve/reject/cancel、待办、历史留痕）+ 两个 Controller；`ApprovalEngineTest` 17 例全绿（见 §15） |
 | 4 | 9 类单据接入；M15 调用方改 `markApproved`；`RoleService.delete` 加引用校验 |
 | 5 | 前端：规则页、待办箱、单据详情审批记录、顶栏红点、列表审批列 |
 | 6 | 测试 24 例 + 测试基类 KEEP `ACT_*` + 既有全量回归 |
@@ -463,4 +463,65 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 
 ## 15. 验收记录
 
-（开发完成后填写）
+### 15.1 步骤 3：引擎核心（2026-12-20）
+
+**新增文件（20 个）**
+
+| 模块 | 文件 | 作用 |
+|------|------|------|
+| common | `spi/ApprovalCallback` | 单据侧落地回调（`onApproved`/`onRejected`），由业务模块实现 |
+| common | `spi/ApprovalBizType` | 8 类单据类型 + 来源常量，业务与 workflow 共用，避免业务模块为了常量依赖 workflow |
+| common | `spi/ApprovalRolePort` | 角色只读需求（用户角色、按 id 取、全量） |
+| common | `spi/RoleRef` | 角色的最小视图（id/code/name） |
+| common | `spi/UserDisplayPort` | 用户显示名（提交人/审批人姓名快照） |
+| common | `spi/ApprovalRoleUsagePort` | 「这个角色还被哪些规则当审批人」，删角色前拦一道 |
+| system | `service/impl/ApprovalRolePortImpl` | 用 `SysRoleMapper`/`SysUserRoleMapper` 实现角色视图 |
+| system | `service/impl/UserDisplayPortImpl` | 姓名优先、退回登录名 |
+| workflow | `entity/SysApprovalRule`/`SysApprovalStep`/`SysApprovalLink` | 对齐 V41 三张表 |
+| workflow | `mapper/SysApprovalRuleMapper` 等 3 个 | MyBatis-Plus BaseMapper |
+| workflow | `support/BpmnBuilder` | 拼极简 BPMN（start → userTask×N → end），XML 特殊字符转义 |
+| workflow | `support/ApprovalCallbackRegistry` | bizType → 回调；重复注册直接启动失败 |
+| workflow | `support/ApprovalSupport` | 单据类型 → 中文名 / 审批权限码 / 流程定义 key（FNV-1a 折叠步骤链） |
+| workflow | `service/ApprovalRuleService` + impl | CRUD、区间重叠校验、匹配排序、步骤整体替换 |
+| workflow | `service/ApprovalEngine` + impl | start/approve/reject/cancel、待办、留痕 |
+| workflow | `service/impl/ApprovalRoleUsagePortImpl` | 按 roleId 反查规则 |
+| workflow | `controller/ApprovalRuleController` | `/api/v1/workflow/rules`（`sys:approval`）+ `/options` |
+| workflow | `controller/ApprovalController` | `/api/v1/workflow/todo`、`/{bizType}/{bizId}/state|approve|reject` |
+| workflow | `dto/TodoTaskView`/`ApprovalRecordView`/`ApprovalStateView`/`ApprovalRuleRequest` | 展示与请求 DTO |
+
+**改动**：`yichen-erp-workflow/pom.xml` 加 `yichen-erp-framework`（`TenantContext` + 传递的 `spring-boot-starter-web`）。
+
+**实测验证（`ApprovalEngineTest`，17 例，真实 PG18 + 真 Flowable）**
+
+| # | 用例 | 结论 |
+|---|------|------|
+| 1 | 无匹配规则 | 不起流程、不建 link（C3） |
+| 2 | 金额左闭右开 | 49999.99 不命中、50000 命中 |
+| 3 | 来源过滤 | MANUAL 规则不吃 EXTERNAL，ALL 全吃（C4） |
+| 4 | 优先级 | 金额重叠时取 priority 更小的规则 |
+| 5 | 起流程 | link RUNNING + 定义按租户部署 + 实例在跑（C18） |
+| 6 | 重复提交 | 30002（部分唯一索引兜住，C25 踩坑） |
+| 7 | 待办箱 | 只给当前步骤角色的其他人，自己提交的不出现（C7） |
+| 8 | 待办箱 | 无 audit 权限的人看不到该类单据（C5 双条件） |
+| 9 | 单步通过 | link APPROVED + 回调落地一次（C12） |
+| 10 | 两级链 | 第一步后 currentStep=2 且不回调，第二步才回调 |
+| 11 | 禁止自审 | 提交人自己点通过 10003（C7） |
+| 12 | 角色不匹配 | 同公司其他人也审不了 10003 |
+| 13 | 驳回 | 无意见 10001；有意见则 REJECTED + 历史 deleteReason 留原因 + 回调收到意见（C8/C9） |
+| 14 | 作废 | 实例被删、link CANCELLED、不回调（C14） |
+| 15 | 区间重叠 | 同 priority 被拒、改 priority 后放行（V41 唯一索引挡不住的那条） |
+| 16 | 清空上限 | `updateById` 跳过 null 的坑，改 `lambdaUpdate().set` 真写 null |
+| 17 | 角色被删 | 提交时明确报「角色已被删除」，而不是静默不起流程 |
+
+**真机接口冒烟**（18080，admin）
+
+- `GET /api/v1/workflow/todo` → `data: []`
+- `GET /api/v1/workflow/rules/options` → 8 个单据类型 + 3 个来源 + 现有 3 个角色
+- `POST /api/v1/workflow/rules` 建 5 万以上两级规则 → 成功；同 priority 的 8 万规则 → `10001 与同级规则…重叠`；改 priority=10 → 成功
+- 上限小于下限 / 六步 → 均 `10001`
+- 启动日志 78 行、health UP、doc.html 200
+
+**两条被测出来的实现约束（已写进代码注释）**
+
+1. **Mockito 在本机 Java 25 上不能 mock `ApprovalCallbackRegistry`**：`@MockBean` 会让整个 Spring 上下文加载失败（`Mockito cannot mock this class`，inline mock 改造 `java.lang.Object` 失败）。测试改用 `@TestConfiguration` + 真实现记录类。
+2. **测试里的角色 id 不能用真机值**：Testcontainers 是空库 + Flyway 种子，只有 `ADMIN`（V2 建，`tenant_id=1`）；且 **`sys_role` 不在租户忽略清单**，插入必须写 `tenant_id=1`，否则 `selectById` 被拦截器拼条件查不到。admin 用户 id 也要从库里查（雪花，每次建库都不同）。

@@ -797,3 +797,26 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - **承诺日列宽 150 → 185**：红色日期 + 「逾期N天」标签在 150px 下换行，加宽后单行。
 
 **验收**：`SalesPromiseAttainmentTest` 14 例 + 既有销售回归 23 例全绿；真机 19 项（造两条真实出库——逾期 5 天与按期，另改两条承诺日造逾期/临期）+ 浏览器 17 断言全绿；截图归档 `docs/images/m29-promise-attainment.png`、`m29-promise-orders.png`。设计见 `docs/promise-attainment-design.md`。
+
+## M30 单据审批流（Flowable）—— 步骤 1、2、3（2026-12-20）
+
+**为什么是 Flowable**：第一版设计是自研轻量审批链（4 张表），用户否决——「后面肯定要做的，不如现在就开始」。改成 Flowable 7.0.0 只做执行引擎，三条约束锁死范围：① `ACT_*`（含 `flw_*`）交引擎 `database-schema-update=true` 自管，是「表结构只走 Flyway」的唯一例外；② 仍只做线性步骤链，规则配在我们的表里，提交时动态生成极简 BPMN，用户不画图；③ **单据状态机不动**，审批在途仍是 `SUBMITTED`。设计见 `docs/approval-workflow-design.md`（v2）。
+
+**步骤 1（`ec1e2cc`）日志降噪**：`log-impl: StdOutImpl → Slf4jImpl`、`async-executor-activate=false`、`org.flowable: WARN`。真机启动日志从几万行降到 97 行，`ACT_RU_JOB` 出现 0 次（引擎原本每 10 秒空转查一次）。**过程中踩到测试基类的坑**：Flowable 7 的 event registry 是独立引擎，8 张表前缀是 `flw_` 不是 `act_`，且用 Liquibase 建（changelog 表 `flw_ev_databasechangelog`）；基类按「非 `act_` 就 TRUNCATE」清表时把 changelog 清了却留下实体表，第二个 Spring 上下文重放 changeset 报 `relation "flw_event_deployment" already exists`，表现为 **32 个测试类集体 error**。排除规则扩成 `act_ / flw_ / databasechangelog` 三前缀，200 例全绿。
+
+**步骤 2（`6ba5921`）V41 建表**：`sys_approval_rule` / `sys_approval_step` / `sys_approval_link` 三张 + 3 个唯一索引 + 4 个普通索引 + 权限 `sys:approval`(id=129，写前先查真库 `max(id)`=128) + 菜单（系统管理 sort 6）。
+- **两个索引必须有技巧**：`uk_sys_approval_rule_scope` 用表达式 `COALESCE(max_amount, 999999999999.9999)`，否则 NULL 上限在唯一索引里「各自独立」，能插出多条同区间规则；`uk_sys_approval_link_running` 是**部分索引** `WHERE status='RUNNING' AND deleted=FALSE`，一单只能有一个在途流程（Flowable 只知道流程实例，不知道哪个业务单已在审批，先查后插并发必漏）。
+- **实测纠正了文档的一处错误认知**：唯一索引只挡「索引键完全相同」，**挡不住区间重叠**——`[0,NULL)` 和 `[5000,NULL)` 都能插进去（`min_amount` 不同 → 键不同），而一笔 8000 元的单两条规则都会命中。重叠必须应用层判 `max(a.min, b.min) < min(a.max, b.max)`（NULL 当 +∞），索引只作并发兜底。
+
+**步骤 3（本次）引擎核心**：`common.spi` 六个接口/常量 + `system` 两个 Port 实现 + `workflow` 模块 20 个文件（实体/Mapper/DTO/BpmnBuilder/CallbackRegistry/ApprovalSupport/RuleService/EngineImpl/两个 Controller），`ApprovalEngineTest` 17 例全绿，全量 **217/217**。
+- **依赖方向是这套设计的骨架**：业务模块 → `workflow` → `common`，绝不反向。所以「单据类型 / 回调 / 角色 / 用户名」全部沉到 `common.spi`：业务模块实现 `ApprovalCallback`，`workflow` 通过 `ApprovalCallbackRegistry` 反查；角色与用户显示名由 `system` 实现 Port，`workflow` 不 import `system`。
+- **流程定义 key = 步骤链签名**：`APR_<bizType>_<steps>_<FNV1a8>`。规则改了 key 就变，在途实例继续跑旧定义，不需要迁移已部署定义。
+- **待办箱不 join**：`taskCandidateGroupIn(roleCodes).taskTenantId(tid).taskUnassigned()` 拿任务，再按 `processInstanceId in (...)` 批量查 link 内存合并——`ACT_RU_TASK` 与 `sys_approval_link` 都有 `tenant_id`，join 必歧义。
+- **禁止自审是硬规则**：不是配置项。提交人自己在待办里看不到这张单，直接调接口也是 10003。
+
+**两条测试期踩的坑（已写进 `AGENTS.md` 26/27/28）**
+- **本机 Java 25 上 `@MockBean` 会连上下文一起弄挂**：`Mockito cannot mock this class … Could not modify all classes [class java.lang.Object, …]`，17 例全 error，外层只报「上下文加载失败」。改用 `@TestConfiguration` + 真实现记录类。
+- **`sys_role` 不在租户忽略清单**（清单里只有 `sys_user_role`/`sys_role_permission`），`selectById` 会被拼 `tenant_id=?`。测试造角色必须写 `tenant_id=1`，写 0 会「角色存在但查不到」，表象是「第 N 步角色不存在」。
+- **测试里不能用真机雪花 id**：Testcontainers 空库只有 V2 种子 + DataInitializer 的 admin，id 每次建库都不同，业务角色（WAREHOUSE 等）根本不存在。
+
+**未做（步骤 4~9）**：9 类单据接入（10 个 `approve` 入口拆 `markApproved`）、**M15 质量放行必须改调 `markApproved`**（最大回归风险，否则系统代审会静默变成待审批）、角色删除引用校验、前端（规则页/待办箱/审批记录/顶栏红点）、浏览器回归。
