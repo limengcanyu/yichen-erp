@@ -1,6 +1,6 @@
-# M30 单据审批流设计（自研轻量审批链）
+# M30 单据审批流设计（Flowable 执行引擎 + 自建规则层）
 
-> 版本：v1（2026-12-20）
+> 版本：v2（2026-12-20）——v1 曾主张自研线性链，经实测与讨论改为引入 Flowable
 > 状态：**待确认**
 > 目标模块：`yichen-erp-workflow`（当前空壳）+ 9 类单据接入 + 审批规则页 + 待办箱
 
@@ -10,73 +10,97 @@
 
 `yichen-erp-workflow` 从项目建立至今是空壳，`AGENTS.md` 里唯一一个模块级空缺。现状是：**审批＝一个权限开关**。
 
+```java
+@PreAuthorize("hasAuthority('purchase:order:audit')")
+public Result<Void> approve(@PathVariable Long id) { ... }
+// service: transition(order, "SUBMITTED", "APPROVED"); order.setAuditorId(...);
 ```
-Controller: @PreAuthorize("hasAuthority('purchase:order:audit')")
-Service:    approve(id) { transition(order, "SUBMITTED", "APPROVED"); setAuditorId(...); }
-```
 
-有 `xxx:audit` 权限的人点一下就通过，没有"谁先审、谁再审"，没有审批意见，没有待办箱，不知道"这张单卡在谁那儿"。采购申请、采购订单、采购入库、销售订单、销售出库、盘点、调拨、状态转移、发票，九类单据全是这样。
+有 `xxx:audit` 权限的人点一下就通过，没有"谁先审、谁再审"，没有审批意见，没有待办箱，不知道"这张单卡在谁那儿"。九类单据（请购、采购订单、采购入库、销售订单、销售出库、盘点、调拨、状态转移）全是这样。
 
-对标：SAP 的 release strategy（审批策略 = 单据类型 + 条件，若干 release code 逐级释放）、Odoo 的 approval（按金额阈值配置审批人）、用友/金蝶的审批流。SAP 的 release indicator 与本设计的"步骤链 + 角色"是同一抽象，只是它把条件做成了任意特征组合。
+对标：SAP 的 release strategy（审批策略 = 单据类型 + 条件，若干 release code 逐级释放）、Odoo 的 approval、用友/金蝶的审批流。
 
-**目标**：让单据在 `SUBMITTED → APPROVED` 之间多一道可配置的门；审批留痕；待办可见。**不引入 BPMN 建模能力**。
+**目标**：单据在 `SUBMITTED → APPROVED` 之间多一道可配置的门；审批留痕；待办可见。**流程定义由规则生成，用户不画 BPMN。**
 
 ---
 
-## 2. 现状核实（决定设计边界的事实）
+## 2. 现状核实
 
 | 事实 | 影响 |
 |------|------|
-| 9 类单据、10 个 `approve` 入口，全部是「改状态 + 记 auditor」 | 接入点明确，但必须逐个改 |
-| 所有单据状态机只有 `DRAFT / SUBMITTED / APPROVED / REJECTED / CLOSED`（+`CONVERTED`） | **审批进度不能用新状态承载** |
-| `update()` 只允许 `DRAFT / REJECTED` 编辑（`PurchaseOrderService:349`） | 审批中本来就不能改单，不需要额外守卫 |
+| 9 类单据、10 个 `approve` 入口，全是「改状态 + 记 auditor」 | 接入点明确，必须逐个改 |
+| 状态机只有 `DRAFT/SUBMITTED/APPROVED/REJECTED/CLOSED`（+`CONVERTED`） | **审批进度不能用新状态承载** |
+| `update()` 只允许 `DRAFT/REJECTED` 编辑（`PurchaseOrderService:349`） | 审批中本来就不能改单，不需额外守卫 |
 | MES 推送的请购单直接落 `SUBMITTED`（`createFromSystem`） | 审批流会拦住它，必须能配「只审人工单」 |
-| M15 质量放行接口**自动调用** `InvStatusTransferService.approve()` | 系统代审不能被审批流拦住 |
-| `sys_org` 没有负责人字段 | 第一版不做「按上级审批」 |
-| `sys_user` 有 `org_id`，`sys_user_role` 是多对多 | 审批人可按角色解析 |
-| 现有权限粒度 `xxx:audit` 已覆盖 9 类单据 | 不复用会与既有权限体系割裂 |
+| M15 质量放行**自动调用** `InvStatusTransferService.approve()` | 系统代审不能被审批流拦住 |
+| `sys_role` 有 `code`（`ADMIN`/`WAREHOUSE`/`MES_INTEGRATION`…） | Flowable 的 candidateGroup 直接用角色 code |
+| `sys_org` 无负责人字段 | 第一版不做「按上级审批」 |
 | 无 `approval` 相关表；下一个迁移号 V41 | 建表从零开始 |
 
 ---
 
-## 3. 关键决策：自研轻量审批链，不引 Flowable
+## 3. 决策：引入 Flowable 7.0.0，但只让它做执行引擎
 
-根 `pom.xml` 里躺着 `<flowable.version>7.0.0</flowable.version>` 这个属性，但从未引入依赖。这次要明确取舍。
+### 3.1 为什么放弃 v1 的自研方案
 
-**不用 Flowable 的理由：**
+v1 主张自研 4 张表实现线性审批，理由是不用为一条线引入 BPMN 引擎。改成引入 Flowable 的理由：
 
-1. **表结构与迁移原则冲突**。Flowable 自带约 30 张 `ACT_*` 表，默认由它自己建表（`database-schema-update`）。本项目硬规则是「表结构变更只走 Flyway」；要用 Flowable 就得把 30 张表的 DDL 抄进 Flyway 并在升级时跟着它走，这份维护成本与收益完全不成比例。
-2. **中小企业不需要 BPMN**。Flowable 的价值在并行网关、子流程、事件订阅、补偿。而我们的真实需求是「金额超 5000 加一级财务」，一条线性链。为一条线引入一套 BPMN 引擎与 XML 部署机制，是用 10 倍复杂度解决 1 倍问题。
-3. **多租户要重新实现一遍**。Flowable 有自己的 `TENANT_ID_` 概念，与 MyBatis-Plus 租户拦截器是两套体系，得像 `sys_open_app` 那样手工传参并逐个校验，且它的查询不经过我们的拦截器——多一个「容易被忘的租户边界」。
-4. **回归面大**。9 类单据 10 个入口都要改，Flowable 的事务、异步作业、历史级别都会渗进现有状态机；出问题时排查链路从 3 层变 7 层。
+1. **这个项目长期是 ERP + MES 一体，复杂审批一定会来**。工单变更、报废、超领、超收、退货折让，这些天然需要会签、并行、条件分支。等数据跑起来再迁移，比现在从零立引擎难得多。
+2. **自研的「表 + 引擎」迟早要换**。`ApprovalEngine` 接口能保证单据侧不返工，但自研的实例与任务表一旦有了历史数据，迁移时既要做数据搬迁又要保证在途流程不断——那是两级难度。
+3. **Flowable 提供的正是最难自己写对的那部分**：并发任务领取的乐观锁、历史快照、任务查询与分页、超时作业调度。自研这几块要踩的坑（尤其 `ACT_RU_TASK` 那种条件更新与并发）不比引入一个成熟引擎少。
 
-**自研的代价**：4 张表 + 一个引擎服务（约 400 行）+ 一个规则配置页。**能力边界明确写死**：线性步骤链、按角色或签、按金额区间匹配、无分支无会签。
+### 3.2 但范围必须锁死：Flowable 不做建模，只做执行
 
-**保留对接位**（对齐 `mem://preference/p1_AQQJjMRaPj4`「保留未来与主流系统对接的可能」）：
+引入的是**执行引擎**，不是给用户一套 BPMN 设计器。三条硬约束：
 
-- 引擎对外只有 `ApprovalEngine` 接口（`start / approve / reject / cancel / current`），业务模块只认接口；
-- 将来接 Flowable 或对接 SAP 的释放策略，换实现即可，单据侧零改动；
-- `sys_approval_instance` 留 `rule_name` / `total_steps` 快照 + `doc_no`，规则被改后历史仍可追溯，也便于映射到外部系统的策略编号。
+1. **规则仍然配在我们自己的 2 张表里**（单据类型 + 金额区间 + N 个「步骤名 + 角色」）。用户面对的界面与 v1 完全一样，只是没有实例表。
+2. **流程定义由步骤链动态生成**（§5），用户永远不碰 BPMN XML。
+3. **单据状态机不动**，审批在途期间单据仍是 `SUBMITTED`。
+
+### 3.3 实测结论（2026-12-20，`FlowablePg18SpikeTest` 3/3 通过）
+
+不靠记忆下结论，先跑了探针（验证后已删除，`/tmp` 与临时库 `flowable_spike` 均已清理）：
+
+| 验证项 | 结果 |
+|--------|------|
+| Flowable 7.0 在 **PostgreSQL 18** 上自建库表 | ✅ 自建 **39 张** `ACT_*` 表，方言检测无异常 |
+| 动态生成 BPMN → 部署 → 启动 → 两级 `userTask` 流转 | ✅ 按 `candidateGroups` 查到待办，`businessKey` 可回溯 |
+| 多租户隔离 | ✅ `taskTenantId("2")` 查不到租户 1 的任务 |
+| 驳回 | ✅ `deleteProcessInstance(pid, reason)` 后历史实例保留，`deleteReason` 可读 |
+| Spring Boot 3.2.5 上下文共存（MyBatis-Plus + Security + Flyway） | ✅ 同一库内 39 张 `ACT_*` + 51 张业务表共存，`/actuator/health` UP、`/doc.html` 200 |
+| 可执行 jar 体积 | ⚠️ 59.5 MB → **71.8 MB**（+12 MB） |
+
+**实测发现的两个必须记住的坑**：
+
+- **流程定义要按租户部署**。部署时不带 `tenantId`，`startProcessInstanceByKeyAndTenantId(key, bizKey, "1")` 直接报 `Process definition ... was not found`。所以每个租户首次用到某条规则时要部署一份（§5.3）。
+- **Flowable 的 async executor 每 10 秒轮询 `ACT_RU_JOB`**，而这些 SQL 走了 `mybatis-plus.configuration.log-impl: StdOutImpl`，日志被刷屏。必须把日志实现改成 `Slf4jImpl` 并把 Flowable 包日志压到 WARN（§13 第 1 步）。
+
+### 3.4 引入后要接受的三项成本
+
+1. **39 张 `ACT_*` 表不归 Flyway 管**：`flowable.database-schema-update=true`，由引擎自建自升级。这是「表结构只走 Flyway」原则的**唯一例外**，理由写在 §4.3。
+2. **jar 大 12 MB**、启动多约 3 秒、内存多约 60 MB（引擎缓存 + async executor）。
+3. **既有 201 个测试的上下文变重**：每个 `@SpringBootTest` 都会初始化 Flowable 引擎。测试基类要处理 `ACT_*` 表与引擎缓存（§11.2）。
 
 ---
 
-## 4. 数据模型（V41，4 张表）
+## 4. 数据模型
 
-全部继承 `BaseEntity`（含 `doc_no / status / version / 审计列 / deleted / remark`），全部带 `tenant_id`——**审批规则是租户级数据，不进租户忽略清单**。
+### 4.1 自建 3 张表（V41）
 
-### 4.1 `sys_approval_rule` 审批规则
+全部继承 `BaseEntity`，全部带 `tenant_id`（审批规则是租户级数据，**不进租户忽略清单**）。
 
-| 列 | 类型 | 说明 |
-|----|------|------|
-| `name` | VARCHAR(128) | 规则名，如「采购订单 ≥5 万」 |
-| `biz_type` | VARCHAR(32) | 单据类型，见 §5.1 |
-| `source` | VARCHAR(16) | `ALL` / `MANUAL` / `EXTERNAL`，默认 `ALL` |
-| `min_amount` | DECIMAL(18,4) | 金额下限（含），默认 0 |
-| `max_amount` | DECIMAL(18,4) | 金额上限（**不含**），NULL = 无上限 |
-| `priority` | INT | 数字小的优先，默认 100 |
-| `status` | VARCHAR(16) | `ENABLED` / `DISABLED` |
+**`sys_approval_rule` 审批规则**
 
-唯一索引必须写成表达式索引：
+| 列 | 说明 |
+|----|------|
+| `name` | 规则名，如「采购订单 ≥5 万」 |
+| `biz_type` | 单据类型，见 §5.1 |
+| `source` | `ALL` / `MANUAL` / `EXTERNAL`，默认 `ALL` |
+| `min_amount` / `max_amount` | 金额区间，`min` 含、`max` 不含，`max` NULL = 无上限 |
+| `priority` | 数字小的优先，默认 100 |
+| `status` | `ENABLED` / `DISABLED` |
+
+唯一索引必须是表达式索引：
 
 ```sql
 CREATE UNIQUE INDEX uk_sys_approval_rule_scope
@@ -85,54 +109,54 @@ CREATE UNIQUE INDEX uk_sys_approval_rule_scope
     WHERE deleted = FALSE;
 ```
 
-**为什么不能直接索引 `max_amount`**：PG 的唯一索引把 NULL 视为互不相等，两条「无上限」规则（`max_amount` 都是 NULL）会被判成不同值而同时存在，保存时的"区间不重叠"校验形同虚设。`COALESCE` 归一成一个大数再比较。这与「`normalizeBatch` 不许返回 null」是同一类坑：**参与唯一性判断的列不能靠 NULL 表达语义**。
+**为什么不能直接索引 `max_amount`**：PG 唯一索引把 NULL 视为互不相等，两条「无上限」规则会被判成不同值而同时存在，保存时的区间校验形同虚设。与「`normalizeBatch` 不许返回 null」是同一类坑：**参与唯一性判断的列不能靠 NULL 表达语义**。
 
-`rule` / `step` 两表的 `doc_no` 列由 `BaseEntity` 带出，业务上不使用，留空（不生成规则编号）。
+**`sys_approval_step` 规则步骤**：`rule_id` / `step_no`（1..N，N ≤ 5）/ `step_name` / `role_id`（`sys_role.id`）。唯一索引 `(rule_id, step_no) WHERE deleted = FALSE`。
 
-### 4.2 `sys_approval_step` 规则步骤
-
-| 列 | 说明 |
-|----|------|
-| `rule_id` / `step_no` | 步骤属于哪个规则、第几步（1..N，N ≤ 5） |
-| `step_name` | 「部门经理」「财务复核」 |
-| `role_id` | 该步骤由哪个角色审批（`sys_role.id`） |
-
-唯一索引 `uk_sys_approval_step (rule_id, step_no) WHERE deleted = FALSE`。
-
-### 4.3 `sys_approval_instance` 审批实例（一张单一次流程）
+**`sys_approval_link` 单据与流程实例的桥**
 
 | 列 | 说明 |
 |----|------|
-| `doc_no` | **存被审单据的单号**（冗余，待办箱列表免 join） |
+| `doc_no` | 被审单据号（冗余，待办列表免回查单据表） |
 | `biz_type` / `biz_id` | 关联单据 |
-| `rule_id` / `rule_name` | 命中的规则与其**名称快照**（规则改名/删除后历史仍可读） |
-| `total_steps` | 总步数（创建时一次确定） |
-| `current_step` | 当前待办步号（1..total_steps） |
-| `amount` | 提交时的单据金额快照（审批依据不能事后变） |
+| `process_instance_id` | Flowable 实例 id |
+| `definition_key` | 生效的流程定义 key（§5.2） |
+| `rule_id` / `rule_name` | 命中规则与其**名称快照** |
+| `total_steps` / `amount` | 步数与金额的快照（审批依据不能事后变） |
 | `submitter_id` / `submitter_name` | 提交人（名称冗余，用户改名后仍可读） |
-| `submitted_time` / `finished_time` | |
-| `status` | `PENDING` / `APPROVED` / `REJECTED` / `CANCELLED` |
+| `status` | `RUNNING` / `APPROVED` / `REJECTED` / `CANCELLED` |
 
-**部分唯一索引** `uk_approval_instance_pending (tenant_id, biz_type, biz_id) WHERE status = 'PENDING' AND deleted = FALSE`——一张单同时只能有一个进行中的审批，从库层面兜住重复提交（两个并发 `submit` 时，第二个捕获 `DuplicateKeyException` 报 30002）。`AND deleted = FALSE` 不能少：逻辑删除的实例若仍占用唯一性，删过的单据就再也不能提交。
+部分唯一索引 `(tenant_id, biz_type, biz_id) WHERE status = 'RUNNING' AND deleted = FALSE`：一张单同时只能有一个在途流程。**这是 Flowable 给不了的约束**——它能保证流程实例唯一，但不知道"哪个业务单已经开始审批"；`businessKey` 上的查询在并发下两个请求会同时通过检查。落成唯一索引，第二个 `insert` 捕获 `DuplicateKeyException` 报 30002。
 
-### 4.4 `sys_approval_task` 审批步骤实例（留痕）
+`rule` / `step` / `link` 的 `doc_no` 列由 `BaseEntity` 带出；`link` 用它存单据号，另两张留空。
 
-| 列 | 说明 |
-|----|------|
-| `instance_id` / `step_no` / `step_name` / `role_id` | 步骤快照 |
-| `approver_id` / `approver_name` | 实际操作人（未处理时为空） |
-| `action_time` / `comment` | 动作时间、审批意见 |
-| `status` | `PENDING` / `APPROVED` / `REJECTED` / `CANCELLED` |
+### 4.2 不自建实例表与任务表
 
-唯一索引 `uk_approval_task (instance_id, step_no)`；待办查询索引 `idx_approval_task_todo (tenant_id, role_id, status)`。
+v1 的 `sys_approval_instance` / `sys_approval_task` 全部取消——实例、任务、历史、意见都由 Flowable 持久化：
 
-**实例创建时一次性生成全部步骤**（全 `PENDING`），驳回后把剩余步骤标记 `CANCELLED`。理由：页面要能显示「审批中 2/3」，这个 3 必须在提交时就确定；只在通过时逐条生成会让"总共几级"变成不可知。
+| 需要的业务信息 | 来源 |
+|----------------|------|
+| 待办（谁该审） | `ACT_RU_TASK` 按 `TENANT_ID_` + `candidateGroup` |
+| 当前第几步 / 共几步 | `sys_approval_link.total_steps` + 流程变量 `stepIndex` |
+| 每步谁审的、什么意见、何时 | `ACT_HI_TASKINST` + `ACT_HI_COMMENT` |
+| 被驳回了还是正常结束 | `ACT_HI_PROCINST.DELETE_REASON_`（正常结束为空） |
+| 审批耗时 | `ACT_HI_TASKINST.START_TIME_ / END_TIME_` |
+
+**为什么不用 `ACT_HI_COMMENT` 存业务意见**：Flowable 的 comment 挂 task，正是"这一步的意见"，语义对得上，且它随流程历史一起保留。
+
+### 4.3 `ACT_*` 表交给引擎自管（原则的唯一例外）
+
+`flowable.database-schema-update=true`，39 张表由引擎初始化与升级，**不进 Flyway**。
+
+理由：`ACT_*` 是第三方引擎的私有 schema，不是我们的业务表，它的版本与 Flowable jar 版本强绑定。硬把它抄进 Flyway，等于每次升级 Flowable 都要人工比对 39 张表的 DDL 差异——这份维护成本换不来任何可追溯性（Flowable 自己的 `ACT_GE_PROPERTY.schema.version` 已经记录了版本）。
+
+这条要写进 `AGENTS.md` 的原则段作为**明确例外**，并注明：**除 `ACT_` 前缀外，任何新表一律走 Flyway**。
 
 ---
 
-## 5. 审批链解析与执行
+## 5. 流程定义生成与部署
 
-### 5.1 单据类型（`biz_type` 取值）
+### 5.1 单据类型
 
 | biz_type | 单据 | 金额来源 | 现有 approve 入口 |
 |----------|------|----------|------------------|
@@ -145,234 +169,281 @@ CREATE UNIQUE INDEX uk_sys_approval_rule_scope
 | `INV_TRANSFER` | 调拨单 | 0 | `InvTransferService.approve` |
 | `INV_STATUS_TRANSFER` | 状态转移单 | 0 | `InvStatusTransferService.approve` |
 
-发票（`fin_invoice`）**不接入**：它没有"提交→审核"语义，登记即生效、走 `issue / void`，硬塞进来只会多一条永远不会被触发的分支。
+发票不接入（无提交→审核语义，登记即生效，走 `issue/void`）。
+无金额单据的匹配限制见 C17。
 
-**金额取单据头的 `total_amount`，取不到就是 0**。这条要说清：没有金额的单据永远只能命中「`min_amount=0, max_amount=NULL`」的规则，配「≥5000 要审」对盘点单调拨单不会生效——不这样定，用户会以为配了没用。
-
-### 5.2 规则匹配
-
-```
-候选 = rule where status=ENABLED
-             and biz_type = 当前单据类型
-             and (source = 'ALL' or source = 当前单据来源 'MANUAL'|'EXTERNAL')
-             and amount >= min_amount
-             and (max_amount is null or amount < max_amount)
-排序：priority 升序 → priority 相同则 source != 'ALL' 优先 → 仍相同 → 报 10001「审批规则配置冲突」
-无可选 → 视为「无审批」，直接通过
-```
-
-保存规则时校验：同 `(biz_type, source, priority)` 下金额区间不得重叠，重叠直接拒绝（错误信息点名冲突规则）。不同 `source`、不同 `priority` 的区间允许重叠——那是显式的优先级表达。无金额单据的匹配限制见 §5.1 与 C17。
-
-### 5.3 执行
+### 5.2 流程定义 key 由「步骤链签名」决定
 
 ```
-submit(doc):
-  前置：doc.status 必须是 SUBMITTED，否则 30002（不能给草稿建实例）
-  amount/source ← 单据
-  rule ← match()
-  rule == null → 直接 markApproved(doc)        // 口径 C3
-  else → 建 instance(PENDING, current_step=1) + N 个 task(PENDING)
-
-approveTask(taskId, comment):
-  校验：task.status == PENDING；当前人 ∈ task.role 的用户集合；当前人 ≠ submitter
-  条件更新：UPDATE task SET status='APPROVED', approver=当前人 WHERE id=? AND status='PENDING'
-          更新 0 行 → 30002「该审批已被他人处理」
-  case 还有下一步:
-      条件更新 instance.current_step = step+1 WHERE current_step=本步 AND status='PENDING'（0 行 → 30002）
-  case 最后一步:
-      instance.status='APPROVED', finished_time=now
-      callback.onApproved(bizType, bizId)      // 与审批同事务，失败整体回滚
-
-rejectTask(taskId, comment):
-  comment 必填
-  条件更新 task → REJECTED；剩余 task → CANCELLED
-  instance → REJECTED
-  callback.onRejected(bizType, bizId, comment)
+sig  = sha1(roleCode1,roleCode2,...)[0..8]
+key  = "APR_" + bizType + "_" + steps + "_" + sig
 ```
+
+同一条规则（同样的步骤名与角色）永远映射到同一个 key，不同规则只要步骤链不同就一定是不同 key。**规则被改了，key 就变了**——在途实例继续跑旧定义，新提交走新定义，天生没有"规则改完在途单据怎么办"的问题（v1 用快照解决，这里用 key 解决，更彻底）。
+
+### 5.3 部署：按租户，且幂等
+
+```java
+// 前置：先按 tenantId + key 查是否已部署（repositoryService.createProcessDefinitionQuery()
+//       .processDefinitionKey(key).processDefinitionTenantId(tid)），有就直接用
+repositoryService.createDeployment()
+    .addString(key + ".bpmn20.xml", bpmn)   // §5.4 模板
+    .name("审批链 " + bizType + " / " + steps + " 步")
+    .tenantId(String.valueOf(tenantId))     // 实测必须：不带租户则启动时报定义不存在
+    .deploy();
+```
+
+**部署与业务提交同一个事务**：部署失败不能让单据进入"已提交但无流程"的状态。
+
+### 5.4 BPMN 模板（字符串拼装，不引 XML 库）
+
+```xml
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:flowable="http://flowable.org/bpmn" targetNamespace="http://yichen.com/approval">
+  <process id="{key}" isExecutable="true">
+    <startEvent id="start"/>
+    <sequenceFlow id="f0" sourceRef="start" targetRef="t1"/>
+    <userTask id="t1" name="{stepName1}" flowable:candidateGroups="{roleCode1}"/>
+    <sequenceFlow id="f1" sourceRef="t1" targetRef="t2"/>
+    ...
+    <sequenceFlow id="fN" sourceRef="tN" targetRef="end"/>
+    <endEvent id="end"/>
+  </process>
+</definitions>
+```
+
+只用 `userTask + candidateGroups`，不设 assignee（或签：同角色任一人审即生效），不用网关、不用边界事件。
+
+### 5.5 流程变量
+
+`bizType`、`bizId`、`docNo`、`amount`、`submitterId`、`ruleName`、`stepIndex`（当前步号，`userTask` 完成时更新）。待办列表靠它们 + `link` 表组装，不需要回查 9 张单据表。
 
 ---
 
-## 6. 单据侧接入（不动状态机）
-
-### 6.1 依赖方向
-
-`workflow` 不能依赖 `purchase/sales/inventory`（会成环），而业务模块要调 `workflow.start()`。解法与 M12-K 的 `common.spi` 同构：
+## 6. 执行
 
 ```
-common.spi.ApprovalCallback          // interface: bizType() / onApproved(bizType, bizId) / onRejected(bizType, bizId, comment)
+start(doc):
+  前置：doc.status == SUBMITTED，否则 30002
+  rule ← 匹配（§5.1 金额 + source + 区间 + priority）
+  rule == null → 直接 markApproved(doc)                     // C3
+  key  ← 签名；按 tenant 部署（幂等）
+  insert link(RUNNING, 快照)                                // 唯一索引兜并发
+  runtimeService.startProcessInstanceByKeyAndTenantId(key, bizId, tenantId, vars)
+
+approve(taskId, comment):
+  task ← 校验存在、PENDING、taskTenantId == 当前租户
+  校验：当前人角色 ∈ task.candidateGroups（C5 双条件的第二半）
+  校验：当前人 ≠ submitterId（C7）
+  identityService.setAuthenticatedUserId(userId)            // 历史里记 ASSIGNEE_
+  comment != null → taskService.addComment(taskId, pid, comment)
+  taskService.complete(taskId)                              // 并发靠 Flowable 乐观锁 REV_
+  if runtimeService.createProcessInstanceQuery().processInstanceId(pid).count() == 0:
+      link.status = APPROVED；callback.onApproved(bizType, bizId)   // 同事务，失败整体回滚
+
+reject(taskId, comment):
+  comment 必填
+  taskService.addComment(taskId, pid, "驳回：" + comment)
+  runtimeService.deleteProcessInstance(pid, comment)         // 历史保留，DELETE_REASON_ 可读
+  link.status = REJECTED；callback.onRejected(bizType, bizId, comment)
+```
+
+**为什么用「实例是否还存在」判断流程结束**，而不是在 BPMN 里挂 end listener：少一个要部署进每个流程定义的东西，也少一处"监听器没生效"的排查面。
+
+**并发两个请求完成同一 task**：Flowable 抛 `FlowableOptimisticLockingException`，在引擎里统一捕获转成 30002「该审批已被他人处理」。
+
+---
+
+## 7. 单据侧接入（不动状态机）
+
+### 7.1 依赖方向
+
+`workflow` 不能依赖 `purchase/sales/inventory`，业务模块要调 `workflow.start()`。解法与 M12-K 的 `common.spi` 同构：
+
+```
+common.spi.ApprovalCallback          // bizType() / onApproved(bizType, bizId) / onRejected(bizType, bizId, comment)
 common.spi.ApprovalCallbackRegistry  // 注入 List<ApprovalCallback>，按 bizType 取
 workflow.ApprovalEngine              // 依赖 common，通过 registry 回调
 purchase/sales/inventory             // 依赖 workflow + 实现 ApprovalCallback
 ```
 
-依赖仍是单向：业务模块 → workflow → common。
+依赖单向：业务模块 → workflow → common。
 
-### 6.2 每个单据 service 拆两半
+### 7.2 每个单据 service 拆两半
 
 ```java
 // 人工入口：Controller 的 /approve 调它
 public void approve(Long id) {
     Doc doc = requireDoc(id);
-    workflow.startOrPass(bizType(), id, doc.getDocNo(), amountOf(doc), sourceOf(doc), doc.getStatus());
+    approvalEngine.start(bizType(), id, doc.getDocNo(), amountOf(doc), sourceOf(doc), doc.getStatus());
 }
-
 // 落地：原 approve 方法体搬进来，也是 ApprovalCallback.onApproved 的实现
 public void markApproved(Long id) { transition(doc, "SUBMITTED", "APPROVED"); ... }
-
-// 驳回：原 reject 方法体
-public void markRejected(Long id, String comment) { ... }
+public void markRejected(Long id, String comment) { ... }   // 原 reject 方法体
 ```
 
-**必须保住系统代审那条路**：M15 质量放行的 `InvStatusTransferService.approve()` 是程序自动调用，改成「走审批链」会让自动放行直接卡成待审批。所以 `InvStatusTransferService` 里：
+**必须保住系统代审那条路**：M15 质量放行的 `InvStatusTransferService.approve()` 是程序自动调用，改成走流程会让自动放行静默变成待审批。所以 `approve(id)` ＝人工入口走流程、`markApproved(id)` ＝真状态落地，**M15 改调 `markApproved`**，注释写明「系统代审，不经审批流」。只改这一处调用方。
 
-- `approve(id)` ＝人工入口 → 走 `workflow.start(...)`；
-- `markApproved(id)` ＝真·状态落地（原方法体），M15 改调它，注释写明「系统代审，不经审批链」。
+### 7.3 单据列表显示审批进度（不进业务表）
 
-只改 M15 一处调用方，其它单据的 `approve` 语义不变。
+9 张业务表**不加任何列**。列表的「审批进度」用 `@TableField(exist=false)` 展示字段（`approvalStatus` / `approvalStep` / `approvalSteps`）+ 一次批量查 `sys_approval_link`（`biz_type + biz_id in (...)`，`CHUNK=500`）回填，与 M29 的 `fillPromises` 同一范式。
 
-### 6.3 单据列表显示审批进度（不进业务表）
-
-`sales_order` 等 9 张表**不加任何列**。列表的「审批进度」用 `@TableField(exist=false)` 展示字段（`approvalStatus` / `approvalStep` / `approvalSteps`）+ 一次批量查 `sys_approval_instance`（按 `biz_type + biz_id in (...)`，`CHUNK=500`）回填，与 M29 的 `fillPromises` 同一范式。
-
-代价是一次额外查询；收益是**零业务表迁移**，且不存在「单据状态与审批状态两处不同步」的问题。
+进度里的"当前第几步"查 `ACT_RU_TASK` 会多一次跨库（其实同库但另一套表）查询；简化做法：把 `stepIndex` 记在 `link.current_step`，审批完成时同步 +1。**这个字段是冗余**，但列表页要一次查 50 行单据的进度，为每行查一次 Flowable 表不可接受。
 
 ---
 
-## 7. 接口
+## 8. 接口
 
 | 方法 | 路径 | 权限 | 说明 |
 |------|------|------|------|
 | GET | `/api/v1/workflow/rules` | `sys:approval` | 规则列表（按 bizType/enabled 筛） |
-| GET | `/api/v1/workflow/rules/{id}` | `sys:approval` | 规则详情（含 steps） |
+| GET | `/api/v1/workflow/rules/{id}` | `sys:approval` | 详情（含 steps） |
 | POST | `/api/v1/workflow/rules` | `sys:approval` | 新建（body 含 steps） |
 | PUT | `/api/v1/workflow/rules/{id}` | `sys:approval` | 修改（整体替换 steps） |
 | DELETE | `/api/v1/workflow/rules/{id}` | `sys:approval` | 逻辑删 |
 | POST | `/api/v1/workflow/rules/{id}/status` | `sys:approval` | 启用/停用 |
 | GET | `/api/v1/workflow/todos` | 登录即可 | 待我审批（分页，含单号/金额/提交人/第几步） |
 | GET | `/api/v1/workflow/todos/count` | 登录即可 | 待办数（顶栏红点） |
-| GET | `/api/v1/workflow/instances` | 登录即可 | 按 `bizType + bizId` 查审批历史（实例 + 全部步骤） |
-| POST | `/api/v1/workflow/tasks/{id}/approve` | 各单据 `xxx:audit` | 通过（body `comment` 可选） |
+| GET | `/api/v1/workflow/instances` | 登录即可 | 按 `bizType + bizId` 查审批历史（流程状态 + 每步） |
+| POST | `/api/v1/workflow/tasks/{id}/approve` | 各单据 `xxx:audit` | 通过（`comment` 可选） |
 | POST | `/api/v1/workflow/tasks/{id}/reject` | 各单据 `xxx:audit` | 驳回（`comment` 必填） |
 
-**待办箱刻意不设权限码**：它只返回"你自己所属角色正在待办"的任务，数据边界天然由角色决定；再加一个 `workflow:todo` 权限，只会制造"新角色忘了勾就看不到待办"这类运维事故。**审批动作的权限是双条件**（口径 C5）：请求人必须 ① 有该单据类型的 `xxx:audit` 权限，② 属于该步骤要求的角色。前者沿用既有权限体系（"能不能做这类操作"），后者回答"是不是轮到你"。`biz_type → 权限码` 用固定映射表，写死在引擎里并加注释说明新增单据类型要同步改两处。
+**待办箱不设权限码**：它只返回"你自己所属角色正在待办"的任务，数据边界天然由角色决定；再加 `workflow:todo` 只会制造"新角色忘了勾就看不到待办"的运维事故。
 
-**待办箱不做 `task JOIN instance`**：两张表都有 `tenant_id`，租户拦截器给两个表都拼条件会撞列名（M29 踩过）。做法是「按 `role_id in (...)` 查 task（单表）→ 按 instance_id 批量查 instance（单表）→ 内存组装」，`CHUNK=500` 分片。
+**审批动作是双条件**（C5）：`xxx:audit` 权限 ∩ 当前步骤角色。`biz_type → 权限码` 用固定映射表，写死在引擎里并注释"新增单据类型要同步改两处"。
 
----
-
-## 8. 前端
-
-1. **审批规则页** `/system/approval-rules`（新）：列表（单据类型 / 来源 / 金额区间 / 优先级 / 步数 / 状态）+ 编辑弹窗（基本信息 + 步骤表：序号、步骤名、审批角色）。
-2. **待办箱** `/workflow/todos`（新）：列表（单号、单据类型、金额、提交人、提交时间、当前第几步/共几步）+ 「通过」「驳回」按钮（驳回必填意见）+ 点单号跳对应单据页（`bizType → route` 映射表）。
-3. **单据详情抽屉**：加「审批记录」区块（`GET /workflow/instances`），显示实例状态 + 每步（步骤名、审批人、动作、时间、意见）。
-4. **顶栏待办红点**：轮询 `/workflow/todos/count`（60 秒）或登录后取一次，不做推送。
-5. **单据列表**：加「审批」列（无规则/已通过不显示，审批中显示「2/3」）。
+**待办查询不做 `ACT_RU_TASK JOIN sys_approval_link`**：Flowable 的表与我们的表在同一个库，但 join 会同时面对两套租户条件（Flowable 用 `TENANT_ID_`，我们用 `tenant_id`）。做法是「先按 `candidateGroupIn(我的角色 code) + taskTenantId` 查 task，再按 `processInstanceId in (...)` 批量查 link，内存合并」。
 
 ---
 
-## 9. 口径清单
+## 9. 前端
 
-- **C1 状态机不变**：审批不引入新单据状态，单据在审批期间仍为 `SUBMITTED`，审批进度只在 `sys_approval_instance`。
-- **C2 审批进度不进业务表**：9 张表零迁移，列表进度走展示字段 + 批量回填。
-- **C3 无匹配规则 = 直接通过**：保持旧行为。否则上线当天所有单据卡住（默认无规则），MES 推送也会全积压。
-- **C4 `source` 三值**：`ALL / MANUAL / EXTERNAL`，MES 推送的单据算 `EXTERNAL`，手工建单算 `MANUAL`。给「车间急件不进人工审批」留出口。
-- **C5 审批人是双条件**：`xxx:audit` 权限 ∩ 当前步骤角色，缺一不可。
-- **C6 或签不做出会签**：同角色任意一人审批即生效，靠条件更新兜并发，第二个人的请求报 30002「已被他人处理」。
-- **C7 禁止自审**（硬规则，不给开关）：提交人不能审批自己提交的流程，报 10003「不能审批自己提交的单据」。审批的全部意义就是第二双眼睛；如果只有一个人，那就把规则停用。
-- **C8 驳回必填意见**：无意见的驳回等于没驳回，下次还是同样的问题。
-- **C9 驳回终止整个流程**：剩余步骤标记 `CANCELLED`，单据转 `REJECTED`（现有逻辑，可改可删可重提）。
-- **C10 重提作废旧实例**：`REJECTED → SUBMITTED` 时把旧实例保持 `REJECTED` 不动，新建实例（`current_step` 从 1 起）。历史两条都在，能看出"这单被驳回过一次"。
-- **C11 金额是提交时快照**：`instance.amount` 存下来，规则改了不影响进行中的流程；审批依据不能事后被改。
-- **C12 最后一步的业务落地与审批同事务**：`onApproved` 抛异常（如销售出库库存不足 30001）→ 整个审批回滚，任务仍 `PENDING`。**审批通过但业务没落地不算通过**。
-- **C13 审批中不改单**：`SUBMITTED` 状态下现有 `update()` 已经拒绝（`PurchaseOrderService:349`），无需新增守卫。**第一版不做"撤回"**——撤回会把已发生的审批记录变成"没发生过"，要改就走 `close`（作废）+ 重开单，轨迹完整。
-- **C14 单据作废（close）时实例一并作废**：`close` 允许 `SUBMITTED`（M11-D 放开），作废时把进行中的实例标 `CANCELLED`，备注记「单据作废」。
-- **C15 `step_name` / `rule_name` / `submitter_name` / `approver_name` 全部冗余存名称**：用户改名、角色删除、规则重构后，历史审批记录仍然是当时的样子。
-- **C16 规则最多 5 步、金额区间左闭右开**：`min` 含、`max` 不含，避免相邻规则边界重复计数；超过 5 步报 10001（防配出 20 级审批）。**优先用 5 步限制卡住设计缺陷，不要靠流程本身去"相信用户会配得合理"**。
-- **C17 无金额单据只能配无金额门槛的规则**：出库/盘点/调拨/状态转移的金额恒为 0，配「≥5000 要审」永不生效；要么配 `min=0, max=NULL` 全量审，要么不配。这条必须写在规则页的提示文案里，否则用户配完不生效只会认定系统坏了。
+1. **审批规则页** `/system/approval-rules`：列表（单据类型 / 来源 / 金额区间 / 优先级 / 步数 / 状态）+ 编辑弹窗（基本信息 + 步骤表：序号、步骤名、审批角色）。
+2. **待办箱** `/workflow/todos`：列表（单号、单据类型、金额、提交人、提交时间、当前第几步/共几步）+「通过」「驳回」（驳回必填意见）+ 点单号跳对应单据页（`bizType → route` 映射）。
+3. **单据详情抽屉**：「审批记录」区块（`GET /workflow/instances`），显示每一步的步骤名、审批人、动作、时间、意见。
+4. **顶栏待办红点**：60 秒轮询 `/workflow/todos/count`，不做推送。
+5. **单据列表**：「审批」列（无规则/已通过不显示，在途显示「2/3」）。
 
 ---
 
-## 10. 测试清单（`ApprovalWorkflowTest`，预计 23 例）
+## 10. 口径清单
 
-| # | 用例 | 覆盖口径 |
-|---|------|----------|
+- **C1 状态机不变**：审批不引入新单据状态，在途期间单据仍是 `SUBMITTED`。
+- **C2 审批进度不进业务表**：9 张表零迁移，列表进度走展示字段 + 批量回填（`link.current_step` 冗余一份）。
+- **C3 无匹配规则 = 直接通过**：保持旧行为。否则上线当天所有单据（含 MES 推送）一起卡死。
+- **C4 `source` 三值**：`ALL` / `MANUAL` / `EXTERNAL`，MES 推送算 `EXTERNAL`，手工建单算 `MANUAL`。
+- **C5 审批人是双条件**：`xxx:audit` 权限 ∩ 当前步骤角色。
+- **C6 或签不做出会签**：同角色任一人审批即生效（`candidateGroups` 不设 assignee），并发靠 Flowable 的 `REV_` 乐观锁。
+- **C7 禁止自审**（硬规则，不给开关）：提交人不能审自己提交的流程，报 10003。若某步骤只有提交人一个角色成员，该单会卡住——报错文案要说明「请联系管理员调整审批规则」，不能让用户对着一个点不动的按钮猜。
+- **C8 驳回必填意见**：无意见的驳回等于没驳回。
+- **C9 驳回终止整个流程**：`deleteProcessInstance(reason)`，历史保留；单据转 `REJECTED`（现有逻辑，可改可删可重提）。
+- **C10 重提走新流程**：`REJECTED → SUBMITTED` 时旧 link 保持 `REJECTED` 不动，新建 link 与流程实例。历史两条都在。
+- **C11 金额/步数/规则名是提交时快照**：存在 `link` 上，规则改了不影响在途；更彻底的是流程定义 key 也随步骤链变化（§5.2），连"步骤变了"都不会影响在途。
+- **C12 最后一步的业务落地与审批同事务**：`onApproved` 抛异常（如销售出库库存不足 30001）→ `complete` 一起回滚，任务仍待办。**审批通过但业务没落地不算通过**。
+- **C13 审批中不改单**：`SUBMITTED` 下 `update()` 已拒绝，无需新增守卫。**不做"撤回"**——撤回会把已发生的审批记录变成"没发生过"，要改走 `close`（作废）+ 重开单。
+- **C14 单据作废（close）时流程一并作废**：`deleteProcessInstance("单据作废")`，link 标 `CANCELLED`。
+- **C15 名称全部冗余**：`link.rule_name` / `link.submitter_name`、`ACT_HI_TASKINST.NAME_`（步骤名随 BPMN 存进去）、`ACT_HI_ACTINST.ASSIGNEE_`。用户改名、角色删除、规则重构后历史仍是当时的样子。
+- **C16 规则最多 5 步、金额区间左闭右开**：超过 5 步报 10001。用限制卡住设计缺陷，不靠"相信用户会配得合理"。
+- **C17 无金额单据只能配无金额门槛的规则**：出库/盘点/调拨/状态转移金额恒 0，配「≥5000 要审」永不生效；要么配 `min=0, max=NULL` 全量审，要么不配。规则页要有提示文案。
+- **C18 流程定义按租户部署且幂等**：实测不带 `tenantId` 部署会导致启动时报定义不存在。
+- **C19 `ACT_*` 表不归 Flyway**：`database-schema-update=true`，写进 `AGENTS.md` 作为原则的唯一例外。
+
+---
+
+## 11. 测试
+
+### 11.1 用例清单（`ApprovalWorkflowTest`，预计 24 例）
+
+| # | 用例 | 覆盖 |
+|---|------|------|
 | 1 | 无规则 → `submit` 后直接 `APPROVED` | C3 |
-| 2 | 单步规则 → 提交后仍 `SUBMITTED`，实例 `PENDING/1` | C1 |
-| 3 | 单步审批通过 → 单据 `APPROVED` + task 记审批人与时间 | 主链路 |
+| 2 | 单步规则 → 提交后单据仍 `SUBMITTED`，link `RUNNING/1` | C1 |
+| 3 | 单步通过 → 单据 `APPROVED` + 历史里记审批人与时间 | 主链路 |
 | 4 | 两步规则 → 第一步通过后仍 `SUBMITTED`，`current_step=2` | 逐步推进 |
-| 5 | 两步规则 → 第二步通过才 `APPROVED` | 主链路 |
-| 6 | 金额落在第二档 → 命中高金额规则（步数不同） | §5.2 |
-| 7 | 金额等于 `min_amount` → 命中；等于 `max_amount` → 不命中 | C16 左闭右开 |
-| 8 | 两条同 priority 区间重叠 → 保存被拒（10001） | §5.2 |
-| 9 | 不同 priority 区间重叠 → 保存成功，取 priority 小的 | §5.2 |
-| 10 | 同角色第二人审同一任务 → 30002「已被他人处理」 | C6 |
+| 5 | 两步 → 第二步通过才 `APPROVED` | 主链路 |
+| 6 | 金额落第二档 → 命中不同步数的规则 | §5.1 |
+| 7 | 金额 = `min` 命中 / = `max` 不命中 | C16 左闭右开 |
+| 8 | 同 priority 同 source 区间重叠 → 保存被拒（10001） | §4.1 |
+| 9 | 不同 priority 重叠 → 保存成功，取 priority 小的 | §4.1 |
+| 10 | 同角色第二人审同一任务 → 30002 | C6 |
 | 11 | 提交人自己审 → 10003 | C7 |
 | 12 | 有 `audit` 权限但角色不符 → 10003 | C5 |
 | 13 | 角色相符但无 `audit` 权限 → 10003 | C5 |
 | 14 | 驳回无意见 → 10001 | C8 |
-| 15 | 驳回 → 单据 `REJECTED`、剩余步骤 `CANCELLED` | C9 |
-| 16 | 驳回后重提 → 新建实例，旧实例仍 `REJECTED` | C10 |
+| 15 | 驳回 → 单据 `REJECTED`，历史 `DELETE_REASON_` 可读 | C9 |
+| 16 | 驳回后重提 → 新 link + 新实例，旧 link 仍 `REJECTED` | C10 |
 | 17 | `source=MANUAL` 的规则不拦 MES 推送单 | C4 |
-| 18 | 最后一步通过但业务落地失败（销售出库库存不足）→ 审批回滚，仍 `PENDING` | C12 |
-| 19 | 单据 `close` → 进行中实例 `CANCELLED` | C14 |
-| 20 | 待办箱只返回「当前人所属角色正在待办」的任务，且跨单据类型 | §7 |
-| 21 | 未登录查待办 → 401 | §7 |
-| 22 | M15 质量放行仍**直落**（不经审批链）：配「状态转移单全量两级审批」后调用放行接口，转移单直接 `APPROVED` | Q10 回归 |
-| 23 | 两条「无上限」（`max_amount=NULL`）规则同优先级重叠 → **应用层必须拦住**（单靠唯一索引会因 NULL 互不相等而失效） | §4.1 NULL 坑 |
+| 18 | 最后一步通过但业务落地失败（出库库存不足）→ 流程与单据都回滚，任务仍待办 | C12 |
+| 19 | 单据 `close` → 流程被删除、link `CANCELLED` | C14 |
+| 20 | 待办箱只回「当前人角色正在待办」的任务，跨单据类型 | §8 |
+| 21 | 未登录查待办 → 401 | §8 |
+| 22 | M15 质量放行仍**直落**：配「状态转移单全量两级审批」后调放行接口，转移单直接 `APPROVED` | §7.2 回归 |
+| 23 | 两条「无上限」规则同优先级重叠 → 应用层拦住（单靠唯一索引会因 NULL 失效） | §4.1 |
+| 24 | 同一单据并发两次 `submit` → 一个成功、一个 30002（`link` 部分唯一索引） | §4.1 |
+
+### 11.2 测试基类要处理的两件事
+
+`PostgresIntegrationTest` 是 static 单例容器 + `@BeforeEach` TRUNCATE 所有非 KEEP 表。引入 Flowable 后：
+
+1. **`ACT_*` 表加进 KEEP 不清**：清空它们会让引擎内存里的流程定义缓存与库不一致（缓存认为已部署，库里没有），表现为"测试 A 通过、测试 B 报定义不存在"。
+2. **测试内每次用唯一流程 key**（key 后缀加随机串，或直接部署到独立租户 id）：保证用例之间不共享流程定义，避免"上一条用例部署的 key 让这条用例走了缓存"。
+
+另外每个 `@SpringBootTest` 会初始化 Flowable 引擎，全量 201 例的耗时预计增加 60–120 秒，可接受但要预期。
 
 ---
 
-## 11. 自审
+## 12. 自审
 
-**Q1（请你确认）自研 vs Flowable**：我在 §3 选了自研，理由是 30 张 `ACT_*` 表与"只走 Flyway"的硬规则冲突、中小企业不需要 BPMN、多租户要重做一遍。如果你认为"对标 SAP"必须用成熟引擎，我改方案，但工作量会翻倍且要接受 Flowable 自己管表结构。
+**Q1 为什么 v1 主张自研、现在改主意**：v1 的顾虑（39 张表、多租户两套体系、日志与体积）都是真的，但它们都是**一次性成本**；而"将来要做复杂审批"是**持续收益**。实测证明这些成本都能压住（§3.3/3.4），所以选收益。
 
-**Q2 为什么不让单据进新状态 `APPROVING`**：9 类单据的状态筛选、CSV、页面按钮、状态守卫、开放平台契约（MES 按状态判断进度）全部依赖现五态。加一个状态等于全局回归，而收益只是"列表上少一次额外查询"。
+**Q2 引入 Flowable 会不会让简单的事变复杂**：会，但复杂度被关在 `workflow` 模块内。业务侧只看到 `ApprovalEngine.start/approve/reject/cancel` 四个方法，与 v1 完全一致；规则配置界面也一致。**用户不会看到 BPMN，也不会看到 ACT_ 表**。
 
-**Q3 无规则就直通，是不是等于审批流没用**：默认没有规则确实等于没上线，这是有意的——审批规则是租户自己配的，配一条就生效一条。反过来"默认全卡"会让所有既有单据（含 MES 推送）在升级当天停摆。
+**Q3 为什么还要自建三张表，全交给 Flowable 不行吗**：`sys_approval_rule/step` 是配置，Flowable 没有对应概念（它要 BPMN）；`sys_approval_link` 承担 Flowable 给不了的「一张单只能有一个在途流程」的唯一约束和「按单据秒查实例」。其余全交给引擎。
 
-**Q4 待办箱怎么处理"点进去没权限"**：只能看不能审的情况存在（比如跨部门查看）。第一版待办箱只显示自己能审的任务（双条件都满足），不显示"你能看见但不能审"的，避免点进去一脸错。跨部门查看走单据列表本身。
+**Q4 `ACT_*` 不自管会不会出问题**：会有一个具体风险——`database-schema-update=true` 在表结构已存在但版本不匹配时可能改建表。生产环境应显式配 `flowable.database-schema-update=true` 只在首次用，稳定后改 `false` 并用引擎自带的 upgrade 脚本。这个取舍写进部署文档。
 
-**Q5 审批数据会不会影响既有报表**：不会。`sys_approval_*` 只被审批页和单据列表的展示字段读取；经营报表、库存、财务链路一行不动。
+**Q5 日志被刷屏怎么办**：`mybatis-plus.configuration.log-impl` 从 `StdOutImpl` 改 `Slf4jImpl`，并把 `org.flowable` 包压到 WARN、`com.yichen.*.mapper` 开到 DEBUG（开发期）。这会改变现有开发时的 SQL 打印方式，需要在 `AGENTS.md` 记一笔。
 
-**Q6 为什么不复用 `sys_oper_log` 记审批**：操作日志记的是"谁调了哪个接口"，回答不了"这张单现在卡在第几步、上一步谁批的"。两者目的不同，都保留。
+**Q6 规则改完在途单据怎么办**：流程定义 key 随步骤链变化（§5.2），在途跑旧定义、新单走新定义，无需迁移。金额变了同理（快照在 `link`）。
 
-**Q7 规则改了，进行中的单据怎么办**：实例已快照 `rule_name / total_steps / amount`，步骤实例也已生成（含 `role_id / step_name`），规则后续修改不影响在途流程。这是刻意设计——审批依据不能中途变，否则"先提一张小金额单走完流程，再改单"就成了绕过手段。
+**Q7 角色被删了怎么办**：`step.role_id` 引用角色，角色删了该步骤无人可审、单据卡死。`RoleService.delete` 加校验：被启用规则引用则拒绝并点名规则。
 
-**Q8 步骤角色被删了呢**：`sys_approval_step.role_id` 是引用，不做外键；角色被删后该步骤无人可审，待办箱会一直空着、单据卡死。应对：角色删除时**校验是否被启用的规则引用**，被引用则拒绝删除并点名规则。这条要加到角色删除逻辑里（`RoleService.delete`）。
+**Q8 待办箱会不会因 Flowable 查询太慢**：`ACT_RU_TASK` 上是 `TENANT_ID_ + ASSIGNEE_/candidate` 的索引查询，量级每人每天几十条。分页用 `listPage`。可接受。
 
-**Q9 有没有性能风险**：待办箱是 `task (tenant_id, role_id, status)` 索引上的分页查询，量级是"每人每天几十条"。单据列表多一次 `in` 查询（500 分片）。都可接受。
+**Q9 为什么不用 Flowable 的 `taskCandidateGroup` 之外的身份体系**：Flowable 自带 `ACT_ID_*` 用户/组表，但我们已有 `sys_user/sys_role`，同步是负担。做法是只用 `candidateGroups` 存角色 code，身份校验全在我们这边——`ACT_ID_*` 表允许为空。这条要写进实现注释，否则后来者会以为"为什么 ACT_ID_USER 是空的"。
 
-**Q10 M15 自动放行怎么改**：`InvStatusTransferService.approve()` 拆成 `approve()`（走审批链）+ `markApproved()`（落地），M15 的调用改成 `markApproved()`，注释写明「系统代审，不经审批链」。**如果漏改，质量放行会静默变成待审批**——这是本次最大回归风险，已列进测试清单（见测试 #22）。
+**Q10 M15 自动放行怎么改**：`approve()` 走流程、`markApproved()` 落地，M15 改调后者。**如果漏改，质量放行会静默变成待审批**——本次最大回归风险，测试 #22 专门覆盖。
 
-**Q11 为什么待办不能"一键全审"**：批量审批会让"逐级把关"退化成一次点击，且并发/部分失败的语义很难解释清楚（一半成功一半失败界面怎么显示）。第一版一条一条审。
+**Q11 为什么不批量审批**：批量会让"逐级把关"退化成一次点击，且部分失败的语义难解释。第一版一条一条审。
 
-**Q12 前端待办红点轮询够了么**：够。没有消息中心，不做 WebSocket。60 秒轮询一次，接口只回一个数字。
-
----
-
-## 12. 明确不做（第一版）
-
-会签/加签/转办/委托、条件分支与并行网关、BPMN 图形化设计器、按组织上级/部门负责人审批（`sys_org` 无负责人字段）、审批超时催办与升级、代理审批（请假委托）、消息通知（站内信/邮件/短信）、移动端审批、批量审批、审批意见模板、按金额的"或签加会签"混合、撤回（C13 已说明理由）、Flowable 引入、按明细合计算出库/盘点/调拨的金额门槛（需先给头表补 `total_amount`）、审批规则的条件表达式（按供应商/客户/仓库/物料类别筛）。
+**Q12 真机验收怎么造数**：配一条「采购订单 ≥1 元两级审批」（角色用 ADMIN + WAREHOUSE）→ 建采购订单 → 提交 → 两个角色各审一次 → 核对单据状态与 `ACT_HI_*` 留痕 → 再配一条 `source=MANUAL` 的规则验证 MES 推送单不被拦。
 
 ---
 
-## 13. 交付计划
+## 13. 明确不做（第一版）
+
+会签/加签/转办/委托、条件分支与并行网关、BPMN 图形化设计器、按组织上级审批（`sys_org` 无负责人字段）、超时催办与升级、代理审批、消息通知、移动端审批、批量审批、审批意见模板、撤回（C13）、按明细合计算出库/盘点/调拨的金额门槛、审批规则的条件表达式（按供应商/客户/仓库/物料类别）、Flowable 的 `ACT_ID_*` 身份同步。
+
+---
+
+## 14. 交付计划
 
 | 步骤 | 内容 |
 |------|------|
-| 1 | V41 建 4 张表 + 权限种子 `sys:approval`（id 先查真库 max 再用 `WHERE NOT EXISTS` 兜重）+ 菜单 |
-| 2 | `common.spi.ApprovalCallback` + `Registry`；`workflow` 模块：实体/Mapper/`ApprovalEngine`/规则 CRUD/待办/历史接口 |
-| 3 | 9 类单据接入（`approve` 拆 `markApproved`，实现 Callback）；M15 调用方改 `markApproved`；`RoleService.delete` 加「被启用规则引用则拒绝」校验（Q8） |
-| 4 | 前端：规则页、待办箱、单据详情审批记录、顶栏红点、列表审批列 |
-| 5 | 测试 21 例 + 既有全量回归（201 例） |
-| 6 | 真机：配一条「采购订单 ≥1 元两级审批」规则 → 建单 → 两级审 → 核对单据状态与任务留痕；再验 MES 推送单在 `MANUAL` 规则下不被拦 |
-| 7 | 浏览器回归（规则页 CRUD、待办通过/驳回、跳转、红点） |
-| 8 | 文档：`AGENTS.md`（工作流不再是空壳、审批口径、踩坑）、`progress-log.md`、本文件 §14 验收记录、截图 |
+| 1 | 日志降噪（`StdOutImpl → Slf4jImpl` + `org.flowable` 压 WARN），确认既有 201 例不受影响 |
+| 2 | V41 建 3 张表 + 权限种子 `sys:approval`（id 先查真库 max，`WHERE NOT EXISTS` 兜重）+ 菜单 |
+| 3 | `common.spi.ApprovalCallback` + Registry；`workflow` 模块：实体/Mapper/`ApprovalEngine`（规则 CRUD、BPMN 生成与部署、start/approve/reject/cancel、待办与历史查询） |
+| 4 | 9 类单据接入；M15 调用方改 `markApproved`；`RoleService.delete` 加引用校验 |
+| 5 | 前端：规则页、待办箱、单据详情审批记录、顶栏红点、列表审批列 |
+| 6 | 测试 24 例 + 测试基类 KEEP `ACT_*` + 既有全量回归 |
+| 7 | 真机：配两级审批 → 建单 → 两级审 → 核对状态与留痕；再验 MES 推送单不被 `MANUAL` 规则拦 |
+| 8 | 浏览器回归（规则 CRUD、待办通过/驳回、跳转、红点） |
+| 9 | 文档：`AGENTS.md`（工作流不再是空壳、`ACT_*` 例外、日志口径、踩坑）、`progress-log.md`、本文件 §15、截图 |
 
-**风险最高的三处**：① M15 自动放行被误拦（Q10）；② 既有 10 个 approve 入口的语义被改坏（销售出库扣库存、采购入库记账、发票联动）；③ 部分唯一索引在 PG 上的写法（`WHERE status='PENDING'`）与 `deleted` 的交互。
+**风险最高的四处**：① M15 自动放行被误拦（Q10）；② 10 个既有 `approve` 入口语义被改坏（出库扣库存、入库记账、发票联动）；③ 流程定义部署与事务的配合（部署失败要让整个提交回滚）；④ 测试基类清空 `ACT_*` 导致的缓存不一致。
 
 ---
 
-## 14. 验收记录
+## 15. 验收记录
 
 （开发完成后填写）
