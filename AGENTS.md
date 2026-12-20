@@ -130,6 +130,8 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 21. **Flowable 7 的表不止 `ACT_*`，还有 8 张 `flw_*`（event registry），且它们是 Liquibase 建的**：changelog 表叫 `flw_ev_databasechangelog`。集成测试基类清表时若只排除 `act_` 前缀，会清掉 changelog 却留下 `flw_event_deployment` 等实体表，第二个 Spring 上下文重放 changeset 报 `relation "flw_event_deployment" already exists`，**表现为几十个测试类集体 error**。排除规则：`act_ / flw_ / databasechangelog` 三前缀
 22. **Flowable 的流程定义必须按租户部署**：`repositoryService.createDeployment().tenantId(String.valueOf(tenantId))`，少了它 `startProcessInstanceByKeyAndTenantId(key, bizKey, tenantId)` 直接报 `Process definition with key ... and tenantId ... was not found`（spike 第一轮 3 例挂 2 例就是这个）
 23. **审批链不需要 async executor**：`flowable.async-executor-activate=false`。只有 `userTask` 的流程开了它纯属每 10 秒空转查一次 `ACT_RU_JOB`；将来要用边界定时器/异步 service task 再打开
+24. **唯一索引只能挡「索引键完全相同」，挡不住「业务上的区间重叠」**：M30 审批规则索引是 `(tenant_id, biz_type, source, min_amount, COALESCE(max_amount, 999999999999.9999), priority)`。实测：两条完全相同的 `[0, NULL)` 会被拒；但 `[0, NULL)` 和 `[5000, NULL)` **都能插进去**（`min_amount` 不同 → 键不同），而它们对一笔 8000 元的单会同时命中。凡是「区间/范围」类配置（价格阶梯、金额门槛、折扣区间），唯一索引只作并发兜底，**重叠必须应用层校验**：`max(a.min, b.min) < min(a.max, b.max)`，NULL 当 +∞
+25. **`sys_approval_link` 的「一单只能有一个在途流程」靠部分唯一索引，不能靠先查后插**：`(tenant_id, biz_type, biz_id) WHERE status='RUNNING' AND deleted=FALSE`。Flowable 只知道流程实例，不知道「哪个业务单已经开始审批」，`businessKey` 上的查询在并发下两个请求会同时通过检查
 
 ## 7. 当前进度（2026-12-20）
 
@@ -331,7 +333,10 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 ### 测试底座（不要改回 H2）
 - 基类：`yichen-erp-admin/src/test/java/com/yichen/support/PostgresIntegrationTest.java`
 - 容器：`postgres:18-alpine`，static 单例，JVM 内所有测试类共用；数据源用 `@DynamicPropertySource` 注入
-- 隔离：`@BeforeEach` 按 `pg_tables` 清空业务表，只保留 `flyway_schema_history`、`sys_tenant/role/permission/user/user_role/role_permission`、`fin_account`（admin 账号与科目种子）
+- 隔离：`@BeforeEach` 按 `pg_tables` 清空业务表，只保留 `flyway_schema_history`、`sys_tenant/role/permission/user/user_role/role_permission`、`fin_account`（admin 账号与科目种子）。**Flowable 的表必须排除**（`act_` / `flw_` / `databasechangelog` 三前缀），理由见踩坑 21
 - **不要用 `@Transactional` 做回滚隔离**：业务方法内层事务会参与外层事务，抛异常时数据不会真回滚，"整单回滚"类断言会失效
-- 跑完按用户约定清理容器：`docker rm -f $(docker ps -a --filter "label=org.testcontainers=true" --format "{{.ID}}")`（只删 testcontainers 的，绝不碰 `yichen-postgres` / `yichen-mes-postgres` / `yc-redis` 等）
+- 跑完清理容器，**但顺序不能错**（本机常同时有 `yichen-pay` / `jxf-cloud` 在跑测试，它们的容器也带 `label=org.testcontainers=true`，混着删会打断别人的构建——已发生两次）：
+  1. 先查有没有别的测试在跑：`ps aux | grep "[s]urefire"`，出现非本项目的路径就**不要清**，等它结束或只清自己的
+  2. 只清本项目的镜像版本：`docker ps -aq --filter "label=org.testcontainers=true" --filter "ancestor=postgres:18-alpine" | xargs -r docker rm -f`（`yichen-pay` 用 `postgres:16-alpine`，靠 `ancestor` 区分）
+  3. 绝不碰 `yichen-postgres` / `yichen-mes-postgres` / `yc-redis` 等常驻容器
 - 设计与取舍见 `docs/test-db-testcontainers-design.md`

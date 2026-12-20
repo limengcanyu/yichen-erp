@@ -112,6 +112,17 @@ CREATE UNIQUE INDEX uk_sys_approval_rule_scope
 
 **为什么不能直接索引 `max_amount`**：PG 唯一索引把 NULL 视为互不相等，两条「无上限」规则会被判成不同值而同时存在，保存时的区间校验形同虚设。与「`normalizeBatch` 不许返回 null」是同一类坑：**参与唯一性判断的列不能靠 NULL 表达语义**。
 
+**但唯一索引只能挡「完全相同」，挡不住「区间重叠」**——实测确认：
+
+| 插入 | 结果 |
+|------|------|
+| 两条完全相同的 `[0, NULL)` | ❌ 拒绝（`COALESCE` 后键相同） |
+| 两条完全相同的 `[5000, 10000)` | ❌ 拒绝 |
+| `[0, NULL)` + `[5000, NULL)` | ✅ **都能插进去**（`min_amount` 不同 → 索引键不同） |
+| 一条已逻辑删除的同区间 | ✅ 允许（部分索引带 `deleted = FALSE`） |
+
+第三条才是真正的问题：这两条规则对同一笔 8000 元的采购订单会同时命中，而索引完全看不出冲突。**重叠必须由应用层校验**——保存前查同 `(biz_type, source, priority)` 的其它启用规则，判 `max(a.min, b.min) < min(a.max, b.max)` 即重叠（`max` 为 NULL 视作 +∞）。索引只是并发下的最后兜底，不是校验手段。
+
 **`sys_approval_step` 规则步骤**：`rule_id` / `step_no`（1..N，N ≤ 5）/ `step_name` / `role_id`（`sys_role.id`）。唯一索引 `(rule_id, step_no) WHERE deleted = FALSE`。
 
 **`sys_approval_link` 单据与流程实例的桥**
@@ -367,8 +378,9 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 | 5 | 两步 → 第二步通过才 `APPROVED` | 主链路 |
 | 6 | 金额落第二档 → 命中不同步数的规则 | §5.1 |
 | 7 | 金额 = `min` 命中 / = `max` 不命中 | C16 左闭右开 |
-| 8 | 同 priority 同 source 区间重叠 → 保存被拒（10001） | §4.1 |
+| 8 | 同 priority 同 source 区间重叠（`[0,∞)` + `[5000,∞)`）→ 保存被拒（10001，**应用层**校验，唯一索引管不了） | §4.1 |
 | 9 | 不同 priority 重叠 → 保存成功，取 priority 小的 | §4.1 |
+| 9b | 完全相同的两条 `[0,NULL)` → 唯一索引兜住（并发双写） | §4.1 |
 | 10 | 同角色第二人审同一任务 → 30002 | C6 |
 | 11 | 提交人自己审 → 10003 | C7 |
 | 12 | 有 `audit` 权限但角色不符 → 10003 | C5 |
@@ -436,7 +448,7 @@ public void markRejected(Long id, String comment) { ... }   // 原 reject 方法
 | 步骤 | 内容 |
 |------|------|
 | 1 | ~~日志降噪~~ **已完成**：`StdOutImpl → Slf4jImpl`、关 async executor、`org.flowable` 压 WARN；测试基类排除 `act_/flw_/databasechangelog`；既有 200 例全绿，真机启动日志 97 行、`ACT_RU_JOB` 0 次 |
-| 2 | V41 建 3 张表 + 权限种子 `sys:approval`（id 先查真库 max，`WHERE NOT EXISTS` 兜重）+ 菜单 |
+| 2 | ~~V41 建 3 张表 + 权限种子~~ **已完成**：3 张表 + 表达式唯一索引 + 权限 `sys:approval`(id=129) + 菜单（挂系统管理 sort 6）+ ADMIN 授权；真库迁移成功，索引行为已实测（见 §4.1） |
 | 3 | `common.spi.ApprovalCallback` + Registry；`workflow` 模块：实体/Mapper/`ApprovalEngine`（规则 CRUD、BPMN 生成与部署、start/approve/reject/cancel、待办与历史查询） |
 | 4 | 9 类单据接入；M15 调用方改 `markApproved`；`RoleService.delete` 加引用校验 |
 | 5 | 前端：规则页、待办箱、单据详情审批记录、顶栏红点、列表审批列 |
