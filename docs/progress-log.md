@@ -715,3 +715,16 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 **未来若对接 SAP PIR / 用友预测单**：接口位在 MES 侧 `mrp_demand.external_no`（V40 已留），ERP 这边不需要新增表——预测口径的主数据在计划系统，与 `base_material.lead_time_days`「ERP 持有、MES 消费」的方向相反。
 
 **验收**：MES 19 例新增 + 74 例 M24 回归全绿；真机 3 条需求单 + 1 张 ERP 销售订单核对通过；浏览器 25 断言全绿（详见 `yichen-mes/docs/mrp-forecast-demand-design.md` §13）。
+
+## M26 粗能力计划 RCCP（2026-12-20，ERP 零改动）
+
+**范围**：MES 新增「粗能力」页，按工位类型把未来 N 天的工序工时折算成日负荷，找出会超载的资源组与日期。ERP **没有代码、迁移、测试改动**。
+
+**ERP 侧为什么不用动**
+- 粗能力的两类需求源都在 MES：MRP 净需求（MES 自己算的）与未结工单（MES 自己的 `wo_order`/`wo_operation_task`）。ERP 不持有工艺路线与工位，产能口径只能来自 MES 主数据。
+- 与 ERP 的关联只是**间接的供给口径**：净需求抵减用到 ERP 的 `stock-summary`（M24-B）与 `in-transit` / `in-transit/dated`（M24-B/M24-F）。本轮真机复验了一条：M25 的净需求全部落单后，供给被「已计划」抵掉，净需求侧归 0、负荷整体转入「已落单未排程」，三页互斥成立。ERP 侧接口行为与 M24 一致，无需调整。
+- 采购在途按交期的 `Σ dated.qty == summary.inTransitQty` 恒等式在这条链路上继续被依赖：粗能力的净需求若少算在途，负荷会虚高；本轮真机 `inTransitQty` 与分桶求和一致，未发现偏差。
+
+**未来若对接 SAP RCCP / 用友粗能力**：口径是「工作中心 × 日期 × 负荷分钟 + 产能分钟」，MES 的 `RcpCell`（`stationType/date/loadMinutes/capacityMinutes/utilization/overloaded`）就是它的瘦端子集；对外走开放平台 REST + Outbox 即可，ERP 不加表。
+
+**验收**：MES 单测 9 例 + 集成 11 例 + 真机 7 条 + 浏览器 21 断言（详见 `yichen-mes/docs/mrp-rough-cut-capacity-design.md` §12）；ERP 侧 174 例 `@Test` 未受影响。
