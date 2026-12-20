@@ -770,3 +770,30 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - MES 侧把 `SalesOpenItemView.materialId` 填成了 `md_material.id`，真机表现为「有 264 件现货却全部窗口内给不出」——**MES 全域 materialId 就是 ERP 物料 id**（`erp_material_id`），详见 `yichen-mes/docs/sales-promise-writeback-design.md` §12.5。
 
 **验收**：`SalesPromiseWriteTest` 13 例 + 既有 `OpenApiSalesItemsTest`/`SalesOrderDeliveryDateTest`/`SalesTraceabilityTest` 8 例全绿；真机写成功 / 同键回放 / 过去日期 10001 / 不存在行 10004 / `open-items` 读回 / 订单列表 `latestPromiseDate` 六项通过；ERP 浏览器回归 10/10。
+
+## M29 销售承诺达成率与承诺日预警（V40，2026-12-20）
+
+**范围**：M28 解决了「承诺下去」，本段回答「守住了没有」。新增两个只读接口 + 承诺履约页 `/sales/promises`，销售订单列表加承诺状态筛选与逾期标记。不建表、不落快照、MES 零改动。
+
+**两个口径的分界**（这是整个设计的地基）
+- **达成率看已结案**：已交付（`delivered_qty >= quantity`）且能查出最后一批 APPROVED 出库日的行，进分母；`按期 / (按期 + 逾期完成)`。
+- **预警看未结案**：`delivered < quantity AND promised_date < today` 是承诺逾期；`promised_date` 落在 `[today, today+N]` 是临期（N 默认 3）。
+- 同一行只落在其中一边，所以 `closedLines + openLines + noDeliveryDateLines = promisedLines`。
+
+**必须记住的五条口径**
+- **区间按承诺日归集，不按出库日**：12-30 承诺、1-5 才发，属 12 月的履约表现。按出库日统计会让「把承诺往后拖」直接把逾期甩到下个月。
+- **实际交付日取 `sales_delivery.delivery_date`**，不用 `audit_time`：仓库 12-31 发货、1-2 补录审核，用审核时间会判成 1 月逾期、责任人换成录单的人。同一行分批出库取**最后一批**。
+- **没有结案行时 `attainmentRate = null`，不是 0**：`0%` 的意思是「一单都没守住」，与「区间内无可评行」完全相反；前端显示「—」。
+- **数据异常单列 `noDeliveryDateLines`**：已交付却查不到 APPROVED 出库单（历史数据/直改库残留）既不能当按期（达成率虚高），也不能进分母（除零）。
+- **只算 `sales_order.status = 'APPROVED'`**：`CLOSED` 是主动放弃履行，塞进达成率会把「主动放弃」判成「违约」；`DRAFT/SUBMITTED` 的承诺还没对外生效。
+
+**实现上的两个决定**
+- **不做 join**：租户拦截器会给 join 的每张表拼 `tenant_id`，两张表都有该列 → 列名歧义。统一「单表条件取行 → 按 id 批量取关联表 → 内存归集」，`IN` 列表按 500 分片。
+- **`lines` 分页在内存做**：未结案的承诺行天然是少数（逾期未发 / N 天内到期 / 还早），先按 SQL 收窄再过滤订单状态与关键字；`orders` 列表则相反，必须先算出订单 id 集合再 `IN`（分页要在库上做），**id 集合为空直接返回空页**，不能退化成不筛。
+
+**踩到的坑**
+- **前端默认区间会漏掉远期承诺**：默认「今天−23 ~ 今天+7」，12-29 的承诺行不在区间，达成率只算 1 行显示 0.0%——这是正确行为。浏览器回归特意加了「改到整月后变 50.0%」的断言，否则很容易把正确结果当 bug 改错。
+- **雪花 id 走 JSON 是字符串**：真机验收脚本用 `r["orderItemId"] == 2134474715115380738` 比较永远 false，`total` 也是 `"0"` 而不是 `0`。断言统一 `str()` / `int()` 转换。
+- **承诺日列宽 150 → 185**：红色日期 + 「逾期N天」标签在 150px 下换行，加宽后单行。
+
+**验收**：`SalesPromiseAttainmentTest` 14 例 + 既有销售回归 23 例全绿；真机 19 项（造两条真实出库——逾期 5 天与按期，另改两条承诺日造逾期/临期）+ 浏览器 17 断言全绿；截图归档 `docs/images/m29-promise-attainment.png`、`m29-promise-orders.png`。设计见 `docs/promise-attainment-design.md`。

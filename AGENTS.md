@@ -126,7 +126,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 18. **作废（关闭）与删除是两个层次，别混着放开**：`close` 放开到 `SUBMITTED/APPROVED/CONVERTED`，`delete` 只放开到 `DRAFT/REJECTED`——已提交的单据必须在台账里留痕，否则审计追不到。状态守卫的报错文案要按状态分开写（草稿请直接删除 / 已关闭请勿重复），统一一句「不允许关闭」会让用户没法处理
 19. **开放平台 GET 的 query 值在签名串里要 URL 编码（逗号 → `%2C`）**：`OpenApiSignatureFilter.canonicalQuery` 对 key/value 做 `URLEncoder.encode` 后按 key 排序。手工脚本调 `docNos=A,B` 若传裸逗号，服务端按 `docNos=A%2CB` 算签名，必然 401「签名不匹配」——先怀疑编码，别急着换密钥。MES 客户端 `ErpOpenApiClient.canonicalQuery` 已自动编码
 
-## 7. 当前进度（2026-12-19）
+## 7. 当前进度（2026-12-20）
 
 **已闭环的业务链路**：MES 净需求 → 采购申请（请购单）→ 审批 → 转采购订单 → 采购入库 → 开票 → 自动记账 → 应收应付核销 → 经营报表；销售侧为销售下单 → 出库 → 开票 → 记账。库存侧含安全库存预警、盘点、调拨、日结快照与标准周转；对外有开放平台读接口（基础资料/库存/采购/销售增量）与写接口（完工入库/领料出库/采购请购单推送，HMAC 签名 + 请求体幂等键）。
 
@@ -134,13 +134,15 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **请购行需求到货日 + 在途按交期分档（M24-F，V38）**：`pur_requisition_item` 加 `delivery_date DATE`（对标 SAP `EBAN-LFDAT`、Odoo `purchase.order.line.date_planned`），手工建单/改单与开放平台推送两个入口都能落，转采购订单时按行继承；列表加「需求到货」列（头级冗余 `earliestDeliveryDate` 由明细 `min` 回填）+ 区间筛选 + 「只看无交期」，CSV 同步。新增 `GET /api/v1/open/v1/purchase/in-transit/dated`（`SCOPE_purchase:read`，最多 500 个日期桶），把在途拆成「物料 + 到货日（含 null=无交期）」的桶，**`Σ dated.qty` 与原 `/purchase/in-transit` 的汇总值恒等**——两者共用私有 `loadInTransit`，只是出口不同，改取数口径必须只改这一处。MES 侧据它让「晚于本行需求日才到」的采购在途不再抵减本期缺口（只进「后续到货」列提示）。配套修掉一个真缺陷：请购/采购订单的明细去重键从「物料」改为「物料 + 到货日」（`materialId@deliveryDate`），否则 M24-E 拆行后同一物料多个交期推 PR 必被拒（`40001`）。**销售订单的同名校验刻意不动**——它没有交期维度。
 
-**基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、24 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
+**基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、25 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：187 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡；M28 新增 `SalesPromiseWriteTest` 13 例）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：201 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡；M28 新增 `SalesPromiseWriteTest` 13 例、M29 新增 `SalesPromiseAttainmentTest` 14 例）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **销售承诺日回写（M28，V39）**：MES 算出的交期承诺日要能落到 ERP——`sales_order_item` 加 `promised_date DATE`（V39 + `idx_so_item_promised`），新增 `POST /api/v1/open/v1/sales/promises`（`SCOPE_sales:write`，写入方是 MES）。四条口径：① **承诺日与客户要求日并存**，写承诺只改 `promised_date`、绝不动 `delivery_date`（改要求日是商务动作，承诺日是计划动作）；② **承诺日不参与 MRP 需求日**，否则「承诺一次就把需求往后推一次」，缺口会被自己的承诺抹平；③ **只接受 `APPROVED` 单、拒过去日期、拒已交完行**，批量 ≤50 且全成功或全失败（这是一次页面操作，不是跨系统对账批次），幂等键由 MES 生成（`MES-PROMISE-<分钟>-<内容指纹>`）；④ 写回走「只带 `id + version + promisedDate` 的 patch + `updateById`」，靠乐观锁兜并发，更新 0 行报 `30002`「已被他人修改」。读侧：`open-items` 增 `promisedDate`（该接口是手写映射，**加字段必须显式 set，不会自动透出**）；销售订单列表加 `latestPromiseDate` / `promiseLateCount`（`@TableField(exist=false)` + 一次 `in` 批量回填，不做 N+1）、页面加「承诺日」列（拖延标「晚 N」）、详情明细列与 CSV 列。`ALLOWED_SCOPES` 同批补了此前漏登记的 `purchase:write`。设计见 `yichen-mes/docs/sales-promise-writeback-design.md`
+
+**销售承诺达成率与承诺日预警（M29，V40）**：M28 解决「承诺下去」，M29 回答「守住了没有」。两个只读接口（`GET /api/v1/sales/promises/attainment?from=&to=`、`GET /api/v1/sales/promises/lines?status=OVERDUE|DUE_SOON|OPEN|ALL`）+ 承诺履约页 `/sales/promises`，销售订单列表加 `promiseStatus=OVERDUE|DUE_SOON` 筛选与「逾期 N 天」红标（`promiseOverdueCount` / `promiseOverdueDays` 展示字段）。**不建表、不落快照、MES 零改动**——承诺日与发货日本来就都在 ERP。五条口径必须记住：① **两个口径的分界是结案与否**——达成率只看已结案（`delivered_qty >= quantity` 且有 APPROVED 出库日），`按期 / (按期 + 逾期完成)`；预警只看未结案（`delivered < quantity AND promised_date < today` 逾期，`[today, today+N]` 临期，N 默认 3），同一行只落一边；② **区间按承诺日归集不按出库日**，否则把承诺往后拖就能把逾期甩到下个月；③ **实际交付日取 `sales_delivery.delivery_date` 不是 `audit_time`**，分批出库取最后一批；④ **`closedLines=0` 时 `attainmentRate=null` 不是 0**（0 的含义是「一单都没守住」）；⑤ **已交付却查不到 APPROVED 出库单**的单列 `noDeliveryDateLines` 并从分母剔除（既不能当按期，也不能除零）。订单状态只认 `APPROVED`：`CLOSED` 是主动放弃履行，算进去会把「主动放弃」判成「违约」。实现上**刻意不做 join**（租户拦截器给 join 每张表拼 `tenant_id` 会歧义），统一「单表条件取行 → 按 id 批量取关联表 → 内存归集」，`IN` 按 500 分片；`lines` 内存分页（未结案行天然少），`orders` 必须先算订单 id 集合再 `IN` 且空集合直接返回空页。V40 补 `idx_sales_delivery_item_order (tenant_id, order_item_id)`。设计见 `docs/promise-attainment-design.md`
 
 **交期承诺 ATP/CTP 被 MES 消费（M27，ERP 零改动）**：MES 新增「交期承诺」页（`/execution/atp-check`），按「现有 + 有日期在途 + 未结工单余量 − 已审核销售待交」逐日投影算最早可交日（ATP），库存/在途不够时再按单层 BOM 材料齐套 + 剩余产能正排（CTP）。**ERP 没有代码、迁移、测试改动**——它只是三个既有开放接口的读方：`stock-summary`（可用量）、`in-transit/dated`（按到货日分桶的在途）、`sales/open-items`（已审核销售待交行，往前兜 365 天，逾期未交也算占用）。三条与 ERP 相关的口径：① **无日期在途不参与承诺**（历史 PO/PR/手工急件落 `undatedSupply` 单列），所以 ERP 侧「`dueDate=null` 也要出现在分桶里」的契约是这条功能可用的前提，缺了它 MES 会把在途当不存在；② 安全库存不参与 ATP 承诺（`base_material.safety_stock` 只做提示），这是 ERP 已有字段在 MES 的第二处消费；③ 已承诺销售行必须能按 `itemId` 排除自身，否则正在报的这张单会把自己算成占用。真要接 SAP 的 `CO09`（可用性检查）或 Odoo 的 `forecasted_quantity`，对接口径是「物料 × 日期 × 可用量」，MES 的 `AtpProjectionPoint` 就是它的子集。
 
@@ -253,6 +255,10 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 - **按「申请量」汇总在途必须扣已转单量（`converted_qty`）**：M12-F 让请购单可以部分转单，行上的 `quantity` 是原申请量、`converted_qty` 才是已经变成 PO 的部分。按 `quantity` 求和会让已转部分在「PR 全量」与「PO 未收差额」里各算一次——真机 `MAT-002` 在途报 364（实际 327），MES 净需求被低估 37，而单测当时只造了整单转/未转两种，漏了部分转。凡「申请量 → 在途」的汇总一律 `quantity − converted_qty`，剩余 ≤ 0 的行不计
 - **开放平台 scope 少授一个，表现是「业务数据未知」而不是报错**：接口回「无权限访问」，客户端按设计降级成「该项未知」，页面上只是一片「—」，日志里一条 WARN。换应用密钥或部署新环境后先核对 `sys_open_app.scopes`（MES 读接口要 `base:read,inventory:read,purchase:read,sales:read`）
 - **聚合读接口「只回有数据的行」既是契约也是上限保护**：`stock-summary` / `in-transit` 都只回有台账/在途的物料，调用方靠「没返回」判断为 0。反过来若给无数据物料补 0 行，50 个的上限会被空行吃掉，真正有货的物料反而查不到
+- **租户拦截器会给 join 的每张表都拼 `tenant_id`，两张表都有该列就是歧义**：M29 想 `sales_delivery_item JOIN sales_delivery` 取发货日，SQL 直接因列名歧义报错。ERP 里的报表取数一律走「单表条件取行 → 按 id 批量取关联表 → 内存归集」（配 `CHUNK=500` 分片），别为省一次查询去 join；真要 join 得用 `InterceptorIgnoreHelper` 包裹并手写全表别名条件，代价比多查一次大
+- **报表区间按「哪个日期」归集决定了指标能不能被操纵**：M29 的达成率按承诺日归集，若按出库日，业务只要把承诺往后拖一拖，逾期就跑到下个月、当月达成率凭空变好。凡是「承诺 vs 实际」类指标，区间一律挂在**承诺/计划日期**上
+- **「没有可评行」必须返回 null，不能返回 0**：`attainmentRate`、`avgLateDays` 在无数据时是 `null`，前端显示「—」。返回 0 会被读成「一单都没守住」，与「区间内没有已结案的承诺行」完全相反（同 M24-B 的 `netQty=null`）
+- **报表页的默认区间可能漏掉远期记录，看着像 bug 其实是正确行为**：M29 默认「今天−23 ~ 今天+7」，12-29 的承诺行不在区间，达成率只算 1 行显示 0.0%。浏览器回归特意加「把区间改到整月后变 50.0%」的断言——改动这类默认值时先想清楚它排除了什么
 
 **待办清单（体验 / 工程加固，2026-12-15）：**
 - [x] 用户管理页（sys:user）—— 权限 / 筛选 / 角色分配 / 重置密码 / 启停保护（提交 `8d0226d`）
