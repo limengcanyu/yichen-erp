@@ -700,3 +700,18 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - 真机把 MAT-002 设 7、MAT-FAR-001 设 15、MAT-LT-005 设 5、MAT-LT-000 留 0，MES `md_material.lead_time_days` 与之一致，MRP 三态（OVERDUE / SOON / 未维护「—」）符合预期。
 
 **为什么不在 ERP 算**：提前期偏移要跟「净需求」结合（已满足的行不标红），而净需求在 MES。ERP 侧的采购订单逾期提醒（M12-D `delivery-alerts`）管的是「已下单是否晚到」，两件事不重叠。
+
+---
+
+## M25 预测与独立需求（2026-12-20，ERP 零改动）
+
+**范围**：MES 给 MRP 加第二需求源（预测 `FC` / 独立需求 `IR`），并按「同物料、需求日 ± 冲销窗口（默认 7 天）」用销售订单实时冲销预测。ERP **没有代码、迁移、测试改动**。
+
+**ERP 侧为什么不用动**
+- 冲销的输入只有两样：ERP 已审核销售订单的待交行（既有 `GET /api/v1/open/v1/sales/open-items`，M24-A）与 MES 自己的 `mrp_demand`；预测是 MES 计划域数据，不进 ERP。
+- 本轮**再次核对** `open-items` 契约：`SO20261220-003`（MAT-002 120 件 @12-23，已审核）被 MES 正确读走，冲销结果 `forecastConsumedQty=120 / forecastRemainingQty=30` 与手工逐单核对一致。
+- 销售退单/改交期不需要 ERP 通知 MES：MES 每次算 MRP 都实时重算冲销，下一次请求自然反映新状态（这是「冲销不落库」的直接收益）。
+
+**未来若对接 SAP PIR / 用友预测单**：接口位在 MES 侧 `mrp_demand.external_no`（V40 已留），ERP 这边不需要新增表——预测口径的主数据在计划系统，与 `base_material.lead_time_days`「ERP 持有、MES 消费」的方向相反。
+
+**验收**：MES 19 例新增 + 74 例 M24 回归全绿；真机 3 条需求单 + 1 张 ERP 销售订单核对通过；浏览器 25 断言全绿（详见 `yichen-mes/docs/mrp-forecast-demand-design.md` §13）。

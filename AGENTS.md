@@ -140,6 +140,8 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **验证手段**：174 个后端 `@Test`（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
+**预测与独立需求被 MES 消费（M25，ERP 零改动）**：MES MRP 加第二需求源（`mrp_demand`，预测 `FC` / 独立需求 `IR`），并按「同物料、需求日 ± 7 天」用 ERP 已审核销售订单的待交行（`/api/v1/open/v1/sales/open-items`）**实时冲销**预测、结果不落库。ERP 侧无改动；将来对接 SAP `MD61` PIR 之类只需在 MES 的 `mrp_demand.external_no` 上落外部单号，ERP 不加表。
+
 **采购提前期被 MES 消费（M24-G，ERP 零改动）**：MES MRP 用 `base_material.lead_time_days`（V24：「0 = 未维护」）算「建议下单日 = 需求日 − 提前期」，经既有开放物料接口透出（实体直出，加字段即自动透出），MES 侧落镜像 `md_material.lead_time_days`（V39，`NOT NULL DEFAULT 0`，同步 null 归 0）。ERP 侧**没有代码、迁移、测试改动**；唯一要记住的是：想在 MES 生效必须走 `PUT /base/materials/{id}` 前移 `updated_time`，直改库不会有增量同步。
 
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → `materialCostAmount`（M22-A 工单材料成本总额，按数量折单价）→ 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
