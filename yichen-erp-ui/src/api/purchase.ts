@@ -102,8 +102,9 @@ export function approveOrder(id: number) {
   return request.post(`/v1/purchase/orders/${id}/approve`)
 }
 
-export function rejectOrder(id: number) {
-  return request.post(`/v1/purchase/orders/${id}/reject`)
+/** 驳回；走审批链时意见必填（不填后端报「驳回必须填写意见」） */
+export function rejectOrder(id: number, comment?: string) {
+  return request.post(`/v1/purchase/orders/${id}/reject`, { comment })
 }
 
 /** 驳回回草稿：便于重新编辑或删除 */
@@ -239,8 +240,8 @@ export function approveRequisition(id: number) {
   return request.post(`/v1/purchase/requisitions/${id}/approve`)
 }
 
-export function rejectRequisition(id: number) {
-  return request.post(`/v1/purchase/requisitions/${id}/reject`)
+export function rejectRequisition(id: number, comment?: string) {
+  return request.post(`/v1/purchase/requisitions/${id}/reject`, { comment })
 }
 
 export function reopenRequisition(id: number) {

@@ -25,7 +25,7 @@
 |----|------|------|
 | 后端 | Spring Boot + Spring Security + JWT(jjwt) | 3.2.5 |
 | ORM | MyBatis-Plus | 3.5.5（不要升级到 3.5.17+，见踩坑） |
-| 工作流 | Flowable（引擎执行 + 自建规则层；M30 引擎与 8 类单据接入已交付，前端待做） | 7.0.0 |
+| 工作流 | Flowable（引擎执行 + 自建规则层；M30 引擎/8 类单据接入/前端已交付） | 7.0.0 |
 | 数据库 | PostgreSQL | 18（alpine） |
 | 缓存 | Redis | 7 |
 | 文件存储 | MinIO（compose 已配置，镜像未拉取） | - |
@@ -41,7 +41,7 @@ yichen-erp/
 ├── yichen-erp-common/         # Result/ErrorCode/BusinessException/BaseEntity
 ├── yichen-erp-framework/      # JWT、Security 配置、MyBatis-Plus 配置、多租户、全局异常
 ├── yichen-erp-system/         # 平台底座：认证、用户、角色权限、组织
-├── yichen-erp-workflow/       # 工作流：Flowable 执行引擎 + 审批规则/实例桥接（M30 引擎与 8 类单据接入已交付，前端待做）
+├── yichen-erp-workflow/       # 工作流：Flowable 执行引擎 + 审批规则/实例桥接（M30 引擎、单据接入、前端全交付）
 ├── yichen-erp-base/           # 基础资料：物料/客户/供应商（下一阶段）
 ├── yichen-erp-purchase/       # 采购
 ├── yichen-erp-sales/          # 销售
@@ -139,6 +139,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 30. **测试里的假回调必须换一个只存在于测试的 bizType**：真实 8 类单据都注册了 `ApprovalCallback` 后，`ApprovalEngineTest` 继续用 `PURCHASE_ORDER` 会「审批回调重复注册」启动失败。改用 `TEST_APPROVAL`，权限码取 `ApprovalSupport.auditPermission` 的 `unmapped:TEST_APPROVAL`（任何角色都拿不到 = 未知类型谁也审不了，语义正好）
 31. **`approve` 的适用范围按「单据形状」分两档，测试造数必须分清**：PR/PO/SO 的 `markApproved` 只接受 `SUBMITTED`（必须 `submit` 再 `approve`）；入库/出库/盘点/调拨/状态转移的 `markApproved` 额外接受 `DRAFT`（老链路一跳）。写成「对 DRAFT 单直接 approve」会得到「单据状态为 DRAFT，不允许流转到 APPROVED」，看起来像接入把状态机改坏了，其实是用例不符合单据形状。另外出库/入库这类「首次点审核＝发起」的单据，**发起人不能再当审批人**（C7 会拦成 10003），测试里发起用提交人账号、审批用另一账号
 32. **删角色的测试不能借「本类共用角色」**：`sys_role` 在测试基类 KEEP 清单里（跨类不清），`@BeforeEach` 的按 code 幂等插入遇到「已逻辑删除的行」会跳过插入、也不会把 `deleted` 改回来。所以「删角色」的用例必须自己造一个**专用临时角色**（独立 code），否则跑完后本类其他用例的审批人会变成「角色已删」。同理：任何「删除/停用共享主数据」的测试都先问一句「别的用例还依赖它吗」
+33. **浏览器回归点 `el-select` 的选项，必须挑「可见的那个下拉」**：Element Plus 的下拉是渲染到 body 下的 popper，页面上会同时挂着多个 `.el-select-dropdown`（之前打开过的、别的字段的），按 `.el-select-dropdown__item` 全局取第一项会点到别的字段——表现为「字段看着已选、保存却报没选」（M30 前端回归就卡在「每一级都要选择审批角色」）。用 `getBoundingClientRect().height > 0` 过滤可见下拉再取项；另外 `el-message-box` 的校验提示在 `.el-message-box__errormsg`，不在 `.el-message`
 
 ## 7. 当前进度（2026-12-20）
 
@@ -148,7 +149,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **请购行需求到货日 + 在途按交期分档（M24-F，V38）**：`pur_requisition_item` 加 `delivery_date DATE`（对标 SAP `EBAN-LFDAT`、Odoo `purchase.order.line.date_planned`），手工建单/改单与开放平台推送两个入口都能落，转采购订单时按行继承；列表加「需求到货」列（头级冗余 `earliestDeliveryDate` 由明细 `min` 回填）+ 区间筛选 + 「只看无交期」，CSV 同步。新增 `GET /api/v1/open/v1/purchase/in-transit/dated`（`SCOPE_purchase:read`，最多 500 个日期桶），把在途拆成「物料 + 到货日（含 null=无交期）」的桶，**`Σ dated.qty` 与原 `/purchase/in-transit` 的汇总值恒等**——两者共用私有 `loadInTransit`，只是出口不同，改取数口径必须只改这一处。MES 侧据它让「晚于本行需求日才到」的采购在途不再抵减本期缺口（只进「后续到货」列提示）。配套修掉一个真缺陷：请购/采购订单的明细去重键从「物料」改为「物料 + 到货日」（`materialId@deliveryDate`），否则 M24-E 拆行后同一物料多个交期推 PR 必被拒（`40001`）。**销售订单的同名校验刻意不动**——它没有交期维度。
 
-**基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、25 个页面、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
+**基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、27 个页面（M30 新增待办箱 `/workflow/todos` 与审批规则 `/system/approval-rules`）、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
@@ -169,9 +170,9 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 **MES 对接补全**：开放平台写接口入库支持 `sourceBizNo`（本次入库冲销的原出库单号），入库定价顺序 `req.price` → `materialCostAmount`（M22-A 工单材料成本总额，按数量折单价）→ 原出库单价 → 现结存成本 → 0。MES 退料/红冲按原发料成本回冲，不再把期间变动的结存成本价差灌进存货金额（设计见 `docs/material-return-cost-design.md`）。
 
 
-**空壳或未做**：税务电子发票对接。（`yichen-erp-workflow` 已不是空壳：M30 引擎核心 + 8 类单据接入 + 角色删除引用校验已交付，**剩前端（规则页/待办箱/详情审批记录/顶栏红点/列表审批列）**）
+**空壳或未做**：税务电子发票对接。（`yichen-erp-workflow` 已不是空壳：M30 引擎核心 + 8 类单据接入 + 角色删除引用校验 + 前端全交付；**只差「列表审批列」刻意不做**——状态列已表达待审，再加列会让台账超宽）
 
-**单据审批流（M30，Flowable 7 只做执行引擎）**：`ACT_*` + `flw_*` 47 张表由 Flowable 自建自升级（**Flyway 原则的唯一例外**）；`sys_approval_rule` / `sys_approval_step` / `sys_approval_link`（V41）是我们自己的规则与留痕，线性步骤链在提交时动态生成极简 BPMN（`userTask + candidateGroups`，或签、无网关）。8 类单据接入（PR/PO/采购入库/SO/销售出库/盘点/调拨/状态转移，发票不接），每条链的审批权限码 = `<模块>:<单据>:audit`，`biz_type → 权限码` 映射写死在 `ApprovalSupport`（新增单据类型要同步改两处）。**四条口径最容易被改坏**：① **无匹配规则 = 不起流程、单据停 `SUBMITTED` 等人点「通过」**，不是自动通过（C3 v2，改动它会连带改掉 200 例既有断言与 MES 推送单行为）；② **业务落地与最后一步审批同事务**，回调抛异常则整单回滚、任务仍待办；③ **M15 质量放行走 `markApproved`（系统代审）**，绝不能改回 `approve`——否则一旦给状态转移配了规则，MES 放行会静默变成「等人审」；④ **单据作废（close）必须一并 `cancel` 流程**，否则待办里挂着已作废的单。设计见 `docs/approval-workflow-design.md`。**接口契约**：`GET /workflow/{bizType}/{bizId}/state` 的逐级明细字段是 `records`，动作值是 `APPROVED` / `REJECTED` / `PENDING` / `CANCELLED`（**不带 `ACTION_` 前缀**），当步未审的那条 `action=PENDING`；`GET /purchase/orders/{id}` 返回 `data.order` + `data.items`（订单嵌一层）。删角色走 `SysRoleService.deleteRole`（`ObjectProvider<ApprovalRoleUsagePort>` 可选注入、workflow 未装则放行），仍被规则当审批人时抛 `10001`——**停用的规则也算引用**，停用随时会启用
+**单据审批流（M30，Flowable 7 只做执行引擎）**：`ACT_*` + `flw_*` 47 张表由 Flowable 自建自升级（**Flyway 原则的唯一例外**）；`sys_approval_rule` / `sys_approval_step` / `sys_approval_link`（V41）是我们自己的规则与留痕，线性步骤链在提交时动态生成极简 BPMN（`userTask + candidateGroups`，或签、无网关）。8 类单据接入（PR/PO/采购入库/SO/销售出库/盘点/调拨/状态转移，发票不接），每条链的审批权限码 = `<模块>:<单据>:audit`，`biz_type → 权限码` 映射写死在 `ApprovalSupport`（新增单据类型要同步改两处）。**四条口径最容易被改坏**：① **无匹配规则 = 不起流程、单据停 `SUBMITTED` 等人点「通过」**，不是自动通过（C3 v2，改动它会连带改掉 200 例既有断言与 MES 推送单行为）；② **业务落地与最后一步审批同事务**，回调抛异常则整单回滚、任务仍待办；③ **M15 质量放行走 `markApproved`（系统代审）**，绝不能改回 `approve`——否则一旦给状态转移配了规则，MES 放行会静默变成「等人审」；④ **单据作废（close）必须一并 `cancel` 流程**，否则待办里挂着已作废的单。设计见 `docs/approval-workflow-design.md`。**接口契约**：`GET /workflow/{bizType}/{bizId}/state` 的逐级明细字段是 `records`，动作值是 `APPROVED` / `REJECTED` / `PENDING` / `CANCELLED`（**不带 `ACTION_` 前缀**），当步未审的那条 `action=PENDING`；`GET /purchase/orders/{id}` 返回 `data.order` + `data.items`（订单嵌一层）。删角色走 `SysRoleService.deleteRole`（`ObjectProvider<ApprovalRoleUsagePort>` 可选注入、workflow 未装则放行），仍被规则当审批人时抛 `10001`——**停用的规则也算引用**，停用随时会启用。**前端三处最容易被改坏**：① `ElMessageBox.prompt` 取消会 reject，必须 `.catch(() => null)` 且不能用 `doAction(fn, row, '已成功')` 包装（否则取消也提示成功）；② `ApprovalTrace` 用 `watch([bizType, bizId], immediate)`，不要 `onMounted`，否则抽屉复用时会显示上一张单的审批记录；③ 「待办审批」菜单刻意不挂 permission（有权限才有单，任何登录用户都该看得见），「审批规则」挂 `sys:approval`
 
 **阶段明细**：每次改动的范围、验收口径与踩坑已拆到 `docs/progress-log.md`，需要追溯时再查。
 

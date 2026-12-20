@@ -130,8 +130,8 @@ export function approveSalesOrder(id: number) {
   return request.post(`/v1/sales/orders/${id}/approve`)
 }
 
-export function rejectSalesOrder(id: number) {
-  return request.post(`/v1/sales/orders/${id}/reject`)
+export function rejectSalesOrder(id: number, comment?: string) {
+  return request.post(`/v1/sales/orders/${id}/reject`, { comment })
 }
 
 /** 驳回回草稿：便于重新编辑或删除 */

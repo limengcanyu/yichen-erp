@@ -98,7 +98,7 @@
           >审核</el-button>
           <el-button
             v-if="hasPerm('purchase:order:audit') && row.status === 'SUBMITTED'"
-            link type="warning" :loading="isBusy('order-action:' + row.id)" @click="doAction(rejectOrder, row, '已驳回')"
+            link type="warning" :loading="isBusy('order-action:' + row.id)" @click="handleReject(row)"
           >驳回</el-button>
           <el-button
             v-if="hasPerm('purchase:order:close') && row.status === 'APPROVED'"
@@ -287,6 +287,8 @@
           <span class="doc-total__value"><span class="cur">¥</span>{{ $money(detail?.totalAmount || 0) }}</span>
         </div>
       </div>
+
+      <ApprovalTrace biz-type="PURCHASE_ORDER" :biz-id="detail?.id" />
     </el-drawer>
   </el-card>
 </template>
@@ -306,6 +308,7 @@ import {
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
 import { useListQuery } from '@/composables/useListQuery'
+import ApprovalTrace from '@/components/ApprovalTrace.vue'
 
 const STATUS_LABELS: Record<string, string> = {
   DRAFT: '草稿', SUBMITTED: '已提交', APPROVED: '已审核', REJECTED: '已驳回', CLOSED: '已关闭'
@@ -481,6 +484,20 @@ async function doActionRaw(fn: (id: number) => Promise<any>, row: PurchaseOrder,
 
 const doAction = (fn: (id: number) => Promise<any>, row: any, successMsg: string) =>
   runLocked('order-action:' + row.id, () => doActionRaw(fn, row, successMsg))
+
+/** 驳回要带意见：走审批链时后端强制必填，取消弹窗不发请求 */
+const handleReject = (row: PurchaseOrder) => runLocked('order-action:' + row.id, async () => {
+  const r = await ElMessageBox.prompt('驳回原因（会记入单据审批记录，提交人可修改后重新提交）', '驳回采购订单', {
+    inputType: 'textarea',
+    inputPlaceholder: '如：单价偏高，重新谈',
+    confirmButtonText: '确认驳回',
+    cancelButtonText: '取消'
+  }).catch(() => null) as any
+  if (!r) return
+  await rejectOrder(row.id!, (r.value || '').trim() || undefined)
+  ElMessage.success('已驳回')
+  await load(pageNum.value)
+})
 
 async function handleDeleteRaw(row: PurchaseOrder) {
   await ElMessageBox.confirm(`确定删除订单「${row.docNo}」吗？`, '提示', { type: 'warning' })

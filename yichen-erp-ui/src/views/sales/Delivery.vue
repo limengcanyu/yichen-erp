@@ -183,6 +183,8 @@
           <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
         </el-table-column>
       </el-table>
+
+      <ApprovalTrace biz-type="SALES_DELIVERY" :biz-id="detail?.id" />
     </el-drawer>
   </el-card>
 </template>
@@ -199,6 +201,7 @@ import {
   type SalesDelivery
 } from '@/api/sales'
 import { isBusy, rowLocked } from '@/utils/actionLock'
+import ApprovalTrace from '@/components/ApprovalTrace.vue'
 
 interface OrderRow { id?: number; docNo?: string; totalAmount?: number; status?: string }
 interface DraftItem {

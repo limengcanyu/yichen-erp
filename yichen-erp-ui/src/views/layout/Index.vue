@@ -118,6 +118,11 @@
           </div>
         </div>
         <div class="header-right">
+          <button class="icon-btn todo-btn" title="待办审批" @click="goTodo">
+            <el-badge :value="todoCount" :hidden="!todoCount" :max="99">
+              <el-icon :size="18"><Stamp /></el-icon>
+            </el-badge>
+          </button>
           <el-popover placement="bottom-end" :width="300" trigger="click" popper-class="theme-popper">
             <template #reference>
               <button class="icon-btn" title="偏好设置">
@@ -261,7 +266,7 @@ import { changePassword } from '@/api/auth'
 import { runLocked } from '@/utils/actionLock'
 import {
   DataBoard, Setting, Goods, ShoppingCart, Box, Sell, Wallet, Connection, TrendCharts,
-  Fold, Expand, ArrowRight, ArrowDown, Brush, Check, Menu, Close, Search
+  Fold, Expand, ArrowRight, ArrowDown, Brush, Check, Menu, Close, Search, Stamp
 } from '@element-plus/icons-vue'
 
 const route = useRoute()
@@ -332,6 +337,7 @@ type MenuGroup = 'overview' | 'biz' | 'sys'
 
 const menus: MenuNode[] = [
   { path: '/dashboard', title: '工作台', icon: DataBoard, keywords: 'gzt dashboard home', group: 'overview' },
+  { path: '/workflow/todos', title: '待办审批', icon: Stamp, keywords: 'db 审批 todos approval', group: 'overview' },
   { path: '/report/analysis', title: '经营分析', icon: TrendCharts, permission: 'report:analysis', keywords: 'jfx report analysis', group: 'overview' },
   {
     path: '/base', title: '基础资料', icon: Goods, permission: 'biz:base', keywords: 'jczl base', group: 'biz',
@@ -386,6 +392,7 @@ const menus: MenuNode[] = [
     children: [
       { path: '/system/users', title: '用户管理', permission: 'sys:user', keywords: 'yhgl user' },
       { path: '/system/roles', title: '角色管理', permission: 'sys:role', keywords: 'jsgl role' },
+      { path: '/system/approval-rules', title: '审批规则', permission: 'sys:approval', keywords: 'sppz 审批规则 approval rule' },
       { path: '/system/orgs', title: '组织架构', permission: 'sys:org', keywords: 'zzjg org department dept' },
       { path: '/system/oper-logs', title: '操作日志', permission: 'sys:operlog', keywords: 'czrz oper log audit' }
     ]
@@ -521,6 +528,9 @@ type BadgeTone = 'normal' | 'warn' | 'danger'
 interface Badge { n: number; tone: BadgeTone }
 
 const badges = ref<Record<string, Badge>>({})
+/** 顶栏待办数（我的审批待办，与侧栏徽标分开：它只算「轮到我了」） */
+const todoCount = ref(0)
+const goTodo = () => router.push('/workflow/todos')
 const badgeText = (n: number) => (n > 99 ? '99+' : String(n))
 const isPending = (s: string) => s === 'DRAFT' || s === 'SUBMITTED'
 const recordsOf = (res: any): any[] => (res && Array.isArray(res.records) ? res.records : [])
@@ -531,12 +541,15 @@ async function loadBadges() {
   const safe = async (fn: () => Promise<any>) => { try { return await fn() } catch { return empty } }
 
   try {
-    const [po, so, ar, warn] = await Promise.all([
+    const [po, so, ar, warn, todo] = await Promise.all([
       safe(() => import('@/api/purchase').then(m => m.listOrders(page))),
       safe(() => import('@/api/sales').then(m => m.listSalesOrders(page))),
       safe(() => import('@/api/finance').then(m => m.listReceivables({ pageNum: 1, pageSize: 1 }))),
-      safe(() => import('@/api/inventory').then(m => m.listWarnings({ pageNum: 1, pageSize: 1 })))
+      safe(() => import('@/api/inventory').then(m => m.listWarnings({ pageNum: 1, pageSize: 1 }))),
+      safe(() => import('@/api/workflow').then(m => m.myTodo(100)) as any)
     ])
+
+    todoCount.value = Array.isArray(todo) ? todo.length : 0
 
     const next: Record<string, Badge> = {}
     const pending = (res: any) => recordsOf(res).filter(r => isPending(r.status)).length
@@ -565,6 +578,14 @@ onMounted(() => {
   }
   loadBadges()
   window.addEventListener('resize', updateNarrow)
+})
+
+/** 切页就刷一次待办数：审批完回到单据统计立刻变少 */
+watch(() => route.path, () => {
+  if (!userStore.token) return
+  import('@/api/workflow').then(m => m.myTodo(100))
+    .then(t => { todoCount.value = Array.isArray(t) ? t.length : 0 })
+    .catch(() => { /* 静默 */ })
 })
 
 onUnmounted(() => {
@@ -987,6 +1008,15 @@ onUnmounted(() => {
   margin-right: 6px;
 }
 .icon-btn:hover { background: var(--bg-muted); color: var(--brand-600); }
+/* 顶栏待办：徽标默认贴右上角压住图标，往内收 2px，小圆点不挡图标 */
+.todo-btn :deep(.el-badge__content) {
+  top: 6px;
+  right: 12px;
+  height: 16px;
+  line-height: 14px;
+  padding: 0 4px;
+  font-size: 11px;
+}
 .breadcrumb { display: flex; align-items: center; gap: 8px; font-size: var(--text-sm); }
 .crumb-root { color: var(--text-secondary); }
 .crumb-sep { color: var(--ink-300); font-size: 12px; }

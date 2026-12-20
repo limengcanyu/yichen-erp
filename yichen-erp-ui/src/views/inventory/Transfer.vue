@@ -174,6 +174,8 @@
           <template #default="{ row }">{{ $price(row.price || 0) }}</template>
         </el-table-column>
       </el-table>
+
+      <ApprovalTrace biz-type="INV_TRANSFER" :biz-id="detail?.transfer?.id" />
     </el-drawer>
   </el-card>
 </template>
@@ -189,6 +191,7 @@ import {
   type InvTransfer
 } from '@/api/inventory'
 import { isBusy, rowLocked } from '@/utils/actionLock'
+import ApprovalTrace from '@/components/ApprovalTrace.vue'
 
 interface DraftItem { materialId?: number; quantity?: number; batchNo?: string | null }
 

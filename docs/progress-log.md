@@ -836,4 +836,12 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 
 **真机接口冒烟（18080，admin + `test_approver`，21 项全过）**：真机已有两条 PO 规则（≥5 万两级 / ≥8 万三步），冒烟账号绑 ADMIN + WAREHOUSE 双角色满足「非提交人 + 当前步骤角色」。A 无规则 1 千元单：提交停 `SUBMITTED`、无 link、点通过直接 `APPROVED` 且落 `auditor_id`；B 6 万元单：`RUNNING 1/2` → 提交人自审 `10003` → 一审后仍 `SUBMITTED` 且 `currentStep=2` → 二审 `APPROVED`、两步记录带步骤名与审批人姓名；C 驳回：无意见 `10001`、有意见 `REJECTED` 且 `rejectReason` 可读；D 作废：`CLOSED` + 实例被删 + link `CANCELLED`；E 待办箱回到历史遗留的 `SUBMITTED` 单。**两处接口形状**（写前端按此）：`GET /purchase/orders/{id}` 是 `data.order` + `data.items`；`state` 的逐级明细字段是 `records`，动作值 `APPROVED`/`REJECTED`/`PENDING`/`CANCELLED`（不带 `ACTION_` 前缀）。
 
-**未做（步骤 5~9）**：前端（规则页 `/system/approval-rules`、待办箱 `/workflow/todos`、单据详情审批记录、顶栏红点、列表审批列）；真机 MES 推送单不被 `MANUAL` 规则拦（单体脚本已验证来源过滤，待 MES 真机联调核对）；浏览器回归；文档与截图收尾。
+**步骤 5（本次）前端**：新增 `api/workflow.ts`、`views/system/ApprovalRule.vue`（规则页）、`views/workflow/Todo.vue`（待办箱）、`components/ApprovalTrace.vue`（单据详情审批记录）；侧栏加「待办审批」（不挂 permission）与「审批规则」（`sys:approval`），顶栏加待办 `el-badge` 红点（切页自动刷）；三个 `reject*` API 加 `comment` 参数，PO/PR/SO 的「驳回」改弹意见输入；8 个单据页详情抽屉统一挂 `ApprovalTrace`。
+- **`ElMessageBox.prompt` 取消会 reject**：不 `.catch` 就是 unhandled rejection（浏览器回归判红）；更隐蔽的是**不能继续用 `doAction(fn, row, '已成功')` 包装**——取消后照样弹「已驳回」。弹框类动作要独立的 `handleXxx`，`if (!r) return`。
+- **`ApprovalTrace` 用 `watch([bizType, bizId], { immediate: true })` 而不是 `onMounted`**：抽屉复用时会显示上一张单的记录；拉取失败静默（`state = null`），审批记录 500 不该让详情打不开。
+- **「列表审批列」刻意不做**：状态列已经表达「已提交 = 待审」，台账 11 列再加一列会被 `fixed=right` 操作列盖住（既有踩坑「新增列表列要先算总宽」）。
+- **浏览器回归点 `el-select` 要挑可见的下拉**：Element Plus 下拉挂 body 下 popper，页面同时存在多个 `.el-select-dropdown`，全局取第一项会点到别的字段（报「每一级都要选择审批角色」）。用 `getBoundingClientRect().height > 0` 过滤。
+
+**浏览器回归（CDP + 系统 Edge headless，21 项全过、0 JS 错误）**：待办箱渲染与红点 → 规则页 2 条真机规则 + 详情步骤链 → 采购订单详情「审批记录」与作废单「已中断」→ admin 造 6 万单提交后进 `test_approver` 待办 → 通过弹意见后进第二级、单据记录出现「通过 + 待审批」→ 新建规则（换单据类型避开区间重叠）保存/删除 → 驳回空意见被拦。截图归档 `docs/images/m30-approval-{rules,todo,trace,reject}.png`。
+
+**M30 收尾**：`ApprovalEngineTest` 17 + `ApprovalIntegrationTest` 14 = 31 例、全量 231/231 绿；真机接口 21 项 + 浏览器 21 项全过。**唯一留给下次**：MES 真机联调时顺带核对「MES 推送单不被 `MANUAL` 规则拦」（单测级已覆盖来源过滤）。

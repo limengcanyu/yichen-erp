@@ -192,6 +192,8 @@
         <el-table-column prop="batchNo" label="批次" width="120" />
         <el-table-column prop="expiryDate" label="失效日期" width="105" />
       </el-table>
+
+      <ApprovalTrace biz-type="PURCHASE_RECEIVE" :biz-id="detail?.id" />
     </el-drawer>
   </el-card>
 </template>
@@ -208,6 +210,7 @@ import {
   type PurchaseReceive
 } from '@/api/purchase'
 import { isBusy, rowLocked } from '@/utils/actionLock'
+import ApprovalTrace from '@/components/ApprovalTrace.vue'
 
 interface OrderRow { id?: number; docNo?: string; totalAmount?: number; status?: string }
 interface DraftItem {

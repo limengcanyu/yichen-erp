@@ -84,7 +84,7 @@
           >审核</el-button>
           <el-button
             v-if="hasPerm('purchase:requisition:audit') && row.status === 'SUBMITTED'"
-            link type="warning" :loading="isBusy('req-action:' + row.id)" @click="doAction(rejectRequisition, row, '已驳回')"
+            link type="warning" :loading="isBusy('req-action:' + row.id)" @click="handleReject(row)"
           >驳回</el-button>
           <el-button
             v-if="hasPerm('purchase:requisition:audit') && row.status === 'REJECTED'"
@@ -328,6 +328,8 @@
           <span class="doc-total__value"><span class="cur">¥</span>{{ $money(detail?.totalAmount || 0) }}</span>
         </div>
       </div>
+
+      <ApprovalTrace biz-type="PURCHASE_REQUISITION" :biz-id="detail?.id" />
     </el-drawer>
   </el-card>
 </template>
@@ -347,6 +349,7 @@ import {
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
 import { useListQuery } from '@/composables/useListQuery'
+import ApprovalTrace from '@/components/ApprovalTrace.vue'
 
 const STATUS_LABELS: Record<string, string> = {
   DRAFT: '草稿', SUBMITTED: '待审批', APPROVED: '已审批',
@@ -609,6 +612,20 @@ async function handleConvertAuto(row: PurchaseRequisition) {
     autoConvertingId.value = null
   }
 }
+
+/** 驳回要带意见：走审批链时后端强制必填，取消弹窗不发请求 */
+const handleReject = (row: any) => runLocked('req-action:' + row.id, async () => {
+  const r = await ElMessageBox.prompt('驳回原因（会记入单据审批记录，提交人可修改后重新提交）', '驳回采购申请', {
+    inputType: 'textarea',
+    inputPlaceholder: '如：数量与需求不符，重新确认',
+    confirmButtonText: '确认驳回',
+    cancelButtonText: '取消'
+  }).catch(() => null) as any
+  if (!r) return
+  await rejectRequisition(row.id, (r.value || '').trim() || undefined)
+  ElMessage.success('已驳回')
+  await load(pageNum.value)
+})
 
 async function handleDeleteRaw(row: PurchaseRequisition) {
   await ElMessageBox.confirm(`确定删除请购单「${row.docNo}」吗？`, '提示', { type: 'warning' })

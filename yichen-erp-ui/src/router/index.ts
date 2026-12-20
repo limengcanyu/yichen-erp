@@ -13,6 +13,8 @@ const routes: RouteRecordRaw[] = [
     redirect: '/dashboard',
     children: [
       { path: 'dashboard', component: () => import('@/views/Dashboard.vue'), meta: { title: '工作台', hideHeader: true } },
+      { path: 'workflow/todos', component: () => import('@/views/workflow/Todo.vue'), meta: { title: '待办审批', desc: '轮到我的审批：通过即进入下一步，驳回回到提交人' } },
+      { path: 'system/approval-rules', component: () => import('@/views/system/ApprovalRule.vue'), meta: { title: '审批规则', permission: 'sys:approval', desc: '按单据类型 + 来源 + 金额区间配置审批步骤链' } },
       { path: 'system/users', component: () => import('@/views/system/UserList.vue'), meta: { title: '用户管理', permission: 'sys:user', desc: '管理系统账号、角色分配与密码重置' } },
       { path: 'system/roles', component: () => import('@/views/system/RoleList.vue'), meta: { title: '角色管理', permission: 'sys:role', desc: '管理系统角色与权限分配' } },
       { path: 'system/orgs', component: () => import('@/views/system/OrgList.vue'), meta: { title: '组织架构', permission: 'sys:org', desc: '维护公司/部门树，供用户归属使用' } },

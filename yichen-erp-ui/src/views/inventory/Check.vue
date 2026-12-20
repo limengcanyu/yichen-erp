@@ -190,6 +190,8 @@
           <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
         </el-table-column>
       </el-table>
+
+      <ApprovalTrace biz-type="INV_CHECK" :biz-id="detail?.check?.id" />
     </el-drawer>
   </el-card>
 </template>
@@ -205,6 +207,7 @@ import {
   type InvCheck
 } from '@/api/inventory'
 import { isBusy, rowLocked } from '@/utils/actionLock'
+import ApprovalTrace from '@/components/ApprovalTrace.vue'
 
 interface DraftItem { materialId?: number; realQty?: number; batchNo?: string | null }
 

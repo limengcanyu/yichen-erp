@@ -487,11 +487,11 @@ public void markRejected(Long id, String comment) { ... }
 | 2 | ~~V41 建 3 张表 + 权限种子~~ **已完成**：3 张表 + 表达式唯一索引 + 权限 `sys:approval`(id=129) + 菜单（挂系统管理 sort 6）+ ADMIN 授权；真库迁移成功，索引行为已实测（见 §4.1） |
 | 3 | ~~引擎核心~~ **已完成**：`common.spi.ApprovalCallback`/`ApprovalBizType`/`ApprovalRolePort`/`UserDisplayPort`/`ApprovalRoleUsagePort`；`workflow` 模块实体 3 张 + Mapper + `ApprovalRuleService`（CRUD、重叠校验、匹配排序）+ `ApprovalEngine`（按租户部署 BPMN、start/approve/reject/cancel、待办、历史留痕）+ 两个 Controller；`ApprovalEngineTest` 17 例全绿（见 §15） |
 | 4 | ~~8 类单据接入~~ **已完成**：PR/PO/采购入库/SO/销售出库/盘点/调拨/状态转移共 8 类接审批链，M15 调用方改 `markApproved`；3 个业务模块各一个 `ApprovalCallback`；`ApprovalIntegrationTest` 14 例全绿；`SysRoleService.deleteRole` 补上规则引用校验（见 §15.2） |
-| 5 | 前端：规则页、待办箱、单据详情审批记录、顶栏红点、列表审批列 |
-| 6 | 测试 24 例 + 测试基类 KEEP `ACT_*` + 既有全量回归 |
-| 7 | 真机：配两级审批 → 建单 → 两级审 → 核对状态与留痕；再验 MES 推送单不被 `MANUAL` 规则拦 |
-| 8 | 浏览器回归（规则 CRUD、待办通过/驳回、跳转、红点） |
-| 9 | 文档：`AGENTS.md`（工作流不再是空壳、`ACT_*` 例外、日志口径、踩坑）、`progress-log.md`、本文件 §15、截图 |
+| 5 | ~~前端~~ **已完成**：规则页 `/system/approval-rules`、待办箱 `/workflow/todos`、8 类单据详情抽屉统一 `ApprovalTrace`、顶栏待办红点、驳回改「弹意见输入」；21 项浏览器断言全过（见 §15.3）。**列表审批列不做**：状态列已表达「已提交=待审」，再加一列会让 11 列的台账超宽（见踩坑「新增列表列要先算总宽」） |
+| 6 | ~~测试~~ **已完成**：`ApprovalEngineTest` 17 + `ApprovalIntegrationTest` 14 = 31 例（真实 PG18 + 真 Flowable），全量 **231/231** 绿 |
+| 7 | ~~真机~~ **已完成**：两条 PO 规则（≥5 万两级 / ≥8 万三步）+ 冒烟账号 `test_approver`，21 项接口断言全过（见 §15.2）。MES 推送单的来源过滤在 §15.2 用例 5/6 已覆盖（单测级），真机 MES 联调留待下次 MES 侧改动一并核对 |
+| 8 | ~~浏览器回归~~ **已完成**：CDP + 系统 Edge，21 项断言全过、0 JS 错误（见 §15.3） |
+| 9 | ~~文档~~ **已完成**：`AGENTS.md`（M30 段落 + 踩坑 20/24/29~33）、`progress-log.md`（步骤 1~5 分段）、本文件 §15.1~15.3、`docs/images/m30-*.png` 4 张 |
 
 **风险最高的四处**：① M15 自动放行被误拦（Q10）；② 10 个既有 `approve` 入口语义被改坏（出库扣库存、入库记账、发票联动）；③ 流程定义部署与事务的配合（部署失败要让整个提交回滚）；④ 测试基类清空 `flw_*` 与 Liquibase changelog 导致的 schema 重建失败（步骤 1 已踩到并修好）。
 
@@ -627,3 +627,42 @@ public void markRejected(Long id, String comment) { ... }
 | E 待办箱 | `GET /workflow/todo` 可用，回到历史遗留的 `SUBMITTED` 单（PO20261220-003） | 待办 = 「已提交未落地」 |
 
 冒烟脚本踩到两处**接口形状**（不是缺陷，写前端时按此约定）：`GET /purchase/orders/{id}` 返回 `data.order` + `data.items`（订单嵌一层）；`GET /workflow/{bizType}/{bizId}/state` 的逐级明细字段是 **`records`**，动作值是 `APPROVED` / `REJECTED` / `PENDING` / `CANCELLED`（不带 `ACTION_` 前缀），当步未审的那条 `action=PENDING`。
+
+### 15.3 步骤 5：前端（2026-12-20）
+
+**新增文件（4 个）**
+
+| 文件 | 作用 |
+|------|------|
+| `yichen-erp-ui/src/api/workflow.ts` | 规则 CRUD + `options`、待办、`state`、approve/reject，外加 `BIZ_ROUTES`（单据类型 → 前端路由，待办点单号跳过去） |
+| `yichen-erp-ui/src/views/system/ApprovalRule.vue` | 规则页：列表（关键字/类型/状态筛选、金额区间、启停）、新建/编辑弹窗（类型+来源+金额区间+优先级+**最多 5 级步骤链**）、详情抽屉（步骤时间线）、删除 |
+| `yichen-erp-ui/src/views/workflow/Todo.vue` | 待办箱：我的待办、通过（意见选填）、驳回（意见必填，弹窗内校验）、跳单据 |
+| `yichen-erp-ui/src/components/ApprovalTrace.vue` | 单据详情抽屉里的审批记录（时间线 + 状态标签 + 第 N/M 步 + 驳回原因），`props: bizType / bizId`，`watch` 自动重拉 |
+
+**改动**：`router`（2 条路由）、`layout/Index.vue`（侧栏「待办审批」+ 系统管理「审批规则」、顶栏 `el-badge` 待办红点 + 切页刷新、图标 `Stamp`）、`api/{purchase,sales}.ts` 三个 `reject*` 加 `comment` 参数、**8 个单据页**详情抽屉挂 `<ApprovalTrace>`（PO/PR/SO + 采购入库/销售出库/盘点/调拨/状态转移）、PO/PR/SO 的「驳回」改成弹意见输入（`ElMessageBox.prompt`）。
+
+**页面截图**：`docs/images/m30-approval-rules.png`（规则页）、`m30-approval-todo.png`（待办箱）、`m30-approval-trace.png`（采购订单详情审批记录）、`m30-approval-reject.png`（驳回必填校验）。
+
+**浏览器回归（CDP + 系统 Edge headless，`test_approver` 登录，21 项全过、0 JS 错误）**
+
+| # | 断言 | 结论 |
+|---|------|------|
+| 1~2 | 待办箱列表有数据、汇总区渲染 | 通过 |
+| 3 | 顶栏待办红点显示数字 | 通过 |
+| 4~6 | 规则页加载真机 2 条规则、有新建按钮、金额区间文案 | 通过 |
+| 7 | 规则详情抽屉显示审批步骤时间线 | 通过 |
+| 8~10 | 采购订单按单号筛出 1 行、详情出现「审批记录」、作废单显示「已中断」 | 通过 |
+| 11~12 | 用 admin 造一张 6 万元单并提交、新单出现在 `test_approver` 待办 | 通过 |
+| 13~14 | 「通过」弹窗带意见输入、第一级通过后进入第二级仍留在待办 | 通过 |
+| 15~16 | 单据详情出现「通过」+「待审批」两条记录、记录推进到第 2 步 | 通过 |
+| 17~19 | 新建规则弹窗打开、保存成功并出现在列表、删除后消失 | 通过 |
+| 20~21 | 驳回不填意见被拦下并提示「驳回必须填写意见」、弹窗不关闭 | 通过 |
+
+**四条前端实现约束**
+
+1. **`ElMessageBox.prompt` 取消会 reject，不 `catch` 就是 unhandled rejection**（控制台 `pageerror`，浏览器回归判红）。统一写 `const r = await ElMessageBox.prompt(...).catch(() => null)`，`if (!r) return`——**并且不能再用 `doAction(fn, row, '已成功')` 包装**，否则取消后照样弹「已驳回」。这类「弹框取消 = 什么都不做」的动作要独立的 `handleXxx`（`runLocked` 单独包）。
+2. **驳回意见必须从前端传**：`POST /{id}/reject` 现在收 `{comment}`，走审批链时后端强制必填（`10001`）。三个 `reject*` API 都加了可选 `comment`，页面用 prompt 收集；有流程时前端不做必填校验，交给后端（一处口径）。
+3. **`ApprovalTrace` 必须 `watch([bizType, bizId])` 而不是 `onMounted`**：同一个抽屉反复打开不同单据，组件不复用就永远显示第一张单的记录；`immediate: true` 让首次渲染就拉。拉取失败静默（`state = null`），详情不能因为审批记录 500 打不开。
+4. **侧栏「待办审批」不放 permission**：待办箱对任何登录用户都有意义（有权限才有单），菜单用 `hasPermission(undefined) === true` 天然通过；「审批规则」挂 `sys:approval`。
+
+**浏览器回归踩到的两处 DOM 事实**：Element Plus 的 `el-select` 下拉是**渲染在 body 下的 popper**，页面上会同时存在多个 `.el-select-dropdown`（历史的、别的字段的），按 `.el-select-dropdown__item` 全局取第一项会点到错误的选项（表现为「每一级都要选择审批角色」）——必须按 `getBoundingClientRect().height > 0` 过滤可见的那个；`el-message-box` 的校验提示在 `.el-message-box__errormsg`，不在 `.el-message`。

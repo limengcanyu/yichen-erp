@@ -186,6 +186,8 @@
           <template #default="{ row }">{{ row.sourceQty == null ? '-' : $qty(row.sourceQty) }}</template>
         </el-table-column>
       </el-table>
+
+      <ApprovalTrace biz-type="INV_STATUS_TRANSFER" :biz-id="detail?.transfer?.id" />
     </el-drawer>
   </el-card>
 </template>
@@ -202,6 +204,7 @@ import {
   approveStockTransfer, deleteStockTransfer, type InvStatusTransfer, type InvStock
 } from '@/api/inventory'
 import { isBusy, rowLocked } from '@/utils/actionLock'
+import ApprovalTrace from '@/components/ApprovalTrace.vue'
 
 /** 三状态口径与后端 InventoryService 一致（SAP LABST / INSME / SPEME） */
 const STATUS_OPTIONS = [
