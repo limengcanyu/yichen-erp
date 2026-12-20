@@ -687,3 +687,16 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 - **并行会话会互删测试容器**：另一个 agent 也在执行「IT 后清 `org.testcontainers=true`」，双方同时跑测试必然 `Connection refused` + 每例 30s 超时。规避：单类跑、错开窗口。
 
 **验收**：ERP 12 例（`PurchaseInTransitDatedTest` 6 + `RequisitionWriteDeliveryDateTest` 6）、MES 11 例（`MrpDatedInTransitTest`）全绿；真机 `PR20261219-003` 同物料两行 30@12-25 + 1500@12-28 → `PO20261219-001` 交期继承一致；MES `net-demand` 分档 `12-25 行 transit 30 / later 1500`、`12-24 行 transit 2761 / later 1530`；浏览器 19 断言全绿（MES 后续到货列 + ERP 需求到货列/无交期筛选/编辑弹窗/详情）。
+
+---
+
+## M24-G 采购提前期被 MES 消费（2026-12-20，ERP 零改动）
+
+**范围**：MES MRP 新增「建议下单日 = 需求日 − 采购提前期」，数据源是本仓 `base_material.lead_time_days`（V24，「0 = 未维护」）。ERP **没有代码、迁移、测试改动**，靠开放物料接口（实体直出）自动透出该字段。
+
+**验收时核对的点**
+- `GET /api/v1/open/v1/base/materials` 返回体含 `leadTimeDays`（M24-D 起「加字段即自动透出」，本轮再次确认）；
+- 改了提前期必须走 `PUT /base/materials/{id}` 前移 `updated_time`，MES 的增量同步才会拉走；直改库不会同步（M24-D 已记）；
+- 真机把 MAT-002 设 7、MAT-FAR-001 设 15、MAT-LT-005 设 5、MAT-LT-000 留 0，MES `md_material.lead_time_days` 与之一致，MRP 三态（OVERDUE / SOON / 未维护「—」）符合预期。
+
+**为什么不在 ERP 算**：提前期偏移要跟「净需求」结合（已满足的行不标红），而净需求在 MES。ERP 侧的采购订单逾期提醒（M12-D `delivery-alerts`）管的是「已下单是否晚到」，两件事不重叠。
