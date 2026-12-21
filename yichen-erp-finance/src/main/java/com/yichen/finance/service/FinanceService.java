@@ -44,6 +44,7 @@ public class FinanceService {
     private final FinVoucherMapper voucherMapper;
     private final FinVoucherLineMapper lineMapper;
     private final FinAccountMapper accountMapper;
+    private final FinPeriodService periodService;
 
     public IPage<FinVoucher> page(long pageNum, long pageSize, String keyword, String bizType, String status) {
         LambdaQueryWrapper<FinVoucher> wrapper = new LambdaQueryWrapper<>();
@@ -84,6 +85,9 @@ public class FinanceService {
         if (existing != null) {
             return existing;
         }
+        // 会计期间准入：目标日期所属期间已关账则整单拒绝（含成本重估回填原日期的情况）
+        LocalDate voucherDate = req.getVoucherDate() != null ? req.getVoucherDate() : LocalDate.now();
+        periodService.requireOpen(voucherDate);
         if (req.getLines() == null || req.getLines().isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "凭证分录不能为空");
         }
@@ -122,7 +126,7 @@ public class FinanceService {
         }
 
         FinVoucher voucher = new FinVoucher();
-        voucher.setVoucherDate(req.getVoucherDate() != null ? req.getVoucherDate() : LocalDate.now());
+        voucher.setVoucherDate(voucherDate);
         voucher.setBizType(req.getBizType());
         voucher.setBizId(req.getBizId());
         voucher.setBizNo(req.getBizNo());
@@ -152,6 +156,8 @@ public class FinanceService {
         if (!"POSTED".equals(voucher.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有已记账凭证可以冲销");
         }
+        // 已关账期间的凭证不允许冲销（冲销等于改已关月份的账）
+        periodService.requireOpen(voucher.getVoucherDate());
         voucher.setStatus("VOID");
         voucherMapper.updateById(voucher);
     }

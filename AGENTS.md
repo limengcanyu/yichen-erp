@@ -61,7 +61,7 @@ yichen-erp/
 - 包结构（每个业务模块统一）：`entity / mapper / service / service.impl / controller / dto`
 - Controller 只做参数校验与编排，业务逻辑在 Service；异常一律抛 `BusinessException(ErrorCode, "消息")`
 - 统一响应：`Result<T>` = `{code, message, data, traceId}`，成功 code=0
-- 错误码分段：**10000-19999 通用**（10001 参数、10002 未登录、10003 无权限、10004 不存在、10005 系统错误）、**20000-29999 平台**（20001 用户不存在、20002 密码错误）、**30000-39999 业务**（30001 库存不足、30002 单据状态、30003 凭证不平衡）、40000+ 集成
+- 错误码分段：**10000-19999 通用**（10001 参数、10002 未登录、10003 无权限、10004 不存在、10005 系统错误）、**20000-29999 平台**（20001 用户不存在、20002 密码错误）、**30000-39999 业务**（30001 库存不足、30002 单据状态、30003 凭证不平衡、30004 会计期间已关账）、40000+ 集成
 - 数据库命名：`snake_case`；表名前缀按模块：`sys_` / `base_` / `pur_` / `sal_` / `inv_` / `fin_`
 - 每张业务表必有：`id BIGINT PRIMARY KEY`（雪花）、`tenant_id`、`version`、审计字段、`deleted BOOLEAN`
 
@@ -149,11 +149,11 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **请购行需求到货日 + 在途按交期分档（M24-F，V38）**：`pur_requisition_item` 加 `delivery_date DATE`（对标 SAP `EBAN-LFDAT`、Odoo `purchase.order.line.date_planned`），手工建单/改单与开放平台推送两个入口都能落，转采购订单时按行继承；列表加「需求到货」列（头级冗余 `earliestDeliveryDate` 由明细 `min` 回填）+ 区间筛选 + 「只看无交期」，CSV 同步。新增 `GET /api/v1/open/v1/purchase/in-transit/dated`（`SCOPE_purchase:read`，最多 500 个日期桶），把在途拆成「物料 + 到货日（含 null=无交期）」的桶，**`Σ dated.qty` 与原 `/purchase/in-transit` 的汇总值恒等**——两者共用私有 `loadInTransit`，只是出口不同，改取数口径必须只改这一处。MES 侧据它让「晚于本行需求日才到」的采购在途不再抵减本期缺口（只进「后续到货」列提示）。配套修掉一个真缺陷：请购/采购订单的明细去重键从「物料」改为「物料 + 到货日」（`materialId@deliveryDate`），否则 M24-E 拆行后同一物料多个交期推 PR 必被拒（`40001`）。**销售订单的同名校验刻意不动**——它没有交期维度。
 
-**基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、27 个页面（M30 新增待办箱 `/workflow/todos` 与审批规则 `/system/approval-rules`）、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
+**基础能力**：JWT + RBAC 接口级鉴权（`@PreAuthorize`）、多租户拦截、28 个页面（M30 新增待办箱 `/workflow/todos` 与审批规则 `/system/approval-rules`，M32 新增会计期间 `/finance/periods`）、8 套主题 + 三档密度 + 圆角（偏好按账号存 `sys_user.pref_*`）、列表骨架屏、统一表单校验样式、窄屏三档响应式、写操作防重锁、金额千分位规范。
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：234 个后端 `@Test`（surefire 实际执行 234 例）（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡；M28 新增 `SalesPromiseWriteTest` 13 例、M29 新增 `SalesPromiseAttainmentTest` 14 例、M30 新增 `ApprovalEngineTest` 17 例 + `ApprovalIntegrationTest` 17 例、M31 在同文件再 +3 例）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：241 个后端 `@Test`（surefire 实际执行 241 例）（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡；M28 新增 `SalesPromiseWriteTest` 13 例、M29 新增 `SalesPromiseAttainmentTest` 14 例、M30 新增 `ApprovalEngineTest` 17 例 + `ApprovalIntegrationTest` 17 例、M31 在同文件再 +3 例、M32 新增 `FinPeriodCloseTest` 7 例）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **销售承诺日回写（M28，V39）**：MES 算出的交期承诺日要能落到 ERP——`sales_order_item` 加 `promised_date DATE`（V39 + `idx_so_item_promised`），新增 `POST /api/v1/open/v1/sales/promises`（`SCOPE_sales:write`，写入方是 MES）。四条口径：① **承诺日与客户要求日并存**，写承诺只改 `promised_date`、绝不动 `delivery_date`（改要求日是商务动作，承诺日是计划动作）；② **承诺日不参与 MRP 需求日**，否则「承诺一次就把需求往后推一次」，缺口会被自己的承诺抹平；③ **只接受 `APPROVED` 单、拒过去日期、拒已交完行**，批量 ≤50 且全成功或全失败（这是一次页面操作，不是跨系统对账批次），幂等键由 MES 生成（`MES-PROMISE-<分钟>-<内容指纹>`）；④ 写回走「只带 `id + version + promisedDate` 的 patch + `updateById`」，靠乐观锁兜并发，更新 0 行报 `30002`「已被他人修改」。读侧：`open-items` 增 `promisedDate`（该接口是手写映射，**加字段必须显式 set，不会自动透出**）；销售订单列表加 `latestPromiseDate` / `promiseLateCount`（`@TableField(exist=false)` + 一次 `in` 批量回填，不做 N+1）、页面加「承诺日」列（拖延标「晚 N」）、详情明细列与 CSV 列。`ALLOWED_SCOPES` 同批补了此前漏登记的 `purchase:write`。设计见 `yichen-mes/docs/sales-promise-writeback-design.md`
 
@@ -176,9 +176,15 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **采购申请审批回执（M31，MES 消费 ERP 审批状态）**：`GET /api/v1/open/v1/purchase/requisitions/status` 的 `RequisitionProgressView` 加 5 字段（`approvalStatus` / `ruleName` / `currentStep` / `totalSteps` / `rejectReason`），**不新增接口、不加迁移**。审批进度走 `common.spi.ApprovalTracePort`（workflow 侧 `ApprovalTracePortImpl` 实现）`ObjectProvider` 可选注入——openapi 不能反向依赖 workflow，缺失时全行填 `NONE` 且不能 500。三条口径：① **审批状态与单据状态是两个字段**：无规则停 `SUBMITTED` 与「审批中」在单据状态上完全相同，只有 `approvalStatus` 能区分；② **`NONE` 不等于通过**（从未起流程 / 流程被作废连带取消 / 审批模块未安装三种来源）；③ **进度只取 `sys_approval_link` 快照**（一单取最新一条 `deleted=false`），驳回原因取 Flowable `ACT_HI_PROCINST.DELETE_REASON_` 去「驳回：」前缀，与 `ApprovalStateView.rejectReason` 同源，批量一次取完不做 N+1。配套在 MES 侧修掉一个真缺陷：`findSameSnapshotToday` 命中复用前必须先查「ERP 侧仍存活」（`{SUBMITTED, APPROVED, CONVERTED}`，无 `erpBizNo` 视为存活），否则被驳回的单会被当成「今天已推过」复用，页面报「复用批次 RP-…」而 ERP 里那张单是 `REJECTED`；**回查失败保守不复用**（错复用 = 静默丢需求，多建单至少可作废）。
 
+**会计期间关账（M32，V42）**：`fin_period`（`period` yyyy-MM / `status` OPEN|CLOSED / `closed_*` / `reopened_*` / `reopen_reason`），**无行 = 未关账**，不预生成未来期间、也不在 `fin_voucher` 上加 `period` 列（与 `to_char(voucher_date,'YYYY-MM')` 双份真值早晚不一致）。准入只有两处：`FinanceService.post`（一处拦截覆盖业务审核、成本重估、手工记账）与 `voidVoucher`；关账前置三条校验（不能关未来月份 / 期间内无借贷不平衡凭证 / 不能重复关），反关账**只能反最近一个已关期间**且必须填原因、只把状态改回 OPEN 不删行。权限三档：`fin:period`（菜单）/ `fin:period:close` / `fin:period:reopen`。**最容易被误解的一条**：业务单据的凭证日期都是 `LocalDate.now()`，所以关账拦的是「往该月补账 / 改账 / 冲账」（成本重估回填原日期、冲销、关掉当月后当天审核），**不是**「拦住上月单据今天审核」——页面提示必须原样写清。三件已验证的事实：关掉 2026-12 后审核入库单报 `30004` 且单据仍 `DRAFT`、库存流水 0 条（整单回滚）；反关后同一张单审核通过、凭证日期落 2026-12；已关期间凭证冲销报 `30004`。设计见 `docs/period-close-design.md`，本次不做结转损益（单列下一个组件）。
+
 **阶段明细**：每次改动的范围、验收口径与踩坑已拆到 `docs/progress-log.md`，需要追溯时再查。
 
 **关键坑（新增）：**
+- **「期间」不要落成凭证表的一列**：`period` 必须恒等于 `to_char(voucher_date,'YYYY-MM')`，一旦落列就有「改日期漏改 period」的不一致；查询/统计一律现算，唯一索引放在 `fin_period` 上
+- **关账能拦到谁，取决于凭证日期从哪来**：本项目业务单据全传 `now()`，真正落到历史月份的只有成本重估（回填原日期）与冲销；写页面提示时先讲这句，否则用户会以为关账能挡「上月单据今天审核」
+- **反关账保留 `closed_time`：列表不能「有值就显示关账时间」**：反关后行仍是「未关账」却顶着关账时间，肉眼看着像没反成功。未关账状态要显示灰色「曾于 X 关账」，把「曾经关过」当历史而不是当前状态
+- **`@Select` 自定义统计不要手写 `tenant_id`**：租户拦截器会给它自动补条件，手写一遍会变成两个 `tenant_id = ?`（值不同时静默查空）
 - **「同一物料不能重复出现」的校验键要跟着单据维度走**：M24-E 让 MES 按需求日拆行后，请购/采购订单里同一物料多个交期是**合法**的，原按物料的去重直接把它判成 40001。键改成 `materialId + "@" + deliveryDate`（空交期归一成同一档），报错文案按「同一物料同一到货日 / 同一交期」分开写。销售订单保持按物料（它没有交期维度），别顺手统一
 - **JDBC 读 `DATE` 列拿到的是 `java.sql.Date`，与 `LocalDate` 用 `equals` 永恒不等**：测试断言交期必须 `((java.sql.Date) row.get("delivery_date")).toLocalDate()`；业务代码本来就该用实体字段（MyBatis 已转 `LocalDate`），只有 jdbc 直查的测试要显式转
 - **同一个取数要输出两种口径时，抽一个私有方法只换出口**：`/purchase/in-transit`（物料汇总）与 `/purchase/in-transit/dated`（物料 × 到货日）共用 `loadInTransit`，靠 `Σ dated.qty == summary.inTransitQty` 自证一致。各写一套 SQL 迟早出现「两个页面在途数不一样」，而对账时无法判断谁对

@@ -1,0 +1,23 @@
+package com.yichen.finance.dto;
+
+import lombok.Data;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+/**
+ * 会计期间列表行：期间本身的开关状态 + 该期间的凭证数/借贷合计
+ */
+@Data
+public class PeriodView {
+    private String period;
+    private String status;
+    private Long voucherCount;
+    private BigDecimal debitTotal;
+    private BigDecimal creditTotal;
+    private Long closedBy;
+    private LocalDateTime closedTime;
+    private String reopenReason;
+    /** 是否可反关账（只有最近一个已关期间可以，见设计 §3-C7） */
+    private Boolean canReopen;
+}

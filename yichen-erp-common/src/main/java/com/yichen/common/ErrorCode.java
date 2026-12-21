@@ -27,6 +27,7 @@ public enum ErrorCode {
     STOCK_NOT_ENOUGH(30001, "库存不足"),
     INVALID_DOC_STATUS(30002, "单据状态不允许此操作"),
     VOUCHER_NOT_BALANCE(30003, "凭证借贷不平衡"),
+    PERIOD_CLOSED(30004, "会计期间已关账，禁止记账或冲销"),
 
     IDEMPOTENCY_CONFLICT(40001, "幂等键重复且请求内容不一致"),
     IDEMPOTENCY_PROCESSING(40002, "相同幂等键请求正在处理中");

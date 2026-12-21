@@ -195,3 +195,30 @@ export function issueInvoice(id: number, data: {
 export function voidInvoice(id: number) {
   return request.post(`/v1/finance/invoices/${id}/void`)
 }
+
+// ---------------- 会计期间关账（M32） ----------------
+
+export interface FinPeriod {
+  period?: string
+  status?: string
+  voucherCount?: number
+  debitTotal?: number
+  creditTotal?: number
+  closedBy?: number
+  closedTime?: string
+  reopenReason?: string
+  canReopen?: boolean
+  remark?: string
+}
+
+export function listPeriods() {
+  return request.get('/v1/finance/periods')
+}
+
+export function closePeriod(period: string, remark?: string) {
+  return request.post(`/v1/finance/periods/${period}/close`, { remark })
+}
+
+export function reopenPeriod(period: string, reason: string) {
+  return request.post(`/v1/finance/periods/${period}/reopen`, { reason })
+}

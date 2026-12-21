@@ -1,5 +1,7 @@
 package com.yichen.finance.service;
 
+import com.yichen.common.BusinessException;
+import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.CostAdjustVoucherPort;
 import com.yichen.finance.dto.VoucherPostRequest;
 import lombok.RequiredArgsConstructor;
@@ -67,7 +69,17 @@ public class CostAdjustVoucherPoster implements CostAdjustVoucherPort {
         req.setRemark("成本重估自动记账：" + voucher.docNo()
                 + (voucher.workOrderNo() == null ? "" : "（工单 " + voucher.workOrderNo() + "）"));
         req.setLines(lines);
-        financeService.post(req);
+        try {
+            financeService.post(req);
+        } catch (BusinessException e) {
+            // 原凭证所在期间已关账：差异不能回写历史月份，也不自动改到当期（口径静默变化比报错可怕）
+            if (e.getCode() == ErrorCode.PERIOD_CLOSED.getCode()) {
+                throw new BusinessException(ErrorCode.PERIOD_CLOSED,
+                        "原凭证期间 " + FinPeriodService.periodOf(voucher.voucherDate())
+                                + " 已关账，成本重估差异不能回写该期间；差异请走当期成本调整");
+            }
+            throw e;
+        }
     }
 
     /** 差额为正记借方、为负记贷方；为 0 不出分录 */

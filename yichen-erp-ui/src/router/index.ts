@@ -42,6 +42,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'finance/payables', component: () => import('@/views/finance/Payable.vue'), meta: { title: '应付账款', permission: 'fin:payable', desc: '供应商应付账务与核销管理' } },
       { path: 'finance/profit', component: () => import('@/views/finance/ProfitReport.vue'), meta: { title: '经营利润表', permission: 'fin:report', desc: '营业收入、成本与毛利分析' } },
       { path: 'finance/invoices', component: () => import('@/views/finance/Invoice.vue'), meta: { title: '发票管理', permission: 'fin:invoice', desc: '发票开具、作废与存档记录' } },
+      { path: 'finance/periods', component: () => import('@/views/finance/Period.vue'), meta: { title: '会计期间', permission: 'fin:period', desc: '期间关账与反关账，关账后禁止往该月记账冲销' } },
       { path: 'report/analysis', component: () => import('@/views/report/Analysis.vue'), meta: { title: '经营分析', permission: 'report:analysis', desc: '账龄、价格趋势与库存周转分析' } }
     ]
   }
