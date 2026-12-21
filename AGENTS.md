@@ -141,7 +141,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 32. **删角色的测试不能借「本类共用角色」**：`sys_role` 在测试基类 KEEP 清单里（跨类不清），`@BeforeEach` 的按 code 幂等插入遇到「已逻辑删除的行」会跳过插入、也不会把 `deleted` 改回来。所以「删角色」的用例必须自己造一个**专用临时角色**（独立 code），否则跑完后本类其他用例的审批人会变成「角色已删」。同理：任何「删除/停用共享主数据」的测试都先问一句「别的用例还依赖它吗」
 33. **浏览器回归点 `el-select` 的选项，必须挑「可见的那个下拉」**：Element Plus 的下拉是渲染到 body 下的 popper，页面上会同时挂着多个 `.el-select-dropdown`（之前打开过的、别的字段的），按 `.el-select-dropdown__item` 全局取第一项会点到别的字段——表现为「字段看着已选、保存却报没选」（M30 前端回归就卡在「每一级都要选择审批角色」）。用 `getBoundingClientRect().height > 0` 过滤可见下拉再取项；另外 `el-message-box` 的校验提示在 `.el-message-box__errormsg`，不在 `.el-message`
 
-## 7. 当前进度（2026-12-20）
+## 7. 当前进度（2026-12-21）
 
 **已闭环的业务链路**：MES 净需求 → 采购申请（请购单）→ 审批 → 转采购订单 → 采购入库 → 开票 → 自动记账 → 应收应付核销 → 经营报表；销售侧为销售下单 → 出库 → 开票 → 记账。库存侧含安全库存预警、盘点、调拨、日结快照与标准周转；对外有开放平台读接口（基础资料/库存/采购/销售增量）与写接口（完工入库/领料出库/采购请购单推送，HMAC 签名 + 请求体幂等键）。
 
@@ -153,7 +153,7 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 **采购到开票（金额级）**：采购订单列表可直接看「已入库金额 / 已开票金额 / 开票状态（未开票·部分开票·已开票）」并按状态筛选，详情抽屉显示开票进度；进项发票可回溯来源采购订单（列表列 + 订单号筛选 + 跳转）。口径 **分母是已入库金额（应付金额），不是订单总额**；finance 侧不反向依赖 purchase，走 `common.spi.PurchaseOrderTrace` + `ObjectProvider` 可选注入（设计见 `docs/purchase-invoice-trace-design.md`）。
 
-**验证手段**：231 个后端 `@Test`（surefire 实际执行 231 例）（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡；M28 新增 `SalesPromiseWriteTest` 13 例、M29 新增 `SalesPromiseAttainmentTest` 14 例、M30 新增 `ApprovalEngineTest` 17 例 + `ApprovalIntegrationTest` 14 例）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
+**验证手段**：234 个后端 `@Test`（surefire 实际执行 234 例）（真实 PostgreSQL 18 集成，含核心链路：采购状态机/库存增减/凭证借贷平衡；M28 新增 `SalesPromiseWriteTest` 13 例、M29 新增 `SalesPromiseAttainmentTest` 14 例、M30 新增 `ApprovalEngineTest` 17 例 + `ApprovalIntegrationTest` 17 例、M31 在同文件再 +3 例）+ 9 个 shell 端到端脚本（`scripts/*-e2e-test.sh`：采购库存 / 销售 / 库存进阶 / 财务 / 应收应付 / 发票 / 开放平台读 / 开放平台写 / 经营分析）+ 浏览器回归脚本。
 
 **销售承诺日回写（M28，V39）**：MES 算出的交期承诺日要能落到 ERP——`sales_order_item` 加 `promised_date DATE`（V39 + `idx_so_item_promised`），新增 `POST /api/v1/open/v1/sales/promises`（`SCOPE_sales:write`，写入方是 MES）。四条口径：① **承诺日与客户要求日并存**，写承诺只改 `promised_date`、绝不动 `delivery_date`（改要求日是商务动作，承诺日是计划动作）；② **承诺日不参与 MRP 需求日**，否则「承诺一次就把需求往后推一次」，缺口会被自己的承诺抹平；③ **只接受 `APPROVED` 单、拒过去日期、拒已交完行**，批量 ≤50 且全成功或全失败（这是一次页面操作，不是跨系统对账批次），幂等键由 MES 生成（`MES-PROMISE-<分钟>-<内容指纹>`）；④ 写回走「只带 `id + version + promisedDate` 的 patch + `updateById`」，靠乐观锁兜并发，更新 0 行报 `30002`「已被他人修改」。读侧：`open-items` 增 `promisedDate`（该接口是手写映射，**加字段必须显式 set，不会自动透出**）；销售订单列表加 `latestPromiseDate` / `promiseLateCount`（`@TableField(exist=false)` + 一次 `in` 批量回填，不做 N+1）、页面加「承诺日」列（拖延标「晚 N」）、详情明细列与 CSV 列。`ALLOWED_SCOPES` 同批补了此前漏登记的 `purchase:write`。设计见 `yichen-mes/docs/sales-promise-writeback-design.md`
 
@@ -173,6 +173,8 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 **空壳或未做**：税务电子发票对接。（`yichen-erp-workflow` 已不是空壳：M30 引擎核心 + 8 类单据接入 + 角色删除引用校验 + 前端全交付；**只差「列表审批列」刻意不做**——状态列已表达待审，再加列会让台账超宽）
 
 **单据审批流（M30，Flowable 7 只做执行引擎）**：`ACT_*` + `flw_*` 47 张表由 Flowable 自建自升级（**Flyway 原则的唯一例外**）；`sys_approval_rule` / `sys_approval_step` / `sys_approval_link`（V41）是我们自己的规则与留痕，线性步骤链在提交时动态生成极简 BPMN（`userTask + candidateGroups`，或签、无网关）。8 类单据接入（PR/PO/采购入库/SO/销售出库/盘点/调拨/状态转移，发票不接），每条链的审批权限码 = `<模块>:<单据>:audit`，`biz_type → 权限码` 映射写死在 `ApprovalSupport`（新增单据类型要同步改两处）。**四条口径最容易被改坏**：① **无匹配规则 = 不起流程、单据停 `SUBMITTED` 等人点「通过」**，不是自动通过（C3 v2，改动它会连带改掉 200 例既有断言与 MES 推送单行为）；② **业务落地与最后一步审批同事务**，回调抛异常则整单回滚、任务仍待办；③ **M15 质量放行走 `markApproved`（系统代审）**，绝不能改回 `approve`——否则一旦给状态转移配了规则，MES 放行会静默变成「等人审」；④ **单据作废（close）必须一并 `cancel` 流程**，否则待办里挂着已作废的单。设计见 `docs/approval-workflow-design.md`。**接口契约**：`GET /workflow/{bizType}/{bizId}/state` 的逐级明细字段是 `records`，动作值是 `APPROVED` / `REJECTED` / `PENDING` / `CANCELLED`（**不带 `ACTION_` 前缀**），当步未审的那条 `action=PENDING`；`GET /purchase/orders/{id}` 返回 `data.order` + `data.items`（订单嵌一层）。删角色走 `SysRoleService.deleteRole`（`ObjectProvider<ApprovalRoleUsagePort>` 可选注入、workflow 未装则放行），仍被规则当审批人时抛 `10001`——**停用的规则也算引用**，停用随时会启用。**前端三处最容易被改坏**：① `ElMessageBox.prompt` 取消会 reject，必须 `.catch(() => null)` 且不能用 `doAction(fn, row, '已成功')` 包装（否则取消也提示成功）；② `ApprovalTrace` 用 `watch([bizType, bizId], immediate)`，不要 `onMounted`，否则抽屉复用时会显示上一张单的审批记录；③ 「待办审批」菜单刻意不挂 permission（有权限才有单，任何登录用户都该看得见），「审批规则」挂 `sys:approval`
+
+**采购申请审批回执（M31，MES 消费 ERP 审批状态）**：`GET /api/v1/open/v1/purchase/requisitions/status` 的 `RequisitionProgressView` 加 5 字段（`approvalStatus` / `ruleName` / `currentStep` / `totalSteps` / `rejectReason`），**不新增接口、不加迁移**。审批进度走 `common.spi.ApprovalTracePort`（workflow 侧 `ApprovalTracePortImpl` 实现）`ObjectProvider` 可选注入——openapi 不能反向依赖 workflow，缺失时全行填 `NONE` 且不能 500。三条口径：① **审批状态与单据状态是两个字段**：无规则停 `SUBMITTED` 与「审批中」在单据状态上完全相同，只有 `approvalStatus` 能区分；② **`NONE` 不等于通过**（从未起流程 / 流程被作废连带取消 / 审批模块未安装三种来源）；③ **进度只取 `sys_approval_link` 快照**（一单取最新一条 `deleted=false`），驳回原因取 Flowable `ACT_HI_PROCINST.DELETE_REASON_` 去「驳回：」前缀，与 `ApprovalStateView.rejectReason` 同源，批量一次取完不做 N+1。配套在 MES 侧修掉一个真缺陷：`findSameSnapshotToday` 命中复用前必须先查「ERP 侧仍存活」（`{SUBMITTED, APPROVED, CONVERTED}`，无 `erpBizNo` 视为存活），否则被驳回的单会被当成「今天已推过」复用，页面报「复用批次 RP-…」而 ERP 里那张单是 `REJECTED`；**回查失败保守不复用**（错复用 = 静默丢需求，多建单至少可作废）。
 
 **阶段明细**：每次改动的范围、验收口径与踩坑已拆到 `docs/progress-log.md`，需要追溯时再查。
 

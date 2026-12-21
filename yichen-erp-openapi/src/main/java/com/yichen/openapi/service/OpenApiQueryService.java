@@ -11,6 +11,9 @@ import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.mapper.BaseSupplierMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
+import com.yichen.common.spi.ApprovalBizType;
+import com.yichen.common.spi.ApprovalTraceInfo;
+import com.yichen.common.spi.ApprovalTracePort;
 import com.yichen.common.ErrorCode;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.entity.InvTransaction;
@@ -36,6 +39,8 @@ import com.yichen.sales.entity.SalesOrderItem;
 import com.yichen.sales.mapper.SalesOrderItemMapper;
 import com.yichen.sales.mapper.SalesOrderMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -58,6 +63,7 @@ import java.util.stream.Collectors;
 /**
  * 开放平台只读同步查询：统一分页上限与增量更新时间过滤
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class OpenApiQueryService {
@@ -76,6 +82,9 @@ public class OpenApiQueryService {
     private final PurchaseRequisitionMapper requisitionMapper;
     private final PurchaseRequisitionItemMapper requisitionItemMapper;
     private final PurchaseOrderItemMapper purchaseOrderItemMapper;
+
+    /** 审批链快照（M31）：workflow 未安装时为空，接口照常返回、审批字段留 NONE */
+    private final ObjectProvider<ApprovalTracePort> approvalTracePort;
 
     public OpenPage<BaseMaterial> materials(long pageNum, long pageSize, String keyword, LocalDateTime after) {
         LambdaQueryWrapper<BaseMaterial> w = new LambdaQueryWrapper<>();
@@ -468,7 +477,57 @@ public class OpenApiQueryService {
             }
             result.put(docNo, view);
         }
+        applyApprovalTrace(result, requisitions);
         return new ArrayList<>(result.values());
+    }
+
+    /**
+     * 回填审批链快照（M31）：一次批量取，缺失或异常一律降级为 NONE。
+     *
+     * <p>审批状态的权威在 ERP，MES 只在打开页面时现查、不落库；这里失败不能影响
+     * 「单据状态 / 转单 / 入库」这些主信息，否则一个审批模块的问题会把整张进度表打成「状态未知」。</p>
+     */
+    private void applyApprovalTrace(Map<String, RequisitionProgressView> result,
+                                    List<PurchaseRequisition> requisitions) {
+        for (RequisitionProgressView view : result.values()) {
+            view.setApprovalStatus(ApprovalTracePort.NONE);
+        }
+        if (requisitions.isEmpty()) {
+            return;
+        }
+        ApprovalTracePort port = approvalTracePort.getIfAvailable();
+        if (port == null) {
+            return;
+        }
+        Map<Long, RequisitionProgressView> viewById = new HashMap<>();
+        Map<String, RequisitionProgressView> viewByDocNo = new HashMap<>();
+        for (RequisitionProgressView view : result.values()) {
+            viewByDocNo.put(view.getDocNo(), view);
+        }
+        for (PurchaseRequisition requisition : requisitions) {
+            RequisitionProgressView view = viewByDocNo.get(requisition.getDocNo());
+            if (view != null) {
+                viewById.put(requisition.getId(), view);
+            }
+        }
+        Map<Long, ApprovalTraceInfo> trace;
+        try {
+            trace = port.trace(ApprovalBizType.PURCHASE_REQUISITION, new ArrayList<>(viewById.keySet()));
+        } catch (RuntimeException e) {
+            log.warn("读取采购申请审批快照失败，approvalStatus 降级为 NONE, err={}", e.getMessage());
+            return;
+        }
+        trace.forEach((bizId, info) -> {
+            RequisitionProgressView view = viewById.get(bizId);
+            if (view == null || info == null) {
+                return;
+            }
+            view.setApprovalStatus(info.approvalStatus() == null ? ApprovalTracePort.NONE : info.approvalStatus());
+            view.setRuleName(info.ruleName());
+            view.setCurrentStep(info.currentStep());
+            view.setTotalSteps(info.totalSteps());
+            view.setRejectReason(info.rejectReason());
+        });
     }
 
     /** PR 关联的采购订单号：拆分 converted_order_nos（拆单），空则回退 converted_order_no */

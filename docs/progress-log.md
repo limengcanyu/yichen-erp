@@ -845,3 +845,31 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 **浏览器回归（CDP + 系统 Edge headless，21 项全过、0 JS 错误）**：待办箱渲染与红点 → 规则页 2 条真机规则 + 详情步骤链 → 采购订单详情「审批记录」与作废单「已中断」→ admin 造 6 万单提交后进 `test_approver` 待办 → 通过弹意见后进第二级、单据记录出现「通过 + 待审批」→ 新建规则（换单据类型避开区间重叠）保存/删除 → 驳回空意见被拦。截图归档 `docs/images/m30-approval-{rules,todo,trace,reject}.png`。
 
 **M30 收尾**：`ApprovalEngineTest` 17 + `ApprovalIntegrationTest` 14 = 31 例、全量 231/231 绿；真机接口 21 项 + 浏览器 21 项全过。**唯一留给下次**：MES 真机联调时顺带核对「MES 推送单不被 `MANUAL` 规则拦」（单测级已覆盖来源过滤）。
+
+---
+
+## M31 采购申请审批回执（2026-12-21）
+
+**为什么做**：M12-A 已有「MES 现查 ERP 请购进度」（`GET /open/v1/purchase/requisitions/status` → `RequisitionProgressView`），所以「被驳回」本身看得见。真正缺的是三件：① **一个真缺陷**——MES `findSameSnapshotToday` 命中「今天同快照已推成功」就复用，而 ERP 在途只认 `SUBMITTED/APPROVED`，单被驳回后不在途 → 净需求回升到原值 → 快照与驳回前完全一致 → 必然复用。页面报「复用批次 RP-…」，ERP 里那张单是 `REJECTED`，等于什么都没重新买；② 驳回原因看不到；③ 审批走到第几步、按哪条规则看不到。
+
+**ERP 侧（无迁移、无新接口）**
+- `RequisitionProgressView` +5 字段：`approvalStatus` / `ruleName` / `currentStep` / `totalSteps` / `rejectReason`。
+- `common.spi.ApprovalTracePort`（`trace(bizType, bizIds)` → `Map<Long, ApprovalTraceInfo>` + 常量 `NONE`）+ `ApprovalTraceInfo` record；`workflow` 侧 `ApprovalTracePortImpl`：先批量查 `sys_approval_link`（`orderByAsc(id)`、后写覆盖 = 取最新），再 `historyService.createHistoricProcessInstanceQuery().processInstanceIds(...)` 一次取 `DELETE_REASON_`，剥「驳回：」前缀；查历史异常只 WARN。
+- `OpenApiQueryService` 用 `ObjectProvider<ApprovalTracePort>` 可选注入 + `applyApprovalTrace`：先把所有行 `approvalStatus=NONE`，端口缺失/异常直接 return（openapi 不能 500）。
+
+**三条口径**
+1. **审批状态与单据状态分两个字段**：无规则停 `SUBMITTED` 与「审批中」在单据状态上完全相同，只有 `approvalStatus` 能区分。
+2. **`NONE` 不等于通过**：三种来源（从未起流程 / 流程被作废连带取消 / 审批模块未安装），消费方必须结合 `status` 判断。
+3. **进度只取 `sys_approval_link` 快照**，不查 Flowable 任务表；驳回原因与 `ApprovalStateView.rejectReason` 同源，不在出口再加工。
+
+**MES 侧（无迁移）**
+- `ErpRequisitionProgress` +5 字段、`RequisitionProgress` record +5 参数、adapter 14 参映射。
+- 复用修复：`ALIVE_ERP_STATUSES = {SUBMITTED, APPROVED, CONVERTED}`，`findSameSnapshotToday` 改返 `List`（`LIMIT 10`）→ 新增 `firstAliveInErp`（无 `erpBizNo` 视为存活；回查异常/查不到一律不复用并 log）。**回查失败保守不复用**：错复用 = 静默丢需求，多建单至少可作废。
+- `Requirement.vue`「ERP 状态」列加三类提示（`REJECTED` 红「驳回原因」tooltip 含「点上方生成请购单」/ `RUNNING`「审批中 x/y」/ `NONE`+`SUBMITTED`「未走审批」）。
+
+**测试**
+- ERP：`ApprovalIntegrationTest` +3 例（无流程报 `NONE` / 驳回带原因 / 三步规则审一级后 `2/3`），单类 20 例绿；全量 **234/234 绿**（`/tmp/m31-erp-full2.log`）。
+- MES：`RequirementPushTest` +3 例（驳回不复用 / 回查异常不减推送 / 审批中仍复用），13 例绿。
+- **全量第一次跑出现 `ApprovalIntegrationTest` 7 error + `BatchOutboundTest` 10 error，全是 `An I/O error occurred while sending to the backend` / `Failed to obtain JDBC Connection`**——Docker 瞬时抖动（同一镜像、同一批类单独跑全绿），清掉 `label=org.testcontainers=true` 容器重跑即 234/234。**这类「整类集体连接错」不要先怀疑代码**。
+
+**真机验收（18080 + 18081，真 jar，9 项）**：建 PR 规则（`PURCHASE_REQUISITION` / ALL / [0,∞) / 单级）→ MES 推 `RP20261221-001 → PR20261221-001` → ERP `RUNNING 1/1` + `ruleName` → MES 读到 `RUNNING 1/1` → ERP 驳回（「数量需复核，纸箱按 10 个再报」）→ MES 读到 `REJECTED` + 原因原文 → 再推生成 `RP20261221-002 → PR20261221-002`（`idempotent=false`）→ 历史已审批单 `NONE`（不误当通过）→ 第三次推因在途覆盖净需求报「无需生成」（正常）。浏览器回归 MES `/execution/requirements`：新单「待审批 + 审批中 1/1」、驳回单「已驳回 + 红字驳回原因」、历史行无审批提示；截图 `docs/images/`（MES 侧归档）。

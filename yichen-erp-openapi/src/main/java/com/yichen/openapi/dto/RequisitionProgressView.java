@@ -35,4 +35,26 @@ public class RequisitionProgressView {
     private BigDecimal receivedQty;
 
     private Boolean closed;
+
+    // ---------- 审批链（M31）：状态权威在 ERP，MES 现查不落库 ----------
+
+    /**
+     * 审批链状态：NONE / RUNNING / APPROVED / REJECTED / CANCELLED。
+     *
+     * <p><b>NONE 不等于通过</b>：从未起过流程、流程被作废连带取消、审批模块未安装都是 NONE；
+     * 它与「无匹配规则、单据停 SUBMITTED 等人点通过」（M30 C3 v2）在单据状态上无法区分，
+     * 所以必须单独给字段，调用方不要把它读成「已审批」。
+     */
+    private String approvalStatus;
+
+    /** 命中的规则名快照（规则改名/删除后仍可读） */
+    private String ruleName;
+
+    /** 当前步号（审批中 = 待审步；已结束 = 落地步号） */
+    private Integer currentStep;
+
+    private Integer totalSteps;
+
+    /** 驳回意见原文（仅 approvalStatus = REJECTED 时有值） */
+    private String rejectReason;
 }

@@ -9,6 +9,7 @@ import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.mapper.BaseSupplierMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.spi.ApprovalBizType;
+import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.framework.config.TenantContext;
 import com.yichen.inventory.dto.StatusTransferRequest;
 import com.yichen.inventory.dto.TransferRequest;
@@ -101,6 +102,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
     @Autowired private ApprovalEngine engine;
     @Autowired private ApprovalRuleService ruleService;
     @Autowired private SysRoleService roleService;
+    @Autowired private com.yichen.openapi.service.OpenApiQueryService queryService;
 
     @Autowired private BaseSupplierMapper supplierMapper;
     @Autowired private BaseCustomerMapper customerMapper;
@@ -248,6 +250,62 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         PurchaseRequisition req = requisitionService.createFromSystem(requisitionRequest(), "MES-PR-2");
         assertEquals("SUBMITTED", reloadStatus("pur_requisition", req.getId()));
         assertNull(engine.findRunning(ApprovalBizType.PURCHASE_REQUISITION, req.getId()));
+    }
+
+    // ================= M31 开放接口的审批回执 =================
+
+    @Test
+    @DisplayName("M31：没起流程的请购单，进度接口给 approvalStatus=NONE（不是 APPROVED）")
+    void requisitionProgressWithoutFlowReportsNone() {
+        PurchaseRequisition req = requisitionService.createFromSystem(requisitionRequest(), "MES-PR-NONE");
+        RequisitionProgressView view = progressOf(req);
+
+        assertEquals("SUBMITTED", view.getStatus());
+        assertEquals("NONE", view.getApprovalStatus(), "无规则停 SUBMITTED 时必须和『审批通过』区分开");
+        assertNull(view.getRuleName());
+        assertNull(view.getRejectReason());
+    }
+
+    @Test
+    @DisplayName("M31：驳回后进度接口带出审批状态、规则名与驳回原文")
+    void requisitionProgressCarriesRejectReason() {
+        createRule(ApprovalBizType.PURCHASE_REQUISITION, ApprovalBizType.SOURCE_EXTERNAL, roleId);
+        PurchaseRequisition req = requisitionService.createFromSystem(requisitionRequest(), "MES-PR-REJ");
+
+        as(APPROVER, "purchase:requisition:audit");
+        requisitionService.reject(req.getId(), "数量口径不对，按净需求重算");
+
+        RequisitionProgressView view = progressOf(req);
+        assertEquals("REJECTED", view.getStatus());
+        assertEquals("REJECTED", view.getApprovalStatus());
+        assertEquals("数量口径不对，按净需求重算", view.getRejectReason());
+        assertEquals(ApprovalBizType.PURCHASE_REQUISITION + " 接入测试规则", view.getRuleName());
+        assertEquals(1, view.getCurrentStep());
+        assertEquals(1, view.getTotalSteps());
+    }
+
+    @Test
+    @DisplayName("M31：两级审批走完一级时，进度接口给 RUNNING + 2/2")
+    void requisitionProgressShowsRunningStep() {
+        createRule(ApprovalBizType.PURCHASE_REQUISITION, ApprovalBizType.SOURCE_EXTERNAL, roleId, adminRoleId);
+        PurchaseRequisition req = requisitionService.createFromSystem(requisitionRequest(), "MES-PR-RUN");
+
+        as(APPROVER, "purchase:requisition:audit");
+        requisitionService.approve(req.getId());
+
+        RequisitionProgressView view = progressOf(req);
+        assertEquals("SUBMITTED", view.getStatus(), "第二级没审完，单据状态不变");
+        assertEquals("RUNNING", view.getApprovalStatus());
+        assertEquals(2, view.getCurrentStep());
+        assertEquals(2, view.getTotalSteps());
+        assertNull(view.getRejectReason());
+    }
+
+    /** 走开放平台的服务层口径（Controller 只做参数校验，M31 断言的字段都在服务层） */
+    private RequisitionProgressView progressOf(PurchaseRequisition req) {
+        List<RequisitionProgressView> views = queryService.requisitionProgress(List.of(req.getDocNo()));
+        assertEquals(1, views.size());
+        return views.get(0);
     }
 
     // ================= 销售 =================
