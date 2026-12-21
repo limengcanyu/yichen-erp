@@ -6,8 +6,10 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.finance.dto.ArapCreateRequest;
+import com.yichen.finance.dto.BackfillResult;
 import com.yichen.finance.dto.ProfitReportRow;
 import com.yichen.finance.dto.SettleRequest;
+import com.yichen.finance.dto.VoucherPostRequest;
 import com.yichen.finance.entity.FinPayable;
 import com.yichen.finance.entity.FinReceivable;
 import com.yichen.finance.entity.FinSettlement;
@@ -27,11 +29,16 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 应收应付服务：业务审核时自动生成往来、部分/全额核销、经营利润报表
+ * 应收应付服务：业务审核时自动生成往来、部分/全额核销（同步记账）、经营利润报表
+ * <p>核销记账口径见 docs/settlement-voucher-design.md
  */
 @Service
 @RequiredArgsConstructor
@@ -39,11 +46,22 @@ public class ArapService {
 
     private static final DateTimeFormatter DOC_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
 
+    /** 结算科目：现金 / 银行（OTHER 暂按银行处理，见设计文档 C3） */
+    private static final String SUBJECT_CASH = "1001";
+    private static final String SUBJECT_BANK = "1002";
+    private static final String SUBJECT_AR = "1122";
+    private static final String SUBJECT_AP = "2202";
+
+    /** 收款 / 付款凭证类型：方向是报表与审计的第一分类位，特意分成两个值 */
+    public static final String BIZ_TYPE_RECEIPT = "RECEIPT";
+    public static final String BIZ_TYPE_PAYMENT = "PAYMENT";
+
     private final FinReceivableMapper receivableMapper;
     private final FinPayableMapper payableMapper;
     private final FinSettlementMapper settlementMapper;
     private final FinVoucherMapper voucherMapper;
     private final FinVoucherLineMapper voucherLineMapper;
+    private final FinanceService financeService;
 
     /** 销售出库审核后生成应收（幂等） */
     @Transactional
@@ -122,7 +140,9 @@ public class ArapService {
     }
 
     /**
-     * 核销：支持部分/全额，超额抛 10001；每次核销写流水
+     * 核销：支持部分/全额，超额抛 10001；每次核销写流水，并**同一事务内记账**。
+     * <p>记账失败（含核销日期落在已关账期间 → 30004）整笔回滚：应收应付金额不变、流水不留行。
+     * 这条是硬约束——允许「核销成功但没记账」正是 M36 发现账实不符的成因。
      */
     @Transactional
     public void settle(String type, Long id, SettleRequest req) {
@@ -132,6 +152,8 @@ public class ArapService {
         if (req.getAmount() == null || req.getAmount().signum() <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "核销金额必须大于 0");
         }
+        // 结算方式先校验（非法值在这里就拒，不必等记账时才失败）
+        String cashSubject = settleSubject(req.getMethod());
         BigDecimal amount = req.getAmount().setScale(4, RoundingMode.HALF_UP);
         BigDecimal settled;
         BigDecimal total;
@@ -176,6 +198,8 @@ public class ArapService {
         record.setRemark((StringUtils.hasText(req.getRemark()) ? req.getRemark() + " / " : "") + docNo);
         record.setDocNo(nextSettlementDocNo());
         settlementMapper.insert(record);
+        // 记账与核销同事务：记账失败（含期间已关账）整笔回滚，绝不允许「核销了但没记账」
+        postVoucherForSettlement(record, docNo, cashSubject);
     }
 
     public List<FinSettlement> settlements(String settleType, Long targetId) {
@@ -183,7 +207,150 @@ public class ArapService {
         if (StringUtils.hasText(settleType)) wrapper.eq(FinSettlement::getSettleType, settleType.toUpperCase());
         if (targetId != null) wrapper.eq(FinSettlement::getTargetId, targetId);
         wrapper.orderByDesc(FinSettlement::getCreatedTime);
-        return settlementMapper.selectList(wrapper);
+        List<FinSettlement> rows = settlementMapper.selectList(wrapper);
+        fillVoucherInfo(rows);
+        return rows;
+    }
+
+    /**
+     * 历史核销补账：把「有核销流水但没有凭证」的老数据补上。
+     * <p>逐条独立提交，单条失败不影响其余；已关账期间单独计数（需人先反关账再重跑）。
+     * 凭证日期取**原核销日期**，不用今天——否则账期错位不可逆。见设计文档 §C5
+     */
+    public BackfillResult backfillSettlementVouchers() {
+        List<FinSettlement> all = settlementMapper.selectList(
+                new LambdaQueryWrapper<FinSettlement>().eq(FinSettlement::getStatus, "NORMAL"));
+        BackfillResult result = new BackfillResult();
+        result.setTotal(all.size());
+        if (all.isEmpty()) {
+            return result;
+        }
+        Set<Long> receiptDone = new HashSet<>();
+        Set<Long> paymentDone = new HashSet<>();
+        for (FinVoucher v : voucherMapper.selectList(new LambdaQueryWrapper<FinVoucher>()
+                .in(FinVoucher::getBizType, BIZ_TYPE_RECEIPT, BIZ_TYPE_PAYMENT))) {
+            if (BIZ_TYPE_RECEIPT.equals(v.getBizType())) {
+                receiptDone.add(v.getBizId());
+            } else {
+                paymentDone.add(v.getBizId());
+            }
+        }
+        Map<Long, String> targetDocNos = loadTargetDocNos(all);
+        for (FinSettlement s : all) {
+            boolean receive = "RECEIVE".equals(s.getSettleType());
+            if ((receive ? receiptDone : paymentDone).contains(s.getId())) {
+                result.setExisted(result.getExisted() + 1);
+                continue;
+            }
+            try {
+                postVoucherForSettlement(s, targetDocNos.get(s.getTargetId()), settleSubject(s.getMethod()));
+                result.setPosted(result.getPosted() + 1);
+            } catch (BusinessException e) {
+                if (e.getCode() == ErrorCode.PERIOD_CLOSED.getCode()) {
+                    result.setSkippedPeriodClosed(result.getSkippedPeriodClosed() + 1);
+                } else {
+                    result.setFailed(result.getFailed() + 1);
+                    result.getMessages().add(s.getDocNo() + "：" + e.getMessage());
+                }
+            }
+        }
+        return result;
+    }
+
+    /** 一张核销单一张凭证：bizType 区分收/付，bizId = 核销单 id（靠 uk_fin_voucher_biz 与 post 的幂等兜重复） */
+    private void postVoucherForSettlement(FinSettlement s, String targetDocNo, String cashSubject) {
+        boolean receive = "RECEIVE".equals(s.getSettleType());
+        String summary = (receive ? "收款核销 " : "付款核销 ")
+                + (StringUtils.hasText(targetDocNo) ? targetDocNo : s.getDocNo());
+        VoucherPostRequest req = new VoucherPostRequest();
+        req.setBizType(receive ? BIZ_TYPE_RECEIPT : BIZ_TYPE_PAYMENT);
+        req.setBizId(s.getId());
+        req.setBizNo(s.getDocNo());
+        req.setVoucherDate(s.getSettleDate() != null ? s.getSettleDate() : LocalDate.now());
+        req.setRemark((receive ? "收款 " : "付款 ") + s.getDocNo()
+                + (StringUtils.hasText(targetDocNo) ? " → " + targetDocNo : "")
+                + "，结算方式 " + s.getMethod());
+        req.setLines(receive
+                // 借 库存现金/银行存款
+                ? List.of(voucherLine(summary, cashSubject, s.getAmount(), null),
+                          // 贷 应收账款
+                          voucherLine(summary, SUBJECT_AR, null, s.getAmount()))
+                // 借 应付账款
+                : List.of(voucherLine(summary, SUBJECT_AP, s.getAmount(), null),
+                          // 贷 库存现金/银行存款
+                          voucherLine(summary, cashSubject, null, s.getAmount())));
+        financeService.post(req);
+    }
+
+    private VoucherPostRequest.Line voucherLine(String summary, String subjectCode,
+                                                BigDecimal debit, BigDecimal credit) {
+        VoucherPostRequest.Line line = new VoucherPostRequest.Line();
+        line.setSummary(summary);
+        line.setSubjectCode(subjectCode);
+        line.setDebitAmount(debit);
+        line.setCreditAmount(credit);
+        return line;
+    }
+
+    /**
+     * 结算方式 → 结算科目。OTHER 暂时按银行存款处理：票据/第三方支付要先有 1121 / 1012 等科目
+     * 与结算方式主数据，本项目还没有（见设计文档 §C3，不要当 bug 改）
+     */
+    private String settleSubject(String method) {
+        String m = method == null ? "OTHER" : method.trim().toUpperCase();
+        return switch (m) {
+            case "CASH" -> SUBJECT_CASH;
+            case "BANK", "OTHER" -> SUBJECT_BANK;
+            default -> throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "结算方式只能是 CASH / BANK / OTHER，当前：" + method);
+        };
+    }
+
+    /** 核销单 → 被核销的应收/应付单号，批量取（不做 N+1） */
+    private Map<Long, String> loadTargetDocNos(List<FinSettlement> rows) {
+        Set<Long> arIds = new HashSet<>();
+        Set<Long> apIds = new HashSet<>();
+        for (FinSettlement s : rows) {
+            if ("RECEIVE".equals(s.getSettleType())) {
+                arIds.add(s.getTargetId());
+            } else {
+                apIds.add(s.getTargetId());
+            }
+        }
+        Map<Long, String> map = new HashMap<>();
+        if (!arIds.isEmpty()) {
+            for (FinReceivable ar : receivableMapper.selectBatchIds(arIds)) {
+                map.put(ar.getId(), ar.getDocNo());
+            }
+        }
+        if (!apIds.isEmpty()) {
+            for (FinPayable ap : payableMapper.selectBatchIds(apIds)) {
+                map.put(ap.getId(), ap.getDocNo());
+            }
+        }
+        return map;
+    }
+
+    /** 回填展示字段：一次查全部收付款凭证，不做 N+1 */
+    private void fillVoucherInfo(List<FinSettlement> rows) {
+        if (rows.isEmpty()) {
+            return;
+        }
+        Set<Long> ids = rows.stream().map(FinSettlement::getId).collect(Collectors.toSet());
+        Map<String, FinVoucher> byBiz = new HashMap<>();
+        for (FinVoucher v : voucherMapper.selectList(new LambdaQueryWrapper<FinVoucher>()
+                .in(FinVoucher::getBizType, BIZ_TYPE_RECEIPT, BIZ_TYPE_PAYMENT)
+                .in(FinVoucher::getBizId, ids))) {
+            byBiz.put(v.getBizType() + ":" + v.getBizId(), v);
+        }
+        for (FinSettlement s : rows) {
+            FinVoucher v = byBiz.get(("RECEIVE".equals(s.getSettleType()) ? BIZ_TYPE_RECEIPT : BIZ_TYPE_PAYMENT)
+                    + ":" + s.getId());
+            if (v != null) {
+                s.setVoucherDocNo(v.getDocNo());
+                s.setVoucherStatus(v.getStatus());
+            }
+        }
     }
 
     /**

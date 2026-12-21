@@ -9,6 +9,7 @@
         <el-option label="已结清" value="SETTLED" />
       </el-select>
       <el-button @click="load(1)">搜索</el-button>
+      <el-button v-if="hasPerm('fin:settle')" :loading="backfilling" @click="doBackfill">历史补账</el-button>
     </div>
 
     <el-table :data="records" v-loading="loading" border>
@@ -73,6 +74,7 @@
         </el-form-item>
         <el-form-item label="备注"><el-input v-model="form.remark" type="textarea" :rows="2" /></el-form-item>
       </el-form>
+      <div class="hint">核销日期决定凭证日期；落在已关账期间会被拒绝，请先反关账或改核销日期。</div>
       <template #footer>
         <el-button @click="settleVisible = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="saveSettle">确认核销</el-button>
@@ -87,6 +89,12 @@
           <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
         </el-table-column>
         <el-table-column prop="method" label="方式" width="90" />
+        <el-table-column label="凭证号" min-width="150">
+          <template #default="{ row }">
+            <span v-if="row.voucherDocNo">{{ row.voucherDocNo }}</span>
+            <el-tag v-else type="danger" size="small">未记账</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="remark" label="备注" min-width="140" />
       </el-table>
     </el-drawer>
@@ -94,13 +102,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, h, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { supplierApi, type BaseData } from '@/api/base'
 import {
-  listPayables, settlePayable, listSettlements,
-  type ArapRecord, type Settlement
+  listPayables, settlePayable, listSettlements, backfillSettlements,
+  type ArapRecord, type BackfillResult, type Settlement
 } from '@/api/finance'
 
 const STATUS: Record<string, string> = { OPEN: '未核销', PARTIAL: '部分核销', SETTLED: '已结清' }
@@ -126,6 +134,26 @@ const remaining = computed(() => current.value
 
 const historyVisible = ref(false)
 const history = ref<Settlement[]>([])
+const backfilling = ref(false)
+
+/** 历史补账：把「只核销没记账」的老数据补上，幂等可重复点 */
+async function doBackfill() {
+  backfilling.value = true
+  try {
+    const r = await backfillSettlements() as unknown as BackfillResult
+    const lines = [
+      `扫描核销单 ${r.total ?? 0} 条`,
+      `本次补账 ${r.posted ?? 0} 条`,
+      `已有凭证 ${r.existed ?? 0} 条`,
+      `已关账跳过 ${r.skippedPeriodClosed ?? 0} 条`,
+      `失败 ${r.failed ?? 0} 条`
+    ]
+    if (r.messages && r.messages.length) lines.push('', ...r.messages.slice(0, 10))
+    ElMessageBox.alert(h('div', lines.map(t => h('div', t))), '历史核销补账结果',
+      { type: r.failed ? 'warning' : 'success' })
+    await load(pageNum.value)
+  } finally { backfilling.value = false }
+}
 
 async function load(page = 1) {
   pageNum.value = page
@@ -171,4 +199,5 @@ onMounted(async () => {
 
 <style scoped>
 .due { color: #f56c6c; font-weight: 600; }
+.hint { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; margin-top: 4px; }
 </style>

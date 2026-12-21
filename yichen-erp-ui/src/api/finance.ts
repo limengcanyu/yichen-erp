@@ -120,6 +120,19 @@ export interface Settlement {
   settleDate?: string
   method?: string
   remark?: string
+  /** 对应凭证号（未记账为 null） */
+  voucherDocNo?: string
+  /** 凭证状态 POSTED / VOID（未记账为 null） */
+  voucherStatus?: string
+}
+
+export interface BackfillResult {
+  total?: number
+  posted?: number
+  existed?: number
+  skippedPeriodClosed?: number
+  failed?: number
+  messages?: string[]
 }
 
 export interface ProfitReport {
@@ -153,6 +166,11 @@ export function settlePayable(id: number, data: {
   amount: number; settleDate?: string; method?: string; remark?: string
 }) {
   return request.post(`/v1/finance/payables/${id}/settle`, data)
+}
+
+/** 历史核销补账：幂等，已关账期间会跳过并计数 */
+export function backfillSettlements() {
+  return request.post('/v1/finance/settlements/backfill')
 }
 
 export function listSettlements(params: { settleType: string; targetId: number }) {

@@ -2,6 +2,7 @@ package com.yichen.finance.controller;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.yichen.common.Result;
+import com.yichen.finance.dto.BackfillResult;
 import com.yichen.finance.dto.ProfitReportRow;
 import com.yichen.finance.dto.SettleRequest;
 import com.yichen.finance.entity.FinPayable;
@@ -65,6 +66,16 @@ public class ArapController {
     public Result<List<FinSettlement>> settlements(@RequestParam(required = false) String settleType,
                                                    @RequestParam(required = false) Long targetId) {
         return Result.ok(arapService.settlements(settleType, targetId));
+    }
+
+    /**
+     * 历史核销补账：把「有核销流水、没有凭证」的老数据补上。
+     * 幂等可重复调用；已关账期间会跳过并计数，需先反关账再重跑。
+     */
+    @PostMapping("/settlements/backfill")
+    @PreAuthorize("hasAuthority('fin:settle')")
+    public Result<BackfillResult> backfillSettlements() {
+        return Result.ok(arapService.backfillSettlementVouchers());
     }
 
     @GetMapping("/reports/profit")
