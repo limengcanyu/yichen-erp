@@ -47,7 +47,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'finance/periods', component: () => import('@/views/finance/Period.vue'), meta: { title: '会计期间', permission: 'fin:period', desc: '期间关账与反关账，关账后禁止往该月记账冲销' } },
       { path: 'finance/assets', component: () => import('@/views/finance/FixedAsset.vue'), meta: { title: '固定资产', permission: 'fin:asset', desc: '资产卡片、月度折旧与报废处置' } },
       { path: 'finance/opening', component: () => import('@/views/finance/Opening.vue'), meta: { title: '期初余额', permission: 'fin:opening', desc: '账套启用前的科目余额，落成一张期初凭证作为余额起点' } },
-      { path: 'report/analysis', component: () => import('@/views/report/Analysis.vue'), meta: { title: '经营分析', permission: 'report:analysis', desc: '账龄、价格趋势与库存周转分析' } }
+      { path: 'report/analysis', component: () => import('@/views/report/Analysis.vue'), meta: { title: '经营分析', permission: 'report:analysis', desc: '账龄、价格趋势与库存周转分析' } },
+      { path: 'report/inventory-cost', component: () => import('@/views/report/InventoryCost.vue'), meta: { title: '存货成本', permission: 'report:analysis', desc: '成本明细账与结存估值，含与存货科目 1405 的对账' } }
     ]
   }
 ]

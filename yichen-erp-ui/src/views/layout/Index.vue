@@ -339,6 +339,7 @@ const menus: MenuNode[] = [
   { path: '/dashboard', title: '工作台', icon: DataBoard, keywords: 'gzt dashboard home', group: 'overview' },
   { path: '/workflow/todos', title: '待办审批', icon: Stamp, keywords: 'db 审批 todos approval', group: 'overview' },
   { path: '/report/analysis', title: '经营分析', icon: TrendCharts, permission: 'report:analysis', keywords: 'jfx report analysis', group: 'overview' },
+  { path: '/report/inventory-cost', title: '存货成本', icon: Box, permission: 'report:analysis', keywords: 'chcb cost ledger 明细账 估值 结存 1405', group: 'overview' },
   {
     path: '/base', title: '基础资料', icon: Goods, permission: 'biz:base', keywords: 'jczl base', group: 'biz',
     children: [
