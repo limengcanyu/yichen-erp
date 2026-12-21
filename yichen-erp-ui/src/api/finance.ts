@@ -421,3 +421,148 @@ export interface CashFlowView {
 export function cashFlow(params: { from: string; to?: string }): Promise<CashFlowView> {
   return request.get('/v1/finance/reports/cash-flow', { params }) as unknown as Promise<CashFlowView>
 }
+
+// ---------------- 固定资产（M39） ----------------
+
+export interface FinAsset {
+  id?: number
+  docNo?: string
+  /** DRAFT / IN_USE / DISPOSED */
+  status?: string
+  assetName?: string
+  /** HOUSE / MACHINE / VEHICLE / ELECTRONIC / FURNITURE / OTHER */
+  assetCategory?: string
+  spec?: string
+  deptId?: number
+  deptName?: string
+  location?: string
+  /** PURCHASE / SELF_BUILT / INVEST / DONATE */
+  acquireType?: string
+  acquireDate?: string
+  inServiceDate?: string
+  originalValue?: number
+  residualRate?: number
+  residualValue?: number
+  usefulLifeMonths?: number
+  depreciationMethod?: string
+  monthlyDepreciation?: number
+  accumulatedDepreciation?: number
+  netBookValue?: number
+  supplierId?: number
+  supplierName?: string
+  voucherNo?: string
+  disposalDate?: string
+  disposalType?: string
+  disposalVoucherNo?: string
+  externalNo?: string
+  remark?: string
+  /** 展示字段：已提月数 / 剩余月数 / 报废时未提月数（不落库） */
+  depreciatedMonths?: number
+  remainingMonths?: number
+  pendingDepreciationMonths?: number
+  createdTime?: string
+}
+
+export interface FinAssetDepreciation {
+  id?: number
+  docNo?: string
+  assetId?: number
+  assetDocNo?: string
+  assetName?: string
+  /** yyyy-MM */
+  period?: string
+  depreciationAmount?: number
+  accumulatedAfter?: number
+  netBookValueAfter?: number
+  voucherNo?: string
+}
+
+export interface DepreciationRunResult {
+  period?: string
+  assetCount?: number
+  totalAmount?: number
+  voucherNo?: string
+  voucherId?: number
+  /** 未启用（启用日晚于该期）台数 */
+  skippedNotStarted?: number
+  /** 本期已提过（幂等跳过）台数 */
+  skippedAlreadyDone?: number
+  /** 已提满台数 */
+  skippedFullyDepreciated?: number
+}
+
+export interface DepreciationRollbackResult {
+  period?: string
+  assetCount?: number
+  totalAmount?: number
+  voucherNo?: string
+}
+
+export interface AssetSummaryRow {
+  key?: string
+  name?: string
+  count?: number
+  originalValue?: number
+  accumulated?: number
+  netBookValue?: number
+}
+
+export interface AssetSummaryView {
+  assetCount?: number
+  totalOriginalValue?: number
+  totalAccumulated?: number
+  totalNetBookValue?: number
+  byCategory?: AssetSummaryRow[]
+  byDept?: AssetSummaryRow[]
+}
+
+export function listAssets(params: {
+  pageNum: number
+  pageSize: number
+  keyword?: string
+  assetCategory?: string
+  status?: string
+  deptId?: number
+}) {
+  return request.get('/v1/finance/assets', { params })
+}
+
+export function assetDetail(id: number) {
+  return request.get(`/v1/finance/assets/${id}`)
+}
+
+export function createAsset(data: FinAsset) {
+  return request.post('/v1/finance/assets', data)
+}
+
+export function updateAsset(id: number, data: FinAsset) {
+  return request.put(`/v1/finance/assets/${id}`, data)
+}
+
+export function deleteAsset(id: number) {
+  return request.delete(`/v1/finance/assets/${id}`)
+}
+
+export function activateAsset(id: number, inServiceDate?: string) {
+  return request.post(`/v1/finance/assets/${id}/activate`, { inServiceDate })
+}
+
+export function runDepreciation(period: string) {
+  return request.post('/v1/finance/assets/depreciation', null, { params: { period } })
+}
+
+export function rollbackDepreciation(period: string) {
+  return request.post('/v1/finance/assets/depreciation/rollback', null, { params: { period } })
+}
+
+export function listAssetDepreciation(period: string) {
+  return request.get('/v1/finance/assets/depreciation', { params: { period } })
+}
+
+export function disposeAsset(id: number, disposalDate?: string) {
+  return request.post(`/v1/finance/assets/${id}/dispose`, null, { params: { disposalDate } })
+}
+
+export function assetSummary() {
+  return request.get('/v1/finance/assets/summary')
+}

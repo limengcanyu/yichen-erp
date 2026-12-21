@@ -53,8 +53,9 @@ class BalanceSheetTest extends PostgresIntegrationTest {
         assertTrue(view.getBalanced());
         assertEquals(0, BigDecimal.ZERO.compareTo(view.getDiff()));
 
-        // 资产 3 明细 + 1 合计 = 4；负债 1 + 1 = 2；权益 3 + 1 = 4；再加「负债和权益合计」1
-        assertEquals(11, view.getRows().size());
+        // 资产 4 明细（货币资金/应收账款/存货/固定资产）+ 1 合计 = 5；负债 1 + 1 = 2；权益 3 + 1 = 4；
+        // 再加「负债和权益合计」1 → 12（M39 新增「固定资产」行，原为 11）
+        assertEquals(12, view.getRows().size());
         for (BalanceSheetRow row : view.getRows()) {
             assertEquals(0, BigDecimal.ZERO.compareTo(row.getEndAmount()), row.getName());
             assertEquals(0, BigDecimal.ZERO.compareTo(row.getBeginAmount()), row.getName());

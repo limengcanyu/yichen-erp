@@ -48,6 +48,9 @@ public class BalanceSheetService {
             new RowDef(ASSET, "货币资金", List.of("1001", "1002"), false),
             new RowDef(ASSET, "应收账款", List.of("1122"), false),
             new RowDef(ASSET, "存货", List.of("1405"), false),
+            // 固定资产按净值列示：1601 借方 + 1602 贷方（ASSET 类贷方余额在 subjectBalance 里是负数），
+            // 相加即净值，不需要为备抵科目写任何特判（M39 设计 C7）
+            new RowDef(ASSET, "固定资产", List.of("1601", "1602"), false),
             new RowDef(LIABILITY, "应付账款", List.of("2202"), false),
             new RowDef(EQUITY, "实收资本", List.of("4001"), false),
             // 4103 + 全部损益类（未结转时损益还挂在 6001/6401/5001 上）

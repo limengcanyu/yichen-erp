@@ -66,6 +66,26 @@ public class FinanceService {
     public static final String BIZ_TYPE_YEAR_CLOSING = "YEAR_CLOSING";
 
     /**
+     * 固定资产购入凭证（M39）：启用资产卡片时借 1601 贷 1002。
+     * <p>一台资产一张，biz_id = fin_asset.id；不进关账豁免白名单——购置必须落在未关账期间。
+     */
+    public static final String BIZ_TYPE_ASSET_ACQUISITION = "ASSET_ACQUISITION";
+
+    /**
+     * 固定资产月度折旧凭证（M39）：借 6602 贷 1602，一期一张汇总。
+     * <p><b>biz_id = 期间去横线的 yyyyMM 整数（如 202612），不是 fin_period.id</b>——
+     * M32 定「fin_period 无行 = 未关账」，而折旧通常在月末计提、此时期间还没关账、拿不到 id。
+     * 同一 bizType 内 biz_id 语义必须唯一：这里「一期一张」，另外两个是「一台一张」，别混。
+     */
+    public static final String BIZ_TYPE_ASSET_DEPRECIATION = "ASSET_DEPRECIATION";
+
+    /**
+     * 固定资产报废凭证（M39）：借 1602 + 借 6711 贷 1601。
+     * <p>一台资产一张，biz_id = fin_asset.id（一台只能处置一次，天然唯一）。
+     */
+    public static final String BIZ_TYPE_ASSET_DISPOSAL = "ASSET_DISPOSAL";
+
+    /**
      * 关账豁免白名单：只有这三类凭证允许写进已关账期间。
      * 用常量集合而不是 if 套 if——第四个例外出现时只改这一处。
      */

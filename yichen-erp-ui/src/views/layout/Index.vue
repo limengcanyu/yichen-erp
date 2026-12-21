@@ -387,6 +387,7 @@ const menus: MenuNode[] = [
       { path: '/finance/profit', title: '经营利润表', permission: 'fin:report', keywords: 'jylrb profit' },
       { path: '/finance/invoices', title: '发票管理', permission: 'fin:invoice', keywords: 'fpgl invoice' },
       { path: '/finance/periods', title: '会计期间', permission: 'fin:period', keywords: 'kjqj period 关账 反关账 close' },
+      { path: '/finance/assets', title: '固定资产', permission: 'fin:asset', keywords: 'gdzc fixed asset 折旧 报废 卡片' },
       { path: '/finance/opening', title: '期初余额', permission: 'fin:opening', keywords: 'qcye opening 期初' }
     ]
   },
