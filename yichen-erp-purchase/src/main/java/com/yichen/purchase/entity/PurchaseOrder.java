@@ -47,6 +47,8 @@ public class PurchaseOrder extends BaseEntity {
     /** 来源请购单号（列表展示与筛选，免 join） */
     private String sourcePrNo;
 
+    /** 账期天数，覆盖供应商默认；NULL = 用供应商账期（M38） */
+    private Integer paymentDays;
     private BigDecimal totalAmount;
     /** DRAFT / SUBMITTED / APPROVED / REJECTED / CLOSED */
     private Long auditorId;

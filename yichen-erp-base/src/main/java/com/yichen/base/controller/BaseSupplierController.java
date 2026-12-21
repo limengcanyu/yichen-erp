@@ -58,6 +58,7 @@ public class BaseSupplierController {
     public Result<Void> update(@PathVariable Long id, @RequestBody BaseSupplier supplier) {
         supplier.setId(id);
         supplier.setCode(null);
+        validateCreditDays(supplier.getCreditDays());
         supplierMapper.updateById(supplier);
         return Result.ok();
     }
@@ -68,6 +69,13 @@ public class BaseSupplierController {
         return Result.ok();
     }
 
+    /** 账期天数 0..365；0 = 现结。null 合法（DB 侧 NOT NULL DEFAULT 30 兜底） */
+    private void validateCreditDays(Integer days) {
+        if (days != null && (days < 0 || days > 365)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "账期天数必须在 0~365 之间");
+        }
+    }
+
     private void validate(BaseSupplier supplier) {
         if (!StringUtils.hasText(supplier.getCode())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商编码不能为空");
@@ -75,6 +83,7 @@ public class BaseSupplierController {
         if (!StringUtils.hasText(supplier.getName())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商名称不能为空");
         }
+        validateCreditDays(supplier.getCreditDays());
         Long count = supplierMapper.selectCount(new LambdaQueryWrapper<BaseSupplier>()
                 .eq(BaseSupplier::getCode, supplier.getCode()));
         if (count > 0) {

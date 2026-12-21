@@ -18,4 +18,6 @@ public class BaseSupplier extends BaseEntity {
     private String phone;
     private String email;
     private String address;
+    /** 账期天数（0=现结），生成应付时 due_date = 入库日 + 该值；NOT NULL DEFAULT 30 */
+    private Integer creditDays;
 }

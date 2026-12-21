@@ -21,4 +21,6 @@ public class BaseCustomer extends BaseEntity {
     private String email;
     private String address;
     private BigDecimal creditLimit;
+    /** 账期天数（0=现结），生成应收时 due_date = 出库日 + 该值；NOT NULL DEFAULT 30 */
+    private Integer creditDays;
 }

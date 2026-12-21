@@ -139,6 +139,19 @@
               </el-form-item>
             </el-col>
           </el-row>
+          <el-row :gutter="18">
+            <el-col :span="12">
+              <el-form-item label="账期(天)">
+                <el-input-number v-model="form.paymentDays" :min="0" :max="365" :precision="0" :controls="false"
+                                 placeholder="留空用客户账期，0=现结" style="width: 100%" />
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
+              <el-form-item label="到期日">
+                <span class="hint">出库日 + {{ form.paymentDays ?? '客户账期' }} 天，出库审核时写入应收</span>
+              </el-form-item>
+            </el-col>
+          </el-row>
         </el-form>
       </div>
 
@@ -396,7 +409,7 @@ function addItem() {
 }
 
 function openCreate() {
-  form.value = { customerId: undefined, orderDate: today(), remark: '',
+  form.value = { customerId: undefined, orderDate: today(), paymentDays: undefined, remark: '',
     items: [{ materialId: undefined, quantity: 1, price: 0, deliveryDate: today() }] }
   formVisible.value = true
 }
@@ -505,5 +518,12 @@ function onSizeChange(size: number) {
 .promise-late {
   color: var(--el-color-danger);
   font-weight: 600;
+}
+
+/* 账期说明的辅助文字：弱化但可读，色值取主题令牌以免换肤后失配 */
+.hint {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.6;
 }
 </style>

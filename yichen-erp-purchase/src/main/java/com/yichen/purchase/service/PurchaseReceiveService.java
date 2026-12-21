@@ -3,7 +3,9 @@ package com.yichen.purchase.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yichen.base.entity.BaseSupplier;
 import com.yichen.base.entity.BaseWarehouse;
+import com.yichen.base.mapper.BaseSupplierMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
@@ -52,6 +54,7 @@ public class PurchaseReceiveService {
     private final PurchaseOrderMapper orderMapper;
     private final PurchaseOrderItemMapper orderItemMapper;
     private final BaseWarehouseMapper warehouseMapper;
+    private final BaseSupplierMapper supplierMapper;
     private final InventoryService inventoryService;
     private final FinanceService financeService;
     private final ArapService arapService;
@@ -317,17 +320,34 @@ public class PurchaseReceiveService {
         if (!lines.isEmpty()) {
             voucherReq.setLines(lines);
             financeService.post(voucherReq);
-            // 应付账款：按入库金额、账期 30 天生成（幂等）
+            // 应付账款：按入库金额生成，到期日 = 入库日 + 账期（M38）
             ArapCreateRequest apReq = new ArapCreateRequest();
             apReq.setPartnerId(receive.getSupplierId());
             apReq.setBizType("PURCHASE_RECEIVE");
             apReq.setBizId(receive.getId());
             apReq.setBizNo(receive.getDocNo());
             apReq.setAmount(payableAmount);
-            apReq.setDueDate(receive.getReceiveDate() == null ? null : receive.getReceiveDate().plusDays(30));
+            apReq.setDueDate(receive.getReceiveDate() == null ? null
+                    : receive.getReceiveDate().plusDays(paymentTermDays(receive.getOrderId(), receive.getSupplierId())));
             apReq.setRemark("采购入库生成应付：" + receive.getDocNo());
             arapService.ensurePayable(apReq);
         }
+    }
+
+    /**
+     * 账期天数（M38）：订单级 paymentDays 覆盖供应商默认账期，缺省 30 天。
+     * <p>入库单可能未关联订单，供应商也可能已被软删——都退到下一层，不能 500。
+     */
+    private int paymentTermDays(Long orderId, Long supplierId) {
+        if (orderId != null) {
+            com.yichen.purchase.entity.PurchaseOrder order = orderMapper.selectById(orderId);
+            if (order != null && order.getPaymentDays() != null) return order.getPaymentDays();
+        }
+        if (supplierId != null) {
+            BaseSupplier supplier = supplierMapper.selectById(supplierId);
+            if (supplier != null && supplier.getCreditDays() != null) return supplier.getCreditDays();
+        }
+        return 30;
     }
 
     @Transactional

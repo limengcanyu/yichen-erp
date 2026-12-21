@@ -1077,3 +1077,37 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 **浏览器回归**（`e2e/m37-check.mjs`）：应收/应付页「历史补账」按钮存在；核销记录抽屉列新增「凭证号」且显示 `PZ20261221-026`、无「未记账」标签；核销弹窗有「核销日期决定凭证日期；落在已关账期间会被拒绝…」提示、方式三项；现金流量表 12 月显示 250 / -157.50 / 净增 92.50 / 期初期末 20,000 → 20,092.50；0 错误。截图 `docs/images/m37-settlement-history.png`、`m37-cashflow.png`、`m37-settle-dialog.png`。
 
 **没做**：核销作废/红冲（要牵出「作废核销 → 冲销凭证 → 恢复 settled_amount」整套状态机，独立组件）、结算方式主数据（1121 应收票据 / 1012 其他货币资金）、多币种与汇兑损益、收付款单独立单据、银行对账、预收预付冲抵、把核销接入审批流。
+
+## M38 往来账期与到期日（V48，2026-12-21）
+
+**起因是一次自我纠偏**：M37 收尾后我建议「下一步做应收应付账龄表」，动手前核查发现**账龄表早已存在**（`AnalysisService.aging` + `GET /api/v1/reports/aging` + `Analysis.vue` 的页签，真机已有数据）。如实纠正后重新定位问题：**四档逾期恒为 0、所有金额落「未到期」**。根因是 `SalesDeliveryService:340` 与 `PurchaseReceiveService:327` 各写死一处 `plusDays(30)`——所有单据都当 30 天账期。于是 M38 重定义为「往来账期与到期日」。
+
+**改动 16 个文件 + 1 张截图 + 1 个回归脚本**：`V48__payment_term.sql`（新增，4 列 + `COMMENT ON COLUMN`）、`BaseCustomer` / `BaseSupplier`（+`creditDays`）、两个 Controller（+`validateCreditDays`）、`SalesOrder` / `PurchaseOrder` / 两个 Request（+`paymentDays`）、`SalesOrderService` / `PurchaseOrderService`（透传 + 校验 + 显式 `set` null）、`SalesDeliveryService` / `PurchaseReceiveService`（注入 `customerMapper` / `supplierMapper` + 私有 `paymentTermDays`）、`PaymentTermTest`（新增 9 例）、`api/sales.ts` / `api/purchase.ts` / `Customer.vue` / `Supplier.vue` / `SalesOrder.vue` / `PurchaseOrder.vue` / `Analysis.vue`、`e2e/m38-check.mjs`、`docs/images/m38-aging.png`。
+
+**七条口径**：
+1. **不建付款条件表**——账期就是一个整数天数。SAP `T052` 的分期与 2-10 net 30 折扣对中小企业无价值（将来对接映射 `T052-ZTAG1`）。
+2. 往来方 `credit_days` 用 `INT NOT NULL DEFAULT 30`，**迁移后不做任何操作、行为与改造前完全一致**（改造前写死就是 30）。
+3. 单据 `payment_days` **可空**：NULL = 跟随往来方账期（客户改账期这张单跟着变）、`30` = 钉死、`0` = 现结。
+4. **到期日在应收/应付生成时定格写 `due_date` 快照**，不在账龄查询时实时算——客户改账期不该改写已发出的对账单。历史 18 张应收 + 24 张应付一律不重算。
+5. 优先级 `订单.paymentDays` → `往来方.creditDays` → 30，任一层查不到都不抛异常（软删的客户退 30）。
+6. **账期解析放 sales / purchase，不进 finance**——finance 只依赖 common+framework，拿不到 `base_customer`；`ArapService` / `ArapCreateRequest` 零改动。
+7. **账龄表后端代码零改动**（`aging` 本来就按 `due_date` 分档），只改前端说明文案。
+
+**测试**：`PaymentTermTest` **9 例一次全绿（42.91s）**。关联回归 6 类 33 例全绿（`SalesTraceabilityTest` 1 / `InvoiceVerificationTest` 4 / `PurchaseInTransitTest` 3 / `PurchaseInTransitDatedTest` 6 / `SettlementVoucherTest` 10 + `PaymentTermTest` 9）。全量升到 **44 个测试类 304 例**。
+
+**两次环境故障（都不是代码）**：
+- 第一轮 8/1：`missingCustomerFallsBackToThirty` 报「只有草稿状态的出库单才能审核」——`newDelivery(...)` 内部已 `approve`，我又调了一次，删重复调用即修好。
+- 第二轮 6/9 全 error 报 `could not extend file "base/16384/..."`——**Docker 虚拟磁盘满**（宿主还有 337GB）。`docker ps -aq --filter "label=org.testcontainers=true" | xargs -r docker rm -f` 删 2 个 + `docker builder prune -f` 回收 13.48GB 后全绿。
+- 回归阶段 `PurchaseInTransitTest` 3 例 / `SettlementVoucherTest` 10 例报 `An I/O error occurred while sending to the backend` / `SQL State 08006`，栈顶装成 `Failed to load ApplicationContext` → `flywayInitializer`（**极易误判成迁移脚本坏了**），实为容器中途被 OOM 杀。单类串行重跑全过。
+
+**真机验收（8 项关键链路 + 两侧账龄）**：Flyway v47→**v48**。为不动「2026 已年结 + 12 月已关账结转」的终态，单据日期刻意落在 2026-09（`OPEN`）。
+- `CUST-001` 账期 30→**60**；传 400 返回 `{"code":10001,"message":"账期天数必须在 0~365 之间"}` 且库里仍是 60。
+- 销售订单 A（不覆盖）→ 出库 2026-09-01 → 应收 `due 2026-10-31`（+60）；订单 B（`paymentDays=45`）→ `due 2026-10-16`（+45）。
+- `SUP-001` 账期 30→**90**；采购订单 C（不覆盖）→ 入库 2026-09-01 → 应付 `due 2026-11-30`（+90）；订单 D（`paymentDays=20`）→ `due 2026-09-21`（+20）。
+- **账龄表第一次出真数**：应收 `total 1610 / notDue 1110 / d31To60 300 / d61To90 200`；华东贸易一行「合计 550 / 未到期 50 / 31-60 **300** / 61-90 **200**」。应付 `total 62215.3 / notDue 61715.3 / d1To30 200 / over90 300`；鑫达五金厂「1-30 **200** / 90 天以上 **300**」。改造前这些数全部落在「未到期」。
+
+**浏览器回归**（`e2e/m38-check.mjs`，18 项全 OK）：客户/供应商列表有「账期(天)」列且显示 60 / 90；客户表单回填 60；销售订单表单有账期输入 + 「出库日 + 客户账期 天，出库审核时写入应收」；placeholder `留空用客户账期，0=现结`；采购订单同构；应收账龄 31-60 有 300、61-90 有 200；应付账龄 1-30 有 200、90 天以上有 300；账龄说明改成账期口径；0 `.el-message--error` / 0 `pageerror`。截图 `docs/images/m38-aging.png`。
+
+**回归中发现并修掉的一个显示缺陷**：首轮「客户表单账期回填」判 FAIL，实值是 `60.00`——`BaseList.vue` 的 `el-input-number` 默认 `:precision="f.precision ?? 2"`。已给四处输入统一加整数精度（`Customer.vue` / `Supplier.vue` 的 `formFields` 加 `precision: 0`，`SalesOrder.vue` / `PurchaseOrder.vue` 加 `:precision="0"`），改后 `vue-tsc --noEmit` 0 错误、回归重跑全 OK。**通用教训：任何「天数 / 件数 / 次数」类整数字段都要显式 `precision: 0`。**
+
+**没做**：付款条件主数据表（`T052` 式分期与折扣）、预付款/预付冲抵应收、到期日的人工单据级调整、信用额度超限拦截下单、历史 `due_date` 重算、账龄分档细化到 91-180 / 180+。

@@ -19,6 +19,8 @@ export interface SalesOrder {
   customerId?: number
   orderDate?: string
   deliveryDate?: string
+  /** 账期天数，覆盖客户默认；null = 用客户账期（M38） */
+  paymentDays?: number
   totalAmount?: number
   status?: string
   auditTime?: string

@@ -27,6 +27,8 @@ export interface PurchaseOrder {
   supplierId?: number
   supplierName?: string
   orderDate?: string
+  /** 账期天数，覆盖供应商默认；null = 用供应商账期（M38） */
+  paymentDays?: number
   /** 头级交期（明细最早） */
   deliveryDate?: string
   /** 逾期天数（列表展示字段） */

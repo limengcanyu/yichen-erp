@@ -333,6 +333,7 @@ public class PurchaseOrderService {
         PurchaseOrder order = new PurchaseOrder();
         order.setSupplierId(req.getSupplierId());
         order.setOrderDate(req.getOrderDate() != null ? req.getOrderDate() : LocalDate.now());
+        order.setPaymentDays(req.getPaymentDays());
         order.setRemark(req.getRemark());
         order.setSourcePrId(sourcePrId);
         order.setSourcePrNo(sourcePrNo);
@@ -378,6 +379,10 @@ public class PurchaseOrderService {
                     .eq(PurchaseOrder::getId, id)
                     .set(PurchaseOrder::getDeliveryDate, null));
         }
+        // paymentDays 允许为空（NULL = 用供应商账期），updateById 跳 null，必须显式 set（同坑 16）
+        orderMapper.update(null, new LambdaUpdateWrapper<PurchaseOrder>()
+                .eq(PurchaseOrder::getId, id)
+                .set(PurchaseOrder::getPaymentDays, req.getPaymentDays()));
         return detail(id);
     }
 
@@ -505,6 +510,13 @@ public class PurchaseOrderService {
                 .orderByAsc(PurchaseOrderItem::getId));
     }
 
+    /** 账期天数 0..365；0 = 现结。null 合法（= 用供应商账期） */
+    private void validatePaymentDays(Integer days) {
+        if (days != null && (days < 0 || days > 365)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "账期天数必须在 0~365 之间");
+        }
+    }
+
     private void validateRequest(PurchaseOrderRequest req) {
         if (req.getSupplierId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商不能为空");
@@ -512,6 +524,7 @@ public class PurchaseOrderService {
         if (supplierMapper.selectById(req.getSupplierId()) == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商不存在或未启用");
         }
+        validatePaymentDays(req.getPaymentDays());
         if (req.getItems() == null || req.getItems().isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "采购明细不能为空");
         }

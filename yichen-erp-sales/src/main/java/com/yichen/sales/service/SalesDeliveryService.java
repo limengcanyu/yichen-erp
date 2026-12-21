@@ -3,7 +3,9 @@ package com.yichen.sales.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yichen.base.entity.BaseCustomer;
 import com.yichen.base.entity.BaseWarehouse;
+import com.yichen.base.mapper.BaseCustomerMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
@@ -51,6 +53,7 @@ public class SalesDeliveryService {
     private final SalesOrderMapper orderMapper;
     private final SalesOrderItemMapper orderItemMapper;
     private final BaseWarehouseMapper warehouseMapper;
+    private final BaseCustomerMapper customerMapper;
     private final InventoryService inventoryService;
     private final FinanceService financeService;
     private final ArapService arapService;
@@ -330,17 +333,34 @@ public class SalesDeliveryService {
             voucherReq.setRemark("销售出库自动记账：" + delivery.getDocNo());
             voucherReq.setLines(voucherLines);
             financeService.post(voucherReq);
-            // 应收账款：按收入金额、账期 30 天生成（幂等）
+            // 应收账款：按收入金额生成，到期日 = 出库日 + 账期（M38）
             ArapCreateRequest arReq = new ArapCreateRequest();
             arReq.setPartnerId(delivery.getCustomerId());
             arReq.setBizType("SALES_DELIVERY");
             arReq.setBizId(delivery.getId());
             arReq.setBizNo(delivery.getDocNo());
             arReq.setAmount(revenueTotal);
-            arReq.setDueDate(delivery.getDeliveryDate() == null ? null : delivery.getDeliveryDate().plusDays(30));
+            arReq.setDueDate(delivery.getDeliveryDate() == null ? null
+                    : delivery.getDeliveryDate().plusDays(paymentTermDays(delivery.getOrderId(), delivery.getCustomerId())));
             arReq.setRemark("销售出库生成应收：" + delivery.getDocNo());
             arapService.ensureReceivable(arReq);
         }
+    }
+
+    /**
+     * 账期天数（M38）：订单级 paymentDays 覆盖客户默认账期，缺省 30 天。
+     * <p>订单可能是未关联订单的直接出库（补发/样品），客户也可能已被软删——两者都退到下一层，不能 500。
+     */
+    private int paymentTermDays(Long orderId, Long customerId) {
+        if (orderId != null) {
+            com.yichen.sales.entity.SalesOrder order = orderMapper.selectById(orderId);
+            if (order != null && order.getPaymentDays() != null) return order.getPaymentDays();
+        }
+        if (customerId != null) {
+            BaseCustomer customer = customerMapper.selectById(customerId);
+            if (customer != null && customer.getCreditDays() != null) return customer.getCreditDays();
+        }
+        return 30;
     }
 
     @Transactional

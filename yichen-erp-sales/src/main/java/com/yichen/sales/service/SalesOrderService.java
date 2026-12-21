@@ -151,6 +151,7 @@ public class SalesOrderService {
         SalesOrder order = new SalesOrder();
         order.setCustomerId(req.getCustomerId());
         order.setOrderDate(req.getOrderDate() != null ? req.getOrderDate() : LocalDate.now());
+        order.setPaymentDays(req.getPaymentDays());
         order.setRemark(req.getRemark());
         order.setStatus("DRAFT");
         order.setDocNo(generateDocNo());
@@ -184,6 +185,10 @@ public class SalesOrderService {
         order.setTotalAmount(total);
         order.setDeliveryDate(earliestDelivery(id));
         orderMapper.updateById(order);
+        // paymentDays 允许为空（NULL = 用客户账期），updateById 跳 null，必须显式 set（同坑 16）
+        orderMapper.update(null, new LambdaUpdateWrapper<SalesOrder>()
+                .eq(SalesOrder::getId, id)
+                .set(SalesOrder::getPaymentDays, req.getPaymentDays()));
         return detail(id);
     }
 
@@ -311,6 +316,13 @@ public class SalesOrderService {
                 .orElse(null);
     }
 
+    /** 账期天数 0..365；0 = 现结。null 合法（= 用客户账期） */
+    private void validatePaymentDays(Integer days) {
+        if (days != null && (days < 0 || days > 365)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "账期天数必须在 0~365 之间");
+        }
+    }
+
     private void validateRequest(SalesOrderRequest req) {
         if (req.getCustomerId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "客户不能为空");
@@ -319,6 +331,7 @@ public class SalesOrderService {
         if (customer == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "客户不存在或未启用");
         }
+        validatePaymentDays(req.getPaymentDays());
         if (req.getItems() == null || req.getItems().isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "销售明细不能为空");
         }

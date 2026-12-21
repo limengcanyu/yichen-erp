@@ -21,6 +21,8 @@ public class SalesOrder extends BaseEntity {
     private LocalDate orderDate;
     /** 头级冗余：明细最早交期，真值在行 */
     private LocalDate deliveryDate;
+    /** 账期天数，覆盖客户默认；NULL = 用客户账期（M38） */
+    private Integer paymentDays;
     private BigDecimal totalAmount;
     private Long auditorId;
     private LocalDateTime auditTime;

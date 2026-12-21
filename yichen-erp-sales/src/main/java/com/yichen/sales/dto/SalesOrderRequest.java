@@ -14,6 +14,8 @@ import java.util.List;
 public class SalesOrderRequest {
     private Long customerId;
     private LocalDate orderDate;
+    /** 账期天数，留空用客户账期（M38） */
+    private Integer paymentDays;
     private String remark;
     private List<Item> items;
 
