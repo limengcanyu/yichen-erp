@@ -6,6 +6,7 @@ import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.spi.ProductionVoucherPort;
 import com.yichen.inventory.dto.QualityTag;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.yichen.inventory.entity.InvStock;
@@ -16,6 +17,7 @@ import com.yichen.openapi.dto.StockWriteRequest;
 import com.yichen.openapi.dto.StockWriteResponse;
 import com.yichen.openapi.entity.SysOpenIdempotency;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -51,6 +53,11 @@ public class OpenApiWriteService {
     private final BaseMaterialMapper materialMapper;
     private final BaseWarehouseMapper warehouseMapper;
     private final InvTransactionMapper transactionMapper;
+    /**
+     * 生产出入库记账出口（M41）。用 ObjectProvider 懒取：finance 未装配时（单模块切片测试）
+     * 降级为「只动库存不记账」，不能因为缺一个可选依赖就启动失败（与 CostAdjustVoucherPort 同款）。
+     */
+    private final ObjectProvider<ProductionVoucherPort> productionVoucherPort;
 
     @Transactional
     public StockWriteResponse write(String appKey, String api, StockWriteRequest req, String requestHash) {
@@ -144,6 +151,9 @@ public class OpenApiWriteService {
             unitCost = issue.averageUnitCost();
         }
 
+        // M41：库存动完紧接着记账，同一事务——记账失败整单回滚，绝不留「存货动了、总账没动」
+        postProductionVoucher(api, record.getId(), sourceNo, req, costAmount);
+
         StockWriteResponse response = new StockWriteResponse();
         response.setBizNo(bizNo);
         response.setMaterialId(req.getMaterialId());
@@ -157,6 +167,28 @@ public class OpenApiWriteService {
 
         idempotency.markSuccess(record, response);
         return response;
+    }
+
+    /**
+     * 生产出入库记账（M41，设计见 docs/production-cost-voucher-design.md）。
+     *
+     * <p>方向只看库存增减，与业务名无关：inbound 一律借 1405 贷 5001，outbound 反过来。
+     * 退料走的是 inbound 接口，但它本来就是领料的反向，方向与完工入库相同——只用 bizType 与摘要区分。
+     *
+     * <p>幂等键用 MES 记录 id 而不是流水 id：跨批 FIFO 领料会写多条流水，用流水 id 会出多张凭证。
+     */
+    private void postProductionVoucher(String api, Long recordId, String sourceNo,
+                                      StockWriteRequest req, BigDecimal costAmount) {
+        ProductionVoucherPort port = productionVoucherPort.getIfAvailable();
+        if (port == null) {
+            return;
+        }
+        boolean inbound = API_INBOUND.equals(api);
+        boolean returned = inbound && StringUtils.hasText(req.getSourceBizNo());
+        String bizType = inbound ? (returned ? "PROD_RETURN" : "PROD_RECEIPT") : "PROD_ISSUE";
+        String label = inbound ? (returned ? "退料入库" : "完工入库") : "领料出库";
+        port.postProduction(new ProductionVoucherPort.ProductionVoucher(bizType, recordId, sourceNo,
+                req.getExternalNo(), LocalDate.now(), costAmount, inbound, label));
     }
 
     private void validate(String appKey, String api, StockWriteRequest req, String requestHash) {

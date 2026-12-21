@@ -326,7 +326,7 @@ class CostAdjustTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("M21-C：全部在手时凭证两行，贷 1405 / 借 5001，金额 = 在手差额")
+    @DisplayName("M21-C：全部在手时凭证两行，贷 1405 / 借 5002，金额 = 在手差额")
     void voucherBookedOnStockOnly() {
         inbound("CA-IN-11", "2", new BigDecimal("10"), "WO-CA-0011");
 
@@ -335,14 +335,14 @@ class CostAdjustTest extends PostgresIntegrationTest {
 
         assertEquals(1, voucherCount(resp.getDocNo()), "一张 CA 单一张凭证");
         List<Map<String, Object>> lines = voucherLines(resp.getDocNo());
-        assertEquals(2, lines.size(), "只在手调整：1405 + 5001 两行");
+        assertEquals(2, lines.size(), "只在手调整：1405 + 5002 两行");
         assertLine(lines, "1405", null, new BigDecimal("7.4"));
-        assertLine(lines, "5001", new BigDecimal("7.4"), null);
+        assertLine(lines, "5002", new BigDecimal("7.4"), null);
         assertVoucherBalanced(resp.getDocNo());
     }
 
     @Test
-    @DisplayName("M21-C：已出库 1 件时拆两段——贷 1405 3.7、贷 6401 3.7、借 5001 7.4")
+    @DisplayName("M21-C：已出库 1 件时拆两段——贷 1405 3.7、贷 6401 3.7、借 5002 7.4")
     void voucherSplitsRealized() {
         inbound("CA-IN-12", "2", new BigDecimal("10"), "WO-CA-0012");
         // 出库 1 件：货已经离开库存，这部分的差额不能再回存货
@@ -357,16 +357,16 @@ class CostAdjustTest extends PostgresIntegrationTest {
         assertEquals(0, new BigDecimal("-3.7").compareTo(resp.getDiffAmount()), "在手差额同额");
 
         List<Map<String, Object>> lines = voucherLines(resp.getDocNo());
-        assertEquals(3, lines.size(), "1405 + 6401 + 5001 三行");
+        assertEquals(3, lines.size(), "1405 + 6401 + 5002 三行");
         assertLine(lines, "1405", null, new BigDecimal("3.7"));
         assertLine(lines, "6401", null, new BigDecimal("3.7"));
-        assertLine(lines, "5001", new BigDecimal("7.4"), null);
+        assertLine(lines, "5002", new BigDecimal("7.4"), null);
         assertVoucherBalanced(resp.getDocNo());
         assertEquals(0, new BigDecimal("6.3").compareTo(stockAmount()), "存货只按在手量调整");
     }
 
     @Test
-    @DisplayName("M21-C：成本调高时 1405 在借方、5001 在贷方（方向不能反）")
+    @DisplayName("M21-C：成本调高时 1405 在借方、5002 在贷方（方向不能反）")
     void voucherPositiveDiff() {
         inbound("CA-IN-13", "2", new BigDecimal("5"), "WO-CA-0013");
 
@@ -375,7 +375,7 @@ class CostAdjustTest extends PostgresIntegrationTest {
 
         List<Map<String, Object>> lines = voucherLines(resp.getDocNo());
         assertLine(lines, "1405", new BigDecimal("2.6"), null);
-        assertLine(lines, "5001", null, new BigDecimal("2.6"));
+        assertLine(lines, "5002", null, new BigDecimal("2.6"));
         assertVoucherBalanced(resp.getDocNo());
     }
 

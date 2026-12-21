@@ -149,7 +149,8 @@ check "无签名头 HTTP 401" "401" "$NOSIGN_HTTP"
 
 # ---------- 7. 流水可追溯 ----------
 TX=$(curl -s "$BASE/inventory/transactions?pageNum=1&pageSize=5&materialId=$MAT&transType=MES_IN" -H "$AUTH")
-check "MES_IN 流水存在" "1" "$(echo "$TX" | grep -c "$IBIZ")"
+# 流水 biz_no 存的是外部单号（M18 起 biz_no 优先落 externalNo），不是响应里的 ERP 内部单号
+check "MES_IN 流水存在" "1" "$(echo "$TX" | grep -c "WO-$SUFFIX")"
 
 echo "--------"
 echo "PASS=$PASS FAIL=$FAIL"

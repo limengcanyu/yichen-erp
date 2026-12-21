@@ -14,11 +14,12 @@ import java.util.List;
 /**
  * 成本重估单自动记账（M21-C-1，见 {@code docs/cost-variance-voucher-design.md}）。
  *
- * <p>存货与销售成本按各自差额调方向，对方科目统一是 5001 生产成本差异：
+ * <p>存货与销售成本按各自差额调方向，对方科目统一是 5002 生产成本差异
+ * （M41 起 5001 正名为「生产成本」用于在制品归集，差异挪到 5002，见 docs/production-cost-voucher-design.md）：
  * <ul>
  *   <li>在手差额 &gt; 0 → 借 1405 库存商品；&lt; 0 → 贷 1405；</li>
  *   <li>已实现差额 &gt; 0 → 借 6401 主营业务成本；&lt; 0 → 贷 6401；</li>
- *   <li>5001 记反向净额（成本超支在借方、节约在贷方，与 SAP PRD / 用友「生产成本—成本差异」同向）。</li>
+ *   <li>5002 生产成本差异 记反向净额（成本超支在借方、节约在贷方）。</li>
  * </ul>
  *
  * <p>幂等由 {@link FinanceService#post} 的 {@code biz_type + biz_id} 唯一保证：
@@ -31,7 +32,7 @@ public class CostAdjustVoucherPoster implements CostAdjustVoucherPort {
     static final String BIZ_TYPE = "COST_ADJUST";
     private static final String STOCK = "1405";
     private static final String COGS = "6401";
-    private static final String VARIANCE = "5001";
+    private static final String VARIANCE = "5002";
 
     private final FinanceService financeService;
 

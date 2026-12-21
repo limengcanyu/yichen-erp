@@ -55,7 +55,7 @@
         <el-alert v-if="Number(valuation.unbookedAmount) !== 0" type="info" show-icon :closable="false"
           style="margin-bottom: 12px"
           :title="`有 ¥ ${money(valuation.unbookedAmount)} 的库存变动还没进总账`"
-          :description="`MES 完工入库 / 领料出库、盘点盈亏、手工库存修正目前只改库存不改 1405，所以不参与上面的对账判定。全口径差异（含这部分）为 ¥ ${money(valuation.variance)}。`" />
+          :description="`盘点盈亏、手工库存修正目前只改库存不改 1405，所以不参与上面的对账判定。全口径差异（含这部分）为 ¥ ${money(valuation.variance)}。生产领料 / 完工入库自 M41 起已记账；上线前的历史流水请先跑一次补账。`" />
 
         <el-table :data="valuation.rows" v-loading="valuationLoading" border show-summary
           :summary-method="valuationSummary" class="report-table" @row-click="openLedgerOf" row-class-name="clickable">
