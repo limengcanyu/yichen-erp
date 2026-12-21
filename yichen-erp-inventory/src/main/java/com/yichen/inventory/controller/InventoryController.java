@@ -6,6 +6,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.Result;
+import com.yichen.common.spi.StockAdjustVoucherPort;
 import com.yichen.inventory.dto.SafetyQtyRequest;
 import com.yichen.inventory.dto.StockAdjustRequest;
 import com.yichen.inventory.entity.InvStock;
@@ -14,11 +15,14 @@ import com.yichen.inventory.mapper.InvStockMapper;
 import com.yichen.inventory.mapper.InvTransactionMapper;
 import com.yichen.inventory.service.InventoryService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 
 /**
  * 库存台账与流水
@@ -31,6 +35,8 @@ public class InventoryController {
     private final InvStockMapper stockMapper;
     private final InvTransactionMapper transactionMapper;
     private final InventoryService inventoryService;
+    /** 库存修正记账（M42）：finance 未装时降级为只改库存，不启动失败 */
+    private final ObjectProvider<StockAdjustVoucherPort> adjustVoucherPort;
 
     /** 库存台账查询 */
     @GetMapping("/stocks")
@@ -96,23 +102,49 @@ public class InventoryController {
         return Result.ok(transactionMapper.selectPage(new Page<>(pageNum, pageSize), wrapper));
     }
 
-    /** 手动库存调整（其他出入库） */
+    /**
+     * 手动库存调整（其他出入库）。
+     *
+     * <p>M42 起同事务记账：增 → 借 1405 / 贷 6602，减 → 借 6602 / 贷 1405。
+     * 幂等键用<b>刚写入的流水 id</b>（{@code MANUAL_ADJUST} 没有业务单据，
+     * 一笔修正恰好一条流水，见 {@code docs/stock-adjust-voucher-design.md} §5.3）。
+     */
     @PostMapping("/stocks/adjust")
     @PreAuthorize("hasAuthority('inv:stock:adjust')")
+    @Transactional
     public Result<Void> adjust(@RequestBody StockAdjustRequest req) {
         if (req.getMaterialId() == null || req.getWarehouseId() == null || req.getQuantity() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "物料/仓库/数量不能为空");
         }
         BigDecimal qty = req.getQuantity();
+        InvTransaction flow;
+        boolean increase;
         if ("IN".equalsIgnoreCase(req.getDirection())) {
-            inventoryService.increase(req.getMaterialId(), req.getWarehouseId(), qty, req.getPrice(),
+            flow = inventoryService.increaseTx(req.getMaterialId(), req.getWarehouseId(), qty, req.getPrice(),
                     "OTHER_IN", "MANUAL_ADJUST", null, null);
+            increase = true;
         } else if ("OUT".equalsIgnoreCase(req.getDirection())) {
-            inventoryService.decrease(req.getMaterialId(), req.getWarehouseId(), qty,
+            flow = inventoryService.decreaseTx(req.getMaterialId(), req.getWarehouseId(), qty,
                     "OTHER_OUT", "MANUAL_ADJUST", null, null);
+            increase = false;
         } else {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "调整方向只能是 IN 或 OUT");
         }
+        postManualAdjustVoucher(flow, increase);
         return Result.ok();
+    }
+
+    /** 手工修正记账：金额取流水 cost_amount（正数），方向只由 increase 决定（M42 C7） */
+    private void postManualAdjustVoucher(InvTransaction flow, boolean increase) {
+        if (flow == null) {
+            return;
+        }
+        BigDecimal amount = flow.getCostAmount() == null ? BigDecimal.ZERO : flow.getCostAmount();
+        if (amount.signum() == 0) {
+            return;
+        }
+        adjustVoucherPort.ifAvailable(port -> port.postAdjust(new StockAdjustVoucherPort.StockAdjustVoucher(
+                "MANUAL_ADJUST", flow.getId(), null, LocalDate.now(),
+                amount.abs(), increase, increase ? "库存修正增" : "库存修正减")));
     }
 }

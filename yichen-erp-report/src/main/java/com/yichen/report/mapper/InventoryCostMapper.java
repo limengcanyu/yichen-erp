@@ -36,16 +36,18 @@ public interface InventoryCostMapper {
     /**
      * 当前会进总账（1405）的库存流水类型。
      *
-     * <p>系统契约：只有采购入库、销售出库、成本重估三处自动记账。
-     * <b>MES 完工入库 / 领料出库、盘点盈亏、手工库存修正都不动 1405</b>——
-     * 所以流水总额天然大于存货科目余额，对账必须把这一部分单独拆出来，
-     * 否则报表永远显示「不平 N 千」，财务看不出哪一笔是真问题。
-     * M41 把生产领料（MES_OUT）/ 完工入库（MES_IN）也纳入了记账范围，白名单同步扩充。
-     * 注意：M41 上线前的历史 MES 流水没有凭证，纳入白名单会让它们看起来「已记账」而 1405 没多，
-     * 必须跑一次 {@code POST /finance/production/backfill} 把历史补齐（设计文档 §5.6）。
-     * 将来再给盘点/修正补记账时，**这里还要同步改**。
+     * <p>系统契约：采购入库、销售出库、成本重估、生产领料/完工（M41）、盘点盈亏与手工修正（M42）
+     * 六类业务自动记账；<b>调拨与状态转移不记账</b>——它们成对产生 ±金额、合计恒为 0，
+     * 记了只是多出一堆反向凭证（设计文档 M42 §3.2）。
+     *
+     * <p>历史教训（AGENTS.md 坑 40）：给某类业务补记账时，如果白名单没同步加类型，
+     * 补出来的凭证不会被算进 {@code bookedAmount}，报表反而更不平。
+     * 同理，M41/M42 上线前的历史流水没有凭证，纳入白名单会让它们看起来「已记账」而 1405 没多，
+     * 必须先跑对应补账接口：{@code POST /finance/production/backfill}（M41）、
+     * {@code POST /finance/stock-adjust/backfill}（M42）。
      */
-    String BOOKED_TRANS_TYPES = "'PUR_IN','SALE_OUT','COST_ADJ','MES_IN','MES_OUT'";
+    String BOOKED_TRANS_TYPES = "'PUR_IN','SALE_OUT','COST_ADJ','MES_IN','MES_OUT',"
+            + "'CHECK_IN','CHECK_OUT','OTHER_IN','OTHER_OUT'";
 
     /**
      * 期初累计：[最早的流水, beforeTime) 区间的数量与带符号金额。

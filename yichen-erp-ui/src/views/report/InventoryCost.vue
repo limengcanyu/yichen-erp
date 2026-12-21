@@ -32,7 +32,8 @@
           <el-col :span="4">
             <el-card shadow="never"><div class="label">已记账 / 未记账</div>
               <div class="value">¥ {{ money(valuation.bookedAmount) }}</div>
-              <div class="sub">未进总账 ¥ {{ money(valuation.unbookedAmount) }}</div></el-card>
+              <div class="sub">未进总账 ¥ {{ money(valuation.unbookedAmount)
+                }}{{ Number(valuation.unbookedAmount) === 0 ? '（全部已记账）' : '' }}</div></el-card>
           </el-col>
           <el-col :span="4">
             <el-card shadow="never"><div class="label">1405 库存商品余额</div>
@@ -55,7 +56,7 @@
         <el-alert v-if="Number(valuation.unbookedAmount) !== 0" type="info" show-icon :closable="false"
           style="margin-bottom: 12px"
           :title="`有 ¥ ${money(valuation.unbookedAmount)} 的库存变动还没进总账`"
-          :description="`盘点盈亏、手工库存修正目前只改库存不改 1405，所以不参与上面的对账判定。全口径差异（含这部分）为 ¥ ${money(valuation.variance)}。生产领料 / 完工入库自 M41 起已记账；上线前的历史流水请先跑一次补账。`" />
+          :description="`这部分业务不参与上面的对账判定，全口径差异（含这部分）为 ¥ ${money(valuation.variance)}。目前只有调拨与状态转移不记账（金额成对自平，不需要凭证）；采购入库、销售出库、成本重估、生产领料 / 完工入库、盘点盈亏与手工库存修正都已记账，上线前的历史流水请先跑一次补账。`" />
 
         <el-table :data="valuation.rows" v-loading="valuationLoading" border show-summary
           :summary-method="valuationSummary" class="report-table" @row-click="openLedgerOf" row-class-name="clickable">

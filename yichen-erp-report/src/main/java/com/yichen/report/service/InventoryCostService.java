@@ -87,8 +87,10 @@ public class InventoryCostService {
         TRANS_TYPE_NAMES.put("CHECK_IN", "盘盈");
         TRANS_TYPE_NAMES.put("CHECK_OUT", "盘亏");
         TRANS_TYPE_NAMES.put("MES_OUT", "领料出库");
-        TRANS_TYPE_NAMES.put("OTHER_IN", "其他入库");
-        TRANS_TYPE_NAMES.put("OTHER_OUT", "其他出库");
+        // OTHER_IN / OTHER_OUT 目前只由「库存手动修正」写入（InventoryController.adjust），
+        // 所以直接叫修正增/减；真出现别的来源再拆细（M42）
+        TRANS_TYPE_NAMES.put("OTHER_IN", "库存修正增");
+        TRANS_TYPE_NAMES.put("OTHER_OUT", "库存修正减");
         // 成本重估的真实写入值是 COST_ADJ（InvCostAdjustService），ADJUSTED 只是历史笔误，两个都要认
         TRANS_TYPE_NAMES.put("COST_ADJ", "成本重估");
         TRANS_TYPE_NAMES.put("ADJUSTED", "成本重估");

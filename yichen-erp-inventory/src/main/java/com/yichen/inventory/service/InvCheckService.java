@@ -10,14 +10,17 @@ import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.ApprovalBizType;
+import com.yichen.common.spi.StockAdjustVoucherPort;
 import com.yichen.inventory.dto.CheckRequest;
 import com.yichen.inventory.dto.CheckResponse;
 import com.yichen.inventory.entity.InvCheck;
 import com.yichen.inventory.entity.InvCheckItem;
+import com.yichen.inventory.entity.InvTransaction;
 import com.yichen.inventory.mapper.InvCheckItemMapper;
 import com.yichen.inventory.mapper.InvCheckMapper;
 import com.yichen.workflow.service.ApprovalEngine;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,6 +49,8 @@ public class InvCheckService {
     private final BaseMaterialMapper materialMapper;
     private final InventoryService inventoryService;
     private final ApprovalEngine approvalEngine;
+    /** 盘点差异记账（M42）：finance 未装时降级为只改台账，不启动失败 */
+    private final ObjectProvider<StockAdjustVoucherPort> adjustVoucherPort;
 
     private static final String BIZ = ApprovalBizType.INV_CHECK;
 
@@ -219,25 +224,50 @@ public class InvCheckService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "盘点单没有明细");
         }
 
+        // 单据级净额：同一张盘点单可能既盘盈又盘亏，凭证按净额出一条（设计文档 C2）
+        BigDecimal signedAmount = BigDecimal.ZERO;
         for (InvCheckItem item : items) {
             BigDecimal diff = item.getDiffQty() == null ? BigDecimal.ZERO : item.getDiffQty();
             if (diff.compareTo(BigDecimal.ZERO) == 0) {
                 continue; // 账实相符，无差异
             }
             // 差异为正盘盈、为负盘亏；adjustQty 直接修正账面（负数时校验不为负库存）
-            inventoryService.adjustQty(item.getMaterialId(), check.getWarehouseId(), item.getBatchNo(), diff,
-                    item.getPrice(),
+            InvTransaction flow = inventoryService.adjustQtyTx(item.getMaterialId(), check.getWarehouseId(),
+                    item.getBatchNo(), diff, item.getPrice(),
                     diff.compareTo(BigDecimal.ZERO) > 0 ? "CHECK_IN" : "CHECK_OUT",
                     "INV_CHECK", check.getId(), check.getDocNo());
+            // 净额直接取流水金额：与账页 cost_amount 完全一致，另算一遍早晚对不上
+            BigDecimal costAmount = flow == null || flow.getCostAmount() == null
+                    ? BigDecimal.ZERO : flow.getCostAmount();
+            signedAmount = signedAmount.add(
+                    flow != null && flow.getQuantity() != null && flow.getQuantity().signum() < 0
+                            ? costAmount.negate() : costAmount);
             // 回写差异修正后金额（按实际入账价）
             item.setAmount(diff.multiply(item.getPrice() == null ? BigDecimal.ZERO : item.getPrice()));
             checkItemMapper.updateById(item);
         }
+        // 记账与台账修正同事务：期间已关账会抛 30004，整单回滚（单仍 DRAFT、流水 0 条）
+        postCheckVoucher(check, signedAmount);
 
         check.setStatus("APPROVED");
         check.setAuditorId(currentUserId());
         check.setAuditTime(LocalDateTime.now());
         checkMapper.updateById(check);
+    }
+
+    /**
+     * 盘点差异记账（盘盈借 1405 / 贷 6602，盘亏反向）。
+     *
+     * <p>净额为 0（账实相符或同单盈亏相抵）时不生成凭证、也不占幂等键——否则补账永远补不上。
+     */
+    private void postCheckVoucher(InvCheck check, BigDecimal signedAmount) {
+        if (signedAmount == null || signedAmount.signum() == 0) {
+            return;
+        }
+        adjustVoucherPort.ifAvailable(port -> port.postAdjust(new StockAdjustVoucherPort.StockAdjustVoucher(
+                "INV_CHECK", check.getId(), check.getDocNo(), LocalDate.now(),
+                signedAmount.abs(), signedAmount.signum() > 0,
+                signedAmount.signum() > 0 ? "盘盈" : "盘亏")));
     }
 
     private InvCheck requireCheck(Long id) {

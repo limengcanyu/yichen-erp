@@ -71,6 +71,13 @@ public class InventoryService {
         return increase(materialId, warehouseId, quantity, price, transType, bizType, bizId, bizNo, null, null);
     }
 
+    /** 入库并返回流水（M42，默认批次；手工库存修正记账用） */
+    @Transactional
+    public InvTransaction increaseTx(Long materialId, Long warehouseId, BigDecimal quantity, BigDecimal price,
+                                     String transType, String bizType, Long bizId, String bizNo) {
+        return increaseTx(materialId, warehouseId, BATCH_DEFAULT, quantity, price, transType, bizType, bizId, bizNo);
+    }
+
     /**
      * 入库重载：带质量标签（MES 完工入库回写检验结论）。
      * 质量结论既落流水标记，也决定入哪个库存状态：不合格品进质检库存（不可用），其余进非限制库存。
@@ -135,6 +142,26 @@ public class InventoryService {
     public BigDecimal increase(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity, BigDecimal price,
                                String transType, String bizType, Long bizId, String bizNo,
                                QualityTag qualityTag, String stockStatus) {
+        return doIncrease(materialId, warehouseId, batchNo, quantity, price, transType, bizType, bizId, bizNo,
+                qualityTag, stockStatus).balanceQty();
+    }
+
+    /**
+     * 入库并返回写入的流水（M42）：盘点/库存修正记账需要流水 id 当幂等键。
+     * <p>其余语义与 {@link #increase} 完全一致——它自己就委托给 {@link #doIncrease}，
+     * 所以「返回结存数量」与「返回流水」两条路径不会走岔。
+     */
+    @Transactional
+    public InvTransaction increaseTx(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity,
+                                     BigDecimal price, String transType, String bizType, Long bizId, String bizNo) {
+        return doIncrease(materialId, warehouseId, batchNo, quantity, price, transType, bizType, bizId, bizNo,
+                null, null).flow();
+    }
+
+    /** 入库最终实现：返回「最新结存数量 + 写入的流水」，两条出口各取所需 */
+    private IncreaseOutcome doIncrease(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity,
+                                       BigDecimal price, String transType, String bizType, Long bizId, String bizNo,
+                                       QualityTag qualityTag, String stockStatus) {
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "入库数量必须大于 0");
         }
@@ -156,10 +183,14 @@ public class InventoryService {
         stock.setCostPrice(newCost);
         stockMapper.updateById(stock); // @Version 乐观锁自动生效
 
-        writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
+        InvTransaction flow = writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
                 quantity, costAmount, statusQty(stock, status), qualityTag, status);
         stockDailyService.capture(LocalDate.now(), materialId);
-        return stock.getQuantity();
+        return new IncreaseOutcome(stock.getQuantity(), flow);
+    }
+
+    /** 入库结果：结存数量给老调用方，流水给需要幂等键的记账场景（M42） */
+    private record IncreaseOutcome(BigDecimal balanceQty, InvTransaction flow) {
     }
 
     /**
@@ -171,6 +202,13 @@ public class InventoryService {
         return decrease(materialId, warehouseId, BATCH_DEFAULT, quantity, transType, bizType, bizId, bizNo);
     }
 
+    /** 出库并返回流水（M42，默认批次；手工库存修正记账用） */
+    @Transactional
+    public InvTransaction decreaseTx(Long materialId, Long warehouseId, BigDecimal quantity,
+                                     String transType, String bizType, Long bizId, String bizNo) {
+        return decreaseTx(materialId, warehouseId, BATCH_DEFAULT, quantity, transType, bizType, bizId, bizNo);
+    }
+
     /**
      * 出库（带批次，M16）：批次为空按 DEFAULT 桶扣。DEFAULT 不足但其它批次有量时，
      * 报错要点名可用批次——不能只报「库存不足」让用户无从下手。
@@ -178,6 +216,20 @@ public class InventoryService {
     @Transactional
     public BigDecimal decrease(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity,
                                String transType, String bizType, Long bizId, String bizNo) {
+        return doDecrease(materialId, warehouseId, batchNo, quantity, transType, bizType, bizId, bizNo)
+                .balanceQty();
+    }
+
+    /** 出库并返回写入的流水（M42：库存修正减记账要流水 id 当幂等键），语义同 {@link #decrease} */
+    @Transactional
+    public InvTransaction decreaseTx(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity,
+                                     String transType, String bizType, Long bizId, String bizNo) {
+        return doDecrease(materialId, warehouseId, batchNo, quantity, transType, bizType, bizId, bizNo).flow();
+    }
+
+    /** 出库最终实现：返回「最新结存数量 + 写入的流水」 */
+    private DecreaseOutcome doDecrease(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity,
+                                       String transType, String bizType, Long bizId, String bizNo) {
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "出库数量必须大于 0");
         }
@@ -196,10 +248,14 @@ public class InventoryService {
         stockMapper.updateById(stock);
 
         BigDecimal cost = stock.getCostPrice() == null ? BigDecimal.ZERO : stock.getCostPrice();
-        writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
+        InvTransaction flow = writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
                 quantity.negate(), quantity.multiply(cost), newQty, null, STATUS_UNRESTRICTED);
         stockDailyService.capture(LocalDate.now(), materialId);
-        return newQty;
+        return new DecreaseOutcome(newQty, flow);
+    }
+
+    /** 出库结果：结存数量给老调用方，流水给需要幂等键的记账场景（M42） */
+    private record DecreaseOutcome(BigDecimal balanceQty, InvTransaction flow) {
     }
 
     /**
@@ -408,6 +464,22 @@ public class InventoryService {
     @Transactional
     public BigDecimal adjustQty(Long materialId, Long warehouseId, String batchNo, BigDecimal diffQty,
                                 BigDecimal price, String transType, String bizType, Long bizId, String bizNo) {
+        return doAdjustQty(materialId, warehouseId, batchNo, diffQty, price, transType, bizType, bizId, bizNo)
+                .balanceQty();
+    }
+
+    /** 账实修正并返回写入的流水（M42：盘点记账要逐行拿 cost_amount 做净额聚合），语义同 {@link #adjustQty} */
+    @Transactional
+    public InvTransaction adjustQtyTx(Long materialId, Long warehouseId, String batchNo, BigDecimal diffQty,
+                                      BigDecimal price, String transType, String bizType, Long bizId, String bizNo) {
+        return doAdjustQty(materialId, warehouseId, batchNo, diffQty, price, transType, bizType, bizId, bizNo)
+                .flow();
+    }
+
+    /** 账实修正最终实现：返回「最新结存数量 + 写入的流水」 */
+    private AdjustQtyOutcome doAdjustQty(Long materialId, Long warehouseId, String batchNo, BigDecimal diffQty,
+                                         BigDecimal price, String transType, String bizType,
+                                         Long bizId, String bizNo) {
         if (diffQty == null || diffQty.compareTo(BigDecimal.ZERO) == 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "修正数量不能为 0");
         }
@@ -434,11 +506,15 @@ public class InventoryService {
         stock.setQuantity(newQty);
         stockMapper.updateById(stock); // @Version 乐观锁自动生效
 
-        writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
+        InvTransaction flow = writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
                 diffQty, diffQty.abs().multiply(price == null ? oldCost : price), newQty, null,
                 STATUS_UNRESTRICTED);
         stockDailyService.capture(LocalDate.now(), materialId);
-        return newQty;
+        return new AdjustQtyOutcome(newQty, flow);
+    }
+
+    /** 账实修正结果：结存数量给老调用方，流水给需要幂等键与逐行金额的记账场景（M42） */
+    private record AdjustQtyOutcome(BigDecimal balanceQty, InvTransaction flow) {
     }
 
     /**
@@ -773,7 +849,7 @@ public class InventoryService {
         stock.setCostPrice(newAvgPrice);
         stockMapper.updateById(stock); // @Version 乐观锁：并发改同一行会更新 0 行并抛异常整单回滚
 
-        Long transId = writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
+        InvTransaction flow = writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
                 BigDecimal.ZERO, diff, totalQty, null, null, remark);
         return CostAdjustResult.builder()
                 .revaluedQty(qty)
@@ -783,22 +859,23 @@ public class InventoryService {
                 .newAmount(newUnitPrice.multiply(qty).setScale(4, RoundingMode.HALF_UP))
                 .diffAmount(diff)
                 .stockAvgPrice(newAvgPrice)
-                .transId(transId)
+                .transId(flow.getId())
                 .build();
     }
 
-    private Long writeTransaction(Long materialId, Long warehouseId, String batchNo,
-                                  String transType, String bizType,
-                                  Long bizId, String bizNo, BigDecimal quantity, BigDecimal costAmount,
-                                  BigDecimal balanceQty, QualityTag qualityTag, String stockStatus) {
+    private InvTransaction writeTransaction(Long materialId, Long warehouseId, String batchNo,
+                                            String transType, String bizType,
+                                            Long bizId, String bizNo, BigDecimal quantity, BigDecimal costAmount,
+                                            BigDecimal balanceQty, QualityTag qualityTag, String stockStatus) {
         return writeTransaction(materialId, warehouseId, batchNo, transType, bizType, bizId, bizNo,
                 quantity, costAmount, balanceQty, qualityTag, stockStatus, null);
     }
 
-    private Long writeTransaction(Long materialId, Long warehouseId, String batchNo,
-                                  String transType, String bizType,
-                                  Long bizId, String bizNo, BigDecimal quantity, BigDecimal costAmount,
-                                  BigDecimal balanceQty, QualityTag qualityTag, String stockStatus, String remark) {
+    private InvTransaction writeTransaction(Long materialId, Long warehouseId, String batchNo,
+                                            String transType, String bizType,
+                                            Long bizId, String bizNo, BigDecimal quantity, BigDecimal costAmount,
+                                            BigDecimal balanceQty, QualityTag qualityTag, String stockStatus,
+                                            String remark) {
         InvTransaction tx = new InvTransaction();
         tx.setMaterialId(materialId);
         tx.setWarehouseId(warehouseId);
@@ -820,7 +897,7 @@ public class InventoryService {
             tx.setRemark(remark);
         }
         transactionMapper.insert(tx);
-        return tx.getId();
+        return tx;
     }
 
     private static BigDecimal nz(BigDecimal v) {
