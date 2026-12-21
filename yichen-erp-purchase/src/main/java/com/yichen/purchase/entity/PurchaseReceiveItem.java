@@ -24,6 +24,11 @@ public class PurchaseReceiveItem extends BaseEntity {
     private String rowStatus;
     /** 已被已开票发票占用的数量（M12-K-B），开票累加、作废回退 */
     private BigDecimal invoicedQty;
+    /**
+     * 已被退货单退掉的数量（M43）。可退 = quantity − returnedQty。
+     * 与 invoicedQty 同款：只能由退货审核累加、删单不回退（退货单只能删草稿，草稿不动库存）。
+     */
+    private BigDecimal returnedQty;
     /** 入库批次（M16），空表示未指定批次（落 DEFAULT） */
     private String batchNo;
     /** 供应商批号（M16-C，对应 SAP LICHA） */

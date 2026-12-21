@@ -117,6 +117,51 @@ public class ArapService {
         return ap;
     }
 
+    /**
+     * 冲减应付（M43 采购退货）：把某一笔业务已生成的应付金额减掉，守卫「已核销 + 已开票」。
+     *
+     * <p>为什么冲原行而不是生成一条负向应付：核销入口 {@code settle} 断言「核销额 ≤ amount − settled」、
+     * 账龄分档、status 三处都按正数金额写死，负 amount 要全改一遍；冲原行则<b>行数不变、口径零改动</b>。
+     * 台账上多一行负数还会让核销界面误操作。</p>
+     *
+     * <p>可冲减额 = {@code amount − settled − invoiced}：已开票的部分要退得先红冲发票，
+     * 已核销的部分要退得先反核销（本系统没有反核销动作，所以直接拦住）。</p>
+     *
+     * @return 实际冲减的应付行；没有应付行时返回 {@code null}（入库金额为 0 的单据不会有应付）
+     */
+    @Transactional
+    public FinPayable reducePayable(String bizType, Long bizId, BigDecimal amount, String remark) {
+        if (amount == null || amount.signum() <= 0) return null;
+        FinPayable ap = payableMapper.selectOne(new LambdaQueryWrapper<FinPayable>()
+                .eq(FinPayable::getBizType, bizType)
+                .eq(FinPayable::getBizId, bizId)
+                .last("LIMIT 1"));
+        if (ap == null) return null;
+        BigDecimal total = nz(ap.getAmount());
+        BigDecimal settled = nz(ap.getSettledAmount());
+        BigDecimal invoiced = nz(ap.getInvoicedAmount());
+        BigDecimal available = total.subtract(settled).subtract(invoiced);
+        if (amount.compareTo(available) > 0) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "该笔应付已核销 " + settled.stripTrailingZeros().toPlainString()
+                            + "、已开票 " + invoiced.stripTrailingZeros().toPlainString()
+                            + "，可冲减金额只剩 " + available.stripTrailingZeros().toPlainString()
+                            + "（需先红冲发票或反核销）");
+        }
+        BigDecimal newAmount = total.subtract(amount);
+        ap.setAmount(newAmount.setScale(4, RoundingMode.HALF_UP));
+        ap.setStatus(newAmount.subtract(settled).signum() <= 0
+                ? "SETTLED" : (settled.signum() > 0 ? "PARTIAL" : "OPEN"));
+        ap.setRemark(StringUtils.hasText(ap.getRemark())
+                ? ap.getRemark() + "；" + remark : remark);
+        payableMapper.updateById(ap);
+        return ap;
+    }
+
+    private static BigDecimal nz(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO : v;
+    }
+
     public IPage<FinReceivable> receivables(long pageNum, long pageSize, Long customerId, String status, String keyword) {
         LambdaQueryWrapper<FinReceivable> wrapper = new LambdaQueryWrapper<>();
         if (customerId != null) wrapper.eq(FinReceivable::getCustomerId, customerId);

@@ -239,7 +239,7 @@ const SOURCE: Record<string, string> = {
 }
 
 const TRANS: Record<string, string> = {
-  PUR_IN: '采购入库', PUR_RETURN: '采购退货', SALE_OUT: '销售出库',
+  PUR_IN: '采购入库', PUR_RET: '采购退货', SALE_OUT: '销售出库',
   OTHER_IN: '其他入库', OTHER_OUT: '其他出库',
   CHECK_IN: '盘盈', CHECK_OUT: '盘亏', TRANSFER_IN: '调拨入库', TRANSFER_OUT: '调拨出库',
   MES_IN: 'MES 完工入库', MES_OUT: 'MES 领料出库'
@@ -248,6 +248,7 @@ const TRANS: Record<string, string> = {
 /** 追溯行能跳到哪些单据列表：按 bizType 收敛，未知类型不给跳转（避免跳到不存在的路由） */
 const JUMP: Record<string, string> = {
   PURCHASE_RECEIVE: '/purchase/receives',
+  PURCHASE_RETURN: '/purchase/returns',
   SALES_DELIVERY: '/sales/deliveries',
   MES_ISSUE: '/inventory/stocks',
   MES_WORK_ORDER: '/inventory/stocks',

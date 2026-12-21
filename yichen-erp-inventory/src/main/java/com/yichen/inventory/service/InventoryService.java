@@ -227,6 +227,50 @@ public class InventoryService {
         return doDecrease(materialId, warehouseId, batchNo, quantity, transType, bizType, bizId, bizNo).flow();
     }
 
+    /**
+     * 按指定单价出库（M43 采购退货：必须按<b>原入库价</b>回冲，而不是当前结存均价）。
+     *
+     * <p>为什么不能复用 {@link #decrease}：它按结存均价计价，而退货的对方科目金额必须是
+     * 「原价 × 数量」——应付要按原采购价冲减，凭证两条腿必须等额，用均价会让 2202 与台账对不上。</p>
+     *
+     * <p>结存单价重算：{@code (原三状态总量 × 原均价 − 出库数量 × 指定单价) / 新总量}，
+     * 这就是「按原价退货让剩余库存均价漂移」的实现，**不做成本修正**（设计 §5-Q8）；
+     * 退回后总量为 0 时单价归 0，避免留一个除不尽的残值。</p>
+     */
+    @Transactional
+    public InvTransaction decreaseAtCost(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity,
+                                         BigDecimal unitCost, String transType, String bizType,
+                                         Long bizId, String bizNo) {
+        if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "出库数量必须大于 0");
+        }
+        BigDecimal unit = unitCost == null ? BigDecimal.ZERO : unitCost;
+        String batch = normalizeBatch(batchNo);
+        InvStock stock = getStock(materialId, warehouseId, batch);
+        BigDecimal qty = stock == null ? BigDecimal.ZERO : nz(stock.getQuantity());
+        BigDecimal available = qty.subtract(stock == null ? BigDecimal.ZERO : nz(stock.getLockedQty()));
+        if (available.compareTo(quantity) < 0) {
+            throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH,
+                    notEnoughMessage(stock, available, quantity) + batchHint(materialId, warehouseId, batch));
+        }
+        BigDecimal oldTotal = stock == null ? BigDecimal.ZERO : totalQty(stock);
+        BigDecimal oldCost = stock == null ? BigDecimal.ZERO : nz(stock.getCostPrice());
+        BigDecimal newTotal = oldTotal.subtract(quantity);
+        BigDecimal costAmount = quantity.multiply(unit).setScale(4, RoundingMode.HALF_UP);
+        BigDecimal newCost = newTotal.signum() <= 0 ? BigDecimal.ZERO
+                : oldTotal.multiply(oldCost).subtract(costAmount)
+                        .divide(newTotal, 4, RoundingMode.HALF_UP);
+        BigDecimal newQty = qty.subtract(quantity);
+        stock.setQuantity(newQty);
+        stock.setCostPrice(newCost);
+        stockMapper.updateById(stock); // @Version 乐观锁：并发下更新 0 行会抛异常整单回滚
+
+        InvTransaction flow = writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
+                quantity.negate(), costAmount, newQty, null, STATUS_UNRESTRICTED);
+        stockDailyService.capture(LocalDate.now(), materialId);
+        return flow;
+    }
+
     /** 出库最终实现：返回「最新结存数量 + 写入的流水」 */
     private DecreaseOutcome doDecrease(Long materialId, Long warehouseId, String batchNo, BigDecimal quantity,
                                        String transType, String bizType, Long bizId, String bizNo) {

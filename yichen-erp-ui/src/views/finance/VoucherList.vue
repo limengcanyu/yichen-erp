@@ -8,6 +8,7 @@
       />
       <el-select v-model="bizType" placeholder="全部来源" clearable style="width: 150px; margin-right: 12px" @change="load(1)">
         <el-option label="采购入库" value="PURCHASE_RECEIVE" />
+        <el-option label="采购退货" value="PURCHASE_RETURN" />
         <el-option label="销售出库" value="SALES_DELIVERY" />
       </el-select>
       <el-select v-model="status" placeholder="全部状态" clearable style="width: 130px; margin-right: 12px" @change="load(1)">
@@ -101,7 +102,7 @@ import { listVouchers, getVoucher, voidVoucher, type FinVoucher } from '@/api/fi
 import { isBusy, rowLocked } from '@/utils/actionLock'
 
 const BIZ_LABELS: Record<string, string> = {
-  PURCHASE_RECEIVE: '采购入库', SALES_DELIVERY: '销售出库'
+  PURCHASE_RECEIVE: '采购入库', PURCHASE_RETURN: '采购退货', SALES_DELIVERY: '销售出库'
 }
 
 const userStore = useUserStore()

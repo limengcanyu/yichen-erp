@@ -166,6 +166,100 @@ export function deleteReceive(id: number) {
   return request.delete(`/v1/purchase/receives/${id}`)
 }
 
+// ---------------- 采购退货单（M43） ----------------
+
+export interface ReturnItem {
+  id?: number
+  /** 来源入库行（后端必填，前端只传这个 + 数量） */
+  receiveItemId?: number
+  receiveDocNo?: string
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  batchNo?: string
+  quantity?: number
+  /** 原入库单价（服务端强制继承，前端不可改） */
+  price?: number
+  amount?: number
+  /** 入库数量 / 已退数量（展示用） */
+  receivedQty?: number
+  returnedQty?: number
+  remark?: string
+}
+
+export interface PurchaseReturn {
+  id?: number
+  docNo?: string
+  supplierId?: number
+  supplierName?: string
+  warehouseId?: number
+  warehouseName?: string
+  returnDate?: string
+  /** QUALITY / OVER_DELIVERY / WRONG_ITEM / PRICE / OTHER */
+  returnReason?: string
+  totalQty?: number
+  totalAmount?: number
+  status?: string
+  auditTime?: string
+  rejectReason?: string
+  /** 来源入库单号，逗号拼接（后端回填，展示用） */
+  receiveDocNos?: string
+  remark?: string
+  items?: ReturnItem[]
+}
+
+/** 可退入库行：只回「已审核 + 可退 > 0」的行，前端不自己算可退 */
+export interface ReturnableLine {
+  receiveItemId: number
+  receiveId: number
+  receiveDocNo: string
+  supplierId: number
+  warehouseId: number
+  materialId: number
+  materialCode: string
+  materialName: string
+  batchNo?: string
+  receivedQty: number
+  returnedQty: number
+  returnableQty: number
+  price: number
+}
+
+export function listReturns(params: {
+  pageNum: number; pageSize: number; keyword?: string; status?: string; supplierId?: number
+}) {
+  return (request.get('/v1/purchase/returns', { params }) as unknown) as Promise<{ records: PurchaseReturn[]; total: number }>
+}
+
+export function getReturn(id: number) {
+  return request.get(`/v1/purchase/returns/${id}`) as unknown as Promise<{ order: PurchaseReturn; items: ReturnItem[] }>
+}
+
+export function listReturnableLines(supplierId: number, keyword?: string) {
+  return request.get('/v1/purchase/returns/returnable-lines', {
+    params: { supplierId, keyword }
+  }) as unknown as Promise<ReturnableLine[]>
+}
+
+export function createReturn(data: {
+  supplierId: number; warehouseId: number; returnDate?: string; returnReason?: string
+  remark?: string; items: { receiveItemId: number; quantity: number; remark?: string }[]
+}) {
+  return request.post('/v1/purchase/returns', data)
+}
+
+export function approveReturn(id: number) {
+  return request.post(`/v1/purchase/returns/${id}/approve`)
+}
+
+export function rejectReturn(id: number, comment?: string) {
+  return request.post(`/v1/purchase/returns/${id}/reject`, { comment })
+}
+
+export function deleteReturn(id: number) {
+  return request.delete(`/v1/purchase/returns/${id}`)
+}
+
 // ---------------- 采购申请（请购单） ----------------
 
 export interface RequisitionItem {
