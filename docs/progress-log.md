@@ -940,3 +940,43 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 **浏览器回归**（Playwright + Edge，0 `pageerror` / `console.error`，0 错误提示）：表头出现「结转损益」列 → 2026-12 显示「已结转 PZ…-004」→ 点「反结转」确认框写明会删哪张凭证 → 变橙色「未结转」、凭证数 40、操作列出现「结转」→ 点「结转」→ 变「已结转 PZ…-005」→ `/finance/profit` 5 张卡（本年利润 ¥815.23）→ `/finance/balance` 里 4103 行类别「所有者权益」、余额 ¥815.23。**过程中修掉两处 UI**：两个 alert 合并成一个（第二段作 description）；表格 10 列总宽超容器导致「备注 / 反关原因」被固定操作列遮挡，按 110/90/80/130/130/66/130/150/150/160 压到约 1200px 后不再遮挡。截图 `docs/images/m33-period-closed.png`、`m33-period-rolledback.png`、`m33-profit-report.png`。
 
 **没做**：年末「本年利润 → 未分配利润」（要先有会计年度概念与 4104 科目）、期初余额录入 / 期初建账、费用类科目扩充（6601/6602 等，与结转解耦）、批量结转多期、结转前自动关账。
+
+## M34 期初余额录入（V44，2026-12-21）
+
+**为什么做**：M33 结转损益时反复用「截至期末累计余额」而不是本期发生额——根因是系统**没有期初余额概念**，`subjectBalance` 只是一张区间发生额表。真实企业上线时必然有「启用前一天的资产 / 负债 / 权益余额」，没有这个入口，账套余额永远从零起，报表没法对上资产负债表。
+
+**方案：不建表，期初就是一张普通凭证**。`biz_type='OPENING'`、`biz_id=0`（`biz_id` 是 `NOT NULL`，用 0 当账套级哨兵）、`biz_no='期初-{period}'`；`uk_fin_voucher_biz (tenant_id,biz_type,biz_id) WHERE deleted=FALSE` 天然保证「一期账套只有一张期初」。期初日期由后端按「启用期间首日 − 1 天」算，前端只选 `yyyy-MM`、传不了日期，并拒绝未来月份。
+
+**口径（六条）**
+1. **只允许 ASSET / LIABILITY / EQUITY，禁 INCOME/EXPENSE**——会计上期初的损益类余额必然为 0（上一年已结转完），能录就是错账；顺带让利润表免于被污染（期初里不可能出现 6001/6401，`profitReport` 不需要再加排除条件）。
+2. **重建 = 先逻辑删除旧凭证 + 旧分录，再 `post`**——不置 `VOID`，`uk_fin_voucher_biz` 是部分索引，VOID 会占位让重录撞索引（M33 同款坑）。顺序反过来就是 `DuplicateKeyException`。
+3. **`OPENING` 进关账豁免白名单**——期初日期通常是上月末，那个月很可能已经关账。白名单写成常量集合 `PERIOD_CLOSED_EXEMPT = Set.of(PERIOD_CLOSING, OPENING)`，第三个例外出现时只改一处。
+4. **余额表改标准三段式**：`openingBalance`（`voucher_date < from` 的累计）+ `debitTotal`/`creditTotal` + `balance`（**语义从「本期净额」变成「期末余额」**）；`from = null` 时期初一律 0；行集合扩成「期初有余额 **或** 本期有发生额」——只有期初没本期发生的科目必须在表里。
+5. **一行只填一边、同科目不得重复、合计必须平衡**——都在 service 层先校验并给中文文案（`post` 也校验，但报的是「每条分录借方或贷方必须有且仅有一个正数」，用户看不懂是期初哪一行）。
+6. **期初之后已有凭证时只提示不拦**——`laterVoucherCount` 回给前端，页面写「改期初会改变这些月份的余额起点，但不会改动任何已有凭证」。
+
+**实现**：V44（`1001 库存现金`、`1002 银行存款` 两科目 + 权限 `fin:opening`(134) / `fin:opening:write`(135) + ADMIN 绑定）；`OpeningBalanceService`（view / save / selectableSubjects / openingDateOf / validateLines）；`FinanceService` 加 `BIZ_TYPE_OPENING`、`PERIOD_CLOSED_EXEMPT`、`IN_CHUNK`，`subjectBalance` 重写为三段式 + 私有 `accumulate(target, from, to)`（先取凭证 id 再按 500 分片 `IN` 取分录，不做 join）；`FinanceController` 三个接口；前端新增 `Opening.vue`（未录入 = 编辑器，已录入 = 摘要 + 只读表 + 「重建期初」）、`SubjectBalance.vue` 加期初列并把「余额」改名「期末余额」。
+
+**测试**：`OpeningBalanceTest` 8 例（生成凭证与分录、借贷不等 30003 带差额、损益类 10001、行级三种 10001、重建后只剩 1 张有效、三段式 1000+200−50=1150、期初不污染利润表、已关账月份仍可录）。设计计划 10 条，其中「借双填 / 同科目重复 / 全 0」合并进 `lineLevelValidation` 一个方法，断言口径未减。ERP 全量 **257/257 绿（39 个测试类）**——249 + 8。
+
+> **测试首跑的那 1 个失败是自己写错的断言**：`resaveRebuilds` 报 `expected: <1> but was: <2>`，先怀疑「旧分录没删干净」，查了 Mapper 计数（1 张凭证）、SQL 日志（两条 `UPDATE ... deleted=true` 都执行了）都对，最后发现是**第二次请求本来就是 2 行**，`assertEquals(1, second.getLineCount())` 应写 2。教训：失败先看断言本身是否写错，别急着改业务代码。
+
+**全量测试的环境问题**：一次跑 257 例时在 `StockStatusTest` / `PurchaseInTransitDatedTest` 处 `SQLSTATE(08006)` / `Failed to obtain JDBC Connection`——本机 Docker VM 被 22 个容器占满 15.61GB、free pages 只剩 6156（≈24MB），Testcontainers 起不来。分 8 批（每批 ≤5 类，每批前清 `label=org.testcontainers=true`）跑完，全绿。这是 M32/M33 同一模式的第三次复现，**批量测试每批最多 5 类**已作为固定做法。
+
+**真机验收（18080 真 jar，V44 自动迁移，8 项）**
+| # | 动作 | 结果 |
+|---|---|---|
+| 1 | V44 迁移 | 日志 `Migrating ... to version "44 - opening balance"`；`fin_account` 9 行；`sys_permission` 135 行 |
+| 2 | 初始态 `GET /finance/opening` | `exists=false`、`lineCount=0` |
+| 3 | 录 1122 借 5000 / 2202 贷 5000 | `PZ20261221-007`、期初日 `2026-11-30`、`laterVoucherCount=41` |
+| 4 | 覆盖重建 6000/6000 | 新凭证 `PZ…-008`；库里 2 行（旧 `deleted=t`）；有效分录净额 6000（不是 11000） |
+| 5 | 演示态 3 行 28000 | `PZ…-009`、3 行、借贷合计 28000 |
+| 6 | 6 条规则 | 未来期间 / 不平衡（带差额）/ 损益类 / 借双填 / 同科目重复 / 全 0，文案逐条正确 |
+| 7 | 余额表（2026-12） | 1002 期初 20000 期末 20000；1122 期初 8000 + 借 1560 = 9560；2202 期初 28000 + 贷 61505.30 = 89505.30；4103 期末 815.23 |
+| 8 | 利润表 | 收入 1560 / 成本 737.37 / 本年利润 815.23，与 M33 完全一致 |
+
+**真机数据保留**：验收后未清理期初，真库保留 2026-12 启用的期初（1002 借 20000 / 1122 借 8000 / 2202 贷 28000）。资产负债表口径因此比 M33 记录时**资产与负债各多 28000**（90320.53 = 89505.3 + 815.23），恒等关系不变。页面上没有「清空期初」入口是有意的：期初只能被重建，不能被删成「不存在」。
+
+**浏览器回归**（Playwright + Edge，0 `pageerror` / `console.error` / 0 错误提示）：期初页摘要 4 项 + 41 张凭证警示 + 3 行明细 → 点「重建期初」回填 3 行、合计条「借贷平衡，可以保存」、期初日期提示「2026-11-30（期间首日 - 1 天）」→ 取消回只读态 → `/finance/balance` 表头 7 列、三科目数值与验收表一致。**回归修掉两处**：① 侧边菜单没有「期初余额」——菜单是 `layout/Index.vue` 里硬编码的 `menus` 数组，不是从 `sys_permission` 生成，只加路由等于「能进但看不见」，已补菜单项并写进 AGENTS.md 坑；② 脚本首轮把余额表路由写成 `/finance/reports/subject-balance`（实际是 `/finance/balance`）导致空表。截图 `docs/images/m34-opening-saved.png`、`m34-opening-edit.png`、`m34-subject-balance.png`。
+
+**没做**：期初库存数量 / 批次（走库存期初单，与财务期初解耦）、期初往来账龄明细、会计年度与年结、完整科目表体系（多级科目、辅助核算）、多账套 / 多币种、期初录入审批流、期初「清空」入口（只能重建）。

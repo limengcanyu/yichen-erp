@@ -7,14 +7,17 @@
       />
       <el-button @click="load">查询</el-button>
       <el-button @click="range = []; load()">全部</el-button>
-      <span class="hint">仅统计已记账凭证，已冲销凭证不计入；含期末结转损益凭证（M33）</span>
+      <span class="hint">期初余额 = 查询起始日之前的累计（由「期初余额」页录入）；期末余额 = 期初 ± 本期净额。仅统计已记账凭证，已冲销凭证不计入</span>
     </div>
 
     <el-table :data="rows" v-loading="loading" border>
       <el-table-column prop="subjectCode" label="科目编码" width="120" />
-      <el-table-column prop="subjectName" label="科目名称" min-width="160" />
+      <el-table-column prop="subjectName" label="科目名称" min-width="140" />
       <el-table-column label="类别" width="110">
         <template #default="{ row }">{{ CATEGORY[row.category] || row.category || '-' }}</template>
+      </el-table-column>
+      <el-table-column label="期初余额" width="150" align="right">
+        <template #default="{ row }">¥ {{ $money(row.openingBalance || 0) }}</template>
       </el-table-column>
       <el-table-column label="借方发生额" width="150" align="right">
         <template #default="{ row }">¥ {{ $money(row.debitTotal || 0) }}</template>
@@ -22,7 +25,7 @@
       <el-table-column label="贷方发生额" width="150" align="right">
         <template #default="{ row }">¥ {{ $money(row.creditTotal || 0) }}</template>
       </el-table-column>
-      <el-table-column label="余额" width="150" align="right">
+      <el-table-column label="期末余额" width="150" align="right">
         <template #default="{ row }">¥ {{ $money(row.balance || 0) }}</template>
       </el-table-column>
       <template #empty>

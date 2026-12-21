@@ -14,6 +14,8 @@ public class SubjectBalanceRow {
     private String category;
     private BigDecimal debitTotal;
     private BigDecimal creditTotal;
-    /** 余额方向：ASSET/EXPENSE 借-贷，LIABILITY/INCOME 贷-借 */
+    /** 期初余额：查询起始日之前的累计（方向：ASSET/EXPENSE 借-贷，LIABILITY/INCOME/EQUITY 贷-借） */
+    private BigDecimal openingBalance;
+    /** 期末余额 = 期初余额 ± 本期净发生额，方向同上 */
     private BigDecimal balance;
 }

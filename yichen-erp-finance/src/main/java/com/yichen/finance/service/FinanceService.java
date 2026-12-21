@@ -27,8 +27,10 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -47,6 +49,21 @@ public class FinanceService {
      * 外部构造不出这个 bizType（见 docs/profit-transfer-design.md §3-C5）。
      */
     public static final String BIZ_TYPE_PERIOD_CLOSING = "PERIOD_CLOSING";
+
+    /**
+     * 期初余额的凭证类型：期初日期必然落在「启用期间之前」，那一个月很可能已关账，
+     * 所以它同样在关账豁免白名单里（见 docs/opening-balance-design.md §3-C6）。
+     */
+    public static final String BIZ_TYPE_OPENING = "OPENING";
+
+    /**
+     * 关账豁免白名单：只有这两类凭证允许写进已关账期间。
+     * 用常量集合而不是 if 套 if——第三个例外出现时只改这一处。
+     */
+    private static final Set<String> PERIOD_CLOSED_EXEMPT = Set.of(BIZ_TYPE_PERIOD_CLOSING, BIZ_TYPE_OPENING);
+
+    /** in 查询分片大小（PG 参数上限 + 租户拦截器同时拼条件，按 500 分片是既有做法） */
+    private static final int IN_CHUNK = 500;
 
     private final FinVoucherMapper voucherMapper;
     private final FinVoucherLineMapper lineMapper;
@@ -95,7 +112,7 @@ public class FinanceService {
         // 会计期间准入：目标日期所属期间已关账则整单拒绝（含成本重估回填原日期的情况）
         // 唯一豁免：期末结转必须写进已关账的期间，否则永远结不了账
         LocalDate voucherDate = req.getVoucherDate() != null ? req.getVoucherDate() : LocalDate.now();
-        if (!BIZ_TYPE_PERIOD_CLOSING.equals(req.getBizType())) {
+        if (!PERIOD_CLOSED_EXEMPT.contains(req.getBizType())) {
             periodService.requireOpen(voucherDate);
         }
         if (req.getLines() == null || req.getLines().isEmpty()) {
@@ -167,7 +184,7 @@ public class FinanceService {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有已记账凭证可以冲销");
         }
         // 已关账期间的凭证不允许冲销（冲销等于改已关月份的账）；结转凭证例外，否则反结转无处落地
-        if (!BIZ_TYPE_PERIOD_CLOSING.equals(voucher.getBizType())) {
+        if (!PERIOD_CLOSED_EXEMPT.contains(voucher.getBizType())) {
             periodService.requireOpen(voucher.getVoucherDate());
         }
         voucher.setStatus("VOID");
@@ -175,45 +192,76 @@ public class FinanceService {
     }
 
     /**
-     * 科目余额表：仅统计 POSTED 凭证；VOID 的凭证分录不计入
+     * 科目余额表（三段式）：期初余额 + 本期借贷发生额 = 期末余额。
+     * 期初 = voucher_date &lt; from 的累计（from 为 null 时没有起点，期初一律 0）；
+     * 行集合 = 期初有余额 或 本期有发生额的科目——只有期初、本期无发生的科目也必须出现，
+     * 否则期初列的数字没有行可放。仅统计 POSTED 凭证，VOID 不计入。
+     * 见 docs/opening-balance-design.md §3-C8
      */
     public List<SubjectBalanceRow> subjectBalance(LocalDate from, LocalDate to) {
+        Map<String, BigDecimal[]> opening = new LinkedHashMap<>();
+        if (from != null) {
+            accumulate(opening, null, from.minusDays(1));
+        }
+        Map<String, BigDecimal[]> current = new LinkedHashMap<>();
+        accumulate(current, from, to);
+
+        Set<String> codes = new LinkedHashSet<>();
+        codes.addAll(opening.keySet());
+        codes.addAll(current.keySet());
+        if (codes.isEmpty()) return List.of();
+
+        Map<String, FinAccount> accountMap = accountMapper.selectList(null).stream()
+                .collect(Collectors.toMap(FinAccount::getCode, Function.identity(), (a, b) -> a));
+        List<SubjectBalanceRow> result = new ArrayList<>();
+        for (String code : codes) {
+            FinAccount acc = accountMap.get(code);
+            SubjectBalanceRow row = new SubjectBalanceRow();
+            row.setSubjectCode(code);
+            row.setSubjectName(acc == null ? code : acc.getName());
+            row.setCategory(acc == null ? null : acc.getCategory());
+            BigDecimal[] o = opening.get(code);
+            BigDecimal[] c = current.get(code);
+            BigDecimal openDebit = o == null ? BigDecimal.ZERO : o[0];
+            BigDecimal openCredit = o == null ? BigDecimal.ZERO : o[1];
+            BigDecimal curDebit = c == null ? BigDecimal.ZERO : c[0];
+            BigDecimal curCredit = c == null ? BigDecimal.ZERO : c[1];
+            row.setDebitTotal(curDebit);
+            row.setCreditTotal(curCredit);
+            // 余额方向：ASSET/EXPENSE 借-贷，LIABILITY/INCOME/EQUITY 贷-借
+            boolean debitSide = "ASSET".equals(row.getCategory()) || "EXPENSE".equals(row.getCategory());
+            BigDecimal openingBalance = debitSide
+                    ? openDebit.subtract(openCredit) : openCredit.subtract(openDebit);
+            BigDecimal net = debitSide
+                    ? curDebit.subtract(curCredit) : curCredit.subtract(curDebit);
+            row.setOpeningBalance(openingBalance);
+            row.setBalance(openingBalance.add(net));
+            result.add(row);
+        }
+        result.sort((a, b) -> a.getSubjectCode().compareTo(b.getSubjectCode()));
+        return result;
+    }
+
+    /** 把 [from, to] 内 POSTED 凭证的借贷发生额按科目累加到 target（from 为 null 表示不限起点） */
+    private void accumulate(Map<String, BigDecimal[]> target, LocalDate from, LocalDate to) {
         LambdaQueryWrapper<FinVoucher> vw = new LambdaQueryWrapper<>();
         vw.eq(FinVoucher::getStatus, "POSTED");
         if (from != null) vw.ge(FinVoucher::getVoucherDate, from);
         if (to != null) vw.le(FinVoucher::getVoucherDate, to);
-        List<FinVoucher> vouchers = voucherMapper.selectList(vw);
-        if (vouchers.isEmpty()) return List.of();
-
-        List<Long> ids = vouchers.stream().map(FinVoucher::getId).collect(Collectors.toList());
-        List<FinVoucherLine> lines = lineMapper.selectList(
-                new LambdaQueryWrapper<FinVoucherLine>().in(FinVoucherLine::getVoucherId, ids));
-        Map<String, FinAccount> accountMap = accountMapper.selectList(null).stream()
-                .collect(Collectors.toMap(FinAccount::getCode, Function.identity(), (a, b) -> a));
-        Map<String, SubjectBalanceRow> rows = new LinkedHashMap<>();
-        for (FinVoucherLine line : lines) {
-            SubjectBalanceRow row = rows.computeIfAbsent(line.getSubjectCode(), code -> {
-                SubjectBalanceRow r = new SubjectBalanceRow();
-                r.setSubjectCode(code);
-                FinAccount acc = accountMap.get(code);
-                r.setSubjectName(acc == null ? code : acc.getName());
-                r.setCategory(acc == null ? null : acc.getCategory());
-                r.setDebitTotal(BigDecimal.ZERO);
-                r.setCreditTotal(BigDecimal.ZERO);
-                return r;
-            });
-            row.setDebitTotal(row.getDebitTotal().add(line.getDebitAmount() == null ? BigDecimal.ZERO : line.getDebitAmount()));
-            row.setCreditTotal(row.getCreditTotal().add(line.getCreditAmount() == null ? BigDecimal.ZERO : line.getCreditAmount()));
+        List<Long> ids = voucherMapper.selectList(vw).stream()
+                .map(FinVoucher::getId).collect(Collectors.toList());
+        if (ids.isEmpty()) return;
+        for (int i = 0; i < ids.size(); i += IN_CHUNK) {
+            List<Long> chunk = ids.subList(i, Math.min(i + IN_CHUNK, ids.size()));
+            List<FinVoucherLine> lines = lineMapper.selectList(
+                    new LambdaQueryWrapper<FinVoucherLine>().in(FinVoucherLine::getVoucherId, chunk));
+            for (FinVoucherLine line : lines) {
+                BigDecimal[] arr = target.computeIfAbsent(line.getSubjectCode(),
+                        k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+                arr[0] = arr[0].add(line.getDebitAmount() == null ? BigDecimal.ZERO : line.getDebitAmount());
+                arr[1] = arr[1].add(line.getCreditAmount() == null ? BigDecimal.ZERO : line.getCreditAmount());
+            }
         }
-        List<SubjectBalanceRow> result = new ArrayList<>(rows.values());
-        for (SubjectBalanceRow row : result) {
-            boolean debitSide = "ASSET".equals(row.getCategory()) || "EXPENSE".equals(row.getCategory());
-            row.setBalance(debitSide
-                    ? row.getDebitTotal().subtract(row.getCreditTotal())
-                    : row.getCreditTotal().subtract(row.getDebitTotal()));
-        }
-        result.sort((a, b) -> a.getSubjectCode().compareTo(b.getSubjectCode()));
-        return result;
     }
 
     /** 凭证号：PZ + yyyyMMdd + 3 位流水（取号含已逻辑删除的行，反结转后不会重号） */

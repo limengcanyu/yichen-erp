@@ -27,8 +27,13 @@ export interface SubjectBalanceRow {
   subjectCode?: string
   subjectName?: string
   category?: string
+  /** 期初余额：查询起始日之前的累计 */
+  openingBalance?: number
+  /** 本期借方发生额 */
   debitTotal?: number
+  /** 本期贷方发生额 */
   creditTotal?: number
+  /** 期末余额 = 期初 ± 本期净发生额 */
   balance?: number
 }
 
@@ -48,6 +53,46 @@ export function voidVoucher(id: number) {
 
 export function subjectBalance(params: { from?: string; to?: string }) {
   return request.get('/v1/finance/reports/subject-balance', { params })
+}
+
+// ---------------- 期初余额（M34） ----------------
+
+export interface OpeningLine {
+  subjectCode?: string
+  subjectName?: string
+  category?: string
+  debitAmount?: number
+  creditAmount?: number
+}
+
+export interface OpeningBalance {
+  exists?: boolean
+  period?: string
+  voucherDate?: string
+  voucherNo?: string
+  totalAmount?: number
+  lineCount?: number
+  laterVoucherCount?: number
+  lines?: OpeningLine[]
+}
+
+export interface OpeningSubject {
+  code: string
+  name: string
+  category: string
+}
+
+export function getOpening() {
+  return request.get('/v1/finance/opening')
+}
+
+/** 可录期初的科目（资产/负债/所有者权益，已启用） */
+export function listOpeningSubjects(): Promise<OpeningSubject[]> {
+  return request.get('/v1/finance/opening/subjects')
+}
+
+export function saveOpening(payload: { period: string; lines: { subjectCode: string; debitAmount?: number; creditAmount?: number }[] }) {
+  return request.post('/v1/finance/opening', payload)
 }
 
 // ---------------- 应收应付 ----------------

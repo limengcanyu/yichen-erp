@@ -37,12 +37,13 @@ const routes: RouteRecordRaw[] = [
       { path: 'sales/promises', component: () => import('@/views/sales/PromiseBoard.vue'), meta: { title: '承诺履约', permission: 'sales:order', desc: '销售承诺达成率与承诺日逾期/临期预警' } },
       { path: 'sales/deliveries', component: () => import('@/views/sales/Delivery.vue'), meta: { title: '销售出库单', permission: 'sales:delivery', desc: '销售出库单与成本结转' } },
       { path: 'finance/vouchers', component: () => import('@/views/finance/VoucherList.vue'), meta: { title: '财务凭证', permission: 'fin:voucher', desc: '自动记账凭证与冲销记录' } },
-      { path: 'finance/balance', component: () => import('@/views/finance/SubjectBalance.vue'), meta: { title: '科目余额表', permission: 'fin:report', desc: '按科目汇总借贷发生额与余额' } },
+      { path: 'finance/balance', component: () => import('@/views/finance/SubjectBalance.vue'), meta: { title: '科目余额表', permission: 'fin:report', desc: '按科目汇总期初余额、本期发生额与期末余额' } },
       { path: 'finance/receivables', component: () => import('@/views/finance/Receivable.vue'), meta: { title: '应收账款', permission: 'fin:receivable', desc: '客户应收账务与核销管理' } },
       { path: 'finance/payables', component: () => import('@/views/finance/Payable.vue'), meta: { title: '应付账款', permission: 'fin:payable', desc: '供应商应付账务与核销管理' } },
       { path: 'finance/profit', component: () => import('@/views/finance/ProfitReport.vue'), meta: { title: '经营利润表', permission: 'fin:report', desc: '营业收入、成本与毛利分析' } },
       { path: 'finance/invoices', component: () => import('@/views/finance/Invoice.vue'), meta: { title: '发票管理', permission: 'fin:invoice', desc: '发票开具、作废与存档记录' } },
       { path: 'finance/periods', component: () => import('@/views/finance/Period.vue'), meta: { title: '会计期间', permission: 'fin:period', desc: '期间关账与反关账，关账后禁止往该月记账冲销' } },
+      { path: 'finance/opening', component: () => import('@/views/finance/Opening.vue'), meta: { title: '期初余额', permission: 'fin:opening', desc: '账套启用前的科目余额，落成一张期初凭证作为余额起点' } },
       { path: 'report/analysis', component: () => import('@/views/report/Analysis.vue'), meta: { title: '经营分析', permission: 'report:analysis', desc: '账龄、价格趋势与库存周转分析' } }
     ]
   }

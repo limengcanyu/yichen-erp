@@ -2,10 +2,13 @@ package com.yichen.finance.controller;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.yichen.common.Result;
+import com.yichen.finance.dto.OpeningBalanceRequest;
+import com.yichen.finance.dto.OpeningBalanceView;
 import com.yichen.finance.dto.SubjectBalanceRow;
 import com.yichen.finance.dto.VoucherDetailResponse;
 import com.yichen.finance.entity.FinVoucher;
 import com.yichen.finance.service.FinanceService;
+import com.yichen.finance.service.OpeningBalanceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -13,6 +16,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 财务凭证查询/冲销 + 科目余额表（记账由业务审核自动触发，不开放手工建单）
@@ -23,6 +27,7 @@ import java.util.List;
 public class FinanceController {
 
     private final FinanceService financeService;
+    private final OpeningBalanceService openingBalanceService;
 
     @GetMapping("/vouchers")
     @PreAuthorize("hasAuthority('fin:voucher')")
@@ -53,5 +58,27 @@ public class FinanceController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         return Result.ok(financeService.subjectBalance(from, to));
+    }
+
+    // ---------------------------------------------------------------- 期初余额（M34）
+
+    @GetMapping("/opening")
+    @PreAuthorize("hasAuthority('fin:opening')")
+    public Result<OpeningBalanceView> opening() {
+        return Result.ok(openingBalanceService.view());
+    }
+
+    /** 可录期初的科目（资产/负债/所有者权益，已启用） */
+    @GetMapping("/opening/subjects")
+    @PreAuthorize("hasAuthority('fin:opening')")
+    public Result<List<Map<String, Object>>> openingSubjects() {
+        return Result.ok(openingBalanceService.selectableSubjects());
+    }
+
+    /** 录入或重建期初：整体替换，旧的期初凭证与分录逻辑删除 */
+    @PostMapping("/opening")
+    @PreAuthorize("hasAuthority('fin:opening:write')")
+    public Result<OpeningBalanceView> saveOpening(@RequestBody OpeningBalanceRequest req) {
+        return Result.ok(openingBalanceService.save(req));
     }
 }
