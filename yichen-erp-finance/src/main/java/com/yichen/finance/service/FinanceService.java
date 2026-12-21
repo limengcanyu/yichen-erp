@@ -41,6 +41,13 @@ public class FinanceService {
 
     private static final DateTimeFormatter DOC_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
 
+    /**
+     * 期末结转损益的凭证类型：唯一一个「允许往已关账期间记账」的 bizType。
+     * 关账管的是业务不能再动，结转是关账之后的财务动作；系统没有手工记账 HTTP 入口，
+     * 外部构造不出这个 bizType（见 docs/profit-transfer-design.md §3-C5）。
+     */
+    public static final String BIZ_TYPE_PERIOD_CLOSING = "PERIOD_CLOSING";
+
     private final FinVoucherMapper voucherMapper;
     private final FinVoucherLineMapper lineMapper;
     private final FinAccountMapper accountMapper;
@@ -86,8 +93,11 @@ public class FinanceService {
             return existing;
         }
         // 会计期间准入：目标日期所属期间已关账则整单拒绝（含成本重估回填原日期的情况）
+        // 唯一豁免：期末结转必须写进已关账的期间，否则永远结不了账
         LocalDate voucherDate = req.getVoucherDate() != null ? req.getVoucherDate() : LocalDate.now();
-        periodService.requireOpen(voucherDate);
+        if (!BIZ_TYPE_PERIOD_CLOSING.equals(req.getBizType())) {
+            periodService.requireOpen(voucherDate);
+        }
         if (req.getLines() == null || req.getLines().isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "凭证分录不能为空");
         }
@@ -156,8 +166,10 @@ public class FinanceService {
         if (!"POSTED".equals(voucher.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有已记账凭证可以冲销");
         }
-        // 已关账期间的凭证不允许冲销（冲销等于改已关月份的账）
-        periodService.requireOpen(voucher.getVoucherDate());
+        // 已关账期间的凭证不允许冲销（冲销等于改已关月份的账）；结转凭证例外，否则反结转无处落地
+        if (!BIZ_TYPE_PERIOD_CLOSING.equals(voucher.getBizType())) {
+            periodService.requireOpen(voucher.getVoucherDate());
+        }
         voucher.setStatus("VOID");
         voucherMapper.updateById(voucher);
     }
@@ -204,17 +216,14 @@ public class FinanceService {
         return result;
     }
 
-    /** 凭证号：PZ + yyyyMMdd + 3 位流水 */
+    /** 凭证号：PZ + yyyyMMdd + 3 位流水（取号含已逻辑删除的行，反结转后不会重号） */
     private String generateDocNo() {
         String prefix = "PZ" + LocalDate.now().format(DOC_DATE_FMT) + "-";
-        FinVoucher max = voucherMapper.selectOne(new LambdaQueryWrapper<FinVoucher>()
-                .likeRight(FinVoucher::getDocNo, prefix)
-                .orderByDesc(FinVoucher::getDocNo)
-                .last("LIMIT 1"));
+        String maxDocNo = voucherMapper.selectMaxDocNoIncludeDeleted(prefix);
         int seq = 1;
-        if (max != null && max.getDocNo() != null) {
+        if (maxDocNo != null) {
             try {
-                seq = Integer.parseInt(max.getDocNo().substring(prefix.length())) + 1;
+                seq = Integer.parseInt(maxDocNo.substring(prefix.length())) + 1;
             } catch (NumberFormatException ignored) {
             }
         }

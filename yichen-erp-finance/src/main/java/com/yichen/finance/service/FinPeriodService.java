@@ -6,7 +6,9 @@ import com.yichen.common.ErrorCode;
 import com.yichen.finance.dto.PeriodStat;
 import com.yichen.finance.dto.PeriodView;
 import com.yichen.finance.entity.FinPeriod;
+import com.yichen.finance.entity.FinVoucher;
 import com.yichen.finance.mapper.FinPeriodMapper;
+import com.yichen.finance.mapper.FinVoucherMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -40,6 +42,7 @@ public class FinPeriodService {
     static final DateTimeFormatter PERIOD_FMT = DateTimeFormatter.ofPattern("yyyy-MM");
 
     private final FinPeriodMapper periodMapper;
+    private final FinVoucherMapper voucherMapper;
 
     // ---------------------------------------------------------------- 准入
 
@@ -49,11 +52,24 @@ public class FinPeriodService {
      */
     public void requireOpen(LocalDate voucherDate) {
         String period = periodOf(voucherDate);
-        FinPeriod row = find(period);
+        FinPeriod row = findByPeriod(period);
         if (row != null && "CLOSED".equals(row.getStatus())) {
             throw new BusinessException(ErrorCode.PERIOD_CLOSED,
                     "期间 " + period + " 已关账，不能记账或冲销该期间的凭证");
         }
+    }
+
+    /**
+     * 结转损益前置：只允许已关账的期间结账。
+     * 与 {@link #requireOpen} 相反——关账是「业务不能再动」，结算是「账定下来之后再算」。
+     */
+    public FinPeriod requireClosed(String period, String message) {
+        parsePeriod(period);
+        FinPeriod row = findByPeriod(period);
+        if (row == null || !"CLOSED".equals(row.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, message);
+        }
+        return row;
     }
 
     public static String periodOf(LocalDate date) {
@@ -81,6 +97,13 @@ public class FinPeriodService {
         periods.addAll(statMap.keySet());
         periods.addAll(rowMap.keySet());
 
+        // 结转状态：biz_type = PERIOD_CLOSING 的凭证，一期最多一张，按凭证日期归到期间
+        Map<String, FinVoucher> closingMap = voucherMapper.selectList(new LambdaQueryWrapper<FinVoucher>()
+                        .eq(FinVoucher::getBizType, FinanceService.BIZ_TYPE_PERIOD_CLOSING))
+                .stream()
+                .filter(v -> v.getVoucherDate() != null)
+                .collect(Collectors.toMap(v -> periodOf(v.getVoucherDate()), v -> v, (a, b) -> a));
+
         String latestClosed = rows.stream()
                 .filter(r -> "CLOSED".equals(r.getStatus()))
                 .map(FinPeriod::getPeriod)
@@ -103,6 +126,11 @@ public class FinPeriodService {
                 v.setReopenReason(row.getReopenReason());
             }
             v.setCanReopen("CLOSED".equals(v.getStatus()) && period.equals(latestClosed));
+            FinVoucher closing = closingMap.get(period);
+            if (closing != null) {
+                v.setClosingStatus(closing.getStatus());
+                v.setClosingVoucherNo(closing.getDocNo());
+            }
             list.add(v);
         }
         list.sort(Comparator.comparing(PeriodView::getPeriod).reversed());
@@ -122,7 +150,7 @@ public class FinPeriodService {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
                     "期间 " + period + " 存在借贷不平衡凭证，不能关账：" + String.join(",", unbalanced));
         }
-        FinPeriod row = find(period);
+        FinPeriod row = findByPeriod(period);
         if (row != null && "CLOSED".equals(row.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "期间 " + period + " 已关账，请勿重复操作");
         }
@@ -160,7 +188,7 @@ public class FinPeriodService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "反关账必须填写原因");
         }
         parsePeriod(period);
-        FinPeriod row = find(period);
+        FinPeriod row = findByPeriod(period);
         if (row == null || !"CLOSED".equals(row.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "期间 " + period + " 未关账，无需反关账");
         }
@@ -188,7 +216,7 @@ public class FinPeriodService {
 
     // ---------------------------------------------------------------- 内部
 
-    private FinPeriod find(String period) {
+    public FinPeriod findByPeriod(String period) {
         return periodMapper.selectOne(new LambdaQueryWrapper<FinPeriod>()
                 .eq(FinPeriod::getPeriod, period)
                 .last("LIMIT 1"));

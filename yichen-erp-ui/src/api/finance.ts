@@ -82,6 +82,8 @@ export interface ProfitReport {
   cost?: number
   grossProfit?: number
   margin?: number
+  /** 本年利润（4103 截至期末的贷方净额，M33 结转损益产生） */
+  yearProfit?: number
 }
 
 export function listReceivables(params: {
@@ -201,6 +203,9 @@ export function voidInvoice(id: number) {
 export interface FinPeriod {
   period?: string
   status?: string
+  /** 结转损益状态：NONE 未结转 / POSTED 已结转 / VOID 已冲销（占位，需反结转才能重结） */
+  closingStatus?: string
+  closingVoucherNo?: string
   voucherCount?: number
   debitTotal?: number
   creditTotal?: number
@@ -221,4 +226,23 @@ export function closePeriod(period: string, remark?: string) {
 
 export function reopenPeriod(period: string, reason: string) {
   return request.post(`/v1/finance/periods/${period}/reopen`, { reason })
+}
+
+// ---------------- 期末结转损益（M33） ----------------
+
+export interface ClosingView {
+  period?: string
+  closingStatus?: string
+  voucherNo?: string
+  voucherDate?: string
+  totalAmount?: number
+  lineCount?: number
+}
+
+export function transferProfit(period: string) {
+  return request.post(`/v1/finance/periods/${period}/closing`)
+}
+
+export function rollbackClosing(period: string) {
+  return request.post(`/v1/finance/periods/${period}/closing/rollback`)
 }

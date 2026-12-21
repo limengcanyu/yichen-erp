@@ -187,11 +187,14 @@ public class ArapService {
     }
 
     /**
-     * 经营利润报表：收入(6001 贷方) - 成本(6401 借方)，仅统计 POSTED 凭证
+     * 经营利润报表：收入(6001 贷方) - 成本(6401 借方)，仅统计 POSTED 凭证。
+     * <p><b>必须排除期末结转凭证</b>：结转凭证借方冲 6001、贷方冲 6401，若不排除，结转一次收入与成本同时归零
+     * （见 docs/profit-transfer-design.md §3-C6）。4103 本年利润不受此影响，它本来就只由结转产生。
      */
     public ProfitReportRow profitReport(LocalDate from, LocalDate to) {
         LambdaQueryWrapper<FinVoucher> vw = new LambdaQueryWrapper<>();
         vw.eq(FinVoucher::getStatus, "POSTED");
+        vw.ne(FinVoucher::getBizType, FinanceService.BIZ_TYPE_PERIOD_CLOSING);
         if (from != null) vw.ge(FinVoucher::getVoucherDate, from);
         if (to != null) vw.le(FinVoucher::getVoucherDate, to);
         List<FinVoucher> vouchers = voucherMapper.selectList(vw);
@@ -217,7 +220,33 @@ public class ArapService {
         row.setMargin(revenue.signum() == 0 ? BigDecimal.ZERO
                 : revenue.subtract(cost).multiply(BigDecimal.valueOf(100))
                         .divide(revenue, 2, RoundingMode.HALF_UP));
+        // 本年利润：截至期末的 4103 贷方净额（结转过账后即有值）
+        row.setYearProfit(subjectNetCredit("4103", to));
         return row;
+    }
+
+    /** 指定科目截至 to 的贷方净额（Σ贷 − Σ借），只算 POSTED 凭证；不排除结转凭证 */
+    private BigDecimal subjectNetCredit(String subjectCode, LocalDate to) {
+        LambdaQueryWrapper<FinVoucher> vw = new LambdaQueryWrapper<>();
+        vw.eq(FinVoucher::getStatus, "POSTED");
+        if (to != null) vw.le(FinVoucher::getVoucherDate, to);
+        List<FinVoucher> vouchers = voucherMapper.selectList(vw);
+        if (vouchers.isEmpty()) {
+            return BigDecimal.ZERO;
+        }
+        List<Long> ids = vouchers.stream().map(FinVoucher::getId).collect(Collectors.toList());
+        BigDecimal net = BigDecimal.ZERO;
+        for (int i = 0; i < ids.size(); i += 500) {
+            List<Long> chunk = ids.subList(i, Math.min(i + 500, ids.size()));
+            List<FinVoucherLine> lines = voucherLineMapper.selectList(new LambdaQueryWrapper<FinVoucherLine>()
+                    .in(FinVoucherLine::getVoucherId, chunk)
+                    .eq(FinVoucherLine::getSubjectCode, subjectCode));
+            for (FinVoucherLine line : lines) {
+                net = net.add(line.getCreditAmount() == null ? BigDecimal.ZERO : line.getCreditAmount())
+                        .subtract(line.getDebitAmount() == null ? BigDecimal.ZERO : line.getDebitAmount());
+            }
+        }
+        return net;
     }
 
     /** 单据号：prefix + yyyyMMdd + 3 位流水（全表扫描取最大值，MVP 足够） */

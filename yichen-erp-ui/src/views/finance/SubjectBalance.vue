@@ -7,7 +7,7 @@
       />
       <el-button @click="load">查询</el-button>
       <el-button @click="range = []; load()">全部</el-button>
-      <span class="hint">仅统计已记账凭证，已冲销凭证不计入</span>
+      <span class="hint">仅统计已记账凭证，已冲销凭证不计入；含期末结转损益凭证（M33）</span>
     </div>
 
     <el-table :data="rows" v-loading="loading" border>
@@ -38,7 +38,7 @@ import { onMounted, ref } from 'vue'
 import { subjectBalance, type SubjectBalanceRow } from '@/api/finance'
 
 const CATEGORY: Record<string, string> = {
-  ASSET: '资产', LIABILITY: '负债', INCOME: '收入', EXPENSE: '费用'
+  ASSET: '资产', LIABILITY: '负债', EQUITY: '所有者权益', INCOME: '收入', EXPENSE: '费用'
 }
 
 const range = ref<string[]>([])

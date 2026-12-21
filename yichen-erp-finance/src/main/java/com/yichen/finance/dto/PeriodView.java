@@ -20,4 +20,7 @@ public class PeriodView {
     private String reopenReason;
     /** 是否可反关账（只有最近一个已关期间可以，见设计 §3-C7） */
     private Boolean canReopen;
+    /** 结转损益状态：NONE 未结转 / POSTED 已结转 / VOID 已冲销（占位，需反结转才能重结） */
+    private String closingStatus = "NONE";
+    private String closingVoucherNo;
 }
