@@ -1,5 +1,68 @@
 <template>
-  <el-card>
+  <el-card class="year-card">
+    <template #header>
+      <div class="card-head">
+        <span class="card-title">年度结转</span>
+        <span class="card-sub">年末把 4103 本年利润结平到 4104 未分配利润，一年一张凭证</span>
+        <el-button link :loading="yearLoading" @click="loadYears">刷新</el-button>
+      </div>
+    </template>
+
+    <div v-loading="yearLoading" class="year-grid">
+      <div v-for="y in years" :key="y.year" class="year-item" :class="{ posted: y.status === 'POSTED' }">
+        <div class="year-head">
+          <span class="year-no">{{ y.year }} 年</span>
+          <el-tag v-if="y.status === 'POSTED'" type="success" size="small" effect="plain">已年结</el-tag>
+          <el-tag v-else-if="y.closable" type="primary" size="small" effect="plain">可年结</el-tag>
+          <el-tag v-else type="info" size="small" effect="plain">未就绪</el-tag>
+        </div>
+
+        <div class="year-meta">
+          <span class="dot" :class="y.decemberClosed ? 'on' : 'off'" />
+          <span class="meta-label">12 月关账</span>
+          <span class="dot" :class="y.decemberTransferred ? 'on' : 'off'" />
+          <span class="meta-label">12 月结转</span>
+        </div>
+
+        <div class="year-amount">
+          <template v-if="y.status === 'POSTED'">
+            <span class="amt-label">已结转</span>
+            <span class="amt">¥ {{ $money(y.amount || 0) }}</span>
+            <span class="vno">{{ y.voucherNo }}</span>
+          </template>
+          <template v-else>
+            <span class="amt-label">本年利润</span>
+            <span class="amt" :class="{ loss: Number(y.yearProfit) < 0 }">¥ {{ $money(y.yearProfit || 0) }}</span>
+          </template>
+        </div>
+
+        <div v-if="y.blockedReason && y.status !== 'POSTED'" class="year-block">{{ y.blockedReason }}</div>
+        <div v-if="y.status === 'POSTED'" class="year-block">{{ y.blockedReason }}</div>
+
+        <div class="year-actions">
+          <el-button
+            v-if="y.status !== 'POSTED'"
+            size="small" type="primary"
+            :disabled="!y.closable || !hasPerm('fin:period:year')"
+            @click="onCloseYear(y)"
+          >年结</el-button>
+          <el-button
+            v-if="y.status === 'POSTED' && hasPerm('fin:period:year')"
+            size="small" type="danger" plain
+            @click="onRollbackYear(y)"
+          >反年结</el-button>
+        </div>
+      </div>
+      <div v-if="!yearLoading && !years.length" class="year-empty">暂无年度</div>
+    </div>
+
+    <div class="year-tip">
+      顺序固定：关 12 月 → 结转 12 月损益 → 年结。逆向必须是「反年结 → 反结转 → 反关账」，
+      否则年结凭证的金额会与账面对不上（年结金额取 4103 在该年度末的时点余额）。
+    </div>
+  </el-card>
+
+  <el-card class="period-card">
     <el-alert type="info" :closable="false" show-icon class="tip">
       <template #title>
         关账挡的是「往该月写账、改账、冲账」：手工凭证补录、成本重估回填原日期、凭证明细冲销都会被拒绝。业务单据按审核日入账，不受上月关账影响。
@@ -90,7 +153,10 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { listPeriods, closePeriod, reopenPeriod, transferProfit, rollbackClosing, type FinPeriod } from '@/api/finance'
+import {
+  listPeriods, closePeriod, reopenPeriod, transferProfit, rollbackClosing, type FinPeriod,
+  listYears, closeYear, rollbackYear, type YearClosingView,
+} from '@/api/finance'
 import { useUserStore } from '@/store/user'
 
 const userStore = useUserStore()
@@ -100,6 +166,18 @@ function hasPerm(code?: string) {
 
 const rows = ref<FinPeriod[]>([])
 const loading = ref(false)
+
+const years = ref<YearClosingView[]>([])
+const yearLoading = ref(false)
+
+async function loadYears() {
+  yearLoading.value = true
+  try {
+    years.value = await listYears()
+  } finally {
+    yearLoading.value = false
+  }
+}
 
 async function load() {
   loading.value = true
@@ -127,6 +205,30 @@ function isFuture(period?: string) {
 
 function rowClass({ row }: { row: FinPeriod }) {
   return row.status === 'CLOSED' ? 'closed-row' : ''
+}
+
+async function onCloseYear(y: YearClosingView) {
+  const profit = Number(y.yearProfit || 0)
+  const dir = profit >= 0 ? '借 4103 / 贷 4104' : '借 4104 / 贷 4103'
+  const ok = await ElMessageBox.confirm(
+    `${y.year} 年度结转：把 4103 本年利润的 ${profit >= 0 ? '净利' : '净亏损'} ¥ ${Math.abs(profit).toFixed(2)} 结转到 4104 未分配利润（${dir}），生成一张年结凭证（日期 ${y.year}-12-31）。年度结转后该年度的 12 月不能再反关账，如需改账请先反年结。`,
+    '确认年度结转', { type: 'warning' }
+  ).then(() => true).catch(() => false)
+  if (!ok) return
+  await closeYear(y.year!)
+  ElMessage.success(`${y.year} 年已年度结转`)
+  await Promise.all([load(), loadYears()])
+}
+
+async function onRollbackYear(y: YearClosingView) {
+  const ok = await ElMessageBox.confirm(
+    `反年结会删除 ${y.year} 的年结凭证 ${y.voucherNo || ''}（逻辑删除，库里留痕），4103 本年利润恢复、4104 未分配利润归零，之后可重新年结。`,
+    '确认反年结', { type: 'warning' }
+  ).then(() => true).catch(() => false)
+  if (!ok) return
+  await rollbackYear(y.year!)
+  ElMessage.success(`${y.year} 年已反年结`)
+  await Promise.all([load(), loadYears()])
 }
 
 async function onClose(row: FinPeriod) {
@@ -178,10 +280,38 @@ async function onReopen(row: FinPeriod) {
   load()
 }
 
-onMounted(() => load())
+onMounted(() => {
+  load()
+  loadYears()
+})
 </script>
 
 <style scoped>
+.year-card { margin-bottom: 12px; }
+.card-head { display: flex; align-items: baseline; gap: 10px; }
+.card-title { font-weight: 600; font-size: 15px; }
+.card-sub { color: #909399; font-size: 12px; }
+.card-head .el-button { margin-left: auto; }
+.year-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.year-item { border: 1px solid var(--el-border-color-light); border-radius: 8px; padding: 12px 14px; }
+.year-item.posted { border-color: var(--el-color-success-light-5); background: var(--el-color-success-light-9); }
+.year-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.year-no { font-weight: 600; font-size: 16px; }
+.year-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #606266; margin-bottom: 8px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.dot.on { background: var(--el-color-success); }
+.dot.off { background: var(--el-border-color); }
+.meta-label + .dot { margin-left: 8px; }
+.year-amount { display: flex; align-items: baseline; gap: 8px; margin-bottom: 6px; }
+.amt-label { font-size: 12px; color: #909399; }
+.amt { font-weight: 600; font-size: 15px; }
+.amt.loss { color: var(--el-color-danger); }
+.vno { font-size: 12px; color: #909399; }
+.year-block { font-size: 12px; color: #909399; line-height: 1.5; margin-bottom: 8px; }
+.year-actions { display: flex; gap: 8px; }
+.year-empty { color: #c0c4cc; font-size: 13px; padding: 8px 0; }
+.year-tip { margin-top: 12px; font-size: 12px; color: #909399; line-height: 1.7; }
+.period-card { margin-top: 0; }
 .tip { margin-bottom: 12px; }
 .tip-sub { margin-top: 6px; line-height: 1.6; }
 .toolbar { display: flex; align-items: center; margin-bottom: 12px; }

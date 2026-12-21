@@ -72,6 +72,22 @@ public class FinPeriodService {
         return row;
     }
 
+    /**
+     * 逆向守卫：期间所属年度已做年度结转则拒绝该动作。
+     * <p>年结凭证的金额是「4103 在该年度末的时点余额」的快照；一旦该年度还能改账（反关账）或
+     * 还能重算损益（反结转损益），这个快照就静默失效了。所以逆向链路必须是
+     * 反年结 → 反结转损益 → 反关账（见 docs/year-closing-design.md §2.7）。
+     * <p>刻意直接查凭证表而不注入 YearClosingService——YearClosingService 已依赖本服务，
+     * 反向注入就是构造环（AGENTS.md 坑 29）。
+     */
+    void requireYearNotClosed(String period, String action) {
+        int year = Integer.parseInt(period.substring(0, 4));
+        if (voucherMapper.countYearClosing(year) > 0) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    year + " 已年度结转，请先反年结 " + year + " 再" + action);
+        }
+    }
+
     public static String periodOf(LocalDate date) {
         return (date == null ? LocalDate.now() : date).format(PERIOD_FMT);
     }
@@ -201,6 +217,8 @@ public class FinPeriodService {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
                     "只能反关最近一个已关期间（当前为 " + latestClosed + "），更早期间请依次反关");
         }
+        // 逆向守卫：该年度已年度结转则必须先反年结——反关后改账会让 4103 时点余额与年结凭证金额脱节
+        requireYearNotClosed(period, "反关账");
         LocalDateTime now = LocalDateTime.now();
         Long uid = currentUserId();
         row.setStatus("OPEN");

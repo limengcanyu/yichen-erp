@@ -6,6 +6,8 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
+import java.util.List;
+
 @Mapper
 public interface FinVoucherMapper extends BaseMapper<FinVoucher> {
 
@@ -19,4 +21,23 @@ public interface FinVoucherMapper extends BaseMapper<FinVoucher> {
     @Select("SELECT doc_no FROM fin_voucher WHERE doc_no LIKE #{prefix} || '%' "
             + "ORDER BY doc_no DESC LIMIT 1")
     String selectMaxDocNoIncludeDeleted(@Param("prefix") String prefix);
+
+    /**
+     * 「有过凭证的年度」倒序列表。
+     * <p>年度列表 = 近 3 年 ∪ 本集合 ∪ 已年结年度，与 FinPeriodService.list() 的并集策略同构。
+     * <p>自定义 @Select 不手写 tenant_id——租户拦截器会自动补，手写一遍会变成两个条件。
+     */
+    @Select("SELECT DISTINCT EXTRACT(YEAR FROM voucher_date)::int AS year FROM fin_voucher "
+            + "WHERE deleted = FALSE AND voucher_date IS NOT NULL")
+    List<Integer> selectVoucherYears();
+
+    /**
+     * 某年度是否已有年结凭证（biz_type 字面量与 FinanceService.BIZ_TYPE_YEAR_CLOSING 一致）。
+     * <p>做成 mapper 方法而不是调 YearClosingService：FinPeriodService / ProfitTransferService 都要用它做
+     * 逆向守卫，反过来注入 YearClosingService 就是构造环（AGENTS.md 坑 29）。
+     * <p>deleted 条件必须手写——自定义 @Select 不会被 @TableLogic 追加；tenant_id 由拦截器自动补。
+     */
+    @Select("SELECT COUNT(1) FROM fin_voucher "
+            + "WHERE biz_type = 'YEAR_CLOSING' AND biz_id = #{year} AND deleted = FALSE")
+    int countYearClosing(@Param("year") long year);
 }

@@ -57,10 +57,20 @@ public class FinanceService {
     public static final String BIZ_TYPE_OPENING = "OPENING";
 
     /**
-     * 关账豁免白名单：只有这两类凭证允许写进已关账期间。
-     * 用常量集合而不是 if 套 if——第三个例外出现时只改这一处。
+     * 年度结转的凭证类型：年末把 4103 本年利润转到 4104 未分配利润。
+     * <p>凭证日期恒为 {year}-12-31，而那个月必然已经关账（年结前置就是「12 月已关账」），
+     * 所以它同样必须在关账豁免白名单里（见 docs/year-closing-design.md §2.6）。
+     * <p>biz_id = 年份数字（如 2026）——不建年度表，靠 uk_fin_voucher_biz 保证一年一张；
+     * 不学 OPENING 用 0 当哨兵，年结是「每年一张」，全用 0 第二年就撞索引。
      */
-    private static final Set<String> PERIOD_CLOSED_EXEMPT = Set.of(BIZ_TYPE_PERIOD_CLOSING, BIZ_TYPE_OPENING);
+    public static final String BIZ_TYPE_YEAR_CLOSING = "YEAR_CLOSING";
+
+    /**
+     * 关账豁免白名单：只有这三类凭证允许写进已关账期间。
+     * 用常量集合而不是 if 套 if——第四个例外出现时只改这一处。
+     */
+    private static final Set<String> PERIOD_CLOSED_EXEMPT =
+            Set.of(BIZ_TYPE_PERIOD_CLOSING, BIZ_TYPE_OPENING, BIZ_TYPE_YEAR_CLOSING);
 
     /** in 查询分片大小（PG 参数上限 + 租户拦截器同时拼条件，按 500 分片是既有做法） */
     private static final int IN_CHUNK = 500;

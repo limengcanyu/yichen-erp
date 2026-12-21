@@ -330,3 +330,36 @@ export function transferProfit(period: string) {
 export function rollbackClosing(period: string) {
   return request.post(`/v1/finance/periods/${period}/closing/rollback`)
 }
+
+// ---------------- 年度结转（M35-B） ----------------
+
+export interface YearClosingView {
+  year?: number
+  /** 该年度 12 月是否已关账 */
+  decemberClosed?: boolean
+  /** 该年度 12 月是否已结转损益 */
+  decemberTransferred?: boolean
+  /** 4103 本年利润在该年度末的时点余额（正=盈利，负=亏损；已年结时为当前余额） */
+  yearProfit?: number
+  closable?: boolean
+  /** 不可年结的原因（后端拼好的文案，前端直接显示） */
+  blockedReason?: string
+  /** NONE 未年结 / POSTED 已年结 */
+  status?: string
+  voucherNo?: string
+  voucherDate?: string
+  amount?: number
+  lineCount?: number
+}
+
+export function listYears(): Promise<YearClosingView[]> {
+  return request.get('/v1/finance/years') as unknown as Promise<YearClosingView[]>
+}
+
+export function closeYear(year: number) {
+  return request.post(`/v1/finance/years/${year}/closing`)
+}
+
+export function rollbackYear(year: number) {
+  return request.post(`/v1/finance/years/${year}/closing/rollback`)
+}

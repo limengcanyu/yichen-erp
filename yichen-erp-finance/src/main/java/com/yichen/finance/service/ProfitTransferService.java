@@ -148,6 +148,12 @@ public class ProfitTransferService {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
                     "只能反结转最近一个已结转期间（当前为 " + latest + "），更早期间请依次反结转");
         }
+        // 逆向守卫：该年度已年度结转则必须先反年结——重算损益会让 4103 时点余额与年结凭证金额脱节
+        int year = Integer.parseInt(period.substring(0, 4));
+        if (voucherMapper.countYearClosing(year) > 0) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    year + " 已年度结转，请先反年结 " + year + " 再反结转损益");
+        }
         // 逻辑删除而非置 VOID：见类注释第 3 条
         lineMapper.delete(new LambdaQueryWrapper<FinVoucherLine>()
                 .eq(FinVoucherLine::getVoucherId, voucher.getId()));
