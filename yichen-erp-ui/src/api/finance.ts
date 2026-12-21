@@ -363,3 +363,43 @@ export function closeYear(year: number) {
 export function rollbackYear(year: number) {
   return request.post(`/v1/finance/years/${year}/closing/rollback`)
 }
+
+// ---------------- 现金流量表（M36，直接法） ----------------
+
+export interface CashFlowRow {
+  item?: string
+  /** 本期净额：流入为正、流出为负 */
+  amount?: number
+}
+
+export interface CashFlowSection {
+  /** OPERATING / INVESTING / FINANCING */
+  category?: string
+  categoryName?: string
+  rows?: CashFlowRow[]
+  net?: number
+}
+
+export interface CashFlowUnmapped {
+  subjectCode?: string
+  subjectName?: string
+  amount?: number
+}
+
+export interface CashFlowView {
+  from?: string
+  to?: string
+  sections?: CashFlowSection[]
+  /** 现金及现金等价物净增加额（含未归类部分） */
+  netIncrease?: number
+  openingCash?: number
+  closingCash?: number
+  diff?: number
+  balanced?: boolean
+  /** 有现金流但科目未配归类的（金额已计入净增加额，但没进任何项目） */
+  unmapped?: CashFlowUnmapped[]
+}
+
+export function cashFlow(params: { from: string; to?: string }): Promise<CashFlowView> {
+  return request.get('/v1/finance/reports/cash-flow', { params }) as unknown as Promise<CashFlowView>
+}

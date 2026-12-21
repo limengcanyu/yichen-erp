@@ -3,12 +3,14 @@ package com.yichen.finance.controller;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.yichen.common.Result;
 import com.yichen.finance.dto.BalanceSheetView;
+import com.yichen.finance.dto.CashFlowView;
 import com.yichen.finance.dto.OpeningBalanceRequest;
 import com.yichen.finance.dto.OpeningBalanceView;
 import com.yichen.finance.dto.SubjectBalanceRow;
 import com.yichen.finance.dto.VoucherDetailResponse;
 import com.yichen.finance.entity.FinVoucher;
 import com.yichen.finance.service.BalanceSheetService;
+import com.yichen.finance.service.CashFlowService;
 import com.yichen.finance.service.FinanceService;
 import com.yichen.finance.service.OpeningBalanceService;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +33,7 @@ public class FinanceController {
     private final FinanceService financeService;
     private final OpeningBalanceService openingBalanceService;
     private final BalanceSheetService balanceSheetService;
+    private final CashFlowService cashFlowService;
 
     @GetMapping("/vouchers")
     @PreAuthorize("hasAuthority('fin:voucher')")
@@ -69,6 +72,17 @@ public class FinanceController {
     public Result<BalanceSheetView> balanceSheet(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
         return Result.ok(balanceSheetService.build(date));
+    }
+
+    /** 现金流量表（M36，直接法）：三节 + 净增加额 + 期初期末现金，from 必填 */
+    @GetMapping("/reports/cash-flow")
+    @PreAuthorize("hasAuthority('fin:report')")
+    public Result<CashFlowView> cashFlow(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        // from 不设 required：缺参时由 Service 给出「请指定报表起始日 from」，
+        // 而不是被 Spring 抛 MissingServletRequestParameterException 兜成系统内部错误
+        return Result.ok(cashFlowService.report(from, to));
     }
 
     // ---------------------------------------------------------------- 期初余额（M34）
