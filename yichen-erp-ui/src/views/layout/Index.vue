@@ -382,6 +382,7 @@ const menus: MenuNode[] = [
       { path: '/finance/receivables', title: '应收账款', permission: 'fin:receivable', keywords: 'yszk receivable ar' },
       { path: '/finance/payables', title: '应付账款', permission: 'fin:payable', keywords: 'yfzk payable ap' },
       { path: '/finance/balance', title: '科目余额表', permission: 'fin:report', keywords: 'kmyeb balance' },
+      { path: '/finance/balance-sheet', title: '资产负债表', permission: 'fin:report', keywords: 'zcfzb balance sheet' },
       { path: '/finance/profit', title: '经营利润表', permission: 'fin:report', keywords: 'jylrb profit' },
       { path: '/finance/invoices', title: '发票管理', permission: 'fin:invoice', keywords: 'fpgl invoice' },
       { path: '/finance/periods', title: '会计期间', permission: 'fin:period', keywords: 'kjqj period 关账 反关账 close' },

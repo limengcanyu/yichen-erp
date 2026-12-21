@@ -163,6 +163,45 @@ export function profitReport(params: { from?: string; to?: string }) {
   return request.get('/v1/finance/reports/profit', { params })
 }
 
+// ---------------- 资产负债表（M35-A） ----------------
+
+export interface BalanceSheetRow {
+  section?: 'ASSET' | 'LIABILITY' | 'EQUITY'
+  level?: number
+  name?: string
+  /** 明细行由哪些科目组成，如 "1001,1002" */
+  codes?: string
+  endAmount?: number
+  beginAmount?: number
+  summary?: boolean
+  total?: boolean
+}
+
+export interface BalanceUnmappedRow {
+  code?: string
+  name?: string
+  category?: string
+  endAmount?: number
+  beginAmount?: number
+}
+
+export interface BalanceSheetView {
+  date?: string
+  beginDate?: string
+  rows?: BalanceSheetRow[]
+  unmapped?: BalanceUnmappedRow[]
+  totalAssets?: number
+  totalLiabilities?: number
+  totalEquity?: number
+  totalLiabEquity?: number
+  diff?: number
+  balanced?: boolean
+}
+
+export function balanceSheet(params: { date?: string }) {
+  return request.get('/v1/finance/reports/balance-sheet', { params })
+}
+
 // ---------------- 发票管理 ----------------
 
 /** 发票明细行（M12-K-B）：进项按入库行开票时生成 */

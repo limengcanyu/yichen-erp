@@ -980,3 +980,24 @@ WHERE app_key = 'ak_0145c8c5b5b08aec00ed413a';
 **浏览器回归**（Playwright + Edge，0 `pageerror` / `console.error` / 0 错误提示）：期初页摘要 4 项 + 41 张凭证警示 + 3 行明细 → 点「重建期初」回填 3 行、合计条「借贷平衡，可以保存」、期初日期提示「2026-11-30（期间首日 - 1 天）」→ 取消回只读态 → `/finance/balance` 表头 7 列、三科目数值与验收表一致。**回归修掉两处**：① 侧边菜单没有「期初余额」——菜单是 `layout/Index.vue` 里硬编码的 `menus` 数组，不是从 `sys_permission` 生成，只加路由等于「能进但看不见」，已补菜单项并写进 AGENTS.md 坑；② 脚本首轮把余额表路由写成 `/finance/reports/subject-balance`（实际是 `/finance/balance`）导致空表。截图 `docs/images/m34-opening-saved.png`、`m34-opening-edit.png`、`m34-subject-balance.png`。
 
 **没做**：期初库存数量 / 批次（走库存期初单，与财务期初解耦）、期初往来账龄明细、会计年度与年结、完整科目表体系（多级科目、辅助核算）、多账套 / 多币种、期初录入审批流、期初「清空」入口（只能重建）。
+
+## M35-A 资产负债表（V45，2026-12-21）
+
+**范围**：ERP 单侧，MES 零改动。`GET /api/v1/finance/reports/balance-sheet?date=`（权限复用 `fin:report`），两列（期末 / 年初）+ 11 行 + `unmapped[]` + 平衡校验。设计见 `docs/balance-sheet-design.md`。
+
+**改动 13 个文件**：V45 迁移（补 `4001`/`4104` 两个权益科目）；后端新增 `BalanceSheetRow` / `BalanceSheetView` / `BalanceSheetService`，`FinanceController` 加一个接口（+11 行）；测试 `BalanceSheetTest` 8 例；前端 `api/finance.ts`（+39 行）、`BalanceSheet.vue`（新增）、`router/index.ts` +1 行、`layout/Index.vue` +1 行（菜单）；文档 + 2 张截图。
+
+**三条实现口径**（决定它能不能长期用）：
+1. **数据来源复用 `FinanceService.subjectBalance(null, asOf)`**，年初列再调一次取上一年 12-31 —— 不新建取数 SQL、不建 FSV 模板表、不落快照。期初/方向/不分片 join 的口径全部继承 M34，报表和余额表永远同源。
+2. **合计行按「整类科目求和」而不是「明细行相加」**：明细相加会让「新增科目忘配行」变成静默少算，报表却仍然显示「平」。额外回 `unmapped[]`（有余额但没配行）在页面上当 warning 提示。
+3. **未结转的损益并入「本年利润」行**：已结转时损益净额为 0 不重复、反结转后 4103 归 0 仍正确、部分结转也正确。
+
+**测试**：`BalanceSheetTest` 8 例一次全绿（24.19s）——空账套结构完整全 0 / 期初+业务恒等式 / 未结转损益并入 / 结转后不重复（仍 1000 不是 2000）/ 年初列只含上年度 / 资产贷方余额显示负数 / 0 余额行仍返回 / VOID 不计入。全量口径升到 **40 个测试类 265 例**。
+
+**真机验收（报表日 2026-12-31）**：`balanced=true`、`diff=0`、资产 90320.5287（货币资金 20000 / 应收 9560 / 存货 60760.5287）= 负债 89505.3 + 权益 815.2287、`unmapped=[]`、年初列全 0（账套 2026 启用）。另验 2026-11-30（期初日）= 资产 28000 / 负债 28000 / 权益 0，省略 `date` 取今天且与 12-31 同值。
+
+**浏览器回归**（Playwright + Edge headless，`e2e/m35-check.mjs`）：两栏标题、平衡标签「借贷平衡」、期间提示、左 4 行右 7 行数字逐项对上接口、切日期到 11-30 → 资产合计 `¥ 28,000.00`、0 错误提示 / 0 console 错。截图 `docs/images/m35-balance-sheet.png`、`m35-balance-sheet-asof.png`。本次**没有**再犯 M34 那个「只加路由忘了加菜单」的错——菜单项和路由同批改。
+
+**环境侧排障**：本轮开始时 Docker 内存仅剩 ≈24MB，根因不只是容器多——还挂着两个**孤儿 surefire JVM**（`pid 22297`、`78238`，父进程 1，都是本项目的 `surefirebooter`）。`kill -9` 后 free pages 从 6156 回到 344661（≈1.4GB）。**以后跑批量测试前先 `ps aux | grep "[s]urefire"`**，之前 M32/M33/M34 那些「环境问题」有相当部分来自这里。
+
+**没做**：FSV 报表模板配置化、现金流量表、所有者权益变动表、任意两期对比、应收/应付贷方余额重分类、外币折算、合并报表、报表导出 Excel/CSV、报表快照落库。**下一步建议 M35-B（会计年度 + 年末「本年利润 → 未分配利润」）**，但需要先有会计年度概念，用户尚未确认开工。

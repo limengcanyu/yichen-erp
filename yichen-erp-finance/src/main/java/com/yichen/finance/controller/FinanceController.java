@@ -2,11 +2,13 @@ package com.yichen.finance.controller;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.yichen.common.Result;
+import com.yichen.finance.dto.BalanceSheetView;
 import com.yichen.finance.dto.OpeningBalanceRequest;
 import com.yichen.finance.dto.OpeningBalanceView;
 import com.yichen.finance.dto.SubjectBalanceRow;
 import com.yichen.finance.dto.VoucherDetailResponse;
 import com.yichen.finance.entity.FinVoucher;
+import com.yichen.finance.service.BalanceSheetService;
 import com.yichen.finance.service.FinanceService;
 import com.yichen.finance.service.OpeningBalanceService;
 import lombok.RequiredArgsConstructor;
@@ -28,6 +30,7 @@ public class FinanceController {
 
     private final FinanceService financeService;
     private final OpeningBalanceService openingBalanceService;
+    private final BalanceSheetService balanceSheetService;
 
     @GetMapping("/vouchers")
     @PreAuthorize("hasAuthority('fin:voucher')")
@@ -58,6 +61,14 @@ public class FinanceController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         return Result.ok(financeService.subjectBalance(from, to));
+    }
+
+    /** 资产负债表（M35-A）：期末 / 年初两列，资产 = 负债 + 所有者权益 */
+    @GetMapping("/reports/balance-sheet")
+    @PreAuthorize("hasAuthority('fin:report')")
+    public Result<BalanceSheetView> balanceSheet(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        return Result.ok(balanceSheetService.build(date));
     }
 
     // ---------------------------------------------------------------- 期初余额（M34）
