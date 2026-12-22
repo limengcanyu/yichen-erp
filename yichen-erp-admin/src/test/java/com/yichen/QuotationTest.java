@@ -158,6 +158,33 @@ class QuotationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("M49-B 可空字段清空生效：有效期改回长期、账期改回默认、备注清空都靠显式 set（坑 16）")
+    void updateCanClearNullableFields() {
+        SalesQuotation q = quotation(quotationReq(CUSTOMER, "2026-12-22", "2026-12-28",
+                line(MATERIAL, "1", "10", "0")));
+        QuotationRequest update = quotationReq(CUSTOMER, "2026-12-22", null, line(MATERIAL, "1", "10", "0"));
+        update.setPaymentDays(30);
+        update.setRemark("有值备注");
+        quotationService.update(q.getId(), update);
+        assertEquals("有值备注", jdbc.queryForObject(
+                "SELECT remark FROM sales_quotation WHERE id = ?", String.class, q.getId()));
+
+        // 三列全部改成「空」：updateById 会跳 null，只有 wrapper 显式 set 才能落地
+        QuotationRequest clear = quotationReq(CUSTOMER, "2026-12-22", null, line(MATERIAL, "1", "10", "0"));
+        clear.setPaymentDays(null);
+        clear.setRemark(null);
+        quotationService.update(q.getId(), clear);
+
+        assertNull(jdbc.queryForObject("SELECT valid_until FROM sales_quotation WHERE id = ?", LocalDate.class, q.getId()),
+                "有效期必须真的清成 NULL（长期有效），否则用户改了也看不出效果");
+        assertNull(jdbc.queryForObject("SELECT payment_days FROM sales_quotation WHERE id = ?", Integer.class, q.getId()),
+                "账期必须真的清成 NULL（回落客户账期）");
+        assertNull(jdbc.queryForObject("SELECT remark FROM sales_quotation WHERE id = ?", String.class, q.getId()),
+                "备注必须真的清空");
+        assertFalse(quotationService.detail(q.getId()).getQuotation().getExpired(), "清成长期有效后不得再判过期");
+    }
+
+    @Test
     @DisplayName("无审批规则时：submit → SUBMITTED，approve 直接落地 APPROVED 并记审批人")
     void approveWithoutRule() {
         SalesQuotation q = quotation(quotationReq(CUSTOMER, "2026-12-22", null, line(MATERIAL, "1", "10", "0")));

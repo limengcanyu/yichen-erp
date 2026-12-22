@@ -220,17 +220,11 @@ import { useUserStore } from '@/store/user'
 import { materialApi, type BaseData } from '@/api/base'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
 import { useListQuery } from '@/composables/useListQuery'
+import { TRANS_LABELS } from '@/utils/inventoryTrans'
 import {
   warehouseApi, listStocks, listWarnings, listTransactions, adjustStock, setSafetyQty,
   type InvStock, type InvTransaction
 } from '@/api/inventory'
-
-const TRANS_LABELS: Record<string, string> = {
-  PUR_IN: '采购入库', PUR_RET: '采购退货', SALE_OUT: '销售出库', SALE_RET: '销售退货',
-  OTHER_IN: '其他入库', OTHER_OUT: '其他出库',
-  CHECK_IN: '盘盈', CHECK_OUT: '盘亏', TRANSFER_IN: '调拨入库', TRANSFER_OUT: '调拨出库',
-  MES_IN: 'MES 完工入库', MES_OUT: 'MES 领料出库'
-}
 
 /** 质量结论：只对 MES 完工入库有意义，其它流水为空 */
 const QUALITY_TAGS: Record<string, { label: string; type: 'success' | 'warning' | 'danger' | 'info' }> = {

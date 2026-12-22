@@ -342,7 +342,11 @@ public class SalesDeliveryService {
             voucherReq.setRemark("销售出库自动记账：" + delivery.getDocNo());
             voucherReq.setLines(voucherLines);
             financeService.post(voucherReq);
-            // 应收账款：按收入金额生成，到期日 = 出库日 + 账期（M38）
+        }
+        // 应收账款：只有确认了收入才生成。
+        // 售价为 0 的出库（赠品、样品、零价补发）仍需结转成本，但 0 元应收会在账龄里长期挂零、
+        // 且 ensureReceivable 会以「金额无效」10001 把整单审核回滚（— 与坑 45「0 金额不要塞给下游」同源）
+        if (revenueTotal.signum() > 0) {
             ArapCreateRequest arReq = new ArapCreateRequest();
             arReq.setPartnerId(delivery.getCustomerId());
             arReq.setBizType("SALES_DELIVERY");

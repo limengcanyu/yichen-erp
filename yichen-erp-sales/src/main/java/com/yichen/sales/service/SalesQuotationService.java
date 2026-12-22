@@ -147,10 +147,14 @@ public class SalesQuotationService {
         BigDecimal total = saveItems(id, req.getItems(), quotation.getQuotationDate());
         quotation.setTotalAmount(total);
         quotationMapper.updateById(quotation);
-        // paymentDays 允许为空（NULL = 用客户账期），updateById 跳 null，必须显式 set（坑 16）
+        // 可空字段显式 set：清空语义靠这里落地（坑 16）。
+        // validUntil 从「有日期」改成「长期有效」、remark 从有值改成空，都靠 updateById 是改不动的，
+        // 所以这两列必须在 wrapper 里再写一遍。
         quotationMapper.update(null, new LambdaUpdateWrapper<SalesQuotation>()
                 .eq(SalesQuotation::getId, id)
-                .set(SalesQuotation::getPaymentDays, req.getPaymentDays()));
+                .set(SalesQuotation::getValidUntil, req.getValidUntil())
+                .set(SalesQuotation::getPaymentDays, req.getPaymentDays())
+                .set(SalesQuotation::getRemark, req.getRemark()));
         return detail(id);
     }
 

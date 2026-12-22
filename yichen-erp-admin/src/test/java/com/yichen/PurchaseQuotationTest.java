@@ -189,14 +189,18 @@ class PurchaseQuotationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("可空字段清空：valid_until 与 payment_days 从有值改成 NULL 必须生效（坑 16）")
+    @DisplayName("可空字段清空：valid_until / payment_days / 来源请购 / remark 从有值改成 NULL 必须生效（坑 16）")
     void nullableFieldsCleared() {
         PurchaseQuotationRequest req = quotationReq(SUPPLIER, "2026-12-22", "2027-01-31",
                 line(MATERIAL, "1", "10", "0", null));
         req.setPaymentDays(30);
+        req.setSourceRequisitionId(990101L);
+        req.setSourceRequisitionNo("PR-CLEAR-001");
+        req.setRemark("有值备注");
         PurchaseQuotation q = quotation(req);
         assertEquals(LocalDate.of(2027, 1, 31), q.getValidUntil());
         assertEquals(30, q.getPaymentDays());
+        assertEquals("PR-CLEAR-001", q.getSourceRequisitionNo());
 
         PurchaseQuotationRequest cleared = quotationReq(SUPPLIER, "2026-12-22", null,
                 line(MATERIAL, "1", "10", "0", null));
@@ -206,6 +210,9 @@ class PurchaseQuotationTest extends PostgresIntegrationTest {
         PurchaseQuotation reloaded = quotationService.detail(q.getId()).getQuotation();
         assertNull(reloaded.getValidUntil(), "有效期必须能被清空（updateById 跳 null，靠显式 set 兜底）");
         assertNull(reloaded.getPaymentDays(), "账期必须能被清空");
+        assertNull(reloaded.getSourceRequisitionId(), "来源请购 id 必须能被清掉");
+        assertNull(reloaded.getSourceRequisitionNo(), "来源请购号必须能被清掉（它跟 id 是同一事实）");
+        assertNull(reloaded.getRemark(), "备注必须能被清空");
     }
 
     @Test

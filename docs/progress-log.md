@@ -1492,3 +1492,26 @@ M37 把核销做成了「流水 + 凭证同事务」，但只给了「加」没�
 **明确不做**：RFQ 两层结构（一张报价单 = 一个供应商）、税率/含税价（采购订单是不含税模型）、数量阶梯价与供应商协议价、MOQ/装箱率、部分转单、报价参与 MRP/在途、降本分析报表、打印 PDF/邮件、版本历史、过期自动通知/关闭、从 PO 复制报价、开放平台读写接口、供应商信用/黑名单校验。
 
 设计见 `docs/purchase-quotation-design.md`。
+
+## M49-B 收尾小修（2026-12-22）
+
+M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
+
+**① 可空字段清空在 `updateById` 下静默失效（坑 16 的两个新活标本）**
+- `SalesQuotationService.update`（M48）只对 `paymentDays` 显式 set，`validUntil` 从「有日期」改成「长期有效」、`remark` 从有值改成空，都改不动。
+- `PurchaseQuotationService.update`（M49）漏了 `sourceRequisitionId/No` 与 `remark`——「选了来源请购→清掉」「备注清空」同样无效。
+- 修法：两处都把全部可空列写进 `LambdaUpdateWrapper` 显式 set（M49 那条还顺带补了 `updatedTime/updatedBy`，坑 37）。
+- **判据**：写完 `entity.setXxx(req.getXxx())` 后要问一句「这个字段用户能不能改成空」；能，就必须再进 wrapper。
+
+**② 库存流水类型名两处各自维护，都缺 `COST_ADJ` 与六个状态转移（坑 39 同源）**
+- `views/inventory/Stock.vue`（`TRANS_LABELS`）与 `views/base/Batch.vue`（`TRANS`）各有一份 12 项映射，真机 `COST_ADJ` 6 笔、`QC_TO_UN` 14 笔、`UN_TO_QC` 12 笔、`QC_TO_BLOCK` 2 笔全部显示成原始码。
+- 修法：抽出 `src/utils/inventoryTrans.ts`（19 项全集 + `transLabel()` 兜底），两页改为引用。**同一张字典在两个页面各写一份，迟早各缺一半**——新增流水类型只改这一处。
+
+**③ 售价 0 的销售出库审核必失败（0 元应收）**
+- `SalesDeliveryService.markApproved` 把「生成应收」嵌在「有凭证分录」分支里；售价 0、成本 > 0 时成本分录照记，`arapService.ensureReceivable(amount=0)` 以 `10001 应收客户或金额无效` 抛错，**整单审核回滚**——赠品/样品/零价补发永远发不出去。
+- 修法：凭证照记（成本必须结转），应收**只在 `revenueTotal.signum() > 0` 时生成**。0 元应收既还不了款，也会让账龄表长期挂零（与坑 45「0 金额不要塞给下游」同源）。
+- 真机复验：`SO20261222-017`（2 × ¥0，成本 ¥9）→ `SD20261222-003` 审核通过 → `PZ20261222-007` 只有 `借 6401 18 / 贷 1405 18`，无 1122/6001，`fin_receivable` 0 行，库存照减 2。
+
+**测试**：`QuotationTest` 18→19 例（新增「可空字段清空生效」，同时锁 `validUntil`/`paymentDays`/`remark` 三个字段）、`PurchaseQuotationTest` 23 例（原用例扩到来源请购 + 备注四个字段）、新增 `ZeroPriceDeliveryTest` 2 例（0 售价 → 只有成本分录、无应收；正价 → 应收 + 两组分录不变）。三批 **44 例全绿**。累计 **54 类 / 477 例**。
+
+**浏览器回归**（`yichen-drama/e2e/m49b-check.mjs`，**11 项全 OK**）：库存流水抽屉显示「成本重估」、显示「非限制转质检/质检转非限制」、两处都不再出现原始码；采购报价单 `PQ20261222-004` 设 `2027-01-31` → 列表显示日期 → 清空 → 列表回「长期有效」且无残留。截图 `docs/images/m49b-trans-label.png`。

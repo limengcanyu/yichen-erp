@@ -284,12 +284,18 @@ public class PurchaseQuotationService {
         quotation.setTotalAmount(total);
         quotationMapper.updateById(quotation);
 
-        // 可空字段显式 set：清空语义靠这里落地（坑 16 / 设计 §5-⑪）
+        // 可空字段显式 set：清空语义靠这里落地（坑 16 / 设计 §5-⑪）。
+        // validUntil「有日期→长期有效」、paymentDays「有值→用供应商账期」、
+        // 来源请购「选了→清掉」、remark「有值→空」四种清空都必须走 wrapper，
+        // updateById 一律跳 null，静默不生效。
         LocalDateTime now = LocalDateTime.now();
         quotationMapper.update(null, new LambdaUpdateWrapper<PurchaseQuotation>()
                 .eq(PurchaseQuotation::getId, id)
                 .set(PurchaseQuotation::getValidUntil, req.getValidUntil())
                 .set(PurchaseQuotation::getPaymentDays, req.getPaymentDays())
+                .set(PurchaseQuotation::getSourceRequisitionId, req.getSourceRequisitionId())
+                .set(PurchaseQuotation::getSourceRequisitionNo, req.getSourceRequisitionNo())
+                .set(PurchaseQuotation::getRemark, req.getRemark())
                 .set(PurchaseQuotation::getUpdatedTime, now)
                 .set(PurchaseQuotation::getUpdatedBy, currentUserId()));
         return detail(id);
