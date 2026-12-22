@@ -81,22 +81,41 @@
       </template>
     </el-dialog>
 
-    <el-drawer v-model="historyVisible" :title="`核销记录 - ${current?.docNo}`" size="560px">
+    <el-drawer v-model="historyVisible" :title="`核销记录 - ${current?.docNo}`" size="830px">
       <el-table :data="history" border size="small">
-        <el-table-column prop="docNo" label="核销单号" min-width="140" />
-        <el-table-column prop="settleDate" label="日期" width="120" />
-        <el-table-column label="金额" width="120" align="right">
+        <el-table-column prop="docNo" label="核销单号" width="130" />
+        <el-table-column prop="settleDate" label="日期" width="105" />
+        <el-table-column label="金额" width="100" align="right">
           <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
         </el-table-column>
-        <el-table-column prop="method" label="方式" width="90" />
-        <el-table-column label="凭证号" min-width="150">
+        <el-table-column prop="method" label="方式" width="65" />
+        <el-table-column label="状态" width="85">
+          <template #default="{ row }">
+            <el-tag v-if="row.status === 'REVERSED'" type="info" size="small">已作废</el-tag>
+            <el-tag v-else type="success" size="small">正常</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="凭证号" width="130">
           <template #default="{ row }">
             <span v-if="row.voucherDocNo">{{ row.voucherDocNo }}</span>
             <el-tag v-else type="danger" size="small">未记账</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="remark" label="备注" min-width="140" />
+        <el-table-column label="红冲凭证" width="130">
+          <template #default="{ row }">
+            <span v-if="row.reversalDocNo">{{ row.reversalDocNo }}</span>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="操作" width="70">
+          <template #default="{ row }">
+            <el-button
+              v-if="hasPerm('fin:settle') && row.status !== 'REVERSED'"
+              link type="danger" @click="doReverse(row)">作废</el-button>
+          </template>
+        </el-table-column>
       </el-table>
+      <div class="hint">作废会生成一张红字冲销凭证（落在今天），并把该笔已核销金额退回本单；原凭证保持不动，不可撤销。</div>
     </el-drawer>
   </el-card>
 </template>
@@ -106,8 +125,9 @@ import { computed, h, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { supplierApi, type BaseData } from '@/api/base'
+import { money } from '@/utils/format'
 import {
-  listPayables, settlePayable, listSettlements, backfillSettlements,
+  listPayables, settlePayable, listSettlements, backfillSettlements, reverseSettlement,
   type ArapRecord, type BackfillResult, type Settlement
 } from '@/api/finance'
 
@@ -188,8 +208,28 @@ async function saveSettle() {
 
 async function openHistory(row: ArapRecord) {
   current.value = row
-  history.value = await listSettlements({ settleType: 'PAY', targetId: row.id! }) as any as Settlement[]
+  await reloadHistory()
   historyVisible.value = true
+}
+
+async function reloadHistory() {
+  history.value = await listSettlements({
+    settleType: 'PAY', targetId: current.value!.id!
+  }) as any as Settlement[]
+}
+
+/** 作废一笔核销：红冲凭证 + 回退已核销金额（不可撤销，二次确认） */
+async function doReverse(row: Settlement) {
+  try {
+    await ElMessageBox.confirm(
+      `作废核销单 ${row.docNo}（¥ ${money(row.amount)}）：系统会生成一张红字冲销凭证并把该笔已核销金额退回本单。此操作不可撤销。`,
+      '作废核销', { type: 'warning', confirmButtonText: '确认作废', cancelButtonText: '取消' })
+  } catch {
+    return
+  }
+  await reverseSettlement(row.id!)
+  ElMessage.success('已作废，红冲凭证已生成')
+  await Promise.all([reloadHistory(), load(pageNum.value)])
 }
 
 onMounted(async () => {
@@ -199,5 +239,6 @@ onMounted(async () => {
 
 <style scoped>
 .due { color: #f56c6c; font-weight: 600; }
-.hint { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; margin-top: 4px; }
+.hint { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; margin-top: 8px; }
+.muted { color: var(--el-text-color-placeholder); }
 </style>

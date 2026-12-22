@@ -31,4 +31,16 @@ public class FinSettlement extends BaseEntity {
     /** 展示字段：凭证状态 POSTED / VOID（未记账为 null），不落库 */
     @TableField(exist = false)
     private String voucherStatus;
+
+    /**
+     * 展示字段：红冲凭证号（未作废为 null），不落库。
+     * <p>靠 biz_type = SETTLE_REVERSAL + biz_id = 本行 id 反查，不加列（见 docs/settlement-reversal-design.md §5-Q3）
+     */
+    @TableField(exist = false)
+    private String reversalDocNo;
+
+    /** 状态常量：正常核销（V12 默认值） */
+    public static final String STATUS_NORMAL = "NORMAL";
+    /** 状态常量：已作废（已出红冲凭证、应收应付已回退） */
+    public static final String STATUS_REVERSED = "REVERSED";
 }

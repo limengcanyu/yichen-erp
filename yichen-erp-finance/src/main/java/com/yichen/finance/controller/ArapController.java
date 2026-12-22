@@ -69,6 +69,17 @@ public class ArapController {
     }
 
     /**
+     * 作废一笔核销：出红字冲销凭证 + 回退应收/应付已核销金额 + 核销记录置 REVERSED。
+     * <p>语义与口径见 docs/settlement-reversal-design.md：原核销凭证保持 POSTED 不动，另出反向凭证。
+     */
+    @PostMapping("/settlements/{id}/reverse")
+    @PreAuthorize("hasAuthority('fin:settle')")
+    public Result<Void> reverseSettlement(@PathVariable Long id) {
+        arapService.reverseSettlement(id);
+        return Result.ok();
+    }
+
+    /**
      * 历史核销补账：把「有核销流水、没有凭证」的老数据补上。
      * 幂等可重复调用；已关账期间会跳过并计数，需先反关账再重跑。
      */

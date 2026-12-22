@@ -120,10 +120,14 @@ export interface Settlement {
   settleDate?: string
   method?: string
   remark?: string
+  /** NORMAL / REVERSED（作废后置 REVERSED，行仍保留） */
+  status?: string
   /** 对应凭证号（未记账为 null） */
   voucherDocNo?: string
   /** 凭证状态 POSTED / VOID（未记账为 null） */
   voucherStatus?: string
+  /** 红冲凭证号（未作废为 null） */
+  reversalDocNo?: string
 }
 
 export interface BackfillResult {
@@ -175,6 +179,11 @@ export function backfillSettlements() {
 
 export function listSettlements(params: { settleType: string; targetId: number }) {
   return request.get('/v1/finance/settlements', { params })
+}
+
+/** 作废一笔核销：出红冲凭证 + 回退应收/应付已核销金额（M45） */
+export function reverseSettlement(id: number) {
+  return request.post(`/v1/finance/settlements/${id}/reverse`)
 }
 
 export function profitReport(params: { from?: string; to?: string }) {

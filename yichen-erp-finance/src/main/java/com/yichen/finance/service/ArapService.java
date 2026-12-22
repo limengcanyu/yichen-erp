@@ -55,6 +55,12 @@ public class ArapService {
     /** 收款 / 付款凭证类型：方向是报表与审计的第一分类位，特意分成两个值 */
     public static final String BIZ_TYPE_RECEIPT = "RECEIPT";
     public static final String BIZ_TYPE_PAYMENT = "PAYMENT";
+    /**
+     * 核销冲销凭证：作废一笔核销时出的红字反向凭证，bizId = 核销单 id。
+     * <p>不与 RECEIPT/PAYMENT 混用同一个 bizType，否则「一正一反」查询时分不清谁冲谁
+     * （见 docs/settlement-reversal-design.md §5-Q6）
+     */
+    public static final String BIZ_TYPE_SETTLE_REVERSAL = "SETTLE_REVERSAL";
 
     private final FinReceivableMapper receivableMapper;
     private final FinPayableMapper payableMapper;
@@ -287,6 +293,126 @@ public class ArapService {
         postVoucherForSettlement(record, docNo, cashSubject);
     }
 
+    /**
+     * 作废一笔核销：红冲凭证 + 回退应收应付 + 状态置 REVERSED，三者同一事务。
+     * <p>三条硬约束见 docs/settlement-reversal-design.md §5：
+     * ① <b>不 void 原凭证</b>，另出反向凭证——原核销常落在已关账月份，void 要求原日期期间开放，物理上冲不了；
+     * 且 void 会让凭证从账页消失，不符合留痕规范。
+     * ② <b>红冲日期取今天</b>，与原核销日期无关（红冲是「今天记一笔反向分录」，不是撤销历史）。
+     * ③ 三个写操作同事务，任一失败整笔回滚——不允许「凭证红冲了、应收还显示已核销」。
+     */
+    @Transactional
+    public void reverseSettlement(Long id) {
+        FinSettlement s = settlementMapper.selectById(id);
+        if (s == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "核销记录不存在");
+        }
+        if (!FinSettlement.STATUS_NORMAL.equals(s.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "该核销已作废，请勿重复操作");
+        }
+        BigDecimal amount = s.getAmount() == null ? BigDecimal.ZERO : s.getAmount();
+        if (amount.signum() <= 0) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "核销金额不大于 0，无需作废");
+        }
+        boolean receive = "RECEIVE".equals(s.getSettleType());
+
+        // 原凭证必须仍为 POSTED：已被手工冲销的凭证在账簿里已经消失，再回退应收就是双重否定
+        FinVoucher origin = voucherMapper.selectOne(new LambdaQueryWrapper<FinVoucher>()
+                .eq(FinVoucher::getBizType, receive ? BIZ_TYPE_RECEIPT : BIZ_TYPE_PAYMENT)
+                .eq(FinVoucher::getBizId, s.getId())
+                .last("LIMIT 1"));
+        if (origin == null || !"POSTED".equals(origin.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "原核销凭证已冲销或未记账，无法作废该核销");
+        }
+
+        String targetDocNo = revertTarget(s, amount, receive);
+
+        // 红冲凭证：科目与原凭证完全对称，结算科目取原核销的 method（不能用当天默认）
+        postReversalVoucher(s, amount, receive, targetDocNo, origin.getDocNo());
+
+        // 状态最后置：前面任一步失败都会整笔回滚，状态仍是 NORMAL
+        s.setStatus(FinSettlement.STATUS_REVERSED);
+        requireUpdated(settlementMapper.updateById(s), "核销记录");
+    }
+
+    /** 回退应收/应付的已核销金额与状态，返回被核销单号 */
+    private String revertTarget(FinSettlement s, BigDecimal amount, boolean receive) {
+        if (receive) {
+            FinReceivable ar = receivableMapper.selectById(s.getTargetId());
+            if (ar == null) {
+                throw new BusinessException(ErrorCode.NOT_FOUND, "应收单不存在");
+            }
+            ar.setSettledAmount(reverted(ar.getSettledAmount(), amount, ar.getDocNo()));
+            ar.setStatus(revertedStatus(ar.getSettledAmount(), ar.getAmount()));
+            requireUpdated(receivableMapper.updateById(ar), "应收单");
+            return ar.getDocNo();
+        }
+        FinPayable ap = payableMapper.selectById(s.getTargetId());
+        if (ap == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "应付单不存在");
+        }
+        ap.setSettledAmount(reverted(ap.getSettledAmount(), amount, ap.getDocNo()));
+        ap.setStatus(revertedStatus(ap.getSettledAmount(), ap.getAmount()));
+        requireUpdated(payableMapper.updateById(ap), "应付单");
+        return ap.getDocNo();
+    }
+
+    /** 回退后的已核销金额；不允许打成负数（现状下不会发生，防御性校验，见 §9-Q12） */
+    private BigDecimal reverted(BigDecimal settled, BigDecimal amount, String docNo) {
+        BigDecimal base = settled == null ? BigDecimal.ZERO : settled;
+        BigDecimal result = base.subtract(amount);
+        if (result.signum() < 0) {
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR,
+                    "回退后已核销金额为负（" + docNo + "），请检查数据一致性");
+        }
+        return result;
+    }
+
+    /** 回退后的单据状态：0 → OPEN、满额 → SETTLED、其余 PARTIAL */
+    private String revertedStatus(BigDecimal settled, BigDecimal total) {
+        BigDecimal s = settled == null ? BigDecimal.ZERO : settled;
+        BigDecimal t = total == null ? BigDecimal.ZERO : total;
+        if (s.signum() == 0) {
+            return "OPEN";
+        }
+        return s.compareTo(t) >= 0 ? "SETTLED" : "PARTIAL";
+    }
+
+    /** 乐观锁：updateById 更新 0 行**不抛异常**，必须自己检查（见 §9-Q8） */
+    private void requireUpdated(int rows, String label) {
+        if (rows == 0) {
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR, label + "已被他人修改，请刷新重试");
+        }
+    }
+
+    /** 红冲凭证：借贷与原核销凭证完全反向，日期取今天 */
+    private void postReversalVoucher(FinSettlement s, BigDecimal amount, boolean receive,
+                                     String targetDocNo, String originVoucherDocNo) {
+        String cashSubject = settleSubject(s.getMethod());
+        String summary = (receive ? "收款核销冲销 " : "付款核销冲销 ")
+                + (StringUtils.hasText(targetDocNo) ? targetDocNo : s.getDocNo());
+        VoucherPostRequest req = new VoucherPostRequest();
+        req.setBizType(BIZ_TYPE_SETTLE_REVERSAL);
+        req.setBizId(s.getId());
+        req.setBizNo(s.getDocNo());
+        // 红冲日期取今天：原核销日期所在期间可能已关账（与 M37 补账「取原核销日期」刻意相反）
+        req.setVoucherDate(LocalDate.now());
+        req.setRemark((receive ? "收款冲销 " : "付款冲销 ") + s.getDocNo()
+                + (StringUtils.hasText(targetDocNo) ? " ← " + targetDocNo : "")
+                + "，红冲原凭证 " + originVoucherDocNo);
+        req.setLines(receive
+                // 借 应收账款（冲掉原「贷 1122」）
+                ? List.of(voucherLine(summary, SUBJECT_AR, amount, null),
+                          // 贷 库存现金/银行存款（冲掉原「借 1001/1002」）
+                          voucherLine(summary, cashSubject, null, amount))
+                // 借 库存现金/银行存款（冲掉原「贷 1001/1002」）
+                : List.of(voucherLine(summary, cashSubject, amount, null),
+                          // 贷 应付账款（冲掉原「借 2202」）
+                          voucherLine(summary, SUBJECT_AP, null, amount)));
+        financeService.post(req);
+    }
+
     public List<FinSettlement> settlements(String settleType, Long targetId) {
         LambdaQueryWrapper<FinSettlement> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(settleType)) wrapper.eq(FinSettlement::getSettleType, settleType.toUpperCase());
@@ -416,7 +542,7 @@ public class ArapService {
         return map;
     }
 
-    /** 回填展示字段：一次查全部收付款凭证，不做 N+1 */
+    /** 回填展示字段：一次查全部收付款 + 核销冲销凭证，不做 N+1 */
     private void fillVoucherInfo(List<FinSettlement> rows) {
         if (rows.isEmpty()) {
             return;
@@ -424,7 +550,7 @@ public class ArapService {
         Set<Long> ids = rows.stream().map(FinSettlement::getId).collect(Collectors.toSet());
         Map<String, FinVoucher> byBiz = new HashMap<>();
         for (FinVoucher v : voucherMapper.selectList(new LambdaQueryWrapper<FinVoucher>()
-                .in(FinVoucher::getBizType, BIZ_TYPE_RECEIPT, BIZ_TYPE_PAYMENT)
+                .in(FinVoucher::getBizType, BIZ_TYPE_RECEIPT, BIZ_TYPE_PAYMENT, BIZ_TYPE_SETTLE_REVERSAL)
                 .in(FinVoucher::getBizId, ids))) {
             byBiz.put(v.getBizType() + ":" + v.getBizId(), v);
         }
@@ -434,6 +560,11 @@ public class ArapService {
             if (v != null) {
                 s.setVoucherDocNo(v.getDocNo());
                 s.setVoucherStatus(v.getStatus());
+            }
+            // 已作废的核销：把红冲凭证号也带出来，「一正一反」两列都看得到（见 §9-Q11）
+            FinVoucher rv = byBiz.get(BIZ_TYPE_SETTLE_REVERSAL + ":" + s.getId());
+            if (rv != null) {
+                s.setReversalDocNo(rv.getDocNo());
             }
         }
     }
