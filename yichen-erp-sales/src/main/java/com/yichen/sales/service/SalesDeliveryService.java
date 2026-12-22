@@ -165,12 +165,11 @@ public class SalesDeliveryService {
             if (orderItem == null || !orderItem.getOrderId().equals(order.getId())) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "订单行不属于该销售订单");
             }
-            // 创建时按已审核出库量校验超发（草稿单不占额度，审核时再严格校验）
-            BigDecimal ordered = orderItem.getQuantity();
-            BigDecimal delivered = orderItem.getDeliveredQty() == null ? BigDecimal.ZERO : orderItem.getDeliveredQty();
-            if (ordered.subtract(delivered).compareTo(reqItem.getQuantity()) < 0) {
+            // 创建时按可发数量校验超发（草稿单不占额度，审核时再严格校验）
+            BigDecimal allowable = allowableToDeliver(orderItem);
+            if (allowable.compareTo(reqItem.getQuantity()) < 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR,
-                        "出库数量超过订单行未发数量（可发 " + ordered.subtract(delivered).toPlainString() + "）");
+                        "出库数量超过订单行可发数量（可发 " + allowable.toPlainString() + "）");
             }
 
             SalesDeliveryItem item = new SalesDeliveryItem();
@@ -266,21 +265,26 @@ public class SalesDeliveryService {
             if (orderItem == null) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "来源订单行不存在");
             }
-            BigDecimal ordered = orderItem.getQuantity();
-            BigDecimal delivered = orderItem.getDeliveredQty() == null ? BigDecimal.ZERO : orderItem.getDeliveredQty();
-            if (ordered.subtract(delivered).compareTo(item.getQuantity()) < 0) {
+            BigDecimal delivered = orderItem.getDeliveredQty() == null
+                    ? BigDecimal.ZERO : orderItem.getDeliveredQty();
+            BigDecimal allowable = allowableToDeliver(orderItem);
+            if (allowable.compareTo(item.getQuantity()) < 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR,
-                        "出库数量超过订单行未发数量（可发 " + ordered.subtract(delivered).toPlainString() + "）");
+                        "出库数量超过订单行可发数量（可发 " + allowable.toPlainString() + "）");
             }
             // 扣减库存（不足抛 30001，整个事务回滚）：指定批次只扣该批，未指定跨批 FIFO 分配
             com.yichen.inventory.dto.IssueResult issue = inventoryService.issue(item.getMaterialId(),
                     delivery.getWarehouseId(), item.getBatchNo(), item.getQuantity(),
                     "SALE_OUT", "SALES_DELIVERY", delivery.getId(), delivery.getDocNo());
             // 回写实际出库批次，便于事后追溯「这批货到底出的哪几批」
-            if (!issue.batchNos().equals(item.getBatchNo())) {
+            boolean batchChanged = !issue.batchNos().equals(item.getBatchNo());
+            if (batchChanged) {
                 item.setBatchNo(issue.batchNos());
-                deliveryItemMapper.updateById(item);
             }
+            // M44：回写该行实际出库成本——退货「按原出库成本回冲」的唯一可靠来源（设计 §5⑤、Q9）。
+            // 跨批出库时它是各批成本之和；行成本必须落库，否则事后只能按物料求和、拆不到行
+            item.setCostAmount(issue.getTotalCostAmount().setScale(4, java.math.RoundingMode.HALF_UP));
+            deliveryItemMapper.updateById(item);
             // 回写销售订单行已发数量
             orderItem.setDeliveredQty(delivered.add(item.getQuantity()));
             orderItemMapper.updateById(orderItem);
@@ -381,6 +385,24 @@ public class SalesDeliveryService {
             throw new BusinessException(ErrorCode.NOT_FOUND, "出库单不存在");
         }
         return delivery;
+    }
+
+    /**
+     * 可发数量（M44）：{@code 订单数量 − 已发数量 + 该订单行已退货数量}。
+     *
+     * <p>销售退货<b>不回减</b>{@code delivered_qty}（它是 M29 承诺达成率的唯一真值、也是 M24-A
+     * {@code open-items} 的取数依据，回减会追溯改写历史达成率并让退回的货重新变成 MRP 需求），
+     * 改为在这里认「已退数量」——退回的货因此可以补发（设计 §5③、Q6）。</p>
+     */
+    private BigDecimal allowableToDeliver(SalesOrderItem orderItem) {
+        BigDecimal ordered = orderItem.getQuantity() == null ? BigDecimal.ZERO : orderItem.getQuantity();
+        BigDecimal delivered = orderItem.getDeliveredQty() == null ? BigDecimal.ZERO : orderItem.getDeliveredQty();
+        BigDecimal returned = orderItem.getId() == null ? BigDecimal.ZERO
+                : deliveryItemMapper.sumReturnedByOrderItem(orderItem.getId());
+        if (returned == null) {
+            returned = BigDecimal.ZERO;
+        }
+        return ordered.subtract(delivered).add(returned);
     }
 
     /** 审批规则的金额门槛按明细金额合计（出库单头只有数量，与采购入库同口径） */

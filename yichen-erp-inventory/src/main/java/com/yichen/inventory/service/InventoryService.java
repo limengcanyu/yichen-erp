@@ -63,6 +63,17 @@ public class InventoryService {
     private final BatchService batchService;
 
     /**
+     * 某业务单据（出库方向）实际动到的批次与成本（M44 销售退货用）。
+     *
+     * <p>销售出库一次跨多批时，{@code sales_delivery_item.batch_no} 只是拼接串，
+     * 退货要把数量按比例摊回<b>原批次</b>，否则会造出一个不存在的批次号（设计 §5⑤-a）。
+     * 只读，不改任何台账。</p>
+     */
+    public List<com.yichen.inventory.dto.BatchOutflow> outboundBatches(String bizType, Long bizId, Long materialId) {
+        return transactionMapper.selectOutboundBatches(bizType, bizId, materialId);
+    }
+
+    /**
      * 入库：增加库存 + 重算移动加权成本 + 写流水（默认落非限制库存）
      */
     @Transactional

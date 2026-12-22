@@ -158,6 +158,46 @@ public class ArapService {
         return ap;
     }
 
+    /**
+     * 冲减应收（M44 销售退货）：把某一笔业务已生成的应收金额减掉，守卫「已核销 + 已开票」。
+     *
+     * <p>{@link #reducePayable} 的镜像，理由同它：冲原行而不是插负向应收，核销入口、账龄分档、
+     * status 三处都按正数金额写死，冲原行能让行数与口径都不动。</p>
+     *
+     * <p>可冲减额 = {@code amount − settled − invoiced}：已开票的要退得先红冲发票，
+     * 已核销的要退得先反核销（本系统没有反核销动作，所以直接拦住并点名）。</p>
+     *
+     * @return 实际冲减的应收行；没有应收行时返回 {@code null}（出库金额为 0 的单据不会有应收）
+     */
+    @Transactional
+    public FinReceivable reduceReceivable(String bizType, Long bizId, BigDecimal amount, String remark) {
+        if (amount == null || amount.signum() <= 0) return null;
+        FinReceivable ar = receivableMapper.selectOne(new LambdaQueryWrapper<FinReceivable>()
+                .eq(FinReceivable::getBizType, bizType)
+                .eq(FinReceivable::getBizId, bizId)
+                .last("LIMIT 1"));
+        if (ar == null) return null;
+        BigDecimal total = nz(ar.getAmount());
+        BigDecimal settled = nz(ar.getSettledAmount());
+        BigDecimal invoiced = nz(ar.getInvoicedAmount());
+        BigDecimal available = total.subtract(settled).subtract(invoiced);
+        if (amount.compareTo(available) > 0) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "该笔应收已核销 " + settled.stripTrailingZeros().toPlainString()
+                            + "、已开票 " + invoiced.stripTrailingZeros().toPlainString()
+                            + "，可冲减金额只剩 " + available.stripTrailingZeros().toPlainString()
+                            + "（需先红冲发票或反核销）");
+        }
+        BigDecimal newAmount = total.subtract(amount);
+        ar.setAmount(newAmount.setScale(4, RoundingMode.HALF_UP));
+        ar.setStatus(newAmount.subtract(settled).signum() <= 0
+                ? "SETTLED" : (settled.signum() > 0 ? "PARTIAL" : "OPEN"));
+        ar.setRemark(StringUtils.hasText(ar.getRemark())
+                ? ar.getRemark() + "；" + remark : remark);
+        receivableMapper.updateById(ar);
+        return ar;
+    }
+
     private static BigDecimal nz(BigDecimal v) {
         return v == null ? BigDecimal.ZERO : v;
     }

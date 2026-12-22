@@ -192,3 +192,110 @@ export function approveDelivery(id: number) {
 export function deleteDelivery(id: number) {
   return request.delete(`/v1/sales/deliveries/${id}`)
 }
+
+// ---------------- 销售退货单（M44） ----------------
+
+/** 明细行：售价（price/amount）与成本（unitCost/costAmount）是两个口径，前端不要混算 */
+export interface SalesReturnItem {
+  id?: number
+  returnId?: number
+  deliveryItemId?: number
+  deliveryId?: number
+  orderItemId?: number
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  deliveryDocNo?: string
+  batchNo?: string
+  quantity?: number
+  price?: number
+  amount?: number
+  unitCost?: number
+  costAmount?: number
+  /** 来源出库行退货前的出库量 / 已退量（快照） */
+  outboundQty?: number
+  returnedQty?: number
+  remark?: string
+}
+
+export interface SalesReturn {
+  id?: number
+  docNo?: string
+  deliveryId?: number
+  /** 来源销售出库单号（后端冗余，列表直接展示） */
+  deliveryDocNo?: string
+  customerId?: number
+  customerName?: string
+  warehouseId?: number
+  warehouseName?: string
+  returnDate?: string
+  /** QUALITY / WRONG_ITEM / OVER_DELIVERY / PRICE / OTHER */
+  returnReason?: string
+  totalQty?: number
+  /** 售价口径合计（冲应收/收入） */
+  totalAmount?: number
+  /** 成本口径合计（回冲 6401） */
+  totalCost?: number
+  status?: string
+  auditTime?: string
+  rejectReason?: string
+  remark?: string
+  items?: SalesReturnItem[]
+}
+
+/** 可退出库行：只回「出库单已审核 + 可退 > 0」的行，前端不自己算 */
+export interface SalesReturnableLine {
+  deliveryItemId: number
+  deliveryId: number
+  deliveryDocNo: string
+  customerId: number
+  warehouseId: number
+  orderItemId?: number
+  materialId: number
+  materialCode: string
+  materialName: string
+  batchNo?: string
+  outboundQty: number
+  returnedQty: number
+  returnableQty: number
+  price: number
+}
+
+export function listSalesReturns(params: {
+  pageNum: number; pageSize: number; keyword?: string; status?: string; customerId?: number
+}) {
+  return (request.get('/v1/sales/returns', { params }) as unknown) as Promise<{ records: SalesReturn[]; total: number }>
+}
+
+export function getSalesReturn(id: number) {
+  return request.get(`/v1/sales/returns/${id}`) as unknown as Promise<{ order: SalesReturn; items: SalesReturnItem[] }>
+}
+
+export function listSalesReturnableLines(deliveryId: number, keyword?: string) {
+  return request.get('/v1/sales/returns/returnable-lines', {
+    params: { deliveryId, keyword }
+  }) as unknown as Promise<SalesReturnableLine[]>
+}
+
+export function createSalesReturn(data: {
+  deliveryId: number; customerId?: number; warehouseId?: number; returnDate?: string
+  returnReason?: string; remark?: string; items: { deliveryItemId: number; quantity: number; remark?: string }[]
+}) {
+  return request.post('/v1/sales/returns', data)
+}
+
+export function approveSalesReturn(id: number) {
+  return request.post(`/v1/sales/returns/${id}/approve`)
+}
+
+export function rejectSalesReturn(id: number, comment?: string) {
+  return request.post(`/v1/sales/returns/${id}/reject`, { comment })
+}
+
+export function closeSalesReturn(id: number) {
+  return request.post(`/v1/sales/returns/${id}/close`)
+}
+
+export function deleteSalesReturn(id: number) {
+  return request.delete(`/v1/sales/returns/${id}`)
+}

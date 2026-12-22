@@ -27,6 +27,7 @@ public final class ApprovalSupport {
         AUDIT_PERMISSION.put(ApprovalBizType.PURCHASE_RETURN, "purchase:return:audit");
         AUDIT_PERMISSION.put(ApprovalBizType.SALES_ORDER, "sales:order:audit");
         AUDIT_PERMISSION.put(ApprovalBizType.SALES_DELIVERY, "sales:delivery:audit");
+        AUDIT_PERMISSION.put(ApprovalBizType.SALES_RETURN, "sales:return:audit");
         AUDIT_PERMISSION.put(ApprovalBizType.INV_CHECK, "inv:check:audit");
         AUDIT_PERMISSION.put(ApprovalBizType.INV_TRANSFER, "inv:transfer:audit");
         AUDIT_PERMISSION.put(ApprovalBizType.INV_STATUS_TRANSFER, "inv:status:audit");
@@ -37,6 +38,7 @@ public final class ApprovalSupport {
         BIZ_TYPE_NAME.put(ApprovalBizType.PURCHASE_RETURN, "采购退货单");
         BIZ_TYPE_NAME.put(ApprovalBizType.SALES_ORDER, "销售订单");
         BIZ_TYPE_NAME.put(ApprovalBizType.SALES_DELIVERY, "销售出库单");
+        BIZ_TYPE_NAME.put(ApprovalBizType.SALES_RETURN, "销售退货单");
         BIZ_TYPE_NAME.put(ApprovalBizType.INV_CHECK, "库存盘点单");
         BIZ_TYPE_NAME.put(ApprovalBizType.INV_TRANSFER, "库存调拨单");
         BIZ_TYPE_NAME.put(ApprovalBizType.INV_STATUS_TRANSFER, "库存状态转移单");

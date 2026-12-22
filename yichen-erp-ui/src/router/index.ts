@@ -37,6 +37,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'sales/orders', component: () => import('@/views/sales/SalesOrder.vue'), meta: { title: '销售订单', permission: 'sales:order', desc: '销售订单的创建、审批与履约' } },
       { path: 'sales/promises', component: () => import('@/views/sales/PromiseBoard.vue'), meta: { title: '承诺履约', permission: 'sales:order', desc: '销售承诺达成率与承诺日逾期/临期预警' } },
       { path: 'sales/deliveries', component: () => import('@/views/sales/Delivery.vue'), meta: { title: '销售出库单', permission: 'sales:delivery', desc: '销售出库单与成本结转' } },
+      { path: 'sales/returns', component: () => import('@/views/sales/Return.vue'), meta: { title: '销售退货单', permission: 'sales:return', desc: '销售退货单：原价冲应收、原成本回冲' } },
       { path: 'finance/vouchers', component: () => import('@/views/finance/VoucherList.vue'), meta: { title: '财务凭证', permission: 'fin:voucher', desc: '自动记账凭证与冲销记录' } },
       { path: 'finance/balance', component: () => import('@/views/finance/SubjectBalance.vue'), meta: { title: '科目余额表', permission: 'fin:report', desc: '按科目汇总期初余额、本期发生额与期末余额' } },
       { path: 'finance/receivables', component: () => import('@/views/finance/Receivable.vue'), meta: { title: '应收账款', permission: 'fin:receivable', desc: '客户应收账务与核销管理' } },

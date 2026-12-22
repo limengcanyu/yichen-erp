@@ -22,5 +22,9 @@ public class SalesDeliveryItem extends BaseEntity {
     private BigDecimal quantity;
     private BigDecimal price;
     private BigDecimal amount;
+    /** 已退货数量（M44）：可退量 = quantity − returned_qty；订单行可补发量也认它 */
+    private BigDecimal returnedQty;
+    /** 该行实际出库成本（M44 起审核时回写）：销售退货「按原成本回冲」的唯一可靠来源 */
+    private BigDecimal costAmount;
     private String rowStatus;
 }

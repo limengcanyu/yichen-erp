@@ -85,6 +85,7 @@ public class InventoryCostService {
         TRANS_TYPE_NAMES.put("MES_ISSUE", "领料出库");
         TRANS_TYPE_NAMES.put("PUR_RET", "采购退货");
         TRANS_TYPE_NAMES.put("SALE_OUT", "销售出库");
+        TRANS_TYPE_NAMES.put("SALE_RET", "销售退货");
         TRANS_TYPE_NAMES.put("CHECK_IN", "盘盈");
         TRANS_TYPE_NAMES.put("CHECK_OUT", "盘亏");
         TRANS_TYPE_NAMES.put("MES_OUT", "领料出库");

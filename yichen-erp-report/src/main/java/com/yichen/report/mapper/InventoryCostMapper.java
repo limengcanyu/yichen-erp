@@ -37,7 +37,7 @@ public interface InventoryCostMapper {
      * 当前会进总账（1405）的库存流水类型。
      *
      * <p>系统契约：采购入库、销售出库、成本重估、生产领料/完工（M41）、盘点盈亏与手工修正（M42）
-     * 七类业务自动记账（M43 起含采购退货 PUR_RET）；<b>调拨与状态转移不记账</b>——它们成对产生 ±金额、合计恒为 0，
+     * 七类业务自动记账（M43 起含采购退货 PUR_RET，M44 起含销售退货 SALE_RET）；<b>调拨与状态转移不记账</b>——它们成对产生 ±金额、合计恒为 0，
      * 记了只是多出一堆反向凭证（设计文档 M42 §3.2）。
      *
      * <p>历史教训（AGENTS.md 坑 40）：给某类业务补记账时，如果白名单没同步加类型，
@@ -46,7 +46,7 @@ public interface InventoryCostMapper {
      * 必须先跑对应补账接口：{@code POST /finance/production/backfill}（M41）、
      * {@code POST /finance/stock-adjust/backfill}（M42）。
      */
-    String BOOKED_TRANS_TYPES = "'PUR_IN','PUR_RET','SALE_OUT','COST_ADJ','MES_IN','MES_OUT',"
+    String BOOKED_TRANS_TYPES = "'PUR_IN','PUR_RET','SALE_OUT','SALE_RET','COST_ADJ','MES_IN','MES_OUT',"
             + "'CHECK_IN','CHECK_OUT','OTHER_IN','OTHER_OUT'";
 
     /**

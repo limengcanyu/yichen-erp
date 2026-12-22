@@ -4,16 +4,17 @@ import com.yichen.common.spi.ApprovalBizType;
 import com.yichen.common.spi.ApprovalCallback;
 import com.yichen.sales.service.SalesDeliveryService;
 import com.yichen.sales.service.SalesOrderService;
+import com.yichen.sales.service.SalesReturnService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
 
 /**
- * 销售两张单据的审批落地（M30）：销售订单 / 销售出库单。
+ * 销售三张单据的审批落地（M30 / M44）：销售订单 / 销售出库单 / 销售退货单。
  *
- * <p>出库单的落地是「扣库存 + 记账 + 回写已发数量」，失败必须让审批整体回滚——
- * 这也是 {@link ApprovalCallback} 要求 onApproved 抛异常的原因。</p>
+ * <p>出库单的落地是「扣库存 + 记账 + 回写已发数量」，退货单的落地是「回库存 + 冲应收 + 记账」，
+ * 失败必须让审批整体回滚——这也是 {@link ApprovalCallback} 要求 onApproved 抛异常的原因。</p>
  */
 @Component
 @RequiredArgsConstructor
@@ -21,6 +22,7 @@ public class SalesApprovalCallback implements ApprovalCallback {
 
     private final SalesOrderService orderService;
     private final SalesDeliveryService deliveryService;
+    private final SalesReturnService returnService;
 
     @Override
     public String bizType() {
@@ -29,7 +31,8 @@ public class SalesApprovalCallback implements ApprovalCallback {
 
     @Override
     public List<String> bizTypes() {
-        return List.of(ApprovalBizType.SALES_ORDER, ApprovalBizType.SALES_DELIVERY);
+        return List.of(ApprovalBizType.SALES_ORDER, ApprovalBizType.SALES_DELIVERY,
+                ApprovalBizType.SALES_RETURN);
     }
 
     @Override
@@ -37,6 +40,7 @@ public class SalesApprovalCallback implements ApprovalCallback {
         switch (bizType) {
             case ApprovalBizType.SALES_ORDER -> orderService.markApproved(bizId);
             case ApprovalBizType.SALES_DELIVERY -> deliveryService.markApproved(bizId);
+            case ApprovalBizType.SALES_RETURN -> returnService.markApproved(bizId);
             default -> throw new IllegalStateException("销售模块收到未接入的单据类型：" + bizType);
         }
     }
@@ -46,6 +50,7 @@ public class SalesApprovalCallback implements ApprovalCallback {
         switch (bizType) {
             case ApprovalBizType.SALES_ORDER -> orderService.markRejected(bizId, comment);
             case ApprovalBizType.SALES_DELIVERY -> deliveryService.markRejected(bizId, comment);
+            case ApprovalBizType.SALES_RETURN -> returnService.markRejected(bizId, comment);
             default -> throw new IllegalStateException("销售模块收到未接入的单据类型：" + bizType);
         }
     }

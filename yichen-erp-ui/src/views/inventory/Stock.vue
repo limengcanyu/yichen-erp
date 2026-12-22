@@ -226,7 +226,7 @@ import {
 } from '@/api/inventory'
 
 const TRANS_LABELS: Record<string, string> = {
-  PUR_IN: '采购入库', PUR_RET: '采购退货', SALE_OUT: '销售出库',
+  PUR_IN: '采购入库', PUR_RET: '采购退货', SALE_OUT: '销售出库', SALE_RET: '销售退货',
   OTHER_IN: '其他入库', OTHER_OUT: '其他出库',
   CHECK_IN: '盘盈', CHECK_OUT: '盘亏', TRANSFER_IN: '调拨入库', TRANSFER_OUT: '调拨出库',
   MES_IN: 'MES 完工入库', MES_OUT: 'MES 领料出库'
