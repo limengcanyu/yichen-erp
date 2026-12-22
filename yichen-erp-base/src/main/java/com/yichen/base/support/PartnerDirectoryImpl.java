@@ -35,11 +35,11 @@ public class PartnerDirectoryImpl implements PartnerDirectory {
         Map<Long, PartnerRef> map = new LinkedHashMap<>();
         if (TYPE_CUSTOMER.equals(type)) {
             for (BaseCustomer c : customerMapper.selectBatchIds(ids)) {
-                map.put(c.getId(), new PartnerRef(c.getId(), c.getCode(), c.getName()));
+                map.put(c.getId(), new PartnerRef(c.getId(), c.getCode(), c.getName(), c.getCreditDays()));
             }
         } else if (TYPE_SUPPLIER.equals(type)) {
             for (BaseSupplier s : supplierMapper.selectBatchIds(ids)) {
-                map.put(s.getId(), new PartnerRef(s.getId(), s.getCode(), s.getName()));
+                map.put(s.getId(), new PartnerRef(s.getId(), s.getCode(), s.getName(), s.getCreditDays()));
             }
         }
         return map;

@@ -680,3 +680,53 @@ export function disposeAsset(id: number, disposalDate?: string) {
 export function assetSummary() {
   return request.get('/v1/finance/assets/summary')
 }
+
+// ---------------------------------------------------------------- 期初往来明细（M55）
+
+export interface OpeningArapLine {
+  direction: string
+  partnerId?: number | null
+  partnerCode?: string | null
+  partnerName?: string | null
+  docNo?: string
+  amount?: number | null
+  settledAmount?: number | null
+  bizDate?: string | null
+  dueDate?: string | null
+  status?: string
+  remark?: string | null
+}
+
+export interface OpeningArapView {
+  exists?: boolean
+  period?: string | null
+  openingDate?: string | null
+  receivableTotal?: number
+  payableTotal?: number
+  glReceivable?: number
+  glPayable?: number
+  arDifference?: number
+  apDifference?: number
+  settledCount?: number
+  lines?: OpeningArapLine[]
+}
+
+export interface OpeningArapPayload {
+  period: string
+  lines: Array<{
+    direction: string
+    partnerId: number
+    amount: number
+    bizDate?: string
+    dueDate?: string
+    remark?: string
+  }>
+}
+
+export function getOpeningArap() {
+  return request.get('/v1/finance/opening/arap')
+}
+
+export function saveOpeningArap(data: OpeningArapPayload) {
+  return request.post('/v1/finance/opening/arap', data)
+}

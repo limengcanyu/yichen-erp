@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.yichen.common.Result;
 import com.yichen.finance.dto.BalanceSheetView;
 import com.yichen.finance.dto.CashFlowView;
+import com.yichen.finance.dto.OpeningArapRequest;
+import com.yichen.finance.dto.OpeningArapView;
 import com.yichen.finance.dto.OpeningBalanceRequest;
 import com.yichen.finance.dto.OpeningBalanceView;
 import com.yichen.finance.dto.SubjectBalanceRow;
@@ -12,6 +14,7 @@ import com.yichen.finance.entity.FinVoucher;
 import com.yichen.finance.service.BalanceSheetService;
 import com.yichen.finance.service.CashFlowService;
 import com.yichen.finance.service.FinanceService;
+import com.yichen.finance.service.OpeningArapService;
 import com.yichen.finance.service.OpeningBalanceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -32,6 +35,7 @@ public class FinanceController {
 
     private final FinanceService financeService;
     private final OpeningBalanceService openingBalanceService;
+    private final OpeningArapService openingArapService;
     private final BalanceSheetService balanceSheetService;
     private final CashFlowService cashFlowService;
 
@@ -105,5 +109,21 @@ public class FinanceController {
     @PreAuthorize("hasAuthority('fin:opening:write')")
     public Result<OpeningBalanceView> saveOpening(@RequestBody OpeningBalanceRequest req) {
         return Result.ok(openingBalanceService.save(req));
+    }
+
+    // ---------------------------------------------------------------- 期初往来明细（M55）
+
+    /** 期初应收/应付明细：落未清项（biz_type=ARAP_OPENING），与期初凭证 1122/2202 对账只提示差额 */
+    @GetMapping("/opening/arap")
+    @PreAuthorize("hasAuthority('fin:opening')")
+    public Result<OpeningArapView> openingArap() {
+        return Result.ok(openingArapService.view());
+    }
+
+    /** 录入或重建期初往来：全量替换；已核销的行不允许重建 */
+    @PostMapping("/opening/arap")
+    @PreAuthorize("hasAuthority('fin:opening:write')")
+    public Result<OpeningArapView> saveOpeningArap(@RequestBody OpeningArapRequest req) {
+        return Result.ok(openingArapService.save(req));
     }
 }

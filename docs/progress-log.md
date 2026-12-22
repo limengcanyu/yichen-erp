@@ -1746,3 +1746,42 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **浏览器回归**：`yichen-drama/e2e/m54-check.mjs` **30 项**全绿（侧栏入口、顶部文案、只读 5 个数字、差额警示、批次显示、重建按钮、编辑回填（批次/数量/单价必须读 `inputValue`）、增删行、原值重存、无前端错误）。
 
 **明确不做**（设计 §9）：期初往来明细、期初固定资产卡片、期初在制品/工序级、物料→科目自动映射、QC/冻结状态数量期初、期初单审批流、期初单头表/并发唯一、多账套多币种、Excel 导入。
+
+## M55 期初往来明细（零 DDL，2026-12-22）
+
+**为什么做**：M34 只录「科目级余额」，M54 补了期初库存，期初往来一直空着。只要期初凭证里写了 `借 1122 8,000`，就出现**三个自相矛盾的数字**：资产负债表应收账款 8,000、账龄表合计 0（读 `fin_receivable`）、客户信用敞口 0（读未清应收），而且应收页是空的、无法收款核销。老账套迁入必踩。
+
+**核心决策（D1–D13，详见 `docs/opening-arap-design.md`）**
+
+| # | 决策 | 为什么重要 |
+|---|------|-----------|
+| D1 | 期初应收落 `fin_receivable`、期初应付落 `fin_payable`，`biz_type='ARAP_OPENING'`；**不建新表** | 账龄（读 `fin_receivable`，按 `COALESCE(biz_date, created_time)` 且无类型过滤）、信用敞口（`status<>'SETTLED'`）、核销（按 `id` 取行）三处取数**零改动**就能认出期初行；建表会重犯坑 62「两套账龄给两个数字」 |
+| D2 | `biz_id = 该行自身 id`（插入前 `IdWorker.getId()` 同时设 `id` 与 `bizId`） | `uk_fin_receivable_biz(tenant_id,biz_type,biz_id)` 是**行级**唯一，一账套多行期初若 `biz_id` 都填 0 会全撞 |
+| D3 | **不出凭证** | 对方科目（实收资本 / 以前年度损益调整）只能用户在期初凭证里定，与 M54 D2 同构 |
+| D4 | 对账按总额：`Σ期初应收` vs 期初凭证 `1122` 借方净额、`Σ期初应付` vs `2202` 贷方净额，差额只提示 | 明细与总额天然可能不一致（用户还没录对方的期初） |
+| D5 | `biz_date` 可填原发票日期（不能晚于期初日），缺省期初日 | 老账套迁入不填原日期，账龄会从期初日开始算 |
+| D6 | `due_date` 缺省 = `biz_date + 往来单位 credit_days`（缺 30） | 与 M38 到期日口径一致；为此给 SPI `PartnerRef` 加 `creditDays` |
+| D7 | 任一行 `settled_amount > 0` → 整单拒绝重建（`30002`，点名单位与金额） | **SETTLED 也要拦**：核销单日后作废要回退 `settled_amount`，删行即成孤儿 |
+| D8 | 一账套一张往来期初，保存 = 全量重建（先逻辑删旧行、再插新行，顺序不能反） | 部分唯一索引要先腾出键，否则新行撞旧行 |
+| D9 | 单号 `QC-YS-001` / `QC-YF-001`，重建后从 001 起（不走 `nextDocNo`） | 避开坑 17：逻辑删除会让「当天最大单号」回退 |
+| D10 | 金额必须 `> 0`、对方必须存在且未删除、`direction ∈ {AR,AP}` | 已收/已付部分不录期初，走核销 |
+| D11 | 允许同一对方多行（不去重） | 一个客户多张历史发票是常态；重复保存的危害由「全量重建」兜住 |
+| D12 | `invoiced_amount = 0`，期初行不可开票 | 原发票已开过，再开就是重复 |
+| D13 | **零 DDL、零新权限码**：复用 `fin:opening` / `fin:opening:write`，页面加 tab | 坑 62 判据 + 坑 49（不加权限码就不必改路由/手写侧栏/角色授权三处） |
+
+**实现期四个修正**
+
+1. **`view()` 的期间不能取自期初凭证**：未录科目期初时 `period`/`openingDate` 全 null（测试报 `expected 2026-12 but was null`）。改为优先从往来行 `biz_no`（`期初-YYYY-MM`）反推，无往来行才回退。
+2. **D7 边界（测试错、实现对）**：原测试断言「全部 SETTLED 后可重建」，改为断言被拒 `30002`。
+3. **`BigDecimal` 不可变**：早版 `view.getReceivableTotal().add(...)` 静默无效，改局部变量累加后 `set`。
+4. **砍掉设计里的 `/opening/arap/partners` 端点**：前端复用既有客户/供应商分页接口做 remote 搜索，少一个端点也少一份分页逻辑。
+
+**落地文件（10 个）**：见 `docs/opening-arap-design.md` §10.1。要点：`OpeningArapRequest/View`、`OpeningArapService`（`view`/`save`/`guardSettled`/`glBalance`/`defaultDueDate`）、`FinanceController` 两个端点、`common/spi/PartnerRef` 加 `creditDays`、`PartnerDirectoryImpl` 两处构造、`OpeningArapTest` 14 例、`api/finance.ts` + `views/finance/Opening.vue`（双 tab）。
+
+**真机验收（2026-12-22，已清理回基线）**：客户 `M55-QC-C1`（账期 45）+ 供应商 `M55-QC-S1`（账期 15），AR 8,000（单据日期 2026-09-23）+ AP 28,000 → 两个差额从 −8,000 / −28,000 归 0，`QC-YS-001` 到期日 2026-11-07、`QC-YF-001` 到期日 2026-12-15，名称回填正确；账龄表该客户 8,000 落 **61-90 档**（`maxOverdueDays 45`）；核销 1,000 → `PARTIAL`、`settledCount 1`、账龄未结 7,000 仍在 61-90 档、生成 `PZ20261222-008`；重建被拒（「已核销 ¥1000.0000」）；期间填 2026-11 被拒。清理后往来 0 行、差额回 −8,000 / −28,000、应收账龄未结合计回 2,610（4 个客户）。
+
+**测试**：`OpeningArapTest` **14 例**全绿；回归 **115 例**全绿（`OpeningBalanceTest/ArapAgingTest/CreditLimitTest` 36 例 + `SettlementVoucherTest/SettlementReversalTest/CreditNoteTest/PaymentTermTest/PurchaseReturnTest` 58 例 + `SalesReturnTest/InvoiceVerificationTest` 21 例，分三批跑规避同机并发）。
+
+**浏览器回归**：`yichen-drama/e2e/m55-check.mjs` **29 项**全绿。回归期修掉一个文案缺陷：差额原样输出 `差 ¥-5000.00`（负号糊在金额上，且本地 `money()` 无千分位与 `$money` 两副面孔）→ 改 `diffText()` 报「明细少 ¥5,000.00」。
+
+**明确不做**（设计 §9）：期初预收/预付明细、按发票号/合同号/币种分行、`invoiced_amount` 回填、Excel 导入、审批流、批次/项目辅助核算、账龄表新增「期初」列、期初固定资产卡片。
