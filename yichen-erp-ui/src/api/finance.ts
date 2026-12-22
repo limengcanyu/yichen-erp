@@ -496,6 +496,37 @@ export interface CashFlowView {
   balanced?: boolean
   /** 有现金流但科目未配归类的（金额已计入净增加额，但没进任何项目） */
   unmapped?: CashFlowUnmapped[]
+  /** 间接法（净利润调节表），与 sections 是同一次查询的两段结果 */
+  indirect?: CashFlowIndirect
+}
+
+export interface CashFlowIndirectRow {
+  /** NET_PROFIT / DEPRECIATION / DISPOSAL / INVENTORY / AR / AP / OTHER / OPERATING_NET */
+  key?: string
+  name?: string
+  amount?: number
+  level?: number
+  subtotal?: boolean
+}
+
+export interface CashFlowIndirectSubject {
+  subjectCode?: string
+  subjectName?: string
+  amount?: number
+}
+
+export interface CashFlowIndirect {
+  from?: string
+  to?: string
+  rows?: CashFlowIndirectRow[]
+  netProfit?: number
+  /** 间接法推出的经营活动净额 */
+  operatingNet?: number
+  /** 直接法经营活动净额（对照） */
+  directOperatingNet?: number
+  diff?: number
+  reconciled?: boolean
+  otherDetail?: CashFlowIndirectSubject[]
 }
 
 export function cashFlow(params: { from: string; to?: string }): Promise<CashFlowView> {

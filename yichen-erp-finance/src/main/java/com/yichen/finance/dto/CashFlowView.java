@@ -30,6 +30,11 @@ public class CashFlowView {
     private Boolean balanced;
     /** 有现金流但科目未配 cash_flow_category 的（金额已计入净增加额，但没进任何项目） */
     private List<Unmapped> unmapped;
+    /**
+     * 间接法（净利润调节表）。与上面的直接法 sections 是同一次查询的两段结果，
+     * {@code indirect.operatingNet} 必须等于 operating 节 net。见 docs/cash-flow-indirect-design.md
+     */
+    private CashFlowIndirect indirect;
 
     @Data
     public static class Unmapped {

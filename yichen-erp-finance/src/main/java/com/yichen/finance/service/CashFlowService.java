@@ -97,6 +97,7 @@ public class CashFlowService {
     private final FinVoucherMapper voucherMapper;
     private final FinVoucherLineMapper lineMapper;
     private final FinanceService financeService;
+    private final CashFlowIndirectService indirectService;
 
     public CashFlowView report(LocalDate from, LocalDate to) {
         if (from == null) {
@@ -143,6 +144,12 @@ public class CashFlowService {
         view.setDiff(scale(diff));
         view.setBalanced(diff.abs().compareTo(TOLERANCE) < 0);
         view.setUnmapped(buildUnmapped(unmappedAmount, byCode));
+
+        BigDecimal operatingNet = sections.stream()
+                .filter(s -> OPERATING.equals(s.getCategory()))
+                .map(CashFlowSection::getNet)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        view.setIndirect(indirectService.build(from, end, operatingNet));
         return view;
     }
 

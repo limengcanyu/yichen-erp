@@ -313,9 +313,13 @@ class ProfitStatementTest extends PostgresIntegrationTest {
                 () -> profitStatementService.build(LocalDate.of(2026, 12, 20), LocalDate.of(2026, 12, 1)));
         assertEquals(10001, e1.getCode());
 
+        // 报表接口口径：截止日晚于今天要拦（用户误选未来期间）
         BusinessException e2 = assertThrows(BusinessException.class,
                 () -> profitStatementService.build(null, LocalDate.now().plusDays(1)));
         assertEquals(10001, e2.getCode());
+
+        // M52：报表之间组合取数（现金流量表间接法）不被这条规则挡，checkFuture=false 照常计算
+        assertNotNull(profitStatementService.build(null, LocalDate.now().plusDays(1), false));
     }
 
     // ------------------------------------------------------------ 13 生产成本不是损益（M51-B）

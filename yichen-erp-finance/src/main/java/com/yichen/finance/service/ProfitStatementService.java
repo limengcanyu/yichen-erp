@@ -95,8 +95,16 @@ public class ProfitStatementService {
             .collect(Collectors.toCollection(LinkedHashSet::new));
 
     public ProfitStatementView build(LocalDate from, LocalDate to) {
+        return build(from, to, true);
+    }
+
+    /**
+     * @param checkFuture 是否拦「截止日晚于今天」。报表接口传 {@code true}（用户误选未来期间要提示），
+     *                    现金流量表间接法（M52）按任意区间取净利润时必须传 {@code false}
+     */
+    public ProfitStatementView build(LocalDate from, LocalDate to, boolean checkFuture) {
         LocalDate end = to == null ? LocalDate.now() : to;
-        if (end.isAfter(LocalDate.now())) {
+        if (checkFuture && end.isAfter(LocalDate.now())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "截止日不能晚于今天");
         }
         LocalDate begin = from == null ? end.withDayOfMonth(1) : from;
