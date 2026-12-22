@@ -23,4 +23,11 @@ public class FinReceivable extends BaseEntity {
     private BigDecimal settledAmount;
     private BigDecimal invoicedAmount;
     private LocalDate dueDate;
+
+    /**
+     * 业务单据日期（销售出库日，M50/V58）。
+     * <p>账龄分档的唯一依据，<b>不是审核时刻</b>（created_time）——两者可能差一个月。
+     * 历史行为 NULL 时查询侧回退 created_time::date。
+     */
+    private LocalDate bizDate;
 }

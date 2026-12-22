@@ -25,9 +25,9 @@ import com.yichen.purchase.entity.PurchaseReceive;
 import com.yichen.purchase.mapper.PurchaseOrderItemMapper;
 import com.yichen.purchase.service.PurchaseOrderService;
 import com.yichen.purchase.service.PurchaseReceiveService;
-import com.yichen.report.dto.AgingResponse;
-import com.yichen.report.dto.AgingRow;
-import com.yichen.report.service.AnalysisService;
+import com.yichen.finance.dto.AgingPartnerRow;
+import com.yichen.finance.dto.AgingSummary;
+import com.yichen.finance.service.AgingService;
 import com.yichen.sales.dto.DeliveryRequest;
 import com.yichen.sales.dto.SalesOrderRequest;
 import com.yichen.sales.entity.SalesDelivery;
@@ -52,8 +52,9 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * M38 往来账期：应收/应付的到期日由账期算出，而不是硬编码 +30 天。
  *
- * <p>背景：账龄表（{@code AnalysisService.aging}）早就存在且能跑，但 {@code due_date}
- * 一直被两处 {@code plusDays(30)} 写死，导致客户真实账期无法表达、账龄四档逾期恒为 0。
+ * <p>背景：账龄表早就存在且能跑，但 {@code due_date} 一直被两处 {@code plusDays(30)} 写死，
+ * 导致客户真实账期无法表达、逾期恒为 0。（M50 把账龄表迁到财务模块 {@code AgingService}，
+ * 分档口径也从「按逾期天数」改为「按账龄天数」，所以本类最后一例断言的是逾期天数而非档位。）
  *
  * <p>本类锁三件事：解析优先级（订单 &gt; 往来方 &gt; 30）、0 是合法的「现结」、
  * 以及账期能一路传导到账龄分档（最后一例是验收锚点）。
@@ -71,7 +72,7 @@ class PaymentTermTest extends PostgresIntegrationTest {
     @Autowired private SalesDeliveryService deliveryService;
     @Autowired private PurchaseOrderService purchaseOrderService;
     @Autowired private PurchaseReceiveService receiveService;
-    @Autowired private AnalysisService analysisService;
+    @Autowired private AgingService agingService;
     @Autowired private BaseCustomerMapper customerMapper;
     @Autowired private BaseSupplierMapper supplierMapper;
     @Autowired private BaseMaterialMapper materialMapper;
@@ -207,29 +208,30 @@ class PaymentTermTest extends PostgresIntegrationTest {
     }
 
     /**
-     * 验收锚点：账期改动必须一路传导到账龄分档。
-     * <p>60 天账期 + 出库日 2026-04-01，查 2026-07-15 的账龄 = 逾期 45 天 → 落 31-60 档；
-     * 若还是老的硬编码 30 天，逾期会是 75 天 → 落 61-90 档。两档金额都在断言里，错一位就红。
+     * 验收锚点：账期改动必须一路传导到账龄表的逾期列。
+     * <p>60 天账期 + 出库日 2026-04-01，查 2026-07-15：
+     * 账龄 105 天（落 90 天以上档）、逾期 45 天；
+     * 若还是老的硬编码 30 天，逾期会是 75 天——断言精确到天，错一位就红。
      */
     @Test
-    @DisplayName("M38 60 天账期传导到账龄：逾期 45 天落 31-60 档，不落 61-90")
+    @DisplayName("M38 60 天账期传导到账龄：逾期 45 天（不是 75 天），账龄 105 天落 90+ 档")
     void paymentTermReachesAgingBucket() {
         setCustomerCreditDays(60);
         LocalDate deliveryDate = LocalDate.of(2026, 4, 1);
         approvedDelivery(null, deliveryDate, "10");   // 金额 = 10 × 10 = 100
 
-        LocalDate asOf = LocalDate.of(2026, 7, 15);   // 距出库 105 天，距到期日 45 天
-        AgingResponse aging = analysisService.aging("AR", asOf);
+        LocalDate asOf = LocalDate.of(2026, 7, 15);
+        AgingSummary aging = agingService.summary("RECEIVABLE", asOf, "BIZ_DATE", null, null, null, null);
 
-        AgingRow row = aging.getRows().stream()
+        AgingPartnerRow row = aging.getRows().stream()
                 .filter(r -> CUSTOMER.equals(r.getPartnerId()))
                 .findFirst().orElse(null);
         assertNotNull(row, "该客户应在账龄表里");
-        assertDecimal("0", row.getNotDue(), "已过期，不能算未到期");
-        assertDecimal("0", row.getD1To30());
-        assertDecimal("100", row.getD31To60(), "逾期 45 天必须落 31-60 档");
-        assertDecimal("0", row.getD61To90(), "若仍按硬编码 30 天算，就会错落在这里");
-        assertDecimal("100", row.getTotal());
+        assertDecimal("100", row.getOutstanding());
+        assertDecimal("100", row.getOverdueAmount(), "已过期，全部计入逾期");
+        assertEquals(45, row.getMaxOverdueDays(), "账期 60 天 → 逾期 45 天；若仍硬编码 30 天会是 75");
+        assertDecimal("100", row.getBucketOver90(), "账龄 105 天落 90 天以上档");
+        assertDecimal("0", row.getBucket0To30());
     }
 
     // ---------------- 夹具 ----------------

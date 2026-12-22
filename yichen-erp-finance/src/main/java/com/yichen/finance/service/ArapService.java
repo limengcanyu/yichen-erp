@@ -89,6 +89,8 @@ public class ArapService {
         ar.setSettledAmount(BigDecimal.ZERO);
         ar.setInvoicedAmount(BigDecimal.ZERO);
         ar.setDueDate(req.getDueDate());
+        // 账龄基准日：优先业务单据日期，缺省用当天（M50）
+        ar.setBizDate(req.getBizDate() != null ? req.getBizDate() : LocalDate.now());
         ar.setStatus("OPEN");
         ar.setRemark(req.getRemark());
         ar.setDocNo(nextDocNo("YS", receivableMapper.selectList(null)));
@@ -116,6 +118,8 @@ public class ArapService {
         ap.setSettledAmount(BigDecimal.ZERO);
         ap.setInvoicedAmount(BigDecimal.ZERO);
         ap.setDueDate(req.getDueDate());
+        // 账龄基准日：优先业务单据日期，缺省用当天（M50）
+        ap.setBizDate(req.getBizDate() != null ? req.getBizDate() : LocalDate.now());
         ap.setStatus("OPEN");
         ap.setRemark(req.getRemark());
         ap.setDocNo(nextDocNo("YF", payableMapper.selectList(null)));
@@ -333,6 +337,8 @@ public class ArapService {
 
         // 状态最后置：前面任一步失败都会整笔回滚，状态仍是 NORMAL
         s.setStatus(FinSettlement.STATUS_REVERSED);
+        // 作废日期与状态同一次 update 写入：账龄表的时点重放靠它判断「当时是否已作废」（M50）
+        s.setReversedDate(LocalDate.now());
         requireUpdated(settlementMapper.updateById(s), "核销记录");
     }
 

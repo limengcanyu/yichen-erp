@@ -71,6 +71,13 @@ public class SalesCreditService {
      * @param excludeOrderId 需要从「未交订单」里排除的订单（订单自身，防双算）
      */
     public void assertAllowed(Long customerId, BigDecimal amount, Long excludeOrderId) {
+        // 客户已归档（逻辑删除）时跳过信用管控：这是历史单据补录，不是新交易，不能 500。
+        // 与 M38「客户查不到 → 账期退到 30 天、出库照常」同一条口径；
+        // 预检接口 check() 仍要求客户存在（那里用户是主动查一个客户，查不到就该报错）。
+        if (customerId == null || customerMapper.selectById(customerId) == null) {
+            log.info("客户不存在或已归档，跳过信用检查：customerId={}", customerId);
+            return;
+        }
         CreditCheckResult r = check(customerId, amount, excludeOrderId);
         if (!r.isAllowed()) {
             throw new BusinessException(ErrorCode.CREDIT_LIMIT_EXCEEDED, r.getMessage());

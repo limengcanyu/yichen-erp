@@ -24,6 +24,13 @@ public class FinSettlement extends BaseEntity {
     private LocalDate settleDate;
     private String method;
 
+    /**
+     * 作废日期（M50/V58）：status 置 REVERSED 的同一次 update 写入。
+     * <p>账龄表做「asOf 时点重放」要用它判断「当时这笔核销是否已作废」；
+     * 不能用 updated_time（任何无关更新都会刷新它）。
+     */
+    private LocalDate reversedDate;
+
     /** 展示字段：对应凭证号（未记账为 null），不落库 */
     @TableField(exist = false)
     private String voucherDocNo;

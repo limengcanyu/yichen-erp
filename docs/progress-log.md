@@ -1515,3 +1515,56 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **测试**：`QuotationTest` 18→19 例（新增「可空字段清空生效」，同时锁 `validUntil`/`paymentDays`/`remark` 三个字段）、`PurchaseQuotationTest` 23 例（原用例扩到来源请购 + 备注四个字段）、新增 `ZeroPriceDeliveryTest` 2 例（0 售价 → 只有成本分录、无应收；正价 → 应收 + 两组分录不变）。三批 **44 例全绿**。累计 **54 类 / 477 例**。
 
 **浏览器回归**（`yichen-drama/e2e/m49b-check.mjs`，**11 项全 OK**）：库存流水抽屉显示「成本重估」、显示「非限制转质检/质检转非限制」、两处都不再出现原始码；采购报价单 `PQ20261222-004` 设 `2027-01-31` → 列表显示日期 → 清空 → 列表回「长期有效」且无残留。截图 `docs/images/m49b-trans-label.png`。
+
+## M50 应收应付账龄表（2026-12-22）
+
+**先说结论：这不是「补一张缺失的报表」，而是「把一张早就存在但三处口径全错的报表改对」。**
+写设计时 grep 才发现 `yichen-erp-report` 早就有 `AnalysisService.aging` + `GET /api/v1/reports/aging` + 前端 `Analysis.vue` 第一个 tab。
+
+**三处口径错（每一处都能让报表看起来对、数字全错）**
+1. `WHERE status IN ('OPEN','PARTIAL')` + `amount − settled_amount`（**当前值**）→ 传任何历史截止日，返回的都是「今天没结的部分按历史日期分档」，时点重放根本不存在；
+2. 按**逾期天数**（`asOf − dueDate`）分档，而账龄表该按**账龄天数**（`asOf − bizDate`）分档，这是用友/金蝶/SAP 的共同语义；到期日为空的单据直接落「未到期」；
+3. 只有 `created_time`、没有业务日期 → 月末出库、次月审核的单据凭空少 30 天。
+
+**方案：不新建页面，把那张表做对**
+- 口径全部搬进 finance 的新 `AgingService`（`yichen-erp-finance`），report 侧 `AnalysisService.aging/agingDetail` 变成薄委托，删掉 report 的 `AgingResponse`/`AgingRow` 两个 DTO 与全部旧实现（含 `newRow`/`addBucket`/`customerNames`/`supplierNames` 及随之无用的 4 个 mapper 字段）；
+- 接口仍是 `GET /api/v1/reports/aging`（扩展 7 个参数）+ 新增 `GET /api/v1/reports/aging/detail`，权限仍用 **`report:analysis`**——不换权限码，就避开了「改路由 + 改手写侧栏菜单 + 补角色授权」三处（坑 49）；
+- 前端**不新建页面**，重写 `Analysis.vue` 的账龄 tab。
+- 中途一度在 `ArapController` 里加了 `/finance/aging`、`/finance/aging/detail`，随即判定「两套端点 = 两个页面两个数字」而删除；`AgingService` 保留。
+
+**八条口径（最容易被改坏，已写进设计 §6）**
+1. **账龄天数与逾期天数是两个数**：分档用账龄、逾期单列（`maxOverdueDays` 取未结行最大值）；
+2. 只统计 asOf 时点**未结清**的行；
+3. 已核销靠**核销流水重放**：`settle_date <= asOf AND (status <> 'REVERSED' OR COALESCE(reversed_date, updated_time::date) > asOf)`，**不能读 `settled_amount`**；
+4. `amount` 无历史，历史时点显示当前金额（已知近似，§10 风险 1）；
+5. `biz_date` 为 NULL 回退 `created_time::date`；
+6. 分档边界含上界（30/31/60/61/90/91），**四档之和恒等于未结合计**；
+7. **不做 join**（租户拦截器给 join 每张表拼 `tenant_id` 会歧义），一律「单表取行 → 按 id 批量取关联 → 内存归集」，`IN` 按 500 分片；
+8. 合计是**当前筛选结果的合计**（被 keyword/minOutstanding/onlyOverdue 滤掉的行不计入）——这条与 M40「汇总一律全量」**相反**，接口注释里写明防止后人按坑 41 改坏。
+
+**迁移 `V58__ar_ap_aging.sql`**：`fin_receivable.biz_date` / `fin_payable.biz_date` / `fin_settlement.reversed_date` 三列 + 2 个索引 + 历史用 `created_time::date` 回填。写入侧同批改：`ArapService.ensureReceivable/ensurePayable` 落 `bizDate`（缺省 `now()`），`SalesDeliveryService` 传 `delivery_date`、`PurchaseReceiveService` 传 `receive_date`，`reverseSettlement` 同一次 update 写 `reversed_date`，`ArapCreateRequest` 加 `bizDate`。
+
+**新增 SPI**：`common.spi.PartnerDirectory` + `PartnerRef`（`TYPE_CUSTOMER`/`TYPE_SUPPLIER`、`load(type, ids)` 批量回填、`search(type, keyword, limit)` 服务端过滤），base 侧 `PartnerDirectoryImpl` 实现。finance 不依赖 base，符合模块间不互相依赖；写法按「多实现要遍历」（坑 53）用 `ObjectProvider.orderedStream()`。
+
+**顺带修掉一个既有缺陷（不是本次引入）**：跑 `PaymentTermTest` 时 `missingCustomerFallsBackToThirty` 报「客户不存在」——M47 的 `SalesCreditService.assertAllowed` 无条件 `requireCustomer`，把 M38 要求的「客户已归档 → 账期退 30 天、出库照常」彻底堵死（`SalesDeliveryService:261` 无条件调它）。修法：`assertAllowed` 先查客户，查不到记 info 日志并 return（跳过信用管控）；预检 `check()` 仍要求客户存在。**这说明 M47/M48/M49 三轮回归都没覆盖 `PaymentTermTest`。**
+
+**真机验收（全部通过）**
+- `V58` 执行成功（`now at version v58`，0.089s）；
+- 应收 `outstanding = 2610` 与 `SELECT SUM(amount - settled_amount) ... status<>'SETTLED'` 的 **2610.0000 / 17 行**完全一致；应付 `62115.3` 与 SQL **62115.3000 / 21 行**一致；
+- 四档和恒等于未结合计（两边都是 2610 / 62115.3）；
+- `keyword=鑫达` → 只回鑫达五金厂（60406）；`basis=DUE_DATE` → 应收分档变成 `0-30 1710 / 31-60 800 / 61-90 100 / 90+ 0`，四档和仍 2610；
+- `asOf=2026-12-01` → 0 行（那些单 `biz_date` 都晚于 12-01）；`asOf=2027-01-01` → `10001 截止日不能晚于今天`；
+- 明细 `CUST-001` 返回 3 行，可见「账龄 1 天 / 逾期 52 天」「账龄 1 天 / 逾期 67 天」——**正是「账龄≠逾期」的真实样本**。
+- 注意：真机历史行的 `biz_date` 是 V58 用 `created_time::date` 回填的，所以全挤在 0-30 档（回填失真，§10 风险 2 已声明），验收时不要据此判断分档逻辑错。
+
+**测试**：新增 `ArapAgingTest` **13 例**（时点重放 / 账龄≠逾期 / 四档边界 / basis 切换 / keyword / minOutstanding / onlyOverdue / 已核销重放 / REVERSED 作废日 / 空到期日 / 空 bizDate 回退 / 合计随筛选 / 四档和守恒）；改造 `PaymentTermTest` 9 例（断言锚点从「逾期 45 天落 31-60 档」改为「逾期 45 天（不是 75 天）、账龄 105 天落 90+ 档」）。本次复跑 4 类 **39 例全绿**（`ArapAgingTest` 13 + `PaymentTermTest` 9 + `CreditLimitTest` 15 + `ZeroPriceDeliveryTest` 2）。累计 **55 类 / 490 例**。
+
+**浏览器回归**（`yichen-drama/e2e/m50-check.mjs`，**19 项全 OK**）：表头四档 + 「未结合计/其中逾期/最长逾期」、「四档之和 = 未结合计」（解析合计条，2610 vs 2610）、明细抽屉（含账龄/逾期/原始金额/已核销/未结、有业务日期与到期日）、切「按到期日」分档变化且请求带 `basis=DUE_DATE`、应付侧显示供应商 `SUP-*`、`keyword=鑫达` 只剩 1 行、「只看逾期」4 行→1 行且每行逾期 > 0、0 `pageerror`、0 接口 `code≠0`。
+
+**回归脚本踩到的两个坑（写脚本时才暴露）**
+- `el-radio-button` / `el-checkbox` 点 `input` 会被 `span.el-radio-button__inner` 拦成 `intercepts pointer events`，必须点 `__inner`；
+- `Analysis.vue` 三个 tab 的表体**都在 DOM 里**（`v-show`），`.el-table__body tbody tr` 会数到别 tab 的行（「关键字只剩一家」数出 12 行、「只看逾期」里混进别的列），必须 `.el-table__body:visible`——这是坑 33 的同族问题。
+
+**明确不做**：分档区间可配置、坏账准备、净额抵扣、按业务员/项目分组、快照表、与 1122 科目对账、CSV 导出、快捷区间。
+
+设计见 `docs/ar-ap-aging-design.md`。

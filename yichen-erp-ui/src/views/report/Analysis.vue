@@ -1,55 +1,87 @@
 <template>
   <el-card>
     <el-tabs v-model="activeTab" @tab-change="onTabChange">
-      <!-- 账龄分析 -->
+      <!-- 账龄分析（M50：按账龄天数分档 + 逾期单列 + 时点重放 + 明细钻取） -->
       <el-tab-pane label="应收应付账龄" name="aging">
         <div class="toolbar">
           <el-radio-group v-model="agingType" @change="loadAging">
-            <el-radio-button value="AR">应收账龄</el-radio-button>
-            <el-radio-button value="AP">应付账龄</el-radio-button>
+            <el-radio-button value="RECEIVABLE">应收账龄</el-radio-button>
+            <el-radio-button value="PAYABLE">应付账龄</el-radio-button>
           </el-radio-group>
-          <span class="spacer" />
-          <span class="field-label">截止日期</span>
+          <span class="field-label">截止日</span>
           <el-date-picker v-model="agingAsOf" type="date" value-format="YYYY-MM-DD"
-            style="width: 150px; margin-right: 12px" @change="loadAging" />
-          <el-button @click="loadAging">刷新</el-button>
+            :disabled-date="(d: Date) => d.getTime() > Date.now()"
+            style="width: 140px" @change="loadAging" />
+          <span class="field-label">账龄基准</span>
+          <el-radio-group v-model="agingBasis" size="small" @change="loadAging">
+            <el-radio-button value="BIZ_DATE">按业务日期</el-radio-button>
+            <el-radio-button value="DUE_DATE">按到期日</el-radio-button>
+          </el-radio-group>
+          <el-input v-model="agingKeyword" placeholder="编码 / 名称" clearable
+            style="width: 160px" @keyup.enter="loadAging" @clear="loadAging" />
+          <el-input v-model="agingMinOutstanding" placeholder="金额下限" clearable
+            style="width: 110px" @keyup.enter="loadAging" @clear="loadAging" />
+          <el-checkbox v-model="agingOnlyOverdue" @change="loadAging">只看逾期</el-checkbox>
+          <el-button type="primary" @click="loadAging">查询</el-button>
         </div>
 
         <el-row :gutter="16" class="metrics">
-          <el-col :span="6"><el-card shadow="never"><div class="label">未结总额</div><div class="value">¥ {{ money(aging.total) }}</div></el-card></el-col>
-          <el-col :span="6"><el-card shadow="never"><div class="label">未到期</div><div class="value ok">¥ {{ money(aging.notDue) }}</div></el-card></el-col>
-          <el-col :span="6"><el-card shadow="never"><div class="label">已逾期</div><div class="value danger">¥ {{ money(overdueTotal) }}</div></el-card></el-col>
-          <el-col :span="6"><el-card shadow="never"><div class="label">未结单据</div><div class="value">{{ aging.invoiceCount || 0 }} 张</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">未结合计</div><div class="value">¥ {{ money(aging.total?.outstanding) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">其中逾期</div><div class="value danger">¥ {{ money(aging.total?.overdueAmount) }}</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">未结单据</div><div class="value">{{ aging.total?.openCount || 0 }} 张 / {{ aging.total?.partnerCount || 0 }} 家</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">数据口径</div><div class="value sm">{{ basisLabel }}</div></el-card></el-col>
         </el-row>
 
-        <el-table :data="aging.rows" v-loading="agingLoading" border show-summary
-          :summary-method="agingSummary" class="report-table">
-          <el-table-column prop="partnerName" label="往来单位" min-width="180" fixed />
-          <el-table-column label="未结总额" width="130" align="right">
-            <template #default="{ row }">¥ {{ money(row.total) }}</template>
+        <el-table :data="aging.rows" v-loading="agingLoading" border class="report-table">
+          <el-table-column label="往来单位" min-width="200" fixed>
+            <template #default="{ row }">
+              <div class="partner">
+                <span class="code">{{ row.partnerCode || '—' }}</span>
+                <span class="name" :title="row.partnerName">{{ row.partnerName || row.partnerId }}</span>
+              </div>
+            </template>
           </el-table-column>
-          <el-table-column label="未到期" width="120" align="right">
-            <template #default="{ row }">{{ money(row.notDue) }}</template>
+          <el-table-column label="0-30 天" width="118" align="right">
+            <template #default="{ row }">{{ cellMoney(row.bucket0To30) }}</template>
           </el-table-column>
-          <el-table-column label="逾期 1-30 天" width="135" align="right">
-            <template #default="{ row }">{{ money(row.d1To30) }}</template>
+          <el-table-column label="31-60 天" width="118" align="right">
+            <template #default="{ row }">{{ cellMoney(row.bucket31To60) }}</template>
           </el-table-column>
-          <el-table-column label="31-60 天" width="120" align="right">
-            <template #default="{ row }">{{ money(row.d31To60) }}</template>
+          <el-table-column label="61-90 天" width="118" align="right">
+            <template #default="{ row }">{{ cellMoney(row.bucket61To90) }}</template>
           </el-table-column>
-          <el-table-column label="61-90 天" width="120" align="right">
-            <template #default="{ row }">{{ money(row.d61To90) }}</template>
+          <el-table-column label="90 天以上" width="118" align="right">
+            <template #default="{ row }"><span :class="{ danger: Number(row.bucketOver90) > 0 }">{{ cellMoney(row.bucketOver90) }}</span></template>
           </el-table-column>
-          <el-table-column label="90 天以上" width="125" align="right">
-            <template #default="{ row }"><span class="danger">{{ money(row.over90) }}</span></template>
+          <el-table-column label="未结合计" width="122" align="right">
+            <template #default="{ row }"><b>{{ cellMoney(row.outstanding) }}</b></template>
           </el-table-column>
-          <el-table-column prop="invoiceCount" label="单据数" width="90" align="center" />
+          <el-table-column label="其中逾期" width="118" align="right">
+            <template #default="{ row }"><span :class="{ danger: Number(row.overdueAmount) > 0 }">{{ cellMoney(row.overdueAmount) }}</span></template>
+          </el-table-column>
+          <el-table-column label="最长逾期" width="96" align="center">
+            <template #default="{ row }">
+              <span v-if="row.maxOverdueDays > 0" class="danger">{{ row.maxOverdueDays }} 天</span>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="openCount" label="单据数" width="80" align="center" />
+          <el-table-column label="操作" width="80" align="center" fixed="right">
+            <template #default="{ row }">
+              <el-button link type="primary" @click="openDetail(row)">明细</el-button>
+            </template>
+          </el-table-column>
           <template #empty>
             <TableSkeleton v-if="agingLoading" />
-            <span v-else>暂无数据</span>
+            <span v-else>暂无未结清的往来款项</span>
           </template>
         </el-table>
-        <div class="note">账龄 = 截止日 − 到期日。到期日由账期决定（出库/入库日 + 账期天数，订单可覆盖往来方默认）；<b>0 天账期即现结</b>，到期日就是业务日。数据来自未结清应收/应付（未结金额 = 金额 − 已核销）。</div>
+        <div class="note">
+          账龄 = 截止日 − 业务日期（出库/入库日），分档用它；逾期 = 截止日 − 到期日，只进「其中逾期」与「最长逾期」。
+          两者不是同一个数：账龄 20 天、逾期 5 天是正常的（出库 20 天前、账期 15 天）。
+          已核销按<b>截止日时点</b>重放（当天之后收的款、当天之后才作废的核销都不计入），所以能查任意历史日期；
+          金额取当前口径（退货冲减后无历史可还原）。四档之和恒等于未结合计。
+        </div>
       </el-tab-pane>
 
       <!-- 采购价格趋势 -->
@@ -154,6 +186,45 @@
         </div>
       </el-tab-pane>
     </el-tabs>
+
+    <!-- 四档合计条：让「四档之和 = 未结合计」肉眼可对 -->
+    <div v-if="activeTab === 'aging' && aging.rows?.length" class="sum-bar">
+      <span class="sum-item">合计</span>
+      <span class="sum-item">0-30 <b>{{ cellMoney(aging.total?.bucket0To30) }}</b></span>
+      <span class="sum-item">31-60 <b>{{ cellMoney(aging.total?.bucket31To60) }}</b></span>
+      <span class="sum-item">61-90 <b>{{ cellMoney(aging.total?.bucket61To90) }}</b></span>
+      <span class="sum-item">90 以上 <b>{{ cellMoney(aging.total?.bucketOver90) }}</b></span>
+      <span class="sum-item total">未结 <b>{{ cellMoney(aging.total?.outstanding) }}</b></span>
+      <span class="sum-item">其中逾期 <b class="danger">{{ cellMoney(aging.total?.overdueAmount) }}</b></span>
+    </div>
+
+    <!-- 账龄明细抽屉 -->
+    <el-drawer v-model="detailVisible" :title="detailTitle" size="1000px" destroy-on-close>
+      <el-table :data="detailRows" v-loading="detailLoading" border size="small">
+        <el-table-column prop="docNo" label="应收/应付单号" width="140" show-overflow-tooltip />
+        <el-table-column prop="bizNo" label="业务单号" width="150" show-overflow-tooltip />
+        <el-table-column prop="bizDate" label="业务日期" width="105" />
+        <el-table-column prop="dueDate" label="到期日" width="105">
+          <template #default="{ row }">{{ row.dueDate || '—' }}</template>
+        </el-table-column>
+        <el-table-column prop="ageDays" label="账龄" width="70" align="right" />
+        <el-table-column label="逾期" width="70" align="right">
+          <template #default="{ row }">
+            <span :class="{ danger: row.overdueDays > 0 }">{{ row.overdueDays > 0 ? row.overdueDays : '—' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="原始金额" width="105" align="right">
+          <template #default="{ row }">{{ money(row.amount) }}</template>
+        </el-table-column>
+        <el-table-column label="已核销" width="105" align="right">
+          <template #default="{ row }">{{ money(row.settledAmount) }}</template>
+        </el-table-column>
+        <el-table-column label="未结" width="105" align="right">
+          <template #default="{ row }"><b>{{ money(row.outstanding) }}</b></template>
+        </el-table-column>
+      </el-table>
+      <div class="note">已核销按截止日 {{ aging.asOf || '今天' }} 时点重放；未结 = 原始金额 − 当时已核销。</div>
+    </el-drawer>
   </el-card>
 </template>
 
@@ -163,18 +234,29 @@ import { ElMessage } from 'element-plus'
 import { materialApi, type BaseData } from '@/api/base'
 import { money, price } from '@/utils/format'
 import {
-  agingReport, purchasePriceReport, turnoverReport,
-  type AgingResponse, type PriceTrendResponse, type TurnoverResponse
+  agingReport, agingDetailReport, purchasePriceReport, turnoverReport,
+  type AgingSummary, type AgingType, type AgingBasis,
+  type AgingDetailRow, type AgingPartnerRow, type PriceTrendResponse, type TurnoverResponse
 } from '@/api/report'
 
 const activeTab = ref('aging')
 const agingLoading = ref(false)
 const turnoverLoading = ref(false)
 
-const agingType = ref<'AR' | 'AP'>('AR')
+const agingType = ref<AgingType>('RECEIVABLE')
 const agingAsOf = ref('')
-const aging = ref<AgingResponse>({})
-const overdueTotal = computed(() => Number(aging.value.total || 0) - Number(aging.value.notDue || 0))
+const agingBasis = ref<AgingBasis>('BIZ_DATE')
+const agingKeyword = ref('')
+const agingMinOutstanding = ref('')
+const agingOnlyOverdue = ref(false)
+const aging = ref<AgingSummary>({})
+const basisLabel = computed(() => agingBasis.value === 'DUE_DATE' ? '按到期日算账龄' : '按业务日期算账龄')
+
+// 明细抽屉
+const detailVisible = ref(false)
+const detailLoading = ref(false)
+const detailRows = ref<AgingDetailRow[]>([])
+const detailTitle = ref('')
 
 const materials = ref<BaseData[]>([])
 const materialId = ref<number>()
@@ -202,20 +284,36 @@ function monthsRange(months: number) {
 async function loadAging() {
   agingLoading.value = true
   try {
+    const min = agingMinOutstanding.value ? Number(agingMinOutstanding.value) : undefined
     aging.value = await agingReport({
-      type: agingType.value, asOf: agingAsOf.value || undefined
-    }) as any as AgingResponse
+      type: agingType.value,
+      asOf: agingAsOf.value || undefined,
+      basis: agingBasis.value,
+      keyword: agingKeyword.value || undefined,
+      minOutstanding: Number.isFinite(min as number) ? min : undefined,
+      onlyOverdue: agingOnlyOverdue.value || undefined
+    }) as any as AgingSummary
   } finally { agingLoading.value = false }
 }
 
-function agingSummary({ columns, data }: any) {
-  return columns.map((col: any, i: number) => {
-    if (i === 0) return '合计'
-    if (i === columns.length - 1) return data.reduce((s: number, r: any) => s + Number(r.invoiceCount || 0), 0)
-    const key = ['total', 'notDue', 'd1To30', 'd31To60', 'd61To90', 'over90'][i - 1]
-    if (!key) return ''
-    return money(data.reduce((s: number, r: any) => s + Number(r[key] || 0), 0))
-  })
+/** 金额格子：0 显示 —（避免整片 0.00 干扰读数） */
+function cellMoney(v: any) {
+  const n = Number(v || 0)
+  return n === 0 ? '—' : money(n)
+}
+
+async function openDetail(row: AgingPartnerRow) {
+  detailVisible.value = true
+  detailLoading.value = true
+  detailTitle.value = `账龄明细 — ${row.partnerName || row.partnerId}（${aging.value.asOf || '今天'}）`
+  try {
+    detailRows.value = (await agingDetailReport({
+      type: agingType.value,
+      partnerId: row.partnerId!,
+      asOf: agingAsOf.value || undefined,
+      basis: agingBasis.value
+    })) as any as AgingDetailRow[]
+  } finally { detailLoading.value = false }
 }
 
 async function loadPrice() {
@@ -313,6 +411,14 @@ onMounted(async () => {
 .danger { color: #f56c6c; }
 .warn { color: #e6a23c; font-weight: 600; }
 .report-table { width: 100%; }
+.sum-bar { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin-top: 10px;
+  padding: 8px 14px; background: #fafafa; border: 1px solid #ebeef5; border-radius: 4px; font-size: 12px; color: #606266; }
+.sum-bar .sum-item b { margin-left: 4px; font-family: var(--font-mono, monospace); color: #303133; }
+.sum-bar .sum-item.total { margin-left: auto; }
+.partner { display: flex; flex-direction: column; line-height: 1.4; }
+.partner .code { font-size: 11px; color: #909399; }
+.partner .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.value.sm { font-size: 14px; font-weight: 500; }
 .note { margin-top: 12px; color: #909399; font-size: 12px; line-height: 1.7; }
 .hint { margin-left: auto; color: #909399; font-size: 12px; }
 .chart-wrap { border: 1px solid #ebeef5; border-radius: 6px; padding: 12px 16px; }

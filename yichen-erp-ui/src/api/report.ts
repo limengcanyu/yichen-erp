@@ -1,28 +1,61 @@
 import request from './request'
 
-export interface AgingRow {
+/** 账龄类型：应收 / 应付（M50 起与后端一致，不再用 AR/AP） */
+export type AgingType = 'RECEIVABLE' | 'PAYABLE'
+/** 账龄基准：按业务日期（出库/入库日）/ 按到期日 */
+export type AgingBasis = 'BIZ_DATE' | 'DUE_DATE'
+
+/** 账龄汇总的一行：一个往来单位的四档分布（四档之和恒等于 outstanding） */
+export interface AgingPartnerRow {
   partnerId?: number
+  partnerCode?: string
   partnerName?: string
-  total?: number
-  notDue?: number
-  d1To30?: number
-  d31To60?: number
-  d61To90?: number
-  over90?: number
-  invoiceCount?: number
+  bucket0To30?: number
+  bucket31To60?: number
+  bucket61To90?: number
+  bucketOver90?: number
+  /** 未结合计（截止日时点） */
+  outstanding?: number
+  /** 其中逾期金额 */
+  overdueAmount?: number
+  /** 最长逾期天数，全未逾期为 0 */
+  maxOverdueDays?: number
+  openCount?: number
 }
 
-export interface AgingResponse {
-  type?: 'AR' | 'AP'
+export interface AgingTotal {
+  bucket0To30?: number
+  bucket31To60?: number
+  bucket61To90?: number
+  bucketOver90?: number
+  outstanding?: number
+  overdueAmount?: number
+  openCount?: number
+  partnerCount?: number
+}
+
+export interface AgingSummary {
   asOf?: string
-  total?: number
-  notDue?: number
-  d1To30?: number
-  d31To60?: number
-  d61To90?: number
-  over90?: number
-  invoiceCount?: number
-  rows?: AgingRow[]
+  basis?: AgingBasis
+  type?: AgingType
+  rows?: AgingPartnerRow[]
+  /** 当前筛选结果的合计（被过滤掉的行不计入） */
+  total?: AgingTotal
+}
+
+/** 账龄明细的一行（不返回 status：历史时点下「当前状态」会与未结金额自相矛盾） */
+export interface AgingDetailRow {
+  id?: number
+  docNo?: string
+  bizType?: string
+  bizNo?: string
+  bizDate?: string
+  dueDate?: string
+  amount?: number
+  settledAmount?: number
+  outstanding?: number
+  ageDays?: number
+  overdueDays?: number
 }
 
 export interface PriceTrendPoint {
@@ -77,8 +110,25 @@ export interface TurnoverResponse {
   rows?: TurnoverRow[]
 }
 
-export function agingReport(params: { type: 'AR' | 'AP'; asOf?: string }) {
+export function agingReport(params: {
+  type?: AgingType
+  asOf?: string
+  basis?: AgingBasis
+  partnerId?: number
+  keyword?: string
+  minOutstanding?: number
+  onlyOverdue?: boolean
+}) {
   return request.get('/v1/reports/aging', { params })
+}
+
+export function agingDetailReport(params: {
+  type?: AgingType
+  partnerId: number
+  asOf?: string
+  basis?: AgingBasis
+}) {
+  return request.get('/v1/reports/aging/detail', { params })
 }
 
 export function purchasePriceReport(params: {

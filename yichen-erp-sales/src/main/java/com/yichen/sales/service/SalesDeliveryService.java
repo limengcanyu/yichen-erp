@@ -353,6 +353,8 @@ public class SalesDeliveryService {
             arReq.setBizId(delivery.getId());
             arReq.setBizNo(delivery.getDocNo());
             arReq.setAmount(revenueTotal);
+            // 账龄基准日 = 出库日，不是审核时刻（M50）
+            arReq.setBizDate(delivery.getDeliveryDate());
             arReq.setDueDate(delivery.getDeliveryDate() == null ? null
                     : delivery.getDeliveryDate().plusDays(paymentTermDays(delivery.getOrderId(), delivery.getCustomerId())));
             arReq.setRemark("销售出库生成应收：" + delivery.getDocNo());

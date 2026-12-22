@@ -327,6 +327,8 @@ public class PurchaseReceiveService {
             apReq.setBizId(receive.getId());
             apReq.setBizNo(receive.getDocNo());
             apReq.setAmount(payableAmount);
+            // 账龄基准日 = 入库日，不是审核时刻（M50）
+            apReq.setBizDate(receive.getReceiveDate());
             apReq.setDueDate(receive.getReceiveDate() == null ? null
                     : receive.getReceiveDate().plusDays(paymentTermDays(receive.getOrderId(), receive.getSupplierId())));
             apReq.setRemark("采购入库生成应付：" + receive.getDocNo());

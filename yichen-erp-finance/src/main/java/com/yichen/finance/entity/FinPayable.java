@@ -23,4 +23,10 @@ public class FinPayable extends BaseEntity {
     private BigDecimal settledAmount;
     private BigDecimal invoicedAmount;
     private LocalDate dueDate;
+
+    /**
+     * 业务单据日期（采购入库日，M50/V58）。
+     * <p>账龄分档的唯一依据，<b>不是审核时刻</b>（created_time）。历史行为 NULL 时回退 created_time::date。
+     */
+    private LocalDate bizDate;
 }

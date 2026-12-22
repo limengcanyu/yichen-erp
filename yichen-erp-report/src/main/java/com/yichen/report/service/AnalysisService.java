@@ -1,18 +1,13 @@
 package com.yichen.report.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.yichen.base.entity.BaseCustomer;
 import com.yichen.base.entity.BaseMaterial;
-import com.yichen.base.entity.BaseSupplier;
-import com.yichen.base.mapper.BaseCustomerMapper;
 import com.yichen.base.mapper.BaseMaterialMapper;
-import com.yichen.base.mapper.BaseSupplierMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
-import com.yichen.finance.entity.FinPayable;
-import com.yichen.finance.entity.FinReceivable;
-import com.yichen.finance.mapper.FinPayableMapper;
-import com.yichen.finance.mapper.FinReceivableMapper;
+import com.yichen.finance.dto.AgingDetailRow;
+import com.yichen.finance.dto.AgingSummary;
+import com.yichen.finance.service.AgingService;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.entity.InvTransaction;
 import com.yichen.inventory.mapper.InvStockMapper;
@@ -48,113 +43,23 @@ public class AnalysisService {
 
     private static final DateTimeFormatter MONTH_FMT = DateTimeFormatter.ofPattern("yyyy-MM");
 
-    private final FinReceivableMapper receivableMapper;
-    private final FinPayableMapper payableMapper;
-    private final BaseCustomerMapper customerMapper;
-    private final BaseSupplierMapper supplierMapper;
     private final BaseMaterialMapper materialMapper;
     private final PurchaseReceiveMapper receiveMapper;
     private final PurchaseReceiveItemMapper receiveItemMapper;
     private final InvTransactionMapper transactionMapper;
     private final InvStockMapper stockMapper;
     private final StockDailyService stockDailyService;
+    private final AgingService agingService;
 
-    // ---------------- 账龄 ----------------
+    // ---------------- 账龄（实现在 finance.AgingService，这里只做入口） ----------------
 
-    public AgingResponse aging(String type, LocalDate asOf) {
-        String t = StringUtils.hasText(type) ? type.trim().toUpperCase() : "AR";
-        if (!"AR".equals(t) && !"AP".equals(t)) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "账龄类型只能是 AR 或 AP");
-        }
-        LocalDate date = asOf == null ? LocalDate.now() : asOf;
-        AgingResponse resp = new AgingResponse();
-        resp.setType(t);
-        resp.setAsOf(date);
-        Map<Long, AgingRow> rows = new LinkedHashMap<>();
-
-        if ("AR".equals(t)) {
-            List<FinReceivable> list = receivableMapper.selectList(new LambdaQueryWrapper<FinReceivable>()
-                    .in(FinReceivable::getStatus, "OPEN", "PARTIAL"));
-            Map<Long, String> names = customerNames(list.stream()
-                    .map(FinReceivable::getCustomerId).filter(Objects::nonNull).distinct().toList());
-            for (FinReceivable ar : list) {
-                BigDecimal remaining = zero(ar.getAmount()).subtract(zero(ar.getSettledAmount()));
-                if (remaining.signum() <= 0) continue;
-                AgingRow row = rows.computeIfAbsent(ar.getCustomerId(), id -> newRow(id, names));
-                addBucket(resp, row, remaining, ar.getDueDate(), date);
-            }
-        } else {
-            List<FinPayable> list = payableMapper.selectList(new LambdaQueryWrapper<FinPayable>()
-                    .in(FinPayable::getStatus, "OPEN", "PARTIAL"));
-            Map<Long, String> names = supplierNames(list.stream()
-                    .map(FinPayable::getSupplierId).filter(Objects::nonNull).distinct().toList());
-            for (FinPayable ap : list) {
-                BigDecimal remaining = zero(ap.getAmount()).subtract(zero(ap.getSettledAmount()));
-                if (remaining.signum() <= 0) continue;
-                AgingRow row = rows.computeIfAbsent(ap.getSupplierId(), id -> newRow(id, names));
-                addBucket(resp, row, remaining, ap.getDueDate(), date);
-            }
-        }
-
-        List<AgingRow> sorted = new ArrayList<>(rows.values());
-        sorted.sort(Comparator.comparing(AgingRow::getTotal).reversed());
-        resp.setRows(sorted);
-        return resp;
+    public AgingSummary aging(String type, LocalDate asOf, String basis, Long partnerId,
+                              String keyword, BigDecimal minOutstanding, Boolean onlyOverdue) {
+        return agingService.summary(type, asOf, basis, partnerId, keyword, minOutstanding, onlyOverdue);
     }
 
-    private AgingRow newRow(Long partnerId, Map<Long, String> names) {
-        AgingRow row = new AgingRow();
-        row.setPartnerId(partnerId);
-        row.setPartnerName(names.getOrDefault(partnerId, "未知往来单位"));
-        row.setTotal(BigDecimal.ZERO);
-        row.setNotDue(BigDecimal.ZERO);
-        row.setD1To30(BigDecimal.ZERO);
-        row.setD31To60(BigDecimal.ZERO);
-        row.setD61To90(BigDecimal.ZERO);
-        row.setOver90(BigDecimal.ZERO);
-        return row;
-    }
-
-    private void addBucket(AgingResponse resp, AgingRow row, BigDecimal amount,
-                           LocalDate dueDate, LocalDate asOf) {
-        row.setTotal(row.getTotal().add(amount));
-        row.setInvoiceCount(row.getInvoiceCount() + 1);
-        resp.setTotal(resp.getTotal().add(amount));
-        resp.setInvoiceCount(resp.getInvoiceCount() + 1);
-        if (dueDate == null) {
-            row.setNotDue(row.getNotDue().add(amount));
-            resp.setNotDue(resp.getNotDue().add(amount));
-            return;
-        }
-        long overdue = ChronoUnit.DAYS.between(dueDate, asOf);
-        if (overdue <= 0) {
-            row.setNotDue(row.getNotDue().add(amount));
-            resp.setNotDue(resp.getNotDue().add(amount));
-        } else if (overdue <= 30) {
-            row.setD1To30(row.getD1To30().add(amount));
-            resp.setD1To30(resp.getD1To30().add(amount));
-        } else if (overdue <= 60) {
-            row.setD31To60(row.getD31To60().add(amount));
-            resp.setD31To60(resp.getD31To60().add(amount));
-        } else if (overdue <= 90) {
-            row.setD61To90(row.getD61To90().add(amount));
-            resp.setD61To90(resp.getD61To90().add(amount));
-        } else {
-            row.setOver90(row.getOver90().add(amount));
-            resp.setOver90(resp.getOver90().add(amount));
-        }
-    }
-
-    private Map<Long, String> customerNames(List<Long> ids) {
-        if (ids.isEmpty()) return Map.of();
-        return customerMapper.selectBatchIds(ids).stream()
-                .collect(Collectors.toMap(BaseCustomer::getId, BaseCustomer::getName, (a, b) -> a));
-    }
-
-    private Map<Long, String> supplierNames(List<Long> ids) {
-        if (ids.isEmpty()) return Map.of();
-        return supplierMapper.selectBatchIds(ids).stream()
-                .collect(Collectors.toMap(BaseSupplier::getId, BaseSupplier::getName, (a, b) -> a));
+    public List<AgingDetailRow> agingDetail(String type, Long partnerId, LocalDate asOf, String basis) {
+        return agingService.detail(type, partnerId, asOf, basis);
     }
 
     // ---------------- 采购价格趋势 ----------------
