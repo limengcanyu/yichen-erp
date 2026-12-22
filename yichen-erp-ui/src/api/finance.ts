@@ -243,12 +243,15 @@ export function profitReport(params: { from?: string; to?: string }) {
 
 export interface BalanceSheetRow {
   section?: 'ASSET' | 'LIABILITY' | 'EQUITY'
+  /** 展示分组（M53）：CURRENT / NON_CURRENT / EQUITY。只用来插分组标题，不参与计算 */
+  subSection?: 'CURRENT' | 'NON_CURRENT' | 'EQUITY'
   level?: number
   name?: string
   /** 明细行由哪些科目组成，如 "1001,1002" */
   codes?: string
   endAmount?: number
   beginAmount?: number
+  /** 小计行（流动资产合计 / 非流动资产合计 / 流动负债合计 / 非流动负债合计） */
   summary?: boolean
   total?: boolean
 }

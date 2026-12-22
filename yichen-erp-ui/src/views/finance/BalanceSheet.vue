@@ -27,14 +27,19 @@
             <tr><th class="name">项目</th><th class="amt">期末余额</th><th class="amt">年初余额</th></tr>
           </thead>
           <tbody>
-            <tr v-for="(r, i) in assets" :key="i" :class="{ total: r.total }">
-              <td class="name" :style="{ paddingLeft: r.total ? '12px' : '28px' }">
-                {{ r.name }}
-                <span v-if="r.codes" class="codes">{{ r.codes }}</span>
-              </td>
-              <td class="amt">{{ money(r.endAmount) }}</td>
-              <td class="amt">{{ money(r.beginAmount) }}</td>
-            </tr>
+            <template v-for="(b, i) in assetsBlocks" :key="i">
+              <tr v-if="b.kind === 'group'" class="group">
+                <td colspan="3">{{ b.name }}</td>
+              </tr>
+              <tr v-else :class="{ total: b.row!.total, summary: b.row!.summary }">
+                <td class="name" :style="{ paddingLeft: b.row!.total ? '12px' : '28px' }">
+                  {{ b.row!.name }}
+                  <span v-if="b.row!.codes" class="codes">{{ b.row!.codes }}</span>
+                </td>
+                <td class="amt">{{ money(b.row!.endAmount) }}</td>
+                <td class="amt">{{ money(b.row!.beginAmount) }}</td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </section>
@@ -46,14 +51,19 @@
             <tr><th class="name">项目</th><th class="amt">期末余额</th><th class="amt">年初余额</th></tr>
           </thead>
           <tbody>
-            <tr v-for="(r, i) in liabEquity" :key="i" :class="{ total: r.total, grand: r.name === '负债和所有者权益合计' }">
-              <td class="name" :style="{ paddingLeft: r.total ? '12px' : '28px' }">
-                {{ r.name }}
-                <span v-if="r.codes" class="codes">{{ r.codes }}</span>
-              </td>
-              <td class="amt">{{ money(r.endAmount) }}</td>
-              <td class="amt">{{ money(r.beginAmount) }}</td>
-            </tr>
+            <template v-for="(b, i) in liabEquityBlocks" :key="i">
+              <tr v-if="b.kind === 'group'" class="group">
+                <td colspan="3">{{ b.name }}</td>
+              </tr>
+              <tr v-else :class="{ total: b.row!.total, summary: b.row!.summary, grand: b.row!.name === '负债和所有者权益合计' }">
+                <td class="name" :style="{ paddingLeft: b.row!.total ? '12px' : '28px' }">
+                  {{ b.row!.name }}
+                  <span v-if="b.row!.codes" class="codes">{{ b.row!.codes }}</span>
+                </td>
+                <td class="amt">{{ money(b.row!.endAmount) }}</td>
+                <td class="amt">{{ money(b.row!.beginAmount) }}</td>
+              </tr>
+            </template>
           </tbody>
         </table>
       </section>
@@ -66,15 +76,46 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { balanceSheet, type BalanceSheetView } from '@/api/finance'
+import { balanceSheet, type BalanceSheetRow, type BalanceSheetView } from '@/api/finance'
 import { money as fmt } from '@/utils/format'
 
 const date = ref('')
 const view = ref<BalanceSheetView>({ rows: [] })
 const loading = ref(false)
 
-const assets = computed(() => (view.value.rows || []).filter(r => r.section === 'ASSET'))
-const liabEquity = computed(() => (view.value.rows || []).filter(r => r.section === 'LIABILITY' || r.section === 'EQUITY'))
+type Block =
+  | { kind: 'group'; name: string }
+  | { kind: 'row'; row: BalanceSheetRow }
+
+/** 分组标题文案（M53）：后端只返回有金额的行，标题由前端按 subSection 变化插入，不占后端行 */
+const SUB_TITLE: Record<string, string> = {
+  CURRENT: '流动资产',
+  NON_CURRENT: '非流动资产',
+}
+
+function withGroups(rows: any[], section: 'ASSET' | 'LIAB'): Block[] {
+  const blocks: Block[] = []
+  let lastSub = ''
+  for (const r of rows) {
+    const sub = r.subSection || ''
+    if (sub && sub !== lastSub) {
+      blocks.push({
+        kind: 'group',
+        name: section === 'ASSET'
+          ? (SUB_TITLE[sub] || sub)
+          : (sub === 'CURRENT' ? '流动负债' : sub === 'NON_CURRENT' ? '非流动负债' : '所有者权益'),
+      })
+      lastSub = sub
+    }
+    blocks.push({ kind: 'row', row: r })
+  }
+  return blocks
+}
+
+const assetsBlocks = computed(() =>
+  withGroups((view.value.rows || []).filter(r => r.section === 'ASSET'), 'ASSET'))
+const liabEquityBlocks = computed(() =>
+  withGroups((view.value.rows || []).filter(r => r.section === 'LIABILITY' || r.section === 'EQUITY'), 'LIAB'))
 
 function money(v?: number) {
   return '¥ ' + fmt(v || 0)
@@ -108,7 +149,16 @@ onMounted(() => load())
 .report .name { text-align: left; }
 .report .amt { text-align: right; width: 150px; font-variant-numeric: tabular-nums; }
 .report tr.total td { font-weight: 600; background: var(--el-fill-color-lighter); }
+/* 小计行（M53）：只加粗 + 上边框，底色比合计浅，避免与总计混在一起 */
+.report tr.summary td { font-weight: 600; border-top: 2px solid var(--el-border-color); }
 .report tr.grand td { color: var(--el-color-primary); }
+/* 分组标题行（M53）：不占后端行，由 subSection 变化时插入 */
+.report tr.group td {
+  padding: 6px 12px;
+  font-size: 12px; font-weight: 600; letter-spacing: .5px;
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color); text-align: left;
+}
 .codes { margin-left: 8px; color: var(--el-text-color-placeholder); font-size: 11px; }
 
 @media (max-width: 1200px) {

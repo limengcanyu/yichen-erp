@@ -40,28 +40,62 @@ public class BalanceSheetService {
     private static final String INCOME = "INCOME";
     private static final String EXPENSE = "EXPENSE";
 
+    /** 展示分组（M53 D3）：只影响前端分组标题，不参与金额计算 */
+    private static final String CURRENT = "CURRENT";
+    private static final String NON_CURRENT = "NON_CURRENT";
+
     /**
-     * 明细行定义：新增科目要同步在这里加一行，否则它只会出现在 unmapped 里提示。
-     * 与 ApprovalSupport 的 biz_type → 权限码映射同一性质——改动要两处同步。
+     * 明细行定义（M53：8 行 → 26 行，对齐准则格式）。
+     * <p>
+     * 新增科目要同步在这里加一行，否则它只会出现在 unmapped 里提示——V60 加了 22 个科目却没改这里的话，
+     * 前端会立刻弹出「22 个科目未归集、金额全是 0.00」的黄条，看起来像故障。
+     * 这条约束由 {@code ChartOfAccountsTest} 的「种子科目全覆盖」断言守着，不靠人记。
+     * <p>
+     * subSection 仅作展示分组；金额方向与合计口径一律看 section（见 signed / sumByCategory）。
      */
     private static final List<RowDef> ROWS = List.of(
-            new RowDef(ASSET, "货币资金", List.of("1001", "1002"), false),
-            new RowDef(ASSET, "应收账款", List.of("1122"), false),
-            // 存货含在制品：5001 生产成本 / 5002 生产成本差异 的 category 虽是 EXPENSE（借增），
-            // 但它们是成本类（编码 5 开头）不是损益类，余额就是 WIP。用友/金蝶的「存货」同样含「生产成本」科目余额（M51-B）。
-            new RowDef(ASSET, "存货", List.of("1405", "5001", "5002"), false),
-            // 固定资产按净值列示：1601 借方 + 1602 贷方（ASSET 类贷方余额在 subjectBalance 里是负数），
-            // 相加即净值，不需要为备抵科目写任何特判（M39 设计 C7）
-            new RowDef(ASSET, "固定资产", List.of("1601", "1602"), false),
-            new RowDef(LIABILITY, "应付账款", List.of("2202"), false),
-            new RowDef(EQUITY, "实收资本", List.of("4001"), false),
+            // ---- 资产 · 流动资产
+            new RowDef(ASSET, CURRENT, "货币资金", List.of("1001", "1002", "1012"), false),
+            new RowDef(ASSET, CURRENT, "交易性金融资产", List.of("1101"), false),
+            new RowDef(ASSET, CURRENT, "应收票据", List.of("1121"), false),
+            new RowDef(ASSET, CURRENT, "应收账款", List.of("1122"), false),
+            new RowDef(ASSET, CURRENT, "预付账款", List.of("1123"), false),
+            new RowDef(ASSET, CURRENT, "其他应收款", List.of("1221"), false),
+            // 存货含在制品与车间费用：5001/5002/5101 的 category 虽是 EXPENSE（借增），
+            // 但它们是成本类（编码 5 开头）不是损益类，余额就是 WIP。用友/金蝶的「存货」同样含「生产成本」余额（M51-B）。
+            new RowDef(ASSET, CURRENT, "存货", List.of("1403", "1405", "1406", "5001", "5002", "5101"), false),
+            // ---- 资产 · 非流动资产
+            // 固定资产 / 无形资产按净值列示：备抵科目（1602/1702）贷方余额在 subjectBalance 里是负数，
+            // 与主体科目相加即净值，不需要为备抵科目写特判（M39 设计 C7）
+            new RowDef(ASSET, NON_CURRENT, "固定资产", List.of("1601", "1602"), false),
+            new RowDef(ASSET, NON_CURRENT, "在建工程", List.of("1604"), false),
+            new RowDef(ASSET, NON_CURRENT, "无形资产", List.of("1701", "1702"), false),
+            new RowDef(ASSET, NON_CURRENT, "长期待摊费用", List.of("1801"), false),
+            // ---- 负债 · 流动负债
+            new RowDef(LIABILITY, CURRENT, "短期借款", List.of("2001"), false),
+            new RowDef(LIABILITY, CURRENT, "应付票据", List.of("2201"), false),
+            new RowDef(LIABILITY, CURRENT, "应付账款", List.of("2202"), false),
+            new RowDef(LIABILITY, CURRENT, "预收账款", List.of("2203"), false),
+            new RowDef(LIABILITY, CURRENT, "应付职工薪酬", List.of("2211"), false),
+            new RowDef(LIABILITY, CURRENT, "应交税费", List.of("2221"), false),
+            new RowDef(LIABILITY, CURRENT, "其他应付款", List.of("2241"), false),
+            // ---- 负债 · 非流动负债
+            new RowDef(LIABILITY, NON_CURRENT, "长期借款", List.of("2501"), false),
+            // 2401 递延收益按非流动列示：准则要求按「一年内转入损益」拆分，扁平科目做不到，
+            // 取保守口径（补助多与资产相关、分期转入）。别当成 bug 改成流动（M53 Q9）
+            new RowDef(LIABILITY, NON_CURRENT, "递延收益", List.of("2401"), false),
+            // ---- 所有者权益
+            new RowDef(EQUITY, EQUITY, "实收资本", List.of("4001"), false),
+            new RowDef(EQUITY, EQUITY, "资本公积", List.of("4002"), false),
+            new RowDef(EQUITY, EQUITY, "盈余公积", List.of("4101"), false),
             // 4103 + 全部损益类（未结转时损益还挂在 6001/6401 上；判据是编码 6 开头，见 isProfitAndLoss）
-            new RowDef(EQUITY, "本年利润", List.of("4103"), true),
-            new RowDef(EQUITY, "未分配利润", List.of("4104"), false)
+            new RowDef(EQUITY, EQUITY, "本年利润", List.of("4103"), true),
+            new RowDef(EQUITY, EQUITY, "未分配利润", List.of("4104"), false)
     );
 
-    /** 报表行定义 */
-    private record RowDef(String section, String name, List<String> codes, boolean withProfitAndLoss) {
+    /** 报表行定义。subSection 只是展示分组，不参与计算。 */
+    private record RowDef(String section, String subSection, String name, List<String> codes,
+                          boolean withProfitAndLoss) {
     }
 
     public BalanceSheetView build(LocalDate date) {
@@ -76,13 +110,28 @@ public class BalanceSheetService {
 
         List<BalanceSheetRow> rows = new ArrayList<>();
         for (String section : List.of(ASSET, LIABILITY, EQUITY)) {
-            for (RowDef def : ROWS) {
-                if (!def.section().equals(section)) {
-                    continue;
+            for (String sub : subSectionsOf(section)) {
+                BigDecimal subEnd = BigDecimal.ZERO;
+                BigDecimal subBegin = BigDecimal.ZERO;
+                int detail = 0;
+                for (RowDef def : ROWS) {
+                    if (!def.section().equals(section) || !def.subSection().equals(sub)) {
+                        continue;
+                    }
+                    BigDecimal end = lineAmount(def, endMap, section);
+                    BigDecimal begin = lineAmount(def, beginMap, section);
+                    rows.add(line(section, sub, 2, def.name(), String.join(",", def.codes()),
+                            end, begin, false, false));
+                    subEnd = subEnd.add(end);
+                    subBegin = subBegin.add(begin);
+                    detail++;
                 }
-                BigDecimal end = lineAmount(def, endMap, section);
-                BigDecimal begin = lineAmount(def, beginMap, section);
-                rows.add(line(section, 2, def.name(), String.join(",", def.codes()), end, begin, false));
+                // 小计行（M53 D7）：由本组明细行相加，不交给前端——否则展示口径与汇总口径会错位（坑 41）。
+                // 权益段只有一个分组，小计与总计同名，不单独出一行。
+                if (detail > 0 && !EQUITY.equals(section)) {
+                    rows.add(line(section, sub, 1, subSummaryName(section, sub), "",
+                            subEnd, subBegin, true, false));
+                }
             }
             rows.add(total(section, totalName(section), sumByCategory(endMap, section), sumByCategory(beginMap, section)));
         }
@@ -95,8 +144,8 @@ public class BalanceSheetService {
         BigDecimal beginEquity = sumByCategory(beginMap, EQUITY);
 
         // 负债和所有者权益合计（右栏最后一行）
-        rows.add(line(EQUITY, 1, "负债和所有者权益合计", "",
-                totalLiabilities.add(totalEquity), beginLiabilities.add(beginEquity), true));
+        rows.add(line(EQUITY, null, 1, "负债和所有者权益合计", "",
+                totalLiabilities.add(totalEquity), beginLiabilities.add(beginEquity), false, true));
 
         view.setRows(rows);
         view.setTotalAssets(scale(totalAssets));
@@ -217,6 +266,24 @@ public class BalanceSheetService {
         return list;
     }
 
+    /**
+     * 某段内的展示分组顺序（M53 D3）。
+     * 权益段只有一组，因此不生成小计行——小计与总计同名会让报表出现两行「所有者权益合计」。
+     */
+    private List<String> subSectionsOf(String section) {
+        return switch (section) {
+            case ASSET, LIABILITY -> List.of(CURRENT, NON_CURRENT);
+            default -> List.of(EQUITY);
+        };
+    }
+
+    private String subSummaryName(String section, String subSection) {
+        if (ASSET.equals(section)) {
+            return CURRENT.equals(subSection) ? "流动资产合计" : "非流动资产合计";
+        }
+        return CURRENT.equals(subSection) ? "流动负债合计" : "非流动负债合计";
+    }
+
     private String totalName(String section) {
         return switch (section) {
             case ASSET -> "资产合计";
@@ -225,22 +292,23 @@ public class BalanceSheetService {
         };
     }
 
-    private BalanceSheetRow line(String section, int level, String name, String codes,
-                                 BigDecimal end, BigDecimal begin, boolean total) {
+    private BalanceSheetRow line(String section, String subSection, int level, String name, String codes,
+                                 BigDecimal end, BigDecimal begin, boolean summary, boolean total) {
         BalanceSheetRow row = new BalanceSheetRow();
         row.setSection(section);
+        row.setSubSection(subSection);
         row.setLevel(level);
         row.setName(name);
         row.setCodes(codes);
         row.setEndAmount(scale(end));
         row.setBeginAmount(scale(begin));
-        row.setSummary(false);
+        row.setSummary(summary);
         row.setTotal(total);
         return row;
     }
 
     private BalanceSheetRow total(String section, String name, BigDecimal end, BigDecimal begin) {
-        return line(section, 1, name, "", end, begin, true);
+        return line(section, null, 1, name, "", end, begin, false, true);
     }
 
     private BigDecimal nullToZero(BigDecimal v) {

@@ -14,6 +14,14 @@ import java.math.BigDecimal;
 public class BalanceSheetRow {
     /** ASSET / LIABILITY / EQUITY */
     private String section;
+    /**
+     * 展示分组（M53）：CURRENT / NON_CURRENT / EQUITY。
+     * <p>
+     * <b>只用于前端插入「流动资产 / 非流动资产 / 流动负债 / 非流动负债」这类分组标题</b>，
+     * 不参与任何金额计算——方向与合计一律看 {@link #section}。
+     * 拿它做计算会让「明细行之和」与「分类合计」错位（M53 设计 D3）。
+     */
+    private String subSection;
     private Integer level;
     private String name;
     /** 明细行由哪些科目组成，如 "1001,1002"（仅明细行有值，方便核对） */
