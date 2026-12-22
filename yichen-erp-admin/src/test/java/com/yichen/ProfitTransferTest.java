@@ -4,16 +4,16 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yichen.common.BusinessException;
 import com.yichen.finance.dto.ClosingView;
 import com.yichen.finance.dto.PeriodView;
-import com.yichen.finance.dto.ProfitReportRow;
+import com.yichen.finance.dto.ProfitStatementView;
 import com.yichen.finance.dto.SubjectBalanceRow;
 import com.yichen.finance.dto.VoucherPostRequest;
 import com.yichen.finance.entity.FinVoucher;
 import com.yichen.finance.entity.FinVoucherLine;
 import com.yichen.finance.mapper.FinVoucherLineMapper;
 import com.yichen.finance.mapper.FinVoucherMapper;
-import com.yichen.finance.service.ArapService;
 import com.yichen.finance.service.FinPeriodService;
 import com.yichen.finance.service.FinanceService;
+import com.yichen.finance.service.ProfitStatementService;
 import com.yichen.finance.service.ProfitTransferService;
 import com.yichen.framework.config.TenantContext;
 import com.yichen.support.PostgresIntegrationTest;
@@ -34,7 +34,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * M33 期末结转损益（设计见 docs/profit-transfer-design.md）。
  *
  * <p>造数直接走 {@link FinanceService#post}：收入 = 借 1122 / 贷 6001，成本 = 借 6401 / 贷 1405，
- * 差异 = 借 5001 / 贷 1405。结转后 6001/6401/5001 累计余额应归零，净额进 4103 本年利润。
+ * 差异 = 借 5001 / 贷 1405。结转后 6001/6401 累计余额归零，净额进 4103 本年利润；
+ * <b>5001 是成本类（在制品），不参与结转</b>——结转范围判据是「科目编码 6 开头」（M51-B 修正）。
  */
 class ProfitTransferTest extends PostgresIntegrationTest {
 
@@ -47,7 +48,7 @@ class ProfitTransferTest extends PostgresIntegrationTest {
     @Autowired private FinanceService financeService;
     @Autowired private FinPeriodService periodService;
     @Autowired private ProfitTransferService transferService;
-    @Autowired private ArapService arapService;
+    @Autowired private ProfitStatementService profitStatementService;
     @Autowired private FinVoucherMapper voucherMapper;
     @Autowired private FinVoucherLineMapper lineMapper;
 
@@ -59,7 +60,7 @@ class ProfitTransferTest extends PostgresIntegrationTest {
     // ------------------------------------------------------------ 1 结转分录
 
     @Test
-    @DisplayName("结转生成正确分录：借 6001 1000 / 贷 6401 600 / 贷 5001 100 / 贷 4103 300")
+    @DisplayName("结转生成正确分录：借 6001 1000 / 贷 6401 600 / 贷 4103 400（5001 不参与）")
     void transferProducesBalancedVoucher() {
         seedProfit();
         periodService.close(PREV, "结账");
@@ -69,20 +70,22 @@ class ProfitTransferTest extends PostgresIntegrationTest {
         assertNotNull(view.getVoucherNo());
         assertEquals(LocalDate.of(YearMonth.parse(PREV).getYear(), YearMonth.parse(PREV).getMonthValue(),
                 YearMonth.parse(PREV).lengthOfMonth()), view.getVoucherDate());
-        assertEquals(4, view.getLineCount());
+        assertEquals(3, view.getLineCount());
         assertEquals(0, new BigDecimal("1000").compareTo(view.getTotalAmount()));
 
         FinVoucher voucher = closingVoucher();
         assertEquals(0, voucher.getTotalDebit().compareTo(voucher.getTotalCredit()));
         List<FinVoucherLine> lines = lines(voucher.getId());
-        assertEquals(4, lines.size());
+        assertEquals(3, lines.size());
         // 收入类贷方余额 → 结在借方
         assertAmount(lines, "6001", "1000", "0");
         // 费用类借方余额 → 结在贷方
         assertAmount(lines, "6401", "0", "600");
-        assertAmount(lines, "5001", "0", "100");
-        // 净利 → 贷本年利润
-        assertAmount(lines, "4103", "0", "300");
+        // 5001 生产成本是在制品（成本类），不结转、不能出现在结转凭证里
+        assertTrue(lines.stream().noneMatch(l -> "5001".equals(l.getSubjectCode())),
+                "5001 是成本类，不该被结转");
+        // 净利 400（1000 − 600）→ 贷本年利润
+        assertAmount(lines, "4103", "0", "400");
 
         // 期间列表回填结转状态
         PeriodView row = periodService.list().stream()
@@ -94,7 +97,7 @@ class ProfitTransferTest extends PostgresIntegrationTest {
     // ------------------------------------------------------------ 2 4103 余额
 
     @Test
-    @DisplayName("4103 本年利润余额 = 净利 300（贷方）")
+    @DisplayName("4103 本年利润余额 = 净利 400（贷方）；5001 在制品保留 100")
     void yearProfitBalanceAfterTransfer() {
         seedProfit();
         periodService.close(PREV, null);
@@ -103,39 +106,39 @@ class ProfitTransferTest extends PostgresIntegrationTest {
         SubjectBalanceRow row = balance("4103");
         assertEquals("EQUITY", row.getCategory());
         assertEquals("本年利润", row.getSubjectName());
-        assertEquals(0, new BigDecimal("300").compareTo(row.getBalance()),
-                "4103 应为贷方 300（净利），实际 " + row.getBalance());
+        assertEquals(0, new BigDecimal("400").compareTo(row.getBalance()),
+                "4103 应为贷方 400（净利），实际 " + row.getBalance());
 
-        // 收入/成本/差异三个损益科目结平为 0
+        // 收入/成本两个损益科目结平为 0
         assertEquals(0, BigDecimal.ZERO.compareTo(balance("6001").getBalance()));
         assertEquals(0, BigDecimal.ZERO.compareTo(balance("6401").getBalance()));
-        assertEquals(0, BigDecimal.ZERO.compareTo(balance("5001").getBalance()));
+        // 5001 生产成本是在制品，结转不能把它转走（否则下期成本凭空消失）
+        assertEquals(0, new BigDecimal("100").compareTo(balance("5001").getBalance()));
     }
 
     // ------------------------------------------------------------ 3 利润表不受污染
 
     @Test
-    @DisplayName("结转后利润表不变：收入 1000 / 成本 600 / 毛利 400 / 本年利润 300")
+    @DisplayName("结转后利润表不变：收入 1000 / 成本 600 / 净利润 400")
     void profitReportIgnoresClosingVoucher() {
         seedProfit();
         PeriodMonth pm = PeriodMonth.of(PREV);
 
-        ProfitReportRow before = arapService.profitReport(pm.from, pm.to);
-        assertEquals(0, new BigDecimal("1000").compareTo(before.getRevenue()));
-        assertEquals(0, new BigDecimal("600").compareTo(before.getCost()));
-        assertEquals(0, BigDecimal.ZERO.compareTo(before.getYearProfit()), "未结转时本年利润为 0");
+        ProfitStatementView before = profitStatementService.build(pm.from, pm.to);
+        assertEquals(0, new BigDecimal("1000").compareTo(cur(before, "REVENUE")));
+        assertEquals(0, new BigDecimal("600").compareTo(cur(before, "COST")));
+        assertEquals(0, new BigDecimal("400").compareTo(cur(before, "NET_PROFIT")));
 
         periodService.close(PREV, null);
         transferService.transfer(PREV);
 
-        ProfitReportRow after = arapService.profitReport(pm.from, pm.to);
-        assertEquals(0, new BigDecimal("1000").compareTo(after.getRevenue()),
+        ProfitStatementView after = profitStatementService.build(pm.from, pm.to);
+        assertEquals(0, new BigDecimal("1000").compareTo(cur(after, "REVENUE")),
                 "结转凭证借 6001 1000，若不排除收入会被冲成 0");
-        assertEquals(0, new BigDecimal("600").compareTo(after.getCost()),
+        assertEquals(0, new BigDecimal("600").compareTo(cur(after, "COST")),
                 "结转凭证贷 6401 600，若不排除成本会被冲成 0");
-        assertEquals(0, new BigDecimal("400").compareTo(after.getGrossProfit()));
-        assertEquals(0, new BigDecimal("40.00").compareTo(after.getMargin()));
-        assertEquals(0, new BigDecimal("300").compareTo(after.getYearProfit()));
+        assertEquals(0, new BigDecimal("400").compareTo(cur(after, "NET_PROFIT")),
+                "结转后净利润不能归零，也不能被 5001 的在制品冲掉");
     }
 
     // ------------------------------------------------------------ 4 重复结转 / 反结转后重结
@@ -162,8 +165,8 @@ class ProfitTransferTest extends PostgresIntegrationTest {
         assertEquals("POSTED", again.getClosingStatus());
         assertEquals(1, countClosingVouchers());
         assertNotEquals(firstNo, again.getVoucherNo());
-        // 余额口径不变：重新结转仍只产生 300 净利，不会叠加
-        assertEquals(0, new BigDecimal("300").compareTo(balance("4103").getBalance()));
+        // 余额口径不变：重新结转仍只产生 400 净利，不会叠加
+        assertEquals(0, new BigDecimal("400").compareTo(balance("4103").getBalance()));
     }
 
     // ------------------------------------------------------------ 5 未关账不能结转
@@ -246,6 +249,11 @@ class ProfitTransferTest extends PostgresIntegrationTest {
     }
 
     // ------------------------------------------------------------ 辅助
+
+    private java.math.BigDecimal cur(ProfitStatementView view, String key) {
+        return view.getRows().stream().filter(r -> key.equals(r.getKey())).findFirst()
+                .orElseThrow(() -> new AssertionError("利润表缺少行 " + key)).getCurrent();
+    }
 
     /** 造数：收入 1000、成本 600、生产成本差异 100 → 净利 300 */
     private void seedProfit() {

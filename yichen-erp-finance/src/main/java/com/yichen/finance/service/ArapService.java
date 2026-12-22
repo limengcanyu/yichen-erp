@@ -7,7 +7,6 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.finance.dto.ArapCreateRequest;
 import com.yichen.finance.dto.BackfillResult;
-import com.yichen.finance.dto.ProfitReportRow;
 import com.yichen.finance.dto.SettleRequest;
 import com.yichen.finance.dto.VoucherPostRequest;
 import com.yichen.finance.entity.FinPayable;
@@ -37,7 +36,8 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * 应收应付服务：业务审核时自动生成往来、部分/全额核销（同步记账）、经营利润报表
+ * 应收应付服务：业务审核时自动生成往来、部分/全额核销（同步记账）
+ * <p>利润表已迁出到 {@link ProfitStatementService}（M51）——应收应付与损益表本来无关
  * <p>核销记账口径见 docs/settlement-voucher-design.md
  */
 @Service
@@ -575,68 +575,6 @@ public class ArapService {
         }
     }
 
-    /**
-     * 经营利润报表：收入(6001 贷方) - 成本(6401 借方)，仅统计 POSTED 凭证。
-     * <p><b>必须排除期末结转凭证</b>：结转凭证借方冲 6001、贷方冲 6401，若不排除，结转一次收入与成本同时归零
-     * （见 docs/profit-transfer-design.md §3-C6）。4103 本年利润不受此影响，它本来就只由结转产生。
-     */
-    public ProfitReportRow profitReport(LocalDate from, LocalDate to) {
-        LambdaQueryWrapper<FinVoucher> vw = new LambdaQueryWrapper<>();
-        vw.eq(FinVoucher::getStatus, "POSTED");
-        vw.ne(FinVoucher::getBizType, FinanceService.BIZ_TYPE_PERIOD_CLOSING);
-        if (from != null) vw.ge(FinVoucher::getVoucherDate, from);
-        if (to != null) vw.le(FinVoucher::getVoucherDate, to);
-        List<FinVoucher> vouchers = voucherMapper.selectList(vw);
-        ProfitReportRow row = new ProfitReportRow();
-        if (vouchers.isEmpty()) return row;
-        List<Long> ids = vouchers.stream().map(FinVoucher::getId).collect(Collectors.toList());
-        List<FinVoucherLine> lines = voucherLineMapper.selectList(
-                new LambdaQueryWrapper<FinVoucherLine>().in(FinVoucherLine::getVoucherId, ids));
-        BigDecimal revenue = BigDecimal.ZERO;
-        BigDecimal cost = BigDecimal.ZERO;
-        for (FinVoucherLine line : lines) {
-            if ("6001".equals(line.getSubjectCode())) {
-                revenue = revenue.add(line.getCreditAmount() == null ? BigDecimal.ZERO : line.getCreditAmount())
-                        .subtract(line.getDebitAmount() == null ? BigDecimal.ZERO : line.getDebitAmount());
-            } else if ("6401".equals(line.getSubjectCode())) {
-                cost = cost.add(line.getDebitAmount() == null ? BigDecimal.ZERO : line.getDebitAmount())
-                        .subtract(line.getCreditAmount() == null ? BigDecimal.ZERO : line.getCreditAmount());
-            }
-        }
-        row.setRevenue(revenue.setScale(4, RoundingMode.HALF_UP));
-        row.setCost(cost.setScale(4, RoundingMode.HALF_UP));
-        row.setGrossProfit(revenue.subtract(cost).setScale(4, RoundingMode.HALF_UP));
-        row.setMargin(revenue.signum() == 0 ? BigDecimal.ZERO
-                : revenue.subtract(cost).multiply(BigDecimal.valueOf(100))
-                        .divide(revenue, 2, RoundingMode.HALF_UP));
-        // 本年利润：截至期末的 4103 贷方净额（结转过账后即有值）
-        row.setYearProfit(subjectNetCredit("4103", to));
-        return row;
-    }
-
-    /** 指定科目截至 to 的贷方净额（Σ贷 − Σ借），只算 POSTED 凭证；不排除结转凭证 */
-    private BigDecimal subjectNetCredit(String subjectCode, LocalDate to) {
-        LambdaQueryWrapper<FinVoucher> vw = new LambdaQueryWrapper<>();
-        vw.eq(FinVoucher::getStatus, "POSTED");
-        if (to != null) vw.le(FinVoucher::getVoucherDate, to);
-        List<FinVoucher> vouchers = voucherMapper.selectList(vw);
-        if (vouchers.isEmpty()) {
-            return BigDecimal.ZERO;
-        }
-        List<Long> ids = vouchers.stream().map(FinVoucher::getId).collect(Collectors.toList());
-        BigDecimal net = BigDecimal.ZERO;
-        for (int i = 0; i < ids.size(); i += 500) {
-            List<Long> chunk = ids.subList(i, Math.min(i + 500, ids.size()));
-            List<FinVoucherLine> lines = voucherLineMapper.selectList(new LambdaQueryWrapper<FinVoucherLine>()
-                    .in(FinVoucherLine::getVoucherId, chunk)
-                    .eq(FinVoucherLine::getSubjectCode, subjectCode));
-            for (FinVoucherLine line : lines) {
-                net = net.add(line.getCreditAmount() == null ? BigDecimal.ZERO : line.getCreditAmount())
-                        .subtract(line.getDebitAmount() == null ? BigDecimal.ZERO : line.getDebitAmount());
-            }
-        }
-        return net;
-    }
 
     /** 单据号：prefix + yyyyMMdd + 3 位流水（全表扫描取最大值，MVP 足够） */
     private String nextDocNo(String prefix, List<?> rows) {

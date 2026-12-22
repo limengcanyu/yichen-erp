@@ -4,12 +4,12 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yichen.common.BusinessException;
 import com.yichen.finance.dto.OpeningBalanceRequest;
 import com.yichen.finance.dto.OpeningBalanceView;
-import com.yichen.finance.dto.ProfitReportRow;
+import com.yichen.finance.dto.ProfitStatementView;
 import com.yichen.finance.dto.SubjectBalanceRow;
 import com.yichen.finance.dto.VoucherPostRequest;
 import com.yichen.finance.entity.FinVoucher;
 import com.yichen.finance.mapper.FinVoucherMapper;
-import com.yichen.finance.service.ArapService;
+import com.yichen.finance.service.ProfitStatementService;
 import com.yichen.finance.service.FinPeriodService;
 import com.yichen.finance.service.FinanceService;
 import com.yichen.finance.service.OpeningBalanceService;
@@ -45,7 +45,7 @@ class OpeningBalanceTest extends PostgresIntegrationTest {
     @Autowired private OpeningBalanceService openingService;
     @Autowired private FinanceService financeService;
     @Autowired private FinPeriodService periodService;
-    @Autowired private ArapService arapService;
+    @Autowired private ProfitStatementService profitStatementService;
     @Autowired private FinVoucherMapper voucherMapper;
 
     @BeforeEach
@@ -171,8 +171,9 @@ class OpeningBalanceTest extends PostgresIntegrationTest {
     void subjectBalanceThreeSections() {
         openingService.save(req(CURRENT, line("1405", "1000", null), line("2202", null, "1000")));
 
-        LocalDate from = YearMonth.parse(CURRENT).atDay(1);
-        LocalDate to = YearMonth.parse(CURRENT).atEndOfMonth();
+        // 利润表拒绝「截止日晚于今天」，所以不能取月末（今天可能还没到月末）
+        LocalDate to = LocalDate.now();
+        LocalDate from = to.withDayOfMonth(1);
         post(from.plusDays(4), "1405", "2202", "200");
         post(from.plusDays(5), "2202", "1405", "50");
 
@@ -202,22 +203,25 @@ class OpeningBalanceTest extends PostgresIntegrationTest {
     // ------------------------------------------------------------ 9 不影响利润表
 
     @Test
-    @DisplayName("期初不影响利润表：录期初前后 revenue / cost / 本年利润完全不变")
+    @DisplayName("期初不影响利润表：录期初前后 revenue / cost / 净利润完全不变")
     void openingDoesNotPolluteProfitReport() {
-        LocalDate from = YearMonth.parse(CURRENT).atDay(1);
-        LocalDate to = YearMonth.parse(CURRENT).atEndOfMonth();
+        // 利润表拒绝「截止日晚于今天」，所以不能取月末（今天可能还没到月末）
+        LocalDate to = LocalDate.now();
+        LocalDate from = to.withDayOfMonth(1);
         post(from.plusDays(2), "1122", "6001", "1000");
         post(from.plusDays(3), "6401", "1405", "600");
 
-        ProfitReportRow before = arapService.profitReport(from, to);
+        ProfitStatementView before = profitStatementService.build(from, to);
         openingService.save(req(CURRENT, line("1001", "3000", null), line("2202", null, "3000")));
-        ProfitReportRow after = arapService.profitReport(from, to);
+        ProfitStatementView after = profitStatementService.build(from, to);
 
-        assertEquals(0, before.getRevenue().compareTo(after.getRevenue()));
-        assertEquals(0, before.getCost().compareTo(after.getCost()));
-        assertEquals(0, before.getYearProfit().compareTo(after.getYearProfit()));
-        assertEquals(0, new BigDecimal("1000").compareTo(after.getRevenue()));
-        assertEquals(0, new BigDecimal("600").compareTo(after.getCost()));
+        for (int i = 0; i < before.getRows().size(); i++) {
+            assertEquals(0, before.getRows().get(i).getCurrent().compareTo(after.getRows().get(i).getCurrent()),
+                    "期初不应影响利润表行「" + before.getRows().get(i).getName() + "」");
+        }
+        assertEquals(0, new BigDecimal("1000").compareTo(cur(after, "REVENUE")));
+        assertEquals(0, new BigDecimal("600").compareTo(cur(after, "COST")));
+        assertEquals(0, new BigDecimal("400").compareTo(cur(after, "NET_PROFIT")));
     }
 
     // ------------------------------------------------------------ 10 已关账期间仍可录
@@ -291,4 +295,9 @@ class OpeningBalanceTest extends PostgresIntegrationTest {
         req.setLines(List.of(d, c));
         financeService.post(req);
     }
+    private BigDecimal cur(ProfitStatementView view, String key) {
+        return view.getRows().stream().filter(r -> key.equals(r.getKey())).findFirst()
+                .orElseThrow(() -> new AssertionError("利润表缺少行 " + key)).getCurrent();
+    }
+
 }

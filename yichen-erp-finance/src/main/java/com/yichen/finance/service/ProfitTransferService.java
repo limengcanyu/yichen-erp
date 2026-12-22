@@ -43,7 +43,12 @@ public class ProfitTransferService {
 
     /** 结转目标科目：4103 本年利润（V43 种子） */
     static final String YEAR_PROFIT_CODE = "4103";
-    private static final List<String> CLOSING_CATEGORIES = List.of("INCOME", "EXPENSE");
+    /**
+     * 结转范围：<b>科目编码 6 开头</b>（损益类），不是 category。
+     * <p>5001 生产成本 / 5002 生产成本差异 的 category 也是 EXPENSE（借增方向），但它们是成本类（在制品）：
+     * 结转把它们转进 4103 会让在制品归零、下期成本凭空消失，资产端存货与权益端本年利润同时错（M41 改 5001 语义后引入，M51-B 修）。
+     */
+    private static final String PROFIT_LOSS_PREFIX = "6";
     private static final int IN_CHUNK = 500;
 
     private final FinPeriodService periodService;
@@ -66,9 +71,10 @@ public class ProfitTransferService {
         }
 
         List<FinAccount> accounts = accountMapper.selectList(new LambdaQueryWrapper<FinAccount>()
-                .in(FinAccount::getCategory, CLOSING_CATEGORIES)
-                .eq(FinAccount::getStatus, "ENABLED")
-                .orderByAsc(FinAccount::getCode));
+                        .eq(FinAccount::getStatus, "ENABLED")
+                        .orderByAsc(FinAccount::getCode)).stream()
+                .filter(a -> a.getCode() != null && a.getCode().startsWith(PROFIT_LOSS_PREFIX))
+                .collect(Collectors.toList());
         if (accounts.isEmpty()) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "期间 " + period + " 无损益可结转");
         }

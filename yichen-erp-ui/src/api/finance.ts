@@ -139,13 +139,61 @@ export interface BackfillResult {
   messages?: string[]
 }
 
-export interface ProfitReport {
+// ---------------- 利润表（M51） ----------------
+
+/** 行性质：NORMAL 普通行 / SUBTOTAL 小计行（营业利润·利润总额·净利润） */
+export type ProfitRowKind = 'NORMAL' | 'SUBTOTAL'
+
+export interface ProfitStatementRow {
+  key: string
+  name: string
+  kind?: ProfitRowKind
+  /** 缩进层级：1 主项、2 「其中」明细 */
+  level?: number
+  subtotal?: boolean
+  /** 本期金额（区间内发生额，收入为正、费用为负，小计行是净额） */
+  current: number
+  /** 本年累计（1/1 ~ 截止日） */
+  ytd: number
+}
+
+export interface UnmappedSubject {
+  subjectCode?: string
+  subjectName?: string
+  category?: string
+  /** 展示金额（费用类为正数），方向看 category */
+  current?: number
+  ytd?: number
+}
+
+export interface ProfitStatementMetrics {
   revenue?: number
+  revenueYtd?: number
   cost?: number
+  costYtd?: number
   grossProfit?: number
-  margin?: number
-  /** 本年利润（4103 截至期末的贷方净额，M33 结转损益产生） */
-  yearProfit?: number
+  grossProfitYtd?: number
+  /** 毛利率（%），无分母时为 null */
+  grossMargin?: number | null
+  grossMarginYtd?: number | null
+  operatingProfit?: number
+  operatingProfitYtd?: number
+  netProfit?: number
+  netProfitYtd?: number
+  netMargin?: number | null
+  netMarginYtd?: number | null
+}
+
+export interface ProfitStatement {
+  from?: string
+  to?: string
+  yearStart?: string
+  rows: ProfitStatementRow[]
+  metrics: ProfitStatementMetrics
+  /** 映射表里没有的损益科目（有值时把提示条打开） */
+  unmapped: UnmappedSubject[]
+  /** 无未映射科目 */
+  balanced?: boolean
 }
 
 export function listReceivables(params: {
@@ -186,6 +234,7 @@ export function reverseSettlement(id: number) {
   return request.post(`/v1/finance/settlements/${id}/reverse`)
 }
 
+/** 利润表（M51）：期间发生额口径，固定 21 行 + 本期/本年累计两列 */
 export function profitReport(params: { from?: string; to?: string }) {
   return request.get('/v1/finance/reports/profit', { params })
 }

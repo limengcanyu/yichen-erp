@@ -3,12 +3,13 @@ package com.yichen.finance.controller;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.yichen.common.Result;
 import com.yichen.finance.dto.BackfillResult;
-import com.yichen.finance.dto.ProfitReportRow;
+import com.yichen.finance.dto.ProfitStatementView;
 import com.yichen.finance.dto.SettleRequest;
 import com.yichen.finance.entity.FinPayable;
 import com.yichen.finance.entity.FinReceivable;
 import com.yichen.finance.entity.FinSettlement;
 import com.yichen.finance.service.ArapService;
+import com.yichen.finance.service.ProfitStatementService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -26,6 +27,7 @@ import java.util.List;
 public class ArapController {
 
     private final ArapService arapService;
+    private final ProfitStatementService profitStatementService;
 
     @GetMapping("/receivables")
     @PreAuthorize("hasAuthority('fin:receivable')")
@@ -89,11 +91,15 @@ public class ArapController {
         return Result.ok(arapService.backfillSettlementVouchers());
     }
 
+    /**
+     * 利润表（损益表）：本期 + 本年累计两列，三层小计。路径与权限沿用旧的经营利润报表（M51 升级，不新开端点）。
+     * 口径见 docs/profit-statement-design.md §6。
+     */
     @GetMapping("/reports/profit")
     @PreAuthorize("hasAuthority('fin:report')")
-    public Result<ProfitReportRow> profitReport(
+    public Result<ProfitStatementView> profitStatement(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return Result.ok(arapService.profitReport(from, to));
+        return Result.ok(profitStatementService.build(from, to));
     }
 }

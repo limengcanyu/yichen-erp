@@ -47,13 +47,15 @@ public class BalanceSheetService {
     private static final List<RowDef> ROWS = List.of(
             new RowDef(ASSET, "货币资金", List.of("1001", "1002"), false),
             new RowDef(ASSET, "应收账款", List.of("1122"), false),
-            new RowDef(ASSET, "存货", List.of("1405"), false),
+            // 存货含在制品：5001 生产成本 / 5002 生产成本差异 的 category 虽是 EXPENSE（借增），
+            // 但它们是成本类（编码 5 开头）不是损益类，余额就是 WIP。用友/金蝶的「存货」同样含「生产成本」科目余额（M51-B）。
+            new RowDef(ASSET, "存货", List.of("1405", "5001", "5002"), false),
             // 固定资产按净值列示：1601 借方 + 1602 贷方（ASSET 类贷方余额在 subjectBalance 里是负数），
             // 相加即净值，不需要为备抵科目写任何特判（M39 设计 C7）
             new RowDef(ASSET, "固定资产", List.of("1601", "1602"), false),
             new RowDef(LIABILITY, "应付账款", List.of("2202"), false),
             new RowDef(EQUITY, "实收资本", List.of("4001"), false),
-            // 4103 + 全部损益类（未结转时损益还挂在 6001/6401/5001 上）
+            // 4103 + 全部损益类（未结转时损益还挂在 6001/6401 上；判据是编码 6 开头，见 isProfitAndLoss）
             new RowDef(EQUITY, "本年利润", List.of("4103"), true),
             new RowDef(EQUITY, "未分配利润", List.of("4104"), false)
     );
@@ -130,7 +132,7 @@ public class BalanceSheetService {
         }
         if (def.withProfitAndLoss()) {
             for (SubjectBalanceRow row : map.values()) {
-                if (isProfitAndLoss(row.getCategory())) {
+                if (isProfitAndLoss(row.getSubjectCode())) {
                     sum = sum.add(signed(row, EQUITY));
                 }
             }
@@ -148,7 +150,10 @@ public class BalanceSheetService {
             String category = row.getCategory();
             if (section.equals(category)) {
                 sum = sum.add(signed(row, section));
-            } else if (EQUITY.equals(section) && isProfitAndLoss(category)) {
+            } else if (ASSET.equals(section) && isCostSubject(row.getSubjectCode())) {
+                // 成本类科目（5001/5002）余额列在资产端「存货」，合计行必须同口径加上，否则明细合计 ≠ 分类合计
+                sum = sum.add(signed(row, section));
+            } else if (EQUITY.equals(section) && isProfitAndLoss(row.getSubjectCode())) {
                 // 未结转损益并入所有者权益（本年利润行）
                 sum = sum.add(signed(row, EQUITY));
             }
@@ -167,8 +172,18 @@ public class BalanceSheetService {
         return debitSideSubject ? balance.negate() : balance;
     }
 
-    private boolean isProfitAndLoss(String category) {
-        return INCOME.equals(category) || EXPENSE.equals(category);
+    /**
+     * 是否损益类科目：判据是<b>编码 6 开头</b>，不是 category。
+     * <p>5001 生产成本 / 5002 生产成本差异 的 category 也是 EXPENSE（借增方向），但它们属于成本类（在制品，列在存货），
+     * 混进「本年利润」会让资产端（存货只列 1405）与权益端差出整个在制品余额——报表不平（M41 引入 5001 余额后才有这个隐患）。
+     */
+    /** 成本类科目（5 开头）：在制品，报表上列作存货，方向同资产 */
+    private boolean isCostSubject(String subjectCode) {
+        return subjectCode != null && subjectCode.startsWith("5");
+    }
+
+    private boolean isProfitAndLoss(String subjectCode) {
+        return subjectCode != null && subjectCode.startsWith("6");
     }
 
     private List<BalanceSheetView.UnmappedRow> unmapped(Map<String, SubjectBalanceRow> endMap,
@@ -188,7 +203,7 @@ public class BalanceSheetService {
             SubjectBalanceRow beginRow = beginMap.get(code);
             String category = endRow != null ? endRow.getCategory() : beginRow.getCategory();
             // 损益类是被「本年利润」行显式并入的，不算漏归集
-            if (isProfitAndLoss(category)) {
+            if (isProfitAndLoss(endRow != null ? endRow.getSubjectCode() : beginRow.getSubjectCode())) {
                 continue;
             }
             BalanceSheetView.UnmappedRow row = new BalanceSheetView.UnmappedRow();
