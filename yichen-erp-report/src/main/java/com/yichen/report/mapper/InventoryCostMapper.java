@@ -50,6 +50,15 @@ public interface InventoryCostMapper {
             + "'CHECK_IN','CHECK_OUT','OTHER_IN','OTHER_OUT'";
 
     /**
+     * 库存期初的流水类型（与 {@code StockOpeningService.TRANS_TYPE} 同值）。
+     *
+     * <p><b>它不在 {@link #BOOKED_TRANS_TYPES} 里，而且不能加进去</b>：期初库存单不出凭证，
+     * 总账那侧的存货期初由期初凭证承担，{@code openingGlBalance} 已经把它扣掉；
+     * 若再把期初流水算成「已记账」，同一笔钱会被计两次（AGENTS.md 坑 40/47）。
+     */
+    String OPENING_TRANS_TYPE = "'OPENING_IN'";
+
+    /**
      * 期初累计：[最早的流水, beforeTime) 区间的数量与带符号金额。
      * 不从台账倒推——移动加权每步都做过 4 位舍入，历史单价不可复现。
      */
@@ -110,7 +119,11 @@ public interface InventoryCostMapper {
             + "COALESCE(SUM(COALESCE(t.cost_amount, 0)), 0) AS amount_raw, "
             + "COALESCE(SUM(" + SIGNED_AMOUNT + "), 0) AS amount, "
             + "COALESCE(SUM(CASE WHEN t.trans_type IN (" + BOOKED_TRANS_TYPES + ") "
-            + "THEN " + SIGNED_AMOUNT + " ELSE 0 END), 0) AS booked_amount "
+            + "THEN " + SIGNED_AMOUNT + " ELSE 0 END), 0) AS booked_amount, "
+            // M54：期初库存单独成列。它既不是「本期入库」（不进白名单）、也不该算「未记账」——
+            // 期初凭证已经承担了总账那一侧，混进 unbooked 会让报表长期显示「期初那笔没记账」
+            + "COALESCE(SUM(CASE WHEN t.trans_type = " + OPENING_TRANS_TYPE + " "
+            + "THEN " + SIGNED_AMOUNT + " ELSE 0 END), 0) AS opening_amount "
             + "FROM inv_transaction t "
             + "WHERE t.deleted = FALSE "
             + "AND COALESCE(t.trans_time, t.created_time) &lt; #{toTime} "
@@ -159,5 +172,7 @@ public interface InventoryCostMapper {
         private BigDecimal amount;
         /** 其中已经进总账的部分（采购入库 / 销售出库 / 成本重估） */
         private BigDecimal bookedAmount;
+        /** 其中属于库存期初的部分（M54；既不进 booked，也不算未记账） */
+        private BigDecimal openingAmount;
     }
 }

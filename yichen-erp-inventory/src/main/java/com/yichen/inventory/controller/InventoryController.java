@@ -9,11 +9,14 @@ import com.yichen.common.Result;
 import com.yichen.common.spi.StockAdjustVoucherPort;
 import com.yichen.inventory.dto.SafetyQtyRequest;
 import com.yichen.inventory.dto.StockAdjustRequest;
+import com.yichen.inventory.dto.StockOpeningRequest;
+import com.yichen.inventory.dto.StockOpeningView;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.entity.InvTransaction;
 import com.yichen.inventory.mapper.InvStockMapper;
 import com.yichen.inventory.mapper.InvTransactionMapper;
 import com.yichen.inventory.service.InventoryService;
+import com.yichen.inventory.service.StockOpeningService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -35,6 +38,7 @@ public class InventoryController {
     private final InvStockMapper stockMapper;
     private final InvTransactionMapper transactionMapper;
     private final InventoryService inventoryService;
+    private final StockOpeningService stockOpeningService;
     /** 库存修正记账（M42）：finance 未装时降级为只改库存，不启动失败 */
     private final ObjectProvider<StockAdjustVoucherPort> adjustVoucherPort;
 
@@ -100,6 +104,29 @@ public class InventoryController {
         if (StringUtils.hasText(transType)) wrapper.eq(InvTransaction::getTransType, transType);
         wrapper.orderByDesc(InvTransaction::getCreatedTime);
         return Result.ok(transactionMapper.selectPage(new Page<>(pageNum, pageSize), wrapper));
+    }
+
+    /**
+     * 库存期初单（M54）：读。
+     *
+     * <p>期初是账套的水平线，任何角色都该能看；写入另开 {@code inv:opening:write}。
+     */
+    @GetMapping("/stocks/opening")
+    @PreAuthorize("hasAuthority('inv:opening')")
+    public Result<StockOpeningView> stockOpening() {
+        return Result.ok(stockOpeningService.view());
+    }
+
+    /**
+     * 库存期初单（M54）：全量重建。
+     *
+     * <p>不出凭证——期初库存的对方科目只能由用户在期初凭证里决定（设计 D2）；
+     * 期初日之后已有业务流水时拒绝重建（D7），否则反向扣减会造出负库存。
+     */
+    @PostMapping("/stocks/opening")
+    @PreAuthorize("hasAuthority('inv:opening:write')")
+    public Result<StockOpeningView> saveStockOpening(@RequestBody StockOpeningRequest req) {
+        return Result.ok(stockOpeningService.save(req));
     }
 
     /**

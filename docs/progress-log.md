@@ -1709,3 +1709,40 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **明确不做**：多级科目（父子）、业务侧接入预付/工资/税费自动记账、现金流 item 按借贷方向拆两列、科目管理页面、期初余额下拉按 category 分组、辅助核算（部门/项目/客户）、外币核算、数量金额式明细账、以前年度损益调整（7101）、现金流量表按季对比。
 
 设计见 `docs/chart-of-accounts-design.md`。
+
+## M54 库存期初单（V61，2026-12-22）
+
+**为什么做**：M34 期初余额只覆盖「科目级余额」，`docs/opening-balance-design.md` §7 把两块留给后续：期初库存数量/批次、期初往来明细。其中期初库存是**阻塞性缺口**——新账套灌不进库存，第一张出库单/领料单直接 `30001 库存不足`，唯一入口是 M42 的手工修正（单条、会记「借 1405 / 贷 6602」把期初当损益吃掉利润、明细账分不清期初与业务）。期初往来明细不阻塞，缓做。
+
+**核心决策（D1–D12，详见 `docs/stock-opening-design.md`）**
+
+| # | 决策 | 为什么重要 |
+|---|------|-----------|
+| D1 | 不建表：期初 = 一批 `inv_transaction`（`trans_type=OPENING_IN`、`biz_type=STOCK_OPENING`、`biz_no=期初-yyyy-MM`），台账由 `InventoryService.increaseTx` 累加；一个账套一张期初单，重复保存 = 全量重建 | 期初不是「另一种库存」，它就是库存的来源之一；建独立表会让台账、明细账、估值表三处都要认第二套数据源 |
+| D2 | 期初单**不出凭证** | 对方科目可能是实收资本 / 股东投入 / 其他应付款，只能用户在期初凭证里定；推论：`OPENING_IN` **绝不进** `BOOKED_TRANS_TYPES`，否则与期初凭证双计 |
+| D3 | 对账只看总额：`Σ期初单金额` vs 期初凭证 1403+1405 借方净额，差额只提示不阻止 | `base_material.category` 是中文自由文本（真机只有「原材料」「耗材」+ 大量空值），做不了物料→科目自动映射 |
+| D4 | 期初日 = 启用期间首日 − 1 天 | 与 M34 期初凭证同一天，两边才是同一时点 |
+| D5 | 单价空 → `purchase_price`，再空按 0；金额 = 数量×单价 HALF_UP 4 位 | 期初不该逼用户填单价，也不该因缺成本价拒绝 |
+| D6 | 批次空 → `DEFAULT` | 与 `InventoryService.BATCH_DEFAULT` 一致 |
+| D7 | 期初日之后该物料已有业务 → 拒绝重建（`30002`，点名笔数） | 重建会改写这些物料的成本起算点 |
+| D8 | 明细唯一键 `(materialId, warehouseId, batchNo)` | 与 `uk_inv_stock` 同键，否则重建时同一桶会被加两次 |
+| D9 | `InventoryCostService` 存货科目改集合 `{1403,1405}` | M53 补了 1403 后，单认 1405 会让原材料期初显示「莫名不平」（坑 66 同源） |
+| D10 | 权限 `inv:opening` + `inv:opening:write`，菜单/路由/手写侧栏三处同批（坑 49） | — |
+| D11 | 跨模块走 SPI + `common/OpeningPeriod` | inventory 不依赖 finance；期间换算只留一处 |
+| D12 | 期初日单独补一条日结快照 | `capture(date, m)` 写的是**当前台账值**，`backfill` 按 `created_time` 回放——期初两条都不适用，只能落库后按「此刻台账=期初值」直接 capture |
+
+**实现期三个真实缺陷（都是真机/测试才暴露的）**
+
+1. **对账恒等式要两侧都扣期初**：`selectValuation` 不按流水类型过滤，期初流水会进 `totalAmount`；只在总账侧扣 `openingGlBalance`，`variance` 会凭空多出期初金额。真机实证：灌 1500 期初后 `variance` 从 −896.2 变 −2396.2。修法：`selectValuation` 加 `opening_amount` 列 → 单列 `openingInvAmount` → `variance` / `unbookedAmount` 都按「本期业务净额」算。修完真机仍是 −896.2，与加期初前逐位一致。
+2. **「今天」的快照是副作用**：`increaseTx` 会 `capture(now())`，期初落库后快照表会出现「期初日 + 今天、中间全空」。新增 `StockDailyService.clearSnapshots(date, materials, keep)` 清掉。
+3. **D7 守卫不能数全库**：第一版按 `transTime > openingDate` 统计全库，真机首次保存 `laterTxCount = 219`，「重建期初」按钮对任何账套永久禁用。改成按「期初涉及的物料」限定 → 真机 0，并补用例 `otherMaterialBusinessDoesNotBlockRebuild`。
+
+**落地文件**：见 `docs/stock-opening-design.md` §10.1（17 个文件）。要点：`V61__stock_opening.sql`（动态取号，落地 id 166/167）、`common/OpeningPeriod`、`common/spi/StockOpeningGlPort`、`finance/StockOpeningGlAdapter`（`STOCK_SUBJECTS` 单一来源）、`report/InventoryCostService`（存货科目集合 + `OPENING_IN→期初入库` 中文名，坑 39）、`inventory/StockOpeningService`（`view` / `save` / 重建守卫 / `retroactTransTime`）、`ui/views/inventory/Opening.vue`。
+
+**真机验收（2026-12-22）**：测试物料 `M54-QC-MAT`（采购价 10）+ 仓 `M54-QC-WH`，两行 → `totalQty 150` / `totalAmount 1500`（第二行单价留空回退 10、批次落 `DEFAULT`）、`laterTxCount 0`、台账 2 桶、流水 2 条 `trans_time=2026-11-30 00:00:00`、快照只有 `2026-11-30` 一条、明细账两行「期初入库」、期初单 0 张凭证、估值表 `totalAmount` 66071.05→67571.05 而 `bookedAmount` 不变、`openingInvAmount=1500`、`unbookedAmount=0`、`variance=bookedVariance=−896.2`。验收后清理测试物料/仓库，回到基线。
+
+**测试**：`StockOpeningTest` **16 例**全绿；受影响的 8 类 84 例全绿（`StockOpeningTest` / `InventoryCostLedgerTest` / `StockAdjustVoucherTest` / `StockDailySnapshotTest` / `ProductionVoucherTest` / `CostAdjustTest` / `OpenApiCostTest` / `OpenApiProductionCostTest`）。
+
+**浏览器回归**：`yichen-drama/e2e/m54-check.mjs` **30 项**全绿（侧栏入口、顶部文案、只读 5 个数字、差额警示、批次显示、重建按钮、编辑回填（批次/数量/单价必须读 `inputValue`）、增删行、原值重存、无前端错误）。
+
+**明确不做**（设计 §9）：期初往来明细、期初固定资产卡片、期初在制品/工序级、物料→科目自动映射、QC/冻结状态数量期初、期初单审批流、期初单头表/并发唯一、多账套多币种、Excel 导入。

@@ -223,3 +223,50 @@ export function listCostAdjusts(params: {
 export function getCostAdjust(id: number) {
   return request.get(`/v1/inventory/cost-adjusts/${id}`)
 }
+
+// ---------------- 库存期初单（M54） ----------------
+
+export interface StockOpeningLine {
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  warehouseId?: number
+  warehouseName?: string
+  batchNo?: string
+  quantity?: number
+  price?: number
+  amount?: number
+}
+
+export interface StockOpeningView {
+  exists: boolean
+  period?: string
+  openingDate?: string
+  lineCount?: number
+  totalQty?: number
+  totalAmount?: number
+  /** 期初日期之后已有的其他业务流水笔数（>0 时不允许重建） */
+  laterTxCount?: number
+  /** 期初凭证里 1403 + 1405 的借方净额 */
+  glStockAmount?: number
+  /** totalAmount − glStockAmount，只提示不阻止 */
+  difference?: number
+  lines: StockOpeningLine[]
+}
+
+export function getStockOpening() {
+  return request.get('/v1/inventory/stocks/opening')
+}
+
+export function saveStockOpening(data: {
+  period: string
+  lines: {
+    materialId: number
+    warehouseId: number
+    batchNo?: string
+    quantity: number
+    price?: number
+  }[]
+}) {
+  return request.post('/v1/inventory/stocks/opening', data)
+}

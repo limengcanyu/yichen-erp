@@ -39,6 +39,9 @@ public class ValuationResponse {
     /** 其中还没进总账的部分（MES 完工入库/领料出库、盘点盈亏、手工库存修正） */
     private BigDecimal unbookedAmount;
 
+    /** 结存金额里属于库存期初的部分（M54）：既不进 bookedAmount，也不算未记账 */
+    private BigDecimal openingInvAmount;
+
     /** 1405 库存商品截至 asOf 的总账余额 */
     private BigDecimal glAmount;
     /** 期初凭证（OPENING）里 1405 的净额 */

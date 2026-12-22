@@ -3,6 +3,7 @@ package com.yichen.finance.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.OpeningPeriod;
 import com.yichen.finance.dto.OpeningBalanceRequest;
 import com.yichen.finance.dto.OpeningBalanceView;
 import com.yichen.finance.dto.VoucherPostRequest;
@@ -20,8 +21,6 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
-import java.time.YearMonth;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -130,18 +129,14 @@ public class OpeningBalanceService {
                 .collect(Collectors.toMap(FinAccount::getCode, Function.identity(), (a, b) -> a));
     }
 
-    /** 启用期间 yyyy-MM → 期初日期（期间首日 - 1 天）；不允许未来期间 */
+    /**
+     * 启用期间 yyyy-MM → 期初日期（期间首日 - 1 天）；不允许未来期间。
+     *
+     * <p>换算口径已抽到 {@code common.OpeningPeriod}（M54）：期初库存单在 inventory 模块、
+     * 期初凭证在这里，同一口径不能写两份。
+     */
     static LocalDate openingDateOf(String period) {
-        YearMonth ym;
-        try {
-            ym = YearMonth.parse(period);
-        } catch (DateTimeParseException | NullPointerException e) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "启用期间格式必须是 yyyy-MM：" + period);
-        }
-        if (ym.isAfter(YearMonth.now())) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "启用期间不能是未来月份：" + period);
-        }
-        return ym.atDay(1).minusDays(1);
+        return OpeningPeriod.openingDate(period);
     }
 
     private static String parsePeriod(String period) {

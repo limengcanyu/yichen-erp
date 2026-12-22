@@ -57,6 +57,23 @@ public class StockDailyService {
      * 避免抹掉变动时写入的精确值。返回本次新增快照条数。
      */
     @Transactional(rollbackFor = Exception.class)
+    /**
+     * 删除指定物料在 {@code date} 这天的快照（{@code keep} 等于该天时不动）。
+     *
+     * <p>M54 库存期初用：{@code InventoryService.doIncrease} 内部会 {@code capture(now())}，
+     * 期初落库时会顺手写下一条「今天」的快照。期初单是把历史搬到现在，不该在快照表里
+     * 留下「今天」这个假日期，否则日结历史会显示「期初日一条 + 今天一条、中间全空」。
+     * 安全性由 {@code StockOpeningService} 的重建守卫保证：期初日之后没有任何业务流水。
+     */
+    public int clearSnapshots(LocalDate date, java.util.Collection<Long> materialIds, LocalDate keep) {
+        if (date == null || materialIds == null || materialIds.isEmpty() || date.equals(keep)) {
+            return 0;
+        }
+        return dailyMapper.delete(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<InvStockDaily>()
+                .eq(InvStockDaily::getStatDate, date)
+                .in(InvStockDaily::getMaterialId, materialIds));
+    }
+
     public int backfill(LocalDate from, LocalDate to) {
         int inserted = 0;
         try {

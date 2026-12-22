@@ -35,6 +35,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'inventory/transfers', component: () => import('@/views/inventory/Transfer.vue'), meta: { title: '库存调拨', permission: 'inv:transfer', desc: '仓库间库存调拨记录' } },
       { path: 'inventory/status-transfers', component: () => import('@/views/inventory/StatusTransfer.vue'), meta: { title: '库存状态转移', permission: 'inv:status', desc: '非限制 / 质检 / 冻结库存之间的数量转移' } },
       { path: 'inventory/cost-adjusts', component: () => import('@/views/inventory/CostAdjust.vue'), meta: { title: '成本重估单', permission: 'inv:stock', desc: '产成品入库成本事后重估（MES 成本补齐后自动生成）' } },
+      { path: 'inventory/opening', component: () => import('@/views/inventory/Opening.vue'), meta: { title: '库存期初', permission: 'inv:opening', desc: '启用期间开始前的库存数量与成本（不出凭证）' } },
       { path: 'sales/quotations', component: () => import('@/views/sales/Quotation.vue'), meta: { title: '销售报价单', permission: 'sales:quotation', desc: '报价的有效期管理、审批与转销售订单' } },
       { path: 'sales/orders', component: () => import('@/views/sales/SalesOrder.vue'), meta: { title: '销售订单', permission: 'sales:order', desc: '销售订单的创建、审批与履约' } },
       { path: 'sales/promises', component: () => import('@/views/sales/PromiseBoard.vue'), meta: { title: '承诺履约', permission: 'sales:order', desc: '销售承诺达成率与承诺日逾期/临期预警' } },

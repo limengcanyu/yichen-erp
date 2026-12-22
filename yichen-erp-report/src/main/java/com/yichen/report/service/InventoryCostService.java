@@ -15,6 +15,7 @@ import com.yichen.finance.mapper.FinVoucherMapper;
 import com.yichen.finance.service.FinanceService;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.mapper.InvStockMapper;
+import com.yichen.inventory.service.StockOpeningService;
 import com.yichen.report.dto.CostLedgerLine;
 import com.yichen.report.dto.CostLedgerResponse;
 import com.yichen.report.dto.ValuationResponse;
@@ -58,7 +59,17 @@ import java.util.stream.Collectors;
 public class InventoryCostService {
 
     /** 存货科目 */
-    private static final String SUBJECT_STOCK = "1405";
+    /**
+     * 存货科目：<b>一组</b>，不是 1405 一个。
+     *
+     * <p>M53 起 {@code 1403 原材料} 与 {@code 1405 库存商品} 并存，而 MES 清单生产本就要求
+     * 原材料与库存商品分开挂。只认 1405 的后果是：原材料一旦记在 1403，估值表就显示「账实不符」，
+     * 而差异恰好等于 1403 余额（AGENTS.md 坑 66）。
+     *
+     * <p>常量放在 finance 的 {@code StockOpeningGlAdapter} 里，report 与 inventory 共用同一来源。
+     */
+    private static final java.util.Set<String> STOCK_SUBJECTS =
+            com.yichen.finance.service.StockOpeningGlAdapter.STOCK_SUBJECTS;
     /** 期初余额凭证的业务类型（M34） */
     private static final String BIZ_TYPE_OPENING = "OPENING";
     private static final String VOUCHER_POSTED = "POSTED";
@@ -91,6 +102,9 @@ public class InventoryCostService {
         TRANS_TYPE_NAMES.put("MES_OUT", "领料出库");
         // OTHER_IN / OTHER_OUT 目前只由「库存手动修正」写入（InventoryController.adjust），
         // 所以直接叫修正增/减；真出现别的来源再拆细（M42）
+        // M54 库存期初：它不计入 bookedAmount（期初由期初凭证承担），
+        // 但明细账里必须显示成「期初入库」，否则用户看到的是原始码 OPENING_IN（坑 39）
+        TRANS_TYPE_NAMES.put(StockOpeningService.TRANS_TYPE, "期初入库");
         TRANS_TYPE_NAMES.put("OTHER_IN", "库存修正增");
         TRANS_TYPE_NAMES.put("OTHER_OUT", "库存修正减");
         // 成本重估的真实写入值是 COST_ADJ（InvCostAdjustService），ADJUSTED 只是历史笔误，两个都要认
@@ -237,6 +251,7 @@ public class InventoryCostService {
         BigDecimal totalQty = BigDecimal.ZERO;
         BigDecimal totalAmount = BigDecimal.ZERO;
         BigDecimal bookedAmount = BigDecimal.ZERO;
+        BigDecimal openingInvAmount = BigDecimal.ZERO;
         Set<Long> countedMaterials = new LinkedHashSet<>();
         for (InventoryCostMapper.ValuationAggRow agg : aggs) {
             BigDecimal totalQtyOfLine = nz(agg.getTotalQty());
@@ -247,6 +262,7 @@ public class InventoryCostService {
             totalQty = totalQty.add(totalQtyOfLine);
             totalAmount = totalAmount.add(amount);
             bookedAmount = bookedAmount.add(nz(agg.getBookedAmount()));
+            openingInvAmount = openingInvAmount.add(nz(agg.getOpeningAmount()));
             if (totalQtyOfLine.signum() == 0) {
                 continue;
             }
@@ -279,7 +295,11 @@ public class InventoryCostService {
         // bookedVariance 作为真正要对账的差异——否则 MES 生产、盘点、库存修正的金额会一直把报表压成「不平」。
         BigDecimal glAmount = scale(glBalance(date));
         BigDecimal openingGlAmount = scale(openingGlBalance(date));
-        BigDecimal variance = scale(glAmount.subtract(openingGlAmount).subtract(totalAmount));
+        // 期初库存（M54）两侧都要扣：总账那侧是期初凭证（openingGlAmount），库存这侧是
+        // OPENING_IN 流水（openingInvAmount）。只扣一侧会把期初金额报成「不平」或「未记账」。
+        BigDecimal openingScaled = scale(openingInvAmount);
+        BigDecimal businessAmount = scale(totalAmount.subtract(openingInvAmount));
+        BigDecimal variance = scale(glAmount.subtract(openingGlAmount).subtract(businessAmount));
         BigDecimal bookedScaled = scale(bookedAmount);
         BigDecimal bookedVariance = scale(glAmount.subtract(openingGlAmount).subtract(bookedScaled));
 
@@ -291,7 +311,9 @@ public class InventoryCostService {
         resp.setTotalQty(scale(totalQty));
         resp.setTotalAmount(scale(totalAmount));
         resp.setBookedAmount(bookedScaled);
-        resp.setUnbookedAmount(scale(totalAmount.subtract(bookedAmount)));
+        // 「未记账」只对<b>本期业务</b>有意义：期初库存由期初凭证承担，不属于漏账
+        resp.setUnbookedAmount(scale(businessAmount.subtract(bookedAmount)));
+        resp.setOpeningInvAmount(openingScaled);
         resp.setGlAmount(glAmount);
         resp.setOpeningGlAmount(openingGlAmount);
         resp.setVariance(variance);
@@ -308,16 +330,18 @@ public class InventoryCostService {
     /** 1405 截至 asOf 的总账余额（只算 POSTED 凭证） */
     private BigDecimal glBalance(LocalDate asOf) {
         List<SubjectBalanceRow> rows = financeService.subjectBalance(null, asOf);
-        return rows.stream()
-                .filter(r -> SUBJECT_STOCK.equals(r.getSubjectCode()))
-                .map(SubjectBalanceRow::getBalance)
-                .filter(java.util.Objects::nonNull)
-                .findFirst()
-                .orElse(BigDecimal.ZERO);
+        BigDecimal total = BigDecimal.ZERO;
+        for (SubjectBalanceRow row : rows) {
+            if (row.getSubjectCode() != null && STOCK_SUBJECTS.contains(row.getSubjectCode())
+                    && row.getBalance() != null) {
+                total = total.add(row.getBalance());
+            }
+        }
+        return total;
     }
 
     /**
-     * 期初凭证（OPENING）里 1405 的净额，截至 asOf。
+     * 期初凭证（OPENING）里存货科目（1403 + 1405）的净额，截至 asOf。
      *
      * <p>期初余额是凭证不是库存变动，必须单列进对账恒等式（§5.2）。{@code bizId=0} 是账套级哨兵（M34），
      * 一个账套一张；若历史上录过多张则求和，仍然正确。
@@ -333,7 +357,7 @@ public class InventoryCostService {
         List<Long> ids = vouchers.stream().map(FinVoucher::getId).toList();
         List<FinVoucherLine> lines = voucherLineMapper.selectList(new LambdaQueryWrapper<FinVoucherLine>()
                 .in(FinVoucherLine::getVoucherId, ids)
-                .eq(FinVoucherLine::getSubjectCode, SUBJECT_STOCK));
+                .in(FinVoucherLine::getSubjectCode, STOCK_SUBJECTS));
         BigDecimal net = BigDecimal.ZERO;
         for (FinVoucherLine line : lines) {
             net = net.add(nz(line.getDebitAmount())).subtract(nz(line.getCreditAmount()));
