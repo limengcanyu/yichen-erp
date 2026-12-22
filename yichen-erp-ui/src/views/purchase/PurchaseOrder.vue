@@ -38,20 +38,22 @@
 
     <el-table :data="records" v-loading="loading" border>
       <el-table-column prop="docNo" label="单据号" min-width="150" />
-      <el-table-column prop="orderDate" label="订单日期" width="120" />
-      <el-table-column label="供应商" min-width="140">
+      <el-table-column prop="orderDate" label="订单日期" width="112" />
+      <el-table-column label="供应商" min-width="120">
         <template #default="{ row }">{{ supplierNameMap[row.supplierId] || row.supplierId }}</template>
       </el-table-column>
-      <el-table-column label="来源请购单" width="150">
+      <!-- 来源合并一列：一张订单只有一个来源（手工 / 请购转单 / 报价转单），两列并存只会挤掉后面的列 -->
+      <el-table-column label="来源单号" width="150">
         <template #default="{ row }">
           <el-button v-if="row.sourcePrNo" link type="primary" @click="gotoSourcePr(row)">{{ row.sourcePrNo }}</el-button>
+          <span v-else-if="row.sourceQuotationNo" class="muted">{{ row.sourceQuotationNo }}</span>
           <span v-else class="muted">-</span>
         </template>
       </el-table-column>
-      <el-table-column label="总金额" width="130" align="right">
+      <el-table-column label="总金额" width="124" align="right">
         <template #default="{ row }">¥ {{ $money(row.totalAmount || 0) }}</template>
       </el-table-column>
-      <el-table-column label="已开票" width="160" align="right">
+      <el-table-column label="已开票" width="136" align="right">
         <template #default="{ row }">
           <template v-if="row.invoiceStatus && row.invoiceStatus !== 'NOT_INVOICED'">
             <el-tag :type="row.invoiceStatus === 'INVOICED' ? 'success' : 'warning'" size="small" effect="light">
@@ -62,12 +64,12 @@
           <span v-else class="muted">未开票</span>
         </template>
       </el-table-column>
-      <el-table-column prop="status" label="状态" width="100">
+      <el-table-column prop="status" label="状态" width="92">
         <template #default="{ row }">
           <el-tag :type="STATUS_TAGS[row.status] || 'info'">{{ STATUS_LABELS[row.status] || row.status }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="交期" width="130">
+      <el-table-column label="交期" width="112">
         <template #default="{ row }">
           <template v-if="row.deliveryDate">
             <el-tag v-if="row.overdueDays > 0" type="danger" size="small" effect="light">逾期 {{ row.overdueDays }} 天</el-tag>
@@ -76,7 +78,7 @@
           <span v-else class="muted">-</span>
         </template>
       </el-table-column>
-      <el-table-column prop="remark" label="备注" min-width="120" show-overflow-tooltip />
+      <el-table-column prop="remark" label="备注" min-width="96" show-overflow-tooltip />
       <el-table-column label="操作" width="300" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>

@@ -47,6 +47,12 @@ public class PurchaseOrder extends BaseEntity {
     /** 来源请购单号（列表展示与筛选，免 join） */
     private String sourcePrNo;
 
+    /** 来源采购报价单 id（M49，报价转单生成时写入） */
+    private Long sourceQuotationId;
+
+    /** 来源报价单号快照（M49） */
+    private String sourceQuotationNo;
+
     /** 账期天数，覆盖供应商默认；NULL = 用供应商账期（M38） */
     private Integer paymentDays;
     private BigDecimal totalAmount;

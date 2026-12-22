@@ -348,6 +348,20 @@ public class PurchaseOrderService {
         return order;
     }
 
+    /**
+     * 回填来源采购报价单（M49）：由 {@code PurchaseQuotationService.convert} 在订单建好后调用。
+     *
+     * <p>刻意不塞进 {@code create}：{@code create(req, Long, String)} 这个签名已被「请购转单」
+     * 占用（sourcePrId/sourcePrNo），Java 无法用同签名区分两种来源，只能事后回填。</p>
+     */
+    @Transactional
+    public void assignSourceQuotation(Long orderId, Long quotationId, String quotationNo) {
+        orderMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<PurchaseOrder>()
+                .eq(PurchaseOrder::getId, orderId)
+                .set(PurchaseOrder::getSourceQuotationId, quotationId)
+                .set(PurchaseOrder::getSourceQuotationNo, quotationNo));
+    }
+
     @Transactional
     public PurchaseOrderResponse update(Long id, PurchaseOrderRequest req) {
         validateRequest(req);

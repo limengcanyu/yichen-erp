@@ -15,6 +15,7 @@ import java.util.List;
 public final class ApprovalBizType {
 
     public static final String PURCHASE_REQUISITION = "PURCHASE_REQUISITION";
+    public static final String PURCHASE_QUOTATION = "PURCHASE_QUOTATION";
     public static final String PURCHASE_ORDER = "PURCHASE_ORDER";
     public static final String PURCHASE_RECEIVE = "PURCHASE_RECEIVE";
     public static final String PURCHASE_RETURN = "PURCHASE_RETURN";
@@ -28,7 +29,7 @@ public final class ApprovalBizType {
 
     /** 全部可配规则的单据类型（顺序即规则页下拉顺序） */
     public static final List<String> ALL = Arrays.asList(
-            PURCHASE_REQUISITION, PURCHASE_ORDER, PURCHASE_RECEIVE, PURCHASE_RETURN,
+            PURCHASE_REQUISITION, PURCHASE_QUOTATION, PURCHASE_ORDER, PURCHASE_RECEIVE, PURCHASE_RETURN,
             SALES_QUOTATION, SALES_ORDER, SALES_DELIVERY, SALES_RETURN,
             INV_CHECK, INV_TRANSFER, INV_STATUS_TRANSFER);
 

@@ -352,6 +352,7 @@ const menus: MenuNode[] = [
   {
     path: '/purchase', title: '采购管理', icon: ShoppingCart, permission: 'biz:purchase', keywords: 'cg purchase', group: 'biz',
     children: [
+      { path: '/purchase/quotations', title: '采购报价单', permission: 'purchase:quotation', keywords: 'cgbjd quotation quote baojia 比价' },
       { path: '/purchase/requisitions', title: '采购申请', permission: 'purchase:requisition', keywords: 'cgpurchase requisition sqd' },
       { path: '/purchase/orders', title: '采购订单', permission: 'purchase:order', keywords: 'cgdd order' },
       { path: '/purchase/receives', title: '采购入库单', permission: 'purchase:receive', keywords: 'cgrkd receive' },

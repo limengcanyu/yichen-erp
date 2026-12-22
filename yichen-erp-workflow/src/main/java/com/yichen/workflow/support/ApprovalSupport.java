@@ -22,6 +22,7 @@ public final class ApprovalSupport {
 
     static {
         AUDIT_PERMISSION.put(ApprovalBizType.PURCHASE_REQUISITION, "purchase:requisition:audit");
+        AUDIT_PERMISSION.put(ApprovalBizType.PURCHASE_QUOTATION, "purchase:quotation:audit");
         AUDIT_PERMISSION.put(ApprovalBizType.PURCHASE_ORDER, "purchase:order:audit");
         AUDIT_PERMISSION.put(ApprovalBizType.PURCHASE_RECEIVE, "purchase:receive:audit");
         AUDIT_PERMISSION.put(ApprovalBizType.PURCHASE_RETURN, "purchase:return:audit");
@@ -34,6 +35,7 @@ public final class ApprovalSupport {
         AUDIT_PERMISSION.put(ApprovalBizType.INV_STATUS_TRANSFER, "inv:status:audit");
 
         BIZ_TYPE_NAME.put(ApprovalBizType.PURCHASE_REQUISITION, "请购单");
+        BIZ_TYPE_NAME.put(ApprovalBizType.PURCHASE_QUOTATION, "采购报价单");
         BIZ_TYPE_NAME.put(ApprovalBizType.PURCHASE_ORDER, "采购订单");
         BIZ_TYPE_NAME.put(ApprovalBizType.PURCHASE_RECEIVE, "采购入库单");
         BIZ_TYPE_NAME.put(ApprovalBizType.PURCHASE_RETURN, "采购退货单");

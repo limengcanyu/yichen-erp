@@ -40,6 +40,9 @@ export interface PurchaseOrder {
   /** 来源请购单（转单生成时有值，手工单为空） */
   sourcePrId?: number
   sourcePrNo?: string
+  /** 来源采购报价单（报价转单生成时有值，M49） */
+  sourceQuotationId?: number
+  sourceQuotationNo?: string
   auditTime?: string
   remark?: string
   items?: OrderItem[]

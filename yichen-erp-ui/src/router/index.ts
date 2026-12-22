@@ -25,6 +25,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'base/suppliers', component: () => import('@/views/base/Supplier.vue'), meta: { title: '供应商管理', permission: 'biz:base', desc: '管理供应商档案与采购资质' } },
       { path: 'base/batches', component: () => import('@/views/base/Batch.vue'), meta: { title: '批次档案', permission: 'base:batch', desc: '批次主数据：生产/失效日期、供应商批号与效期追溯' } },
       { path: 'purchase/orders', component: () => import('@/views/purchase/PurchaseOrder.vue'), meta: { title: '采购订单', permission: 'purchase:order', desc: '采购订单的创建、审批与全程追踪' } },
+      { path: 'purchase/quotations', component: () => import('@/views/purchase/Quotation.vue'), meta: { title: '采购报价单', permission: 'purchase:quotation', desc: '供应商报价的有效期管理、审批、比价与转采购订单' } },
       { path: 'purchase/requisitions', component: () => import('@/views/purchase/Requisition.vue'), meta: { title: '采购申请', permission: 'purchase:requisition', desc: '采购申请的提出、审批与转采购订单' } },
       { path: 'purchase/receives', component: () => import('@/views/purchase/Receive.vue'), meta: { title: '采购入库单', permission: 'purchase:receive', desc: '采购入库单与库存接收入账' } },
       { path: 'purchase/returns', component: () => import('@/views/purchase/Return.vue'), meta: { title: '采购退货单', permission: 'purchase:return', desc: '按原入库行退货、冲减库存与应付' } },
