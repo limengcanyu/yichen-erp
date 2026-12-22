@@ -155,6 +155,17 @@
         </el-form>
       </div>
 
+      <!-- 客户信用（M47）：选客户 / 改金额即预检；超限直接标红，但草稿仍可保存（提交时后端才拦） -->
+      <div v-if="creditTip" class="credit-bar" :class="'credit-bar--' + (creditTip.level || 'OK').toLowerCase()">
+        <div class="credit-bar__head">
+          <el-tag :type="creditTagType" size="small" :effect="creditTip.allowed ? 'plain' : 'dark'">
+            {{ creditLabel }}
+          </el-tag>
+          <span class="credit-bar__nums">{{ creditText }}</span>
+        </div>
+        <div v-if="creditTip.message" class="credit-bar__msg">{{ creditTip.message }}</div>
+      </div>
+
       <div class="doc-section">
         <div class="doc-section__title">
           销售明细 <span class="count">{{ form.items?.length || 0 }} 条</span>
@@ -283,7 +294,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
@@ -291,10 +302,11 @@ import { materialApi, customerApi, type BaseData } from '@/api/base'
 import {
   listSalesOrders, getSalesOrder, createSalesOrder, updateSalesOrder, deleteSalesOrder,
   submitSalesOrder, approveSalesOrder, rejectSalesOrder, closeSalesOrder, reopenSalesOrder,
-  type SalesOrder, type SalesItem
+  type SalesOrder, type SalesItem, checkCredit, type CreditCheckResult
 } from '@/api/sales'
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
+import { money } from '@/utils/format'
 import { useListQuery } from '@/composables/useListQuery'
 import ApprovalTrace from '@/components/ApprovalTrace.vue'
 
@@ -336,6 +348,48 @@ const detail = ref<SalesOrder | null>(null)
 
 const formTotal = computed(() =>
   (form.value.items || []).reduce((sum, it) => sum + (it.quantity || 0) * (it.price || 0), 0))
+
+// ---------------- 客户信用条（M47） ----------------
+const creditTip = ref<CreditCheckResult | null>(null)
+let creditSeq = 0
+
+const CREDIT_LABELS: Record<string, string> = {
+  NONE: '不控额度', OK: '额度充足', WARN: '已超额度', BLOCK: '额度不足', OVERDUE: '客户逾期'
+}
+const creditLabel = computed(() => CREDIT_LABELS[creditTip.value?.level || 'OK'] || '信用')
+const creditTagType = computed(() => {
+  const lv = creditTip.value?.level
+  if (lv === 'WARN') return 'warning'
+  if (lv === 'BLOCK' || lv === 'OVERDUE') return 'danger'
+  return 'success'
+})
+const creditText = computed(() => {
+  const t = creditTip.value
+  if (!t) return ''
+  if (t.level === 'NONE') return '该客户未设信用额度，不做额度管控'
+  const parts = [`额度 ¥${money(t.limitAmount)}`, `已占 ¥${money(t.exposure)}`, `可用 ¥${money(t.available)}`]
+  if (t.overdueDays && t.overdueDays > 0) parts.push(`最长逾期 ${t.overdueDays} 天`)
+  return parts.join(' · ')
+})
+
+/** 草稿不占额度：编辑已有订单时排除自身，否则「改数量」会把自己的占用算进去 */
+async function refreshCredit() {
+  const customerId = form.value.customerId
+  if (!formVisible.value || !customerId) {
+    creditTip.value = null
+    return
+  }
+  const seq = ++creditSeq
+  try {
+    const r = await checkCredit({ customerId, amount: formTotal.value, excludeOrderId: form.value.id })
+    if (seq === creditSeq) creditTip.value = r
+  } catch {
+    // 预检失败不阻断开单（后端提交时还会再校验一次），静默隐藏即可
+    if (seq === creditSeq) creditTip.value = null
+  }
+}
+
+watch([() => form.value.customerId, formTotal, formVisible], refreshCredit)
 
 function defaultPrice(materialId?: number) {
   return materialId ? (priceMap.value[materialId] || 0) : 0
@@ -525,5 +579,42 @@ function onSizeChange(size: number) {
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.6;
+}
+
+/* 信用条：颜色全部走主题令牌，换肤自动跟随 */
+.credit-bar {
+  margin: 0 0 4px;
+  padding: 8px 12px;
+  border-radius: var(--el-border-radius-base);
+  border: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-light);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.credit-bar__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.credit-bar__nums {
+  color: var(--el-text-color-regular);
+}
+.credit-bar__msg {
+  margin-top: 2px;
+  color: var(--el-color-danger);
+  font-weight: 600;
+}
+.credit-bar--warn {
+  border-color: var(--el-color-warning-light-5);
+  background: var(--el-color-warning-light-9);
+}
+.credit-bar--warn .credit-bar__msg {
+  color: var(--el-color-warning-dark-2);
+}
+.credit-bar--block,
+.credit-bar--overdue {
+  border-color: var(--el-color-danger-light-5);
+  background: var(--el-color-danger-light-9);
 }
 </style>

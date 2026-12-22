@@ -50,6 +50,7 @@ public class SalesOrderService {
     private final BaseCustomerMapper customerMapper;
     private final SalesPromiseReportService promiseReportService;
     private final ApprovalEngine approvalEngine;
+    private final SalesCreditService creditService;
 
     private static final String BIZ = ApprovalBizType.SALES_ORDER;
 
@@ -202,10 +203,14 @@ public class SalesOrderService {
         orderMapper.deleteById(id);
     }
 
-    /** 提交：先落 SUBMITTED 再按规则起流程；无匹配规则则停在 SUBMITTED 等人工审核（C1/C3） */
+    /**
+     * 提交：先做信用预检（M47，BLOCK/逾期直接拒，用户此刻就能改），再落 SUBMITTED 并按规则起流程；
+     * 无匹配规则则停在 SUBMITTED 等人工审核（C1/C3）。
+     */
     @Transactional
     public void submit(Long id) {
         SalesOrder order = requireOrder(id);
+        creditService.assertAllowed(order.getCustomerId(), amount(order), order.getId());
         transition(order, "DRAFT", "REJECTED", "SUBMITTED");
         approvalEngine.start(BIZ, id, order.getDocNo(), order.getTotalAmount(),
                 ApprovalBizType.SOURCE_MANUAL);
@@ -234,10 +239,16 @@ public class SalesOrderService {
         }
     }
 
-    /** 审批链走完后的真实落地（改造前的 approve 方法体） */
+    /**
+     * 审批链走完后的真实落地（改造前的 approve 方法体）。
+     *
+     * <p>M47：审批可能跨几天，期间额度会被别的单吃掉，所以落地前**再校验一次**（设计 R3）。
+     * 校验放在 transition 之前——拒绝时状态必须仍是 SUBMITTED，审批人还能驳回。</p>
+     */
     @Transactional
     public void markApproved(Long id) {
         SalesOrder order = requireOrder(id);
+        creditService.assertAllowed(order.getCustomerId(), amount(order), order.getId());
         transition(order, "SUBMITTED", "APPROVED");
         order.setAuditorId(currentUserId());
         order.setAuditTime(LocalDateTime.now());
@@ -394,6 +405,10 @@ public class SalesOrderService {
             }
         }
         return prefix + String.format("%03d", seq);
+    }
+
+    private static java.math.BigDecimal amount(SalesOrder order) {
+        return order.getTotalAmount() == null ? java.math.BigDecimal.ZERO : order.getTotalAmount();
     }
 
     private Long currentUserId() {

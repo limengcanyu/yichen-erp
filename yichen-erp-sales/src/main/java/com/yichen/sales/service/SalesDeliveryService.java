@@ -58,6 +58,7 @@ public class SalesDeliveryService {
     private final FinanceService financeService;
     private final ArapService arapService;
     private final ApprovalEngine approvalEngine;
+    private final SalesCreditService creditService;
 
     private static final String BIZ = ApprovalBizType.SALES_DELIVERY;
 
@@ -254,6 +255,10 @@ public class SalesDeliveryService {
         if (items.isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "出库单没有明细");
         }
+
+        // M47 信用闸（最后一道）：真正发货前的检查。放在扣库存之前——拒单时库存必须未动，
+        // 否则日志里出现「先扣后回滚」会让真机排查误判。本单金额不加（订单余量已含本单待发量，设计 §5②）
+        creditService.assertAllowed(delivery.getCustomerId(), BigDecimal.ZERO, null);
 
         // 自动记账分录（收入确认 + 成本结转，两组借贷各自平衡）
         List<VoucherPostRequest.Line> voucherLines = new ArrayList<>();

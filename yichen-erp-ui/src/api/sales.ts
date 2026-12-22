@@ -299,3 +299,104 @@ export function closeSalesReturn(id: number) {
 export function deleteSalesReturn(id: number) {
   return request.delete(`/v1/sales/returns/${id}`)
 }
+
+// ---------------- 客户信用（M47） ----------------
+
+/** 预检结果：level=NONE 不控 / OK 额度内 / WARN 超限放行 / BLOCK 超限拒绝 / OVERDUE 逾期拒绝 */
+export interface CreditCheckResult {
+  allowed: boolean
+  level?: 'NONE' | 'OK' | 'WARN' | 'BLOCK' | 'OVERDUE'
+  /** 额度（0 = 不控） */
+  limitAmount?: number
+  /** 已占用 = 未结应收 + 已审核未交订单（不含本次） */
+  exposure?: number
+  /** 可用 = 额度 − 已占用；额度 0 时为 null */
+  available?: number | null
+  overdueDays?: number
+  overdueAmount?: number
+  overdueCount?: number
+  /** allowed=false 时就是给销售看的原话（含额度/已占/本单/超出四个数） */
+  message?: string
+}
+
+export interface CreditViewRow {
+  customerId: number
+  code: string
+  name: string
+  creditLimit: number
+  /** WARN / BLOCK */
+  creditCheck: string
+  creditOverdueDays: number
+  creditDays?: number
+  unsettledAmount: number
+  openOrderAmount: number
+  exposure: number
+  /** 额度 0（不控）时为 null，不要当 0 用 */
+  available?: number | null
+  /** 占用率 %，允许 > 100；额度 0 时为 null */
+  usageRate?: number | null
+  overdueAmount: number
+  maxOverdueDays: number
+  overdueCount: number
+  openReceivableCount: number
+}
+
+export interface CreditReceivableRow {
+  docNo: string
+  bizNo?: string
+  dueDate?: string
+  amount: number
+  settledAmount: number
+  unsettled: number
+  status: string
+  overdueDays: number
+}
+
+export interface CreditOpenOrderRow {
+  docNo: string
+  orderDate?: string
+  totalAmount: number
+  remainingAmount: number
+  /** 还有剩余量的行数（不是数量合计） */
+  remainingLines: number
+}
+
+export interface CreditDetail {
+  snapshot: CreditViewRow
+  receivables: CreditReceivableRow[]
+  openOrders: CreditOpenOrderRow[]
+}
+
+export interface CreditViewPage {
+  records: CreditViewRow[]
+  total: number
+  /** true = 客户数超过扫描上限被截断，total 只代表参与计算的客户数 */
+  truncated: boolean
+}
+
+export function listCreditView(params: {
+  pageNum: number
+  pageSize: number
+  keyword?: string
+  onlyOver?: boolean
+  onlyOverdue?: boolean
+}) {
+  return (request.get('/v1/sales/credit', { params }) as unknown) as Promise<CreditViewPage>
+}
+
+/** 预检：选客户 / 改数量时画额度条；订单编辑页传 excludeOrderId 排除自身 */
+export function checkCredit(params: { customerId: number; amount?: number; excludeOrderId?: number }) {
+  return (request.get('/v1/sales/credit/check', { params }) as unknown) as Promise<CreditCheckResult>
+}
+
+export function getCreditDetail(customerId: number) {
+  return (request.get(`/v1/sales/credit/${customerId}`) as unknown) as Promise<CreditDetail>
+}
+
+/** 唯一的额度写入口：只改三列，不碰账期（creditDays） */
+export function updateCustomerCredit(
+  id: number,
+  data: { creditLimit: number; creditCheck: string; creditOverdueDays: number }
+) {
+  return request.put(`/v1/base/customers/${id}/credit`, data)
+}
