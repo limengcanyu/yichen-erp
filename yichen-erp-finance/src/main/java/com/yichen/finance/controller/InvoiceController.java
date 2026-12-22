@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.yichen.common.Result;
 import com.yichen.finance.dto.InvoiceCreateRequest;
 import com.yichen.finance.dto.InvoiceIssueRequest;
+import com.yichen.finance.dto.RedInvoiceCreateRequest;
 import com.yichen.finance.entity.FinInvoice;
 import com.yichen.finance.service.InvoiceService;
 import lombok.RequiredArgsConstructor;
@@ -26,8 +27,10 @@ public class InvoiceController {
                                           @RequestParam(required = false) String status,
                                           @RequestParam(required = false) String keyword,
                                           @RequestParam(required = false) Long targetId,
-                                          @RequestParam(required = false) String purchaseOrderNo) {
-        return Result.ok(invoiceService.page(pageNum, pageSize, invoiceType, status, keyword, targetId, purchaseOrderNo));
+                                          @RequestParam(required = false) String purchaseOrderNo,
+                                          @RequestParam(required = false) String direction) {
+        return Result.ok(invoiceService.page(pageNum, pageSize, invoiceType, status, keyword,
+                targetId, purchaseOrderNo, direction));
     }
 
     /** 按入库行开票的候选行（M12-K-B）：返回该应付单对应入库单中仍有未开票数量的行 */
@@ -53,6 +56,13 @@ public class InvoiceController {
     @PreAuthorize("hasAuthority('fin:invoice:issue')")
     public Result<FinInvoice> issue(@PathVariable Long id, @RequestBody InvoiceIssueRequest req) {
         return Result.ok(invoiceService.issue(id, req));
+    }
+
+    /** 建红字发票（M46）：引用原发票，只冲金额，不改原票状态、不生成凭证 */
+    @PostMapping("/red")
+    @PreAuthorize("hasAuthority('fin:invoice:red')")
+    public Result<FinInvoice> createRed(@RequestBody RedInvoiceCreateRequest req) {
+        return Result.ok(invoiceService.createRed(req));
     }
 
     @PostMapping("/{id}/void")

@@ -24,4 +24,6 @@ public class FinInvoiceItem extends BaseEntity {
     private BigDecimal quantity;
     private BigDecimal price;
     private BigDecimal amount;
+    /** 红字行对应的原发票行 id（M46），正常票为空 */
+    private Long originalItemId;
 }

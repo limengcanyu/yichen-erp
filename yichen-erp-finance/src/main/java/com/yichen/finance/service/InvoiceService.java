@@ -8,9 +8,12 @@ import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.PurchaseOrderTrace;
 import com.yichen.common.spi.PurchaseReceiveTrace;
 import com.yichen.common.spi.ReceiveLine;
+import com.yichen.common.spi.ReturnAmountTrace;
 import com.yichen.finance.dto.InvoiceCreateRequest;
 import com.yichen.finance.dto.InvoiceIssueRequest;
 import com.yichen.finance.dto.InvoiceItemRequest;
+import com.yichen.finance.dto.RedInvoiceCreateRequest;
+import com.yichen.finance.dto.RedInvoiceItemRequest;
 import com.yichen.finance.entity.FinInvoice;
 import com.yichen.finance.entity.FinInvoiceItem;
 import com.yichen.finance.entity.FinPayable;
@@ -29,6 +32,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -36,6 +40,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -57,6 +62,8 @@ public class InvoiceService {
     private final ObjectProvider<PurchaseOrderTrace> traceProvider;
     /** purchase 模块提供的「入库行 + 已开票数量」读写；缺失时退化为只能按总额开票 */
     private final ObjectProvider<PurchaseReceiveTrace> receiveTraceProvider;
+    /** purchase / sales 提供的「退货单金额」只读查询（M46 红冲上限）；缺失时跳过该校验 */
+    private final ObjectProvider<ReturnAmountTrace> returnAmountProvider;
 
     @Transactional
     public FinInvoice create(InvoiceCreateRequest req) {
@@ -76,6 +83,7 @@ public class InvoiceService {
 
         FinInvoice invoice = new FinInvoice();
         invoice.setInvoiceType(type);
+        invoice.setDirection(FinInvoice.DIRECTION_NORMAL);
         invoice.setTargetId(target.id());
         invoice.setSourceNo(target.bizNo());
         invoice.setPartnerId(target.partnerId());
@@ -158,6 +166,7 @@ public class InvoiceService {
 
         FinInvoice invoice = new FinInvoice();
         invoice.setInvoiceType(type);
+        invoice.setDirection(FinInvoice.DIRECTION_NORMAL);
         invoice.setTargetId(target.id());
         invoice.setSourceNo(target.bizNo());
         invoice.setPartnerId(target.partnerId());
@@ -174,7 +183,160 @@ public class InvoiceService {
         return invoice;
     }
 
-    /** 开票：税局号码必填、类型内唯一，并再次校验累计开票额度 */
+    /**
+     * 建红字发票（M46）：只冲金额，不生成凭证、不改原发票状态、不动退货单。
+     *
+     * <p>与正常票的三点差别：① 金额上限是「原发票金额 − 已红冲累计」，不是往来单剩余额度；
+     * ② 明细行从原发票行继承物料/单价/入库行，只允许改数量与金额；③ 单号前缀 HZ。</p>
+     */
+    @Transactional
+    public FinInvoice createRed(RedInvoiceCreateRequest req) {
+        if (req == null || req.getOriginalInvoiceId() == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "请选择要红冲的原发票");
+        }
+        FinInvoice original = requireInvoice(req.getOriginalInvoiceId());
+        if (FinInvoice.DIRECTION_RED.equals(original.getDirection())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "红字发票不能再被红冲");
+        }
+        if (!"ISSUED".equals(original.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "只有已开票的原发票可以红冲（当前状态 " + original.getStatus() + "）");
+        }
+        String bizType = trimToNull(req.getSourceBizType());
+        Long bizId = req.getSourceBizId();
+        if ((bizType == null) != (bizId == null)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "退货单类型与退货单 id 必须同时提供");
+        }
+        if (bizType != null) {
+            String expected = "INPUT".equals(original.getInvoiceType()) ? "PUR_RET" : "SAL_RET";
+            if (!expected.equals(bizType)) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "退货单类型与发票类型不匹配（销项对应 SAL_RET、进项对应 PUR_RET）");
+            }
+            Long dup = invoiceMapper.selectCount(new LambdaQueryWrapper<FinInvoice>()
+                    .eq(FinInvoice::getDirection, FinInvoice.DIRECTION_RED)
+                    .eq(FinInvoice::getOriginalInvoiceId, original.getId())
+                    .eq(FinInvoice::getSourceBizType, bizType)
+                    .eq(FinInvoice::getSourceBizId, bizId));
+            if (dup > 0) {
+                throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                        "该退货单已就该原发票开过红字发票，不能重复红冲");
+            }
+        }
+
+        BigDecimal limit = redLimitOf(original);
+        if (limit.signum() <= 0) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "该发票已全额红冲，不能再次红冲");
+        }
+        List<FinInvoiceItem> originalItems = listItems(original.getId());
+        if (originalItems.isEmpty() && "INPUT".equals(original.getInvoiceType())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "原发票没有明细行，红冲后无法回退入库行已开票数量，请先按入库行重新开票");
+        }
+        Map<Long, FinInvoiceItem> originItemMap = new HashMap<>();
+        for (FinInvoiceItem item : originalItems) {
+            originItemMap.put(item.getId(), item);
+        }
+        Map<Long, BigDecimal> usedQty = redItemUsedQty(original.getId());
+
+        List<RedInvoiceItemRequest> itemReqs = req.getItems() == null ? List.of()
+                : req.getItems().stream().filter(it -> it != null).toList();
+        List<FinInvoiceItem> items = new ArrayList<>();
+        BigDecimal total = BigDecimal.ZERO;
+        int lineNo = 1;
+        if (itemReqs.isEmpty()) {
+            // 整单红冲：按原发票行全额复制；原票是「总额开票」没有明细行时直接沿用原票金额
+            for (FinInvoiceItem src : originalItems) {
+                FinInvoiceItem item = redItemFrom(src, src.getQuantity(), src.getAmount(), lineNo++);
+                items.add(item);
+                total = total.add(item.getAmount());
+            }
+            if (items.isEmpty()) {
+                total = zeroIfNull(original.getAmount());
+            }
+        } else {
+            for (RedInvoiceItemRequest itemReq : itemReqs) {
+                if (itemReq.getOriginalItemId() == null) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "红冲明细必须指定原发票行");
+                }
+                FinInvoiceItem src = originItemMap.get(itemReq.getOriginalItemId());
+                if (src == null) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR,
+                            "原发票行不存在：" + itemReq.getOriginalItemId());
+                }
+                BigDecimal qty = itemReq.getQuantity() != null ? itemReq.getQuantity() : src.getQuantity();
+                if (qty == null || qty.signum() <= 0) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR, "红冲数量必须大于 0");
+                }
+                BigDecimal qty4 = qty.setScale(4, RoundingMode.HALF_UP);
+                BigDecimal canRed = zeroIfNull(src.getQuantity())
+                        .subtract(usedQty.getOrDefault(src.getId(), BigDecimal.ZERO));
+                if (qty4.compareTo(canRed) > 0) {
+                    throw new BusinessException(ErrorCode.PARAM_ERROR,
+                            "红冲数量超过该行可红冲数量（剩余 " + canRed.toPlainString() + "）");
+                }
+                BigDecimal amount = itemReq.getAmount() != null
+                        ? itemReq.getAmount().setScale(4, RoundingMode.HALF_UP)
+                        : qty4.multiply(zeroIfNull(src.getPrice())).setScale(4, RoundingMode.HALF_UP);
+                FinInvoiceItem item = redItemFrom(src, qty4, amount, lineNo++);
+                items.add(item);
+                total = total.add(item.getAmount());
+            }
+        }
+        if (total.signum() <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "红冲金额必须大于 0");
+        }
+        if (req.getAmount() != null && req.getAmount().subtract(total).abs()
+                .compareTo(new BigDecimal("0.01")) > 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "红冲总额与明细行合计不一致（明细合计 " + total.toPlainString() + "）");
+        }
+        if (total.compareTo(limit) > 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "红冲金额超过可红冲额度（剩余 " + limit.toPlainString() + "）");
+        }
+        if (bizId != null) {
+            // 采购退货与销售退货各有一个实现，各自只认自己的 bizType，这里取第一个能给出金额的
+            BigDecimal returnAmount = null;
+            for (ReturnAmountTrace trace : returnAmountProvider.orderedStream().toList()) {
+                returnAmount = trace.returnAmount(bizType, bizId);
+                if (returnAmount != null) {
+                    break;
+                }
+            }
+            if (returnAmount != null && total.compareTo(returnAmount) > 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "红冲金额超过退货单金额（退货单 " + returnAmount.toPlainString() + "）");
+            }
+        }
+
+        FinInvoice red = new FinInvoice();
+        red.setInvoiceType(original.getInvoiceType());
+        red.setDirection(FinInvoice.DIRECTION_RED);
+        red.setOriginalInvoiceId(original.getId());
+        red.setSourceBizType(bizType);
+        red.setSourceBizId(bizId);
+        red.setTargetId(original.getTargetId());
+        red.setSourceNo(original.getSourceNo());
+        red.setPartnerId(original.getPartnerId());
+        red.setAmount(total);
+        red.setStatus("DRAFT");
+        red.setRemark(req.getRemark());
+        red.setDocNo(nextDocNo("HZ"));
+        invoiceMapper.insert(red);
+        for (FinInvoiceItem item : items) {
+            item.setInvoiceId(red.getId());
+            invoiceItemMapper.insert(item);
+        }
+        red.setItems(items);
+        red.setOriginalDocNo(original.getDocNo());
+        return red;
+    }
+
+    /**
+     * 开票：税局号码必填、类型内唯一。
+     * 正常票累加往来单已开票额与入库行已开票数量；红字票反向冲减（M46）。
+     */
     @Transactional
     public FinInvoice issue(Long id, InvoiceIssueRequest req) {
         FinInvoice invoice = requireInvoice(id);
@@ -192,12 +354,31 @@ public class InvoiceService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "该发票号码已登记，不能重复开票");
         }
 
+        boolean red = FinInvoice.DIRECTION_RED.equals(invoice.getDirection());
         TargetInfo target = loadTarget(invoice.getInvoiceType(), invoice.getTargetId());
-        ensureWithinLimit(target, invoice.getAmount());
-        BigDecimal newInvoiced = target.invoicedAmount().add(invoice.getAmount());
-        updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced);
-        // 行级累加：条件更新兜住并发，任何一行超开都回滚整张发票
-        applyInvoicedQty(invoice.getId(), false);
+        if (red) {
+            // 草稿期间可能已有别的红字开出去，开票时按最新上限再校验一次
+            FinInvoice original = requireInvoice(invoice.getOriginalInvoiceId());
+            BigDecimal limit = redLimitOf(original);
+            if (invoice.getAmount().compareTo(limit) > 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "红冲金额超过可红冲额度（剩余 " + limit.toPlainString() + "）");
+            }
+            BigDecimal newInvoiced = target.invoicedAmount().subtract(invoice.getAmount());
+            if (newInvoiced.signum() < 0) {
+                throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                        "关联往来单已开票金额不足，不能红冲");
+            }
+            updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced);
+            // 红字回退入库行的已开票数量
+            applyInvoicedQty(invoice.getId(), true);
+        } else {
+            ensureWithinLimit(target, invoice.getAmount());
+            BigDecimal newInvoiced = target.invoicedAmount().add(invoice.getAmount());
+            updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced);
+            // 行级累加：条件更新兜住并发，任何一行超开都回滚整张发票
+            applyInvoicedQty(invoice.getId(), false);
+        }
 
         invoice.setInvoiceNo(invoiceNo);
         invoice.setInvoiceTitle(req.getInvoiceTitle());
@@ -209,20 +390,47 @@ public class InvoiceService {
         return invoice;
     }
 
-    /** 作废：仅已开票发票可作废，同时释放关联往来单的开票额度 */
+    /**
+     * 作废：当月才能作废，跨月必须红冲（M46）。作废红字票时把冲掉的额度加回来。
+     *
+     * <p>三条守卫：① 只有 ISSUED 可作废；② 开票日期必须在当月（税局口径：跨月只能红冲，
+     * 否则原号码会被释放并可被复用，是税务硬错误）；③ 原票已开红字时不能作废，
+     * 否则「原票没了、红字还挂着」，已开票金额会变成负数。</p>
+     */
     @Transactional
     public FinInvoice voidInvoice(Long id) {
         FinInvoice invoice = requireInvoice(id);
         if (!"ISSUED".equals(invoice.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有已开票发票可以作废");
         }
+        boolean red = FinInvoice.DIRECTION_RED.equals(invoice.getDirection());
+        LocalDate invoiceDate = invoice.getInvoiceDate();
+        if (invoiceDate == null
+                || !YearMonth.from(invoiceDate).equals(YearMonth.from(LocalDate.now()))) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "跨月发票不能作废（开票日期 " + (invoiceDate == null ? "-" : invoiceDate)
+                            + "），请改为开具红字发票");
+        }
+        if (!red) {
+            Long redIssued = invoiceMapper.selectCount(new LambdaQueryWrapper<FinInvoice>()
+                    .eq(FinInvoice::getDirection, FinInvoice.DIRECTION_RED)
+                    .eq(FinInvoice::getOriginalInvoiceId, invoice.getId())
+                    .eq(FinInvoice::getStatus, "ISSUED"));
+            if (redIssued > 0) {
+                throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                        "该发票已开具红字发票，不能作废（请先作废红字发票）");
+            }
+        }
         TargetInfo target = loadTarget(invoice.getInvoiceType(), invoice.getTargetId());
-        BigDecimal newInvoiced = target.invoicedAmount().subtract(invoice.getAmount());
-        if (newInvoiced.signum() < 0) {
+        BigDecimal newInvoiced = red
+                ? target.invoicedAmount().add(invoice.getAmount())
+                : target.invoicedAmount().subtract(invoice.getAmount());
+        if (!red && newInvoiced.signum() < 0) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "关联往来单已开票金额异常，不能作废");
         }
         updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced);
-        applyInvoicedQty(invoice.getId(), true);
+        // 正常票作废 = 回退；红字票作废 = 把冲掉的加回来
+        applyInvoicedQty(invoice.getId(), !red);
         invoice.setStatus("VOID");
         invoice.setVoidTime(LocalDateTime.now());
         invoiceMapper.updateById(invoice);
@@ -231,7 +439,7 @@ public class InvoiceService {
 
     public IPage<FinInvoice> page(long pageNum, long pageSize, String invoiceType,
                                   String status, String keyword, Long targetId) {
-        return page(pageNum, pageSize, invoiceType, status, keyword, targetId, null);
+        return page(pageNum, pageSize, invoiceType, status, keyword, targetId, null, null);
     }
 
     /**
@@ -240,9 +448,19 @@ public class InvoiceService {
      */
     public IPage<FinInvoice> page(long pageNum, long pageSize, String invoiceType,
                                   String status, String keyword, Long targetId, String purchaseOrderNo) {
+        return page(pageNum, pageSize, invoiceType, status, keyword, targetId, purchaseOrderNo, null);
+    }
+
+    /** 列表（M46 加 direction 筛选：NORMAL 正常票 / RED 红字票 / ALL 或空 全部） */
+    public IPage<FinInvoice> page(long pageNum, long pageSize, String invoiceType,
+                                  String status, String keyword, Long targetId,
+                                  String purchaseOrderNo, String direction) {
         LambdaQueryWrapper<FinInvoice> wrapper = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(invoiceType)) wrapper.eq(FinInvoice::getInvoiceType, normalizeType(invoiceType));
         if (StringUtils.hasText(status)) wrapper.eq(FinInvoice::getStatus, status);
+        if (StringUtils.hasText(direction) && !"ALL".equalsIgnoreCase(direction)) {
+            wrapper.eq(FinInvoice::getDirection, direction.trim().toUpperCase());
+        }
         if (targetId != null) wrapper.eq(FinInvoice::getTargetId, targetId);
         if (StringUtils.hasText(keyword)) {
             wrapper.and(w -> w.like(FinInvoice::getDocNo, keyword)
@@ -270,6 +488,7 @@ public class InvoiceService {
         wrapper.orderByDesc(FinInvoice::getCreatedTime);
         IPage<FinInvoice> page = invoiceMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         fillPurchaseOrderNo(page.getRecords());
+        fillOriginalDocNo(page.getRecords());
         return page;
     }
 
@@ -309,7 +528,28 @@ public class InvoiceService {
     public FinInvoice detail(Long id) {
         FinInvoice invoice = requireInvoice(id);
         invoice.setItems(listItems(id));
+        fillOriginalDocNo(List.of(invoice));
         return invoice;
+    }
+
+    /** 红字票回填原发票号（一次 in 查，避免 N+1） */
+    private void fillOriginalDocNo(List<FinInvoice> invoices) {
+        Set<Long> originalIds = invoices.stream()
+                .map(FinInvoice::getOriginalInvoiceId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        if (originalIds.isEmpty()) {
+            return;
+        }
+        Map<Long, String> docNos = invoiceMapper.selectList(new LambdaQueryWrapper<FinInvoice>()
+                        .select(FinInvoice::getId, FinInvoice::getDocNo)
+                        .in(FinInvoice::getId, originalIds))
+                .stream().collect(Collectors.toMap(FinInvoice::getId, FinInvoice::getDocNo, (a, b) -> a));
+        for (FinInvoice invoice : invoices) {
+            if (invoice.getOriginalInvoiceId() != null) {
+                invoice.setOriginalDocNo(docNos.get(invoice.getOriginalInvoiceId()));
+            }
+        }
     }
 
     /** 发票明细行（按行号） */
@@ -367,6 +607,75 @@ public class InvoiceService {
                     reverse ? "入库行已开票数量异常，无法回退，请联系管理员核对" 
                             : "入库行已开票数量超出本次入库数量，请刷新后重试");
         }
+    }
+
+    /** 原发票的剩余可红冲额度 = 原发票金额 − 已开票红字累计（DRAFT 与 VOID 不占额度） */
+    private BigDecimal redLimitOf(FinInvoice original) {
+        BigDecimal used = BigDecimal.ZERO;
+        List<Object> amounts = invoiceMapper.selectObjs(new LambdaQueryWrapper<FinInvoice>()
+                .select(FinInvoice::getAmount)
+                .eq(FinInvoice::getDirection, FinInvoice.DIRECTION_RED)
+                .eq(FinInvoice::getOriginalInvoiceId, original.getId())
+                .eq(FinInvoice::getStatus, "ISSUED"));
+        for (Object value : amounts) {
+            if (value instanceof BigDecimal amount) {
+                used = used.add(amount);
+            }
+        }
+        return zeroIfNull(original.getAmount()).subtract(used);
+    }
+
+    /** 原发票各行已被「已开票红字」占用的数量：originalItemId → Σquantity */
+    private Map<Long, BigDecimal> redItemUsedQty(Long originalInvoiceId) {
+        List<Long> redIds = invoiceMapper.selectList(new LambdaQueryWrapper<FinInvoice>()
+                        .select(FinInvoice::getId)
+                        .eq(FinInvoice::getDirection, FinInvoice.DIRECTION_RED)
+                        .eq(FinInvoice::getOriginalInvoiceId, originalInvoiceId)
+                        .eq(FinInvoice::getStatus, "ISSUED"))
+                .stream().map(FinInvoice::getId).toList();
+        if (redIds.isEmpty()) {
+            return Map.of();
+        }
+        List<FinInvoiceItem> items = invoiceItemMapper.selectList(new LambdaQueryWrapper<FinInvoiceItem>()
+                .in(FinInvoiceItem::getInvoiceId, redIds)
+                .isNotNull(FinInvoiceItem::getOriginalItemId));
+        Map<Long, BigDecimal> used = new HashMap<>();
+        for (FinInvoiceItem item : items) {
+            used.merge(item.getOriginalItemId(), zeroIfNull(item.getQuantity()), BigDecimal::add);
+        }
+        return used;
+    }
+
+    /**
+     * 红字行：物料/单价/入库行/订单行从原行继承，只换数量与金额。
+     * 单价按「金额 ÷ 数量」重算，保证行内自洽（部分折让时行单价会跟着变）。
+     */
+    private FinInvoiceItem redItemFrom(FinInvoiceItem src, BigDecimal quantity,
+                                       BigDecimal amount, int lineNo) {
+        BigDecimal qty = quantity == null ? BigDecimal.ZERO : quantity.setScale(4, RoundingMode.HALF_UP);
+        BigDecimal amt = amount == null ? BigDecimal.ZERO : amount.setScale(4, RoundingMode.HALF_UP);
+        if (qty.signum() <= 0 || amt.signum() <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "红冲数量与金额必须大于 0");
+        }
+        FinInvoiceItem item = new FinInvoiceItem();
+        item.setLineNo(lineNo);
+        item.setOriginalItemId(src.getId());
+        item.setReceiveItemId(src.getReceiveItemId());
+        item.setOrderItemId(src.getOrderItemId());
+        item.setMaterialId(src.getMaterialId());
+        item.setQuantity(qty);
+        item.setPrice(amt.divide(qty, 4, RoundingMode.HALF_UP));
+        item.setAmount(amt);
+        item.setStatus("NORMAL");
+        return item;
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private FinInvoice requireInvoice(Long id) {

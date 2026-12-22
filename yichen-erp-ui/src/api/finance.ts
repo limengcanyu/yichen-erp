@@ -258,6 +258,16 @@ export interface InvoiceRecord {
   id?: number
   docNo?: string
   invoiceType?: 'OUTPUT' | 'INPUT'
+  /** 方向：NORMAL 正常票 / RED 红字票（M46） */
+  direction?: 'NORMAL' | 'RED'
+  /** 红字对应的原发票 */
+  originalInvoiceId?: number
+  originalDocNo?: string
+  /** 红字挂的退货单类型与 id */
+  sourceBizType?: string
+  sourceBizId?: number
+  /** 是否红字票（后端 isRed(); 序列化为 red） */
+  red?: boolean
   targetId?: number
   sourceNo?: string
   partnerId?: number
@@ -272,13 +282,13 @@ export interface InvoiceRecord {
   /** 进项发票：来源采购订单号（后端两跳回填） */
   purchaseOrderNo?: string
   /** 明细行（详情接口返回） */
-  items?: InvoiceItem[]
+  items?: (InvoiceItem & { originalItemId?: number })[]
   remark?: string
 }
 
 export function listInvoices(params: {
   pageNum: number; pageSize: number; invoiceType?: string; status?: string; keyword?: string; targetId?: number
-  purchaseOrderNo?: string
+  purchaseOrderNo?: string; direction?: 'NORMAL' | 'RED' | 'ALL'
 }) {
   return request.get('/v1/finance/invoices', { params })
 }
@@ -307,6 +317,18 @@ export function issueInvoice(id: number, data: {
 
 export function voidInvoice(id: number) {
   return request.post(`/v1/finance/invoices/${id}/void`)
+}
+
+/** 建红字发票（M46，POST /v1/finance/invoices/red） */
+export function createRedInvoice(data: {
+  originalInvoiceId: number
+  amount?: number
+  remark?: string
+  sourceBizType?: string
+  sourceBizId?: number
+  items?: { originalItemId: number; quantity: number; amount?: number }[]
+}) {
+  return request.post('/v1/finance/invoices/red', data)
 }
 
 // ---------------- 会计期间关账（M32） ----------------

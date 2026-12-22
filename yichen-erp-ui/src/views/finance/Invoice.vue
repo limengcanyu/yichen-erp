@@ -10,6 +10,10 @@
         <el-option label="已开票" value="ISSUED" />
         <el-option label="已作废" value="VOID" />
       </el-select>
+      <el-select v-model="direction" placeholder="全部方向" clearable style="width: 130px; margin-right: 12px" @change="load(1)">
+        <el-option label="正常票" value="NORMAL" />
+        <el-option label="红字票" value="RED" />
+      </el-select>
       <el-input v-if="invoiceType === 'INPUT'" v-model="purchaseOrderNo" placeholder="来源采购订单号..." clearable
         style="width: 200px; margin-right: 12px" @keyup.enter="load(1)" @clear="load(1)" />
       <el-input v-model="keyword" placeholder="搜索发票单号/税局号码..." clearable style="width: 240px; margin-right: 12px"
@@ -25,6 +29,15 @@
           <el-tag :type="row.invoiceType === 'OUTPUT' ? 'primary' : 'success'">{{ row.invoiceType === 'OUTPUT' ? '销项' : '进项' }}</el-tag>
         </template>
       </el-table-column>
+      <el-table-column label="方向" width="90">
+        <template #default="{ row }">
+          <el-tag v-if="row.direction === 'RED'" type="danger">红字</el-tag>
+          <span v-else class="muted">正常</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="原发票" min-width="155">
+        <template #default="{ row }">{{ row.originalDocNo || '-' }}</template>
+      </el-table-column>
       <el-table-column prop="sourceNo" label="来源单据" min-width="150" />
       <el-table-column label="采购订单" min-width="150">
         <template #default="{ row }">
@@ -38,7 +51,11 @@
         <template #default="{ row }">{{ partnerName(row) }}</template>
       </el-table-column>
       <el-table-column label="价税合计" width="130" align="right">
-        <template #default="{ row }">¥ {{ $money(row.amount || 0) }}</template>
+        <template #default="{ row }">
+          <span :class="{ 'red-amount': row.direction === 'RED' }">
+            {{ row.direction === 'RED' ? '-' : '' }}¥ {{ $money(row.amount || 0) }}
+          </span>
+        </template>
       </el-table-column>
       <el-table-column prop="invoiceNo" label="税局发票号码" min-width="170" />
       <el-table-column prop="invoiceDate" label="开票日期" width="120" />
@@ -49,10 +66,16 @@
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="180" fixed="right">
+      <el-table-column label="操作" width="230" fixed="right">
         <template #default="{ row }">
           <el-button v-if="hasPerm('fin:invoice:issue') && row.status === 'DRAFT'" link type="primary" @click="openIssue(row)">开票</el-button>
-          <el-button v-if="hasPerm('fin:invoice:void') && row.status === 'ISSUED'" link type="danger" :loading="isBusy('invoice-void:' + row.id)" @click="voidRow(row)">作废</el-button>
+          <el-button v-if="hasPerm('fin:invoice:red') && row.status === 'ISSUED' && row.direction !== 'RED'"
+            link type="warning" @click="openRed(row)">红冲</el-button>
+          <el-tooltip v-if="row.status === 'ISSUED' && !isCurrentMonth(row.invoiceDate)" content="跨月发票只能红冲，不能作废" placement="top">
+            <span><el-button link disabled>作废</el-button></span>
+          </el-tooltip>
+          <el-button v-else-if="hasPerm('fin:invoice:void') && row.status === 'ISSUED'" link type="danger"
+            :loading="isBusy('invoice-void:' + row.id)" @click="voidRow(row)">作废</el-button>
           <el-button link @click="openDetail(row)">详情</el-button>
         </template>
       </el-table-column>
@@ -150,9 +173,53 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="redVisible" title="开具红字发票" width="760px">
+      <el-alert type="info" :closable="false" show-icon
+        title="红字发票只冲金额：不改原发票状态、不生成凭证、不动退货单。跨月冲销必须走红字，不能作废原票。" />
+      <el-descriptions :column="3" border size="small" style="margin-top: 12px">
+        <el-descriptions-item label="原发票号">{{ redForm.original?.docNo }}</el-descriptions-item>
+        <el-descriptions-item label="原发票金额">¥ {{ $money(redForm.original?.amount || 0) }}</el-descriptions-item>
+        <el-descriptions-item label="本次红冲">¥ {{ $money(redTotal) }}</el-descriptions-item>
+      </el-descriptions>
+      <el-table v-if="redForm.rows.length" :data="redForm.rows" border size="small" style="margin-top: 12px">
+        <el-table-column label="物料" min-width="150">
+          <template #default="{ row }">{{ materialLabel(row.materialId) }}</template>
+        </el-table-column>
+        <el-table-column label="原数量" width="90" align="right">
+          <template #default="{ row }">{{ $qty(row.maxQty) }}</template>
+        </el-table-column>
+        <el-table-column label="红冲数量" width="130">
+          <template #default="{ row }">
+            <el-input-number v-model="row.quantity" :min="0" :max="row.maxQty" :precision="4"
+              :controls="false" size="small" style="width: 100%" />
+          </template>
+        </el-table-column>
+        <el-table-column label="原单价" width="110" align="right">
+          <template #default="{ row }">{{ $price(row.price) }}</template>
+        </el-table-column>
+        <el-table-column label="红冲金额" width="120" align="right">
+          <template #default="{ row }">¥ {{ $money((row.quantity || 0) * (row.price || 0)) }}</template>
+        </el-table-column>
+      </el-table>
+      <el-alert v-else type="warning" :closable="false" show-icon style="margin-top: 12px"
+        title="原发票是按总额登记的（没有明细行），将整单全额红冲。" />
+      <el-form label-width="90px" style="margin-top: 12px">
+        <el-form-item label="备注"><el-input v-model="redForm.remark" type="textarea" :rows="2" /></el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="redVisible = false">取消</el-button>
+        <el-button type="primary" :loading="saving" :disabled="redForm.rows.length > 0 && redTotal <= 0" @click="saveRed">生成红字草稿</el-button>
+      </template>
+    </el-dialog>
+
     <el-drawer v-model="detailVisible" :title="`发票详情 - ${current?.docNo || ''}`" size="520px">
       <el-descriptions :column="1" border>
         <el-descriptions-item label="发票类型">{{ current?.invoiceType === 'OUTPUT' ? '销项发票' : '进项发票' }}</el-descriptions-item>
+        <el-descriptions-item label="方向">
+          <el-tag v-if="current?.direction === 'RED'" type="danger">红字发票</el-tag>
+          <span v-else>正常发票</span>
+        </el-descriptions-item>
+        <el-descriptions-item v-if="current?.originalDocNo" label="原发票号">{{ current?.originalDocNo }}</el-descriptions-item>
         <el-descriptions-item v-if="current?.purchaseOrderNo" label="来源采购订单">{{ current?.purchaseOrderNo }}</el-descriptions-item>
         <el-descriptions-item label="来源单据">{{ current?.sourceNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="往来单位">{{ current ? partnerName(current) : '-' }}</el-descriptions-item>
@@ -197,7 +264,7 @@ import { useUserStore } from '@/store/user'
 import { customerApi, supplierApi, materialApi, type BaseData } from '@/api/base'
 import {
   listInvoices, listInvoiceReceiveLines, listReceivables, listPayables, createInvoice, issueInvoice, voidInvoice, getInvoice,
-  type InvoiceRecord, type ArapRecord, type ReceiveLine
+  createRedInvoice, type InvoiceRecord, type ArapRecord, type ReceiveLine
 } from '@/api/finance'
 import { isBusy, rowLocked } from '@/utils/actionLock'
 
@@ -213,6 +280,7 @@ const invoiceType = ref('')
 const status = ref('')
 const keyword = ref('')
 const purchaseOrderNo = ref('')
+const direction = ref('')
 const loading = ref(false)
 const saving = ref(false)
 const receivables = ref<ArapRecord[]>([])
@@ -271,6 +339,7 @@ async function load(page = 1) {
     const data = await listInvoices({
       pageNum: pageNum.value, pageSize,
       invoiceType: invoiceType.value || undefined, status: status.value || undefined, keyword: keyword.value || undefined,
+      direction: (direction.value || undefined) as any,
       purchaseOrderNo: invoiceType.value === 'INPUT' ? (purchaseOrderNo.value || undefined) : undefined
     }) as any
     records.value = data.records
@@ -382,6 +451,69 @@ async function voidRowRaw(row: InvoiceRecord) {
 
 const voidRow = rowLocked<any>('invoice-void', voidRowRaw)
 
+/** 红冲（M46）：按原发票行填数量，默认全额 */
+const redVisible = ref(false)
+const redForm = ref<{
+  original?: InvoiceRecord
+  rows: { originalItemId: number; materialId?: number; quantity: number; price: number; maxQty: number }[]
+  remark?: string
+}>({ rows: [] })
+const redTotal = computed(() => redForm.value.rows.reduce((sum, r) => sum + Number(r.quantity || 0) * Number(r.price || 0), 0))
+
+function isCurrentMonth(date?: string) {
+  if (!date) return false
+  const now = new Date()
+  const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  return date.slice(0, 7) === ym
+}
+
+async function openRed(row: InvoiceRecord) {
+  let detail = row
+  if (!row.items?.length) {
+    try {
+      detail = { ...row, ...(await getInvoice(row.id!) as unknown as InvoiceRecord) }
+    } catch { /* 明细拉取失败按整单红冲 */ }
+  }
+  redForm.value = {
+    original: detail,
+    rows: (detail.items || []).map(it => ({
+      originalItemId: it.id!,
+      materialId: it.materialId,
+      quantity: Number(it.quantity || 0),
+      price: Number(it.price || 0),
+      maxQty: Number(it.quantity || 0)
+    })),
+    remark: ''
+  }
+  redVisible.value = true
+}
+
+async function saveRed() {
+  if (saving.value) return
+  const original = redForm.value.original
+  if (!original?.id) return
+  const body: Parameters<typeof createRedInvoice>[0] = {
+    originalInvoiceId: original.id,
+    remark: redForm.value.remark || undefined
+  }
+  if (redForm.value.rows.length) {
+    if (redTotal.value <= 0) { ElMessage.warning('红冲数量必须大于 0'); return }
+    body.amount = Number(redTotal.value.toFixed(4))
+    body.items = redForm.value.rows.map(r => ({
+      originalItemId: r.originalItemId,
+      quantity: Number(r.quantity || 0),
+      amount: Number((Number(r.quantity || 0) * r.price).toFixed(4))
+    })).filter(it => it.quantity > 0)
+  }
+  saving.value = true
+  try {
+    await createRedInvoice(body)
+    ElMessage.success('红字发票草稿已生成，请点「开票」填写税局号码')
+    redVisible.value = false
+    await load(pageNum.value)
+  } finally { saving.value = false }
+}
+
 async function openDetail(row: InvoiceRecord) {
   current.value = row
   detailVisible.value = true
@@ -417,4 +549,5 @@ onMounted(() => Promise.all([load(), loadTargets(), loadMaterials()]))
 
 <style scoped>
 .amount { color: var(--el-color-primary); font-weight: 600; }
+.red-amount { color: var(--el-color-danger); }
 </style>
