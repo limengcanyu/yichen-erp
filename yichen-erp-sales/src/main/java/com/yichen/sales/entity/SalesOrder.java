@@ -27,6 +27,11 @@ public class SalesOrder extends BaseEntity {
     private Long auditorId;
     private LocalDateTime auditTime;
 
+    /** 来源销售报价单（M48，转单生成时写入） */
+    private Long sourceQuotationId;
+    /** 来源报价单号快照：报价单被删后仍可审计 */
+    private String sourceQuotationNo;
+
     /** 展示字段：明细里最晚的承诺日（M28 由 MES 回写）；null 表示整单尚未承诺 */
     @TableField(exist = false)
     private LocalDate latestPromiseDate;

@@ -372,6 +372,7 @@ const menus: MenuNode[] = [
   {
     path: '/sales', title: '销售管理', icon: Sell, permission: 'biz:sales', keywords: 'xs sales', group: 'biz',
     children: [
+      { path: '/sales/quotations', title: '销售报价单', permission: 'sales:quotation', keywords: 'xsbjd quotation quote 报价 转单' },
       { path: '/sales/orders', title: '销售订单', permission: 'sales:order', keywords: 'xsdd order' },
       { path: '/sales/promises', title: '承诺履约', permission: 'sales:order', keywords: 'cnly promise attainment 达成率 逾期' },
       { path: '/sales/credit', title: '客户信用', permission: 'sales:credit', keywords: 'khxy credit 额度 敞口 逾期' },

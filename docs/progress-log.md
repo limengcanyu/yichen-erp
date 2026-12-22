@@ -1406,3 +1406,49 @@ M37 把核销做成了「流水 + 凭证同事务」，但只给了「加」没�
 4. 测试首轮 4 例失败全在断言而非代码：铺货写成 1000（应 100）、`as()` 少给写权限导致 `AccessDeniedException`、WARN 用例在订单已审核后才预检（此时本单已占额度，返回 OK）。
 
 **没做（明确）**：SAP 式信用控制范围/风险类别、超额特批审批流、自动冻结/解冻订单、供应商侧对称管控、强一致并发锁、额度变更历史表、MES 联动、客户停用联动。
+
+---
+
+## M48 销售报价单（V56，已完成）
+
+**缺口**：销售链路从「下单」开始，报价这一层完全缺失——客户问「这个价能不能做」时系统里没有任何单据可出，业务只能线下报，报价单与订单之间也没有可追溯的链路（SAP 的 `VA21` 报价单 / Odoo `sale.order` 的 quotation 阶段）。
+
+**三条规则（设计文档 §2）**
+- **R1 报价不产生任何业务副作用**：不占信用额度、不进 MRP 待交行（`open-items`）、不碰库存、不出应收/凭证。
+- **R2 有有效期**：`valid_until` NULL = 长期有效；过期**不允许提交、不允许转单**，判定按日期动态比较，不引定时任务、不落状态。
+- **R3 转单只一次、整单转**：生成一张 `DRAFT` 销售订单，明细与账期全继承，还需在订单页提交并经审批才成立合同。
+
+**状态机**：`DRAFT → SUBMITTED → APPROVED → CONVERTED`，旁支 `REJECTED`（可 reopen 回草稿）、`CLOSED`。
+
+**金额算法（定稿）**：`unitPrice = price × (100 − discountRate) / 100`（4 位 HALF_UP），`amount = unitPrice × quantity`（4 位 HALF_UP）。转单把 `unitPrice` 原样写进订单行 `price`，于是**报价单金额 ≡ 转单后订单金额**恒等。示例：`price=10, discount=33.33, qty=3 → unitPrice=6.6670, amount=20.0010`。
+
+**十条口径（最容易被改坏的）**
+1. 报价**不占额度**，页面照调 `/sales/credit/check` 但只作提示（文案明写「报价不占用信用额度」）。
+2. 明细**物料级去重**——与 `SalesOrderService.validateRequest` 一致，否则转单必然被拒。
+3. `valid_until >= quotation_date`，否则建单即过期。
+4. 过期不落状态，`expired/expiredDays` 是查询期算出的展示字段。
+5. `onlyOpen` = 状态不在 `(CONVERTED, CLOSED)`；`onlyExpired` = `valid_until < today AND status IN (DRAFT,SUBMITTED,APPROVED,REJECTED)`。
+6. 转单用 `LambdaUpdateWrapper` 条件更新 `eq(status,'APPROVED')` + 检查影响行数做 CAS（坑 52），并显式补 `updated_time/updated_by`（坑 37）。
+7. 转单只接受 `APPROVED`，`orderDate` 可指定（默认今天），`remark` 覆盖订单备注。
+8. `converted_order_id` 供跳转、`converted_order_no` 供审计（字符串快照，订单被删也不失真，Q12 已接受这个瑕疵）。
+9. 报价行 `status` 列必须存在（`BaseEntity` 有 `status`，缺列会 `Unknown column`，坑 15）。
+10. 报价单不进 `open-items`、不参与 MRP/ATP/承诺履约（Q7）。
+
+**接口**（`/api/v1/sales/quotations`，11 个端点）：列表（`keyword/status/onlyOpen/onlyExpired/customerId`）、详情、新建、修改、删除、提交、批准、驳回、回草稿、关闭、转订单。权限 `sales:quotation` + 6 个 BUTTON 码（152~158）。
+
+**真机验收 11 步全通过**：迁移 → 金额 6.6670/20.0010/220.0010 → 有效期早于报价日被拒 → 同物料两行被拒 → 提交/批准 → 转单生成 `SO20261222-007`（`DRAFT`、来源报价回填、账期 30 继承）→ 订单行 `price=6.6670` 与报价行恒等 → 二次转单 `30002` → 过期草稿提交 `30002`「已于 2026-12-15 过期」 → 两个布尔筛选各只回目标行。信用敞口仍是 ¥1,560.00（报价与草稿单都不占额度）。
+
+**测试**：`QuotationTest` **18 例全绿**（1 min 05 s）。累计 **52 类 / 451 例**。首轮 3 例 ERROR 是同机并发（坑 50），等对方结束后原样重跑即绿。
+
+**浏览器回归**（`yichen-drama/e2e/m48-check.mjs`，**43 项全 OK**）：侧栏入口、9 个列头、过期红标签、两个布尔筛选、详情抽屉、新建（信用软提示 + 22.5000/¥90.00 自动算）、保存→提交→批准→转单全链路、二次转单按钮消失、订单页「来源报价」列。0 `pageerror`、0 接口 `code≠0`。
+
+**交付中的真问题**
+1. **设计期**：明细去重键照抄采购侧 `materialId@deliveryDate`，会与销售订单的物料级校验冲突——转单第一步就断。已改物料级并写进 AGENTS.md 坑 57。
+2. **设计期**：`ApprovalBizType.ALL`（规则白名单）与回调分支必须同批上线，否则「规则页配不到」或「审批到最后一步抛没有回调」（坑 55）。
+3. **实现期**：6 条权限种子写成一条 `INSERT ... SELECT FROM (VALUES ...)`，`MAX(id)+1` 每行重复求值全撞主键（坑 56）。
+4. **回归期 4 处列宽**（坑 38/43 同款）：表单原价 104px 裁掉 `25.0000` 末位、折扣 88px 显示 `10.0C`、交期 128px 显示 `2026-12-2:`；抽屉 620px 把「金额」整列挤出可视区且三列换行 → 抽屉 780px + 列宽重排 718px。
+5. **回归脚本 3 处断言错**：抽屉显示客户名非编码、确认按钮是「确认转单」、「转订单」子串命中状态标签「已转订单」（须 `exact: true`）。
+
+**明确不做**：部分转单 / 按行按量转、头级整单折扣、数量阶梯价与客户协议价（SAP `KONV`）、报价单打印 PDF / 邮件发送、报价版本历史、过期自动通知/自动关闭、报价→订单价格差异报表、报价参与 MRP/ATP/信用、从订单复制报价、`ensureReceivable` 的 0 金额缺陷（另开单）。
+
+设计见 `docs/quotation-design.md`。

@@ -24,6 +24,9 @@ export interface SalesOrder {
   totalAmount?: number
   status?: string
   auditTime?: string
+  /** 来源销售报价单（M48，转单生成时写入） */
+  sourceQuotationId?: number
+  sourceQuotationNo?: string
   remark?: string
   latestPromiseDate?: string
   promiseLateCount?: number

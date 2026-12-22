@@ -4,6 +4,7 @@ import com.yichen.common.spi.ApprovalBizType;
 import com.yichen.common.spi.ApprovalCallback;
 import com.yichen.sales.service.SalesDeliveryService;
 import com.yichen.sales.service.SalesOrderService;
+import com.yichen.sales.service.SalesQuotationService;
 import com.yichen.sales.service.SalesReturnService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -21,6 +22,7 @@ import java.util.List;
 public class SalesApprovalCallback implements ApprovalCallback {
 
     private final SalesOrderService orderService;
+    private final SalesQuotationService quotationService;
     private final SalesDeliveryService deliveryService;
     private final SalesReturnService returnService;
 
@@ -31,13 +33,14 @@ public class SalesApprovalCallback implements ApprovalCallback {
 
     @Override
     public List<String> bizTypes() {
-        return List.of(ApprovalBizType.SALES_ORDER, ApprovalBizType.SALES_DELIVERY,
-                ApprovalBizType.SALES_RETURN);
+        return List.of(ApprovalBizType.SALES_QUOTATION, ApprovalBizType.SALES_ORDER,
+                ApprovalBizType.SALES_DELIVERY, ApprovalBizType.SALES_RETURN);
     }
 
     @Override
     public void onApproved(String bizType, Long bizId) {
         switch (bizType) {
+            case ApprovalBizType.SALES_QUOTATION -> quotationService.markApproved(bizId);
             case ApprovalBizType.SALES_ORDER -> orderService.markApproved(bizId);
             case ApprovalBizType.SALES_DELIVERY -> deliveryService.markApproved(bizId);
             case ApprovalBizType.SALES_RETURN -> returnService.markApproved(bizId);
@@ -48,6 +51,7 @@ public class SalesApprovalCallback implements ApprovalCallback {
     @Override
     public void onRejected(String bizType, Long bizId, String comment) {
         switch (bizType) {
+            case ApprovalBizType.SALES_QUOTATION -> quotationService.markRejected(bizId, comment);
             case ApprovalBizType.SALES_ORDER -> orderService.markRejected(bizId, comment);
             case ApprovalBizType.SALES_DELIVERY -> deliveryService.markRejected(bizId, comment);
             case ApprovalBizType.SALES_RETURN -> returnService.markRejected(bizId, comment);

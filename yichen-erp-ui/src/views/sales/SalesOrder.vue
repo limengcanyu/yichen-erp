@@ -48,6 +48,12 @@
       <el-table-column label="客户" min-width="140">
         <template #default="{ row }">{{ customerMap[row.customerId] || row.customerId }}</template>
       </el-table-column>
+      <el-table-column label="来源报价" width="132">
+        <template #default="{ row }">
+          <span v-if="row.sourceQuotationNo">{{ row.sourceQuotationNo }}</span>
+          <span v-else class="date-fallback">—</span>
+        </template>
+      </el-table-column>
       <el-table-column label="总金额" width="130" align="right">
         <template #default="{ row }">¥ {{ $money(row.totalAmount || 0) }}</template>
       </el-table-column>
@@ -244,6 +250,10 @@
         <el-descriptions-item label="订单日期">{{ detail?.orderDate }}</el-descriptions-item>
         <el-descriptions-item label="审核时间">{{ detail?.auditTime || '-' }}</el-descriptions-item>
         <el-descriptions-item label="总金额">¥ {{ $money(detail?.totalAmount || 0) }}</el-descriptions-item>
+        <el-descriptions-item label="来源报价" :span="2">
+          <span v-if="detail?.sourceQuotationNo">{{ detail?.sourceQuotationNo }}</span>
+          <span v-else class="date-fallback">手工建单，非报价转入</span>
+        </el-descriptions-item>
         <el-descriptions-item label="备注" :span="2">{{ detail?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
@@ -434,6 +444,7 @@ async function exportCsv() {
       { title: '承诺日', value: row => row.latestPromiseDate },
       { title: '承诺逾期天数', value: row => row.promiseOverdueDays ?? 0 },
       { title: '客户', value: row => customerMap.value[row.customerId!] || row.customerId },
+      { title: '来源报价', value: row => row.sourceQuotationNo || '' },
       { title: '总金额', value: row => row.totalAmount ?? 0, digits: 2 },
       { title: '状态', value: row => STATUS_LABELS[row.status as string] || row.status },
       { title: '审核时间', value: row => row.auditTime },

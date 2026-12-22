@@ -284,6 +284,20 @@ public class SalesOrderService {
         approvalEngine.cancel(BIZ, id, "单据作废");
     }
 
+    /**
+     * 写入报价来源（M48 转单时调用）。
+     *
+     * <p>刻意不塞进 {@code create}：创建路径不该知道「报价」这个概念，
+     * 否则所有手工建单都要多传两个永远为空的参数。</p>
+     */
+    @Transactional
+    public void assignSourceQuotation(Long orderId, Long quotationId, String quotationNo) {
+        orderMapper.update(null, new LambdaUpdateWrapper<SalesOrder>()
+                .eq(SalesOrder::getId, orderId)
+                .set(SalesOrder::getSourceQuotationId, quotationId)
+                .set(SalesOrder::getSourceQuotationNo, quotationNo));
+    }
+
     // ---------------- 私有方法 ----------------
 
     private void transition(SalesOrder order, String expected, String target) {

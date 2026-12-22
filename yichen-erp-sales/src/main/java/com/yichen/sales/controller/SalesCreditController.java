@@ -41,7 +41,7 @@ public class SalesCreditController {
      * {@code excludeOrderId} 由订单编辑页传（本单自身不算占用，设计 §5②）。
      */
     @GetMapping("/check")
-    @PreAuthorize("hasAnyAuthority('sales:credit','sales:order','sales:delivery')")
+    @PreAuthorize("hasAnyAuthority('sales:credit','sales:order','sales:delivery','sales:quotation')")
     public Result<CreditCheckResult> check(@RequestParam Long customerId,
                                            @RequestParam(required = false) BigDecimal amount,
                                            @RequestParam(required = false) Long excludeOrderId) {
