@@ -13,6 +13,7 @@
             <el-option v-for="w in warehouses" :key="w.id" :label="w.name!" :value="w.id!" />
           </el-select>
           <el-button @click="loadValuation">刷新</el-button>
+          <el-button @click="openScope">记账范围自检</el-button>
           <span class="hint">点某一行进入该物料的成本明细账</span>
         </div>
 
@@ -30,10 +31,10 @@
               <div class="value ok">¥ {{ money(valuation.totalAmount) }}</div></el-card>
           </el-col>
           <el-col :span="4">
-            <el-card shadow="never"><div class="label">已记账 / 未记账</div>
+            <el-card shadow="never"><div class="label">已记账 / 不记账</div>
               <div class="value">¥ {{ money(valuation.bookedAmount) }}</div>
-              <div class="sub">未进总账 ¥ {{ money(valuation.unbookedAmount)
-                }}{{ Number(valuation.unbookedAmount) === 0 ? '（全部已记账）' : '' }}</div></el-card>
+              <div class="sub">不记账净额 ¥ {{ money(valuation.neutralAmount) }} ·
+                应记未记 ¥ {{ money(valuation.unbookedAmount) }}</div></el-card>
           </el-col>
           <el-col :span="4">
             <el-card shadow="never"><div class="label">1405 库存商品余额</div>
@@ -53,10 +54,11 @@
           :title="`账面不平：真正差异 ¥ ${money(valuation.bookedVariance)}。口径为 1405 余额 − 期初 1405 − 已记账业务金额`"
           description="常见成因：期初库存没录、有人用凭证直接调 1405、成本重估的流水金额与凭证金额不一致、四舍五入。差异本身不代表数据坏了，但要能解释。" />
 
-        <el-alert v-if="Number(valuation.unbookedAmount) !== 0" type="info" show-icon :closable="false"
-          style="margin-bottom: 12px"
-          :title="`有 ¥ ${money(valuation.unbookedAmount)} 的库存变动还没进总账`"
-          :description="`这部分业务不参与上面的对账判定，全口径差异（含这部分）为 ¥ ${money(valuation.variance)}。目前只有调拨与状态转移不记账（金额成对自平，不需要凭证）；采购入库、销售出库、成本重估、生产领料 / 完工入库、盘点盈亏与手工库存修正都已记账，上线前的历史流水请先跑一次补账。`" />
+        <el-alert v-if="Number(valuation.neutralAmount) !== 0" type="info" show-icon :closable="false"
+          style="margin-bottom: 12px" :title="neutralHintTitle" :description="neutralHintDesc" />
+
+        <el-alert v-if="Number(valuation.unbookedAmount) !== 0" type="warning" show-icon :closable="false"
+          style="margin-bottom: 12px" :title="unbookedHintTitle" :description="unbookedHintDesc" />
 
         <el-table :data="valuation.rows" v-loading="valuationLoading" border show-summary
           :summary-method="valuationSummary" class="report-table" @row-click="openLedgerOf" row-class-name="clickable">
@@ -215,6 +217,68 @@
         <el-empty v-else description="先选择一个物料" />
       </el-tab-pane>
     </el-tabs>
+
+    <!-- 记账范围自检（M56）：这是机制，不是报表——新增移动类型忘了登记时，这里立刻点名 -->
+    <el-drawer v-model="scopeVisible" title="记账范围自检" size="62%" @open="loadScope">
+      <div class="toolbar">
+        <span class="field-label">区间</span>
+        <el-date-picker v-model="scopeRange" type="daterange" value-format="YYYY-MM-DD"
+          start-placeholder="开始" end-placeholder="结束" style="width: 260px; margin-right: 12px" />
+        <el-button @click="loadScope">刷新</el-button>
+        <span class="hint">沿用「结存估值」页签当前选中的仓库过滤</span>
+      </div>
+
+      <el-row :gutter="16" class="metrics">
+        <el-col :span="8">
+          <el-card shadow="never"><div class="label">已记账 / 不记账</div>
+            <div class="value small">¥ {{ money(scope.bookedAmount) }} / ¥ {{ money(scope.neutralAmount) }}</div></el-card>
+        </el-col>
+        <el-col :span="8">
+          <el-card shadow="never"><div class="label">应记未记</div>
+            <div class="value small" :class="Number(scope.unbookedAmount) === 0 ? 'ok' : 'danger'">
+              ¥ {{ money(scope.unbookedAmount) }}</div></el-card>
+        </el-col>
+        <el-col :span="8">
+          <el-card shadow="never"><div class="label">中性净额（全仓应恒为 0）</div>
+            <div class="value small">
+              {{ scope.neutralNetCheck === null || scope.neutralNetCheck === undefined
+                ? '按仓库过滤时不判定' : `¥ ${money(scope.neutralNetCheck)}` }}</div></el-card>
+        </el-col>
+      </el-row>
+
+      <el-alert v-if="(scope.unknownTypes || []).length" type="warning" show-icon :closable="false"
+        style="margin-bottom: 12px"
+        :title="`有 ${(scope.unknownTypes || []).length} 个类型没登记记账口径：${(scope.unknownTypes || []).join('、')}`"
+        description="未登记类型一律按「应记未记」处理（宁可见红，不可静默隐藏）。请到 TransTypeScope 补上口径与中文名，否则这类流水会一直被算成漏账。" />
+
+      <el-table :data="scope.rows" v-loading="scopeLoading" border class="report-table" max-height="520">
+        <el-table-column prop="transType" label="类型码" width="150" />
+        <el-table-column label="名称" width="130">
+          <template #default="{ row }">
+            <span :class="row.transTypeName ? '' : 'warn'">{{ row.transTypeName || '未登记' }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="口径" width="110">
+          <template #default="{ row }">
+            <el-tag :type="scopeTagType(row.scope)" size="small" effect="plain">{{ scopeText(row.scope) }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="笔数" width="80" align="right">
+          <template #default="{ row }">{{ row.lineCount || 0 }}</template>
+        </el-table-column>
+        <el-table-column label="数量" width="110" align="right">
+          <template #default="{ row }">{{ qty(row.qty) }}</template>
+        </el-table-column>
+        <el-table-column label="带符号金额" min-width="130" align="right">
+          <template #default="{ row }">¥ {{ money(row.amount) }}</template>
+        </el-table-column>
+        <template #empty>
+          <TableSkeleton v-if="scopeLoading" />
+          <span v-else>该区间没有库存流水</span>
+        </template>
+      </el-table>
+      <div class="note">{{ scope.note || '' }}</div>
+    </el-drawer>
   </el-card>
 </template>
 
@@ -225,8 +289,8 @@ import { materialApi, type BaseData } from '@/api/base'
 import { warehouseApi } from '@/api/inventory'
 import { money, price, qty } from '@/utils/format'
 import {
-  costLedgerReport, valuationReport,
-  type CostLedgerResponse, type ValuationResponse
+  costLedgerReport, transScopeReport, valuationReport,
+  type CostLedgerResponse, type TransScopeResponse, type ValuationResponse
 } from '@/api/report'
 
 const activeTab = ref('valuation')
@@ -245,6 +309,11 @@ const ledgerWarehouseId = ref<number>()
 const ledgerBatchNo = ref('')
 const ledgerRange = ref<string[]>(defaultRange(90))
 const ledger = ref<CostLedgerResponse>({})
+
+const scopeVisible = ref(false)
+const scopeLoading = ref(false)
+const scopeRange = ref<string[]>(defaultRange(30))
+const scope = ref<TransScopeResponse>({})
 
 const ledgerDiffZero = computed(() => {
   // 阈值取 1 分钱：结存金额是 4 位小数，成本单价也是 4 位，多批次「入库取整 + 出库累加」会留下厘级尾差；
@@ -280,6 +349,45 @@ async function loadValuation() {
       warehouseId: valuationWarehouseId.value
     }) as any as ValuationResponse
   } finally { valuationLoading.value = false }
+}
+
+/** 不记账（中性）桶的提示文案：调拨与状态转移成对 ±、净额恒 0，不算漏账 */
+const neutralHintTitle = computed(
+  () => '其中 ¥ ' + money(valuation.value.neutralAmount) + ' 属于不记账的调拨 / 库存状态转移'
+)
+const neutralHintDesc = computed(() =>
+  '同一物料成对 ±、合计恒 0（搬仓库、换质量状态都不改变存货总额，SAP 的 311/312、321/322 同样不产生 FI 凭证），'
+  + '所以单列成桶、不算漏账。按仓库过滤时只会看到一对腿里的一条，因此这里可能不为 0；全仓口径下才恒为 0。')
+
+/** 应记未记：正常应为 0，不为 0 基本等于「有新类型忘了登记记账口径」 */
+const unbookedHintTitle = computed(
+  () => '有 ¥ ' + money(valuation.value.unbookedAmount) + ' 的库存变动应记未记'
+)
+const unbookedHintDesc = computed(() =>
+  '这部分不参与上面的对账判定，全口径差异（含这部分）为 ¥ ' + money(valuation.value.variance) + '。'
+  + '正常情况下这里应该是 0：采购入库、销售出库、成本重估、生产领料 / 完工入库、盘点盈亏与手工修正都已记账。'
+  + '不为 0 通常意味着出现了没登记记账口径的新类型，点「记账范围自检」可以看到是哪个。')
+
+function scopeText(s?: string) {
+  return s === 'BOOKED' ? '已记账' : s === 'NEUTRAL' ? '不记账' : '应记未记'
+}
+function scopeTagType(s?: string) {
+  return s === 'BOOKED' ? 'success' : s === 'NEUTRAL' ? 'info' : 'warning'
+}
+function openScope() {
+  scopeVisible.value = true
+}
+
+async function loadScope() {
+  scopeLoading.value = true
+  try {
+    scope.value = await transScopeReport({
+      from: scopeRange.value?.[0] || undefined,
+      to: scopeRange.value?.[1] || undefined,
+      // 沿用估值页签的仓库过滤：此时中性净额不给数字（调拨一对腿被拆开）
+      warehouseId: valuationWarehouseId.value
+    }) as any as TransScopeResponse
+  } finally { scopeLoading.value = false }
 }
 
 function valuationSummary({ columns, data }: any) {

@@ -268,12 +268,13 @@ class InventoryCostLedgerTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("调拨入库不进总账：单列未记账金额，真正差异仍为 0")
+    @DisplayName("调拨入库本来就不记账：单列「不记账（中性）」桶，真正差异仍为 0")
     void valuationSeparatesUnbookedProduction() {
         inbound("RK-CL-M", MAT2, WH1, "100", "10", "PUR_IN");
         voucher("TEST_LEDGER", 4003L, "CL-M-1", "1000");
-        // 调拨入库：有库存与流水，但没有 1405 凭证。
-        // M42 之后盘点（CHECK_IN）与手工修正（OTHER_IN）都已记账，非白名单只剩调拨与状态转移
+        // 调拨入库：有库存与流水，但没有（也不该有）1405 凭证。
+        // M42 之后盘点（CHECK_IN）与手工修正（OTHER_IN）都已记账，非白名单只剩调拨与状态转移——
+        // 它们成对 ±、合计恒 0，M56 起归入「不记账（中性）」桶
         inventoryService.increase(MAT2, WH1, (String) null, new BigDecimal("50"), new BigDecimal("8"),
                 "TRANSFER_IN", "TRANSFER", 9101L, "TF-CL-1", null, null);
 
@@ -282,14 +283,17 @@ class InventoryCostLedgerTest extends PostgresIntegrationTest {
         assertAmount("150", resp.getTotalQty());
         assertAmount("1400", resp.getTotalAmount(), "1000（采购）+ 400（完工）");
         assertAmount("1000", resp.getBookedAmount(), "只有采购入库进了总账");
-        assertAmount("400", resp.getUnbookedAmount(), "调拨入库 50×8 没有凭证");
+        // M56：调拨一对腿成对 ±、合计恒 0，属于「不记账」而不是「应记未记」，
+        // 若仍算漏账，财务每次打开估值页都要重新判断一笔结构性假缺口
+        assertAmount("400", resp.getNeutralAmount(), "调拨入库 50×8 落进中性桶");
+        assertAmount("0", resp.getUnbookedAmount(), "调拨不该被报成漏账");
         assertAmount("0", resp.getBookedVariance(), "已记账业务与 1405 完全对上");
         assertTrue(resp.isBalanced(), "未记账业务不该被算成「不平」");
         assertAmount("-400", resp.getVariance(), "全口径差异等于未记账业务金额");
     }
 
     @Test
-    @DisplayName("已发完的批次不进表格，但其中只有出库凭证的金额仍计入汇总")
+    @DisplayName("已发完的批次不进表格，但其中只有出库凭证的金额仍计入汇总（调拨腿进中性桶）")
     void zeroQtyBatchStaysOutOfRowsButInTotals() {
         // 调拨入库 50@8：非白名单，不进总账
         // （M41 后 MES_IN、M42 后 CHECK_IN / OTHER_IN 都已进白名单，这里只能用调拨）
@@ -308,7 +312,8 @@ class InventoryCostLedgerTest extends PostgresIntegrationTest {
         assertAmount("0", resp.getTotalQty());
         assertAmount("0", resp.getTotalAmount(), "入库 400 + 重估 100 − 出库 500");
         assertAmount("-400", resp.getBookedAmount(), "重估 +100 与出库 −500 都是已记账业务");
-        assertAmount("400", resp.getUnbookedAmount(), "调拨入库 50×8 没进总账");
+        assertAmount("400", resp.getNeutralAmount(), "调拨入库 50×8 落进中性桶（M56）");
+        assertAmount("0", resp.getUnbookedAmount(), "调拨不算漏账（M56）");
         assertAmount("400", resp.getBookedVariance(), "总账是空的，已记账净额 −400，差 400");
         assertFalse(resp.isBalanced());
     }

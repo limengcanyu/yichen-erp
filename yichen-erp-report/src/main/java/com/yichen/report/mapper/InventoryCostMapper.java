@@ -46,8 +46,10 @@ public interface InventoryCostMapper {
      * 必须先跑对应补账接口：{@code POST /finance/production/backfill}（M41）、
      * {@code POST /finance/stock-adjust/backfill}（M42）。
      */
-    String BOOKED_TRANS_TYPES = "'PUR_IN','PUR_RET','SALE_OUT','SALE_RET','COST_ADJ','MES_IN','MES_OUT',"
-            + "'CHECK_IN','CHECK_OUT','OTHER_IN','OTHER_OUT'";
+    String BOOKED_TRANS_TYPES = com.yichen.report.support.TransTypeScope.BOOKED_SQL;
+
+    /** 不记账（中性）类型：调拨一对 + 六种状态转移，见 {@code TransTypeScope} */
+    String NEUTRAL_TRANS_TYPES = com.yichen.report.support.TransTypeScope.NEUTRAL_SQL;
 
     /**
      * 库存期初的流水类型（与 {@code StockOpeningService.TRANS_TYPE} 同值）。
@@ -120,6 +122,12 @@ public interface InventoryCostMapper {
             + "COALESCE(SUM(" + SIGNED_AMOUNT + "), 0) AS amount, "
             + "COALESCE(SUM(CASE WHEN t.trans_type IN (" + BOOKED_TRANS_TYPES + ") "
             + "THEN " + SIGNED_AMOUNT + " ELSE 0 END), 0) AS booked_amount, "
+            + "COALESCE(SUM(CASE WHEN t.trans_type IN (" + NEUTRAL_TRANS_TYPES + ") "
+            + "THEN " + SIGNED_AMOUNT + " ELSE 0 END), 0) AS neutral_amount, "
+            + "COALESCE(SUM(CASE WHEN t.trans_type NOT IN (" + BOOKED_TRANS_TYPES + ") "
+            + "AND t.trans_type NOT IN (" + NEUTRAL_TRANS_TYPES + ") "
+            + "AND t.trans_type &lt;&gt; " + OPENING_TRANS_TYPE + " "
+            + "THEN " + SIGNED_AMOUNT + " ELSE 0 END), 0) AS unbooked_amount, "
             // M54：期初库存单独成列。它既不是「本期入库」（不进白名单）、也不该算「未记账」——
             // 期初凭证已经承担了总账那一侧，混进 unbooked 会让报表长期显示「期初那笔没记账」
             + "COALESCE(SUM(CASE WHEN t.trans_type = " + OPENING_TRANS_TYPE + " "
@@ -135,6 +143,34 @@ public interface InventoryCostMapper {
     List<ValuationAggRow> selectValuation(@Param("toTime") LocalDateTime toTime,
                                           @Param("warehouseId") Long warehouseId,
                                           @Param("materialId") Long materialId);
+
+    /**
+     * 记账范围自检（M56 D5）：按 {@code trans_type} 聚合区间内的笔数/数量/带符号金额。
+     * 口径是<b>流量</b>（[from, to)），与估值表的时点口径刻意不同参数（避免一个字段两个口径）。
+     */
+    @Select("<script>"
+            + "SELECT t.trans_type AS trans_type, COUNT(*) AS line_count, "
+            + "COALESCE(SUM(t.quantity), 0) AS qty, "
+            + "COALESCE(SUM(" + SIGNED_AMOUNT + "), 0) AS amount "
+            + "FROM inv_transaction t "
+            + "WHERE t.deleted = FALSE "
+            + "AND COALESCE(t.trans_time, t.created_time) &gt;= #{fromTime} "
+            + "AND COALESCE(t.trans_time, t.created_time) &lt; #{toTime} "
+            + "<if test='warehouseId != null'>AND t.warehouse_id = #{warehouseId} </if>"
+            + "GROUP BY t.trans_type "
+            + "ORDER BY t.trans_type"
+            + "</script>")
+    List<TransScopeAggRow> selectTransScope(@Param("fromTime") LocalDateTime fromTime,
+                                            @Param("toTime") LocalDateTime toTime,
+                                            @Param("warehouseId") Long warehouseId);
+
+    @Data
+    class TransScopeAggRow {
+        private String transType;
+        private Long lineCount;
+        private BigDecimal qty;
+        private BigDecimal amount;
+    }
 
     @Data
     class OpeningRow {
@@ -172,6 +208,10 @@ public interface InventoryCostMapper {
         private BigDecimal amount;
         /** 其中已经进总账的部分（采购入库 / 销售出库 / 成本重估） */
         private BigDecimal bookedAmount;
+        /** 其中不记账（中性）的部分：调拨 + 状态转移，成对出现、净额恒 0（M56） */
+        private BigDecimal neutralAmount;
+        /** 其中应记未记的部分：未登记的新类型也在这里（M56，保守口径） */
+        private BigDecimal unbookedAmount;
         /** 其中属于库存期初的部分（M54；既不进 booked，也不算未记账） */
         private BigDecimal openingAmount;
     }

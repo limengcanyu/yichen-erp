@@ -21,6 +21,7 @@ import com.yichen.report.dto.CostLedgerResponse;
 import com.yichen.report.dto.ValuationResponse;
 import com.yichen.report.dto.ValuationRow;
 import com.yichen.report.mapper.InventoryCostMapper;
+import com.yichen.report.support.TransTypeScope;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -86,41 +87,10 @@ public class InventoryCostService {
     private final FinVoucherLineMapper voucherLineMapper;
     private final FinanceService financeService;
 
-    /** 流水类型中文名。新增 trans_type 未登记时回落显示原码，不报错。 */
-    private static final Map<String, String> TRANS_TYPE_NAMES = new HashMap<>();
-
-    static {
-        TRANS_TYPE_NAMES.put("PUR_IN", "采购入库");
-        TRANS_TYPE_NAMES.put("PUR_RETURN", "采购退货");
-        TRANS_TYPE_NAMES.put("MES_IN", "完工入库");
-        TRANS_TYPE_NAMES.put("MES_ISSUE", "领料出库");
-        TRANS_TYPE_NAMES.put("PUR_RET", "采购退货");
-        TRANS_TYPE_NAMES.put("SALE_OUT", "销售出库");
-        TRANS_TYPE_NAMES.put("SALE_RET", "销售退货");
-        TRANS_TYPE_NAMES.put("CHECK_IN", "盘盈");
-        TRANS_TYPE_NAMES.put("CHECK_OUT", "盘亏");
-        TRANS_TYPE_NAMES.put("MES_OUT", "领料出库");
-        // OTHER_IN / OTHER_OUT 目前只由「库存手动修正」写入（InventoryController.adjust），
-        // 所以直接叫修正增/减；真出现别的来源再拆细（M42）
-        // M54 库存期初：它不计入 bookedAmount（期初由期初凭证承担），
-        // 但明细账里必须显示成「期初入库」，否则用户看到的是原始码 OPENING_IN（坑 39）
-        TRANS_TYPE_NAMES.put(StockOpeningService.TRANS_TYPE, "期初入库");
-        TRANS_TYPE_NAMES.put("OTHER_IN", "库存修正增");
-        TRANS_TYPE_NAMES.put("OTHER_OUT", "库存修正减");
-        // 成本重估的真实写入值是 COST_ADJ（InvCostAdjustService），ADJUSTED 只是历史笔误，两个都要认
-        TRANS_TYPE_NAMES.put("COST_ADJ", "成本重估");
-        TRANS_TYPE_NAMES.put("ADJUSTED", "成本重估");
-        TRANS_TYPE_NAMES.put("INV_TRANSFER", "仓间调拨");
-        TRANS_TYPE_NAMES.put("TRANSFER_IN", "调拨入库");
-        TRANS_TYPE_NAMES.put("TRANSFER_OUT", "调拨出库");
-        TRANS_TYPE_NAMES.put("MANUAL_ADJUST", "手工调整");
-        // 库存状态转移：成对 ±quantity，结存总额不变，只是“货从哪个状态搬到哪个状态”
-        TRANS_TYPE_NAMES.put("UN_TO_QC", "非限制转质检");
-        TRANS_TYPE_NAMES.put("QC_TO_UN", "质检转非限制");
-        TRANS_TYPE_NAMES.put("UN_TO_BLOCK", "非限制转冻结");
-        TRANS_TYPE_NAMES.put("BLOCK_TO_UN", "冻结转非限制");
-        TRANS_TYPE_NAMES.put("QC_TO_BLOCK", "质检转冻结");
-        TRANS_TYPE_NAMES.put("BLOCK_TO_QC", "冻结转质检");
+    /** 类型中文名：口径与中文名都来自 {@link TransTypeScope}，未登记回落原码（不报错，坑 39） */
+    private static String labelOf(String transType) {
+        String label = TransTypeScope.labelOf(transType);
+        return label == null ? transType : label;
     }
 
     // ------------------------------------------------------------------ 成本明细账
@@ -177,7 +147,7 @@ public class InventoryCostService {
             line.setTransTime(row.getTransTime());
             line.setDocNo(row.getDocNo());
             line.setTransType(row.getTransType());
-            line.setTransTypeName(TRANS_TYPE_NAMES.getOrDefault(row.getTransType(), row.getTransType()));
+            line.setTransTypeName(labelOf(row.getTransType()));
             line.setBizType(row.getBizType());
             line.setBizNo(row.getBizNo());
             line.setQuantity(scale(qty));
@@ -251,6 +221,8 @@ public class InventoryCostService {
         BigDecimal totalQty = BigDecimal.ZERO;
         BigDecimal totalAmount = BigDecimal.ZERO;
         BigDecimal bookedAmount = BigDecimal.ZERO;
+        BigDecimal neutralAmount = BigDecimal.ZERO;
+        BigDecimal unbookedAmount = BigDecimal.ZERO;
         BigDecimal openingInvAmount = BigDecimal.ZERO;
         Set<Long> countedMaterials = new LinkedHashSet<>();
         for (InventoryCostMapper.ValuationAggRow agg : aggs) {
@@ -262,6 +234,9 @@ public class InventoryCostService {
             totalQty = totalQty.add(totalQtyOfLine);
             totalAmount = totalAmount.add(amount);
             bookedAmount = bookedAmount.add(nz(agg.getBookedAmount()));
+            // M56：三桶都由 SQL 各自聚合出来（不互相倒挤），qty=0 的行同样计入（坑 41：汇总一律全量）
+            neutralAmount = neutralAmount.add(nz(agg.getNeutralAmount()));
+            unbookedAmount = unbookedAmount.add(nz(agg.getUnbookedAmount()));
             openingInvAmount = openingInvAmount.add(nz(agg.getOpeningAmount()));
             if (totalQtyOfLine.signum() == 0) {
                 continue;
@@ -310,18 +285,34 @@ public class InventoryCostService {
         resp.setLineCount(rows.size());
         resp.setTotalQty(scale(totalQty));
         resp.setTotalAmount(scale(totalAmount));
+        BigDecimal neutralScaled = scale(neutralAmount);
+        BigDecimal unbookedScaled = scale(unbookedAmount);
+        // 三段恒等式自证（M56 D2）：只可能因代码漏加某个桶而不平，这种错必须当场炸，
+        // 否则报表会带着错的数字继续被人引用。阈值按界面显示精度取 1 分（坑 42）
+        BigDecimal threeBuckets = bookedScaled.add(neutralScaled).add(unbookedScaled);
+        if (threeBuckets.subtract(businessAmount).abs().compareTo(new BigDecimal("0.01")) > 0) {
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR,
+                    "库存流水记账口径不平：已记账 " + bookedScaled + " + 不记账 " + neutralScaled
+                            + " + 应记未记 " + unbookedScaled + " ≠ 本期业务 " + businessAmount);
+        }
         resp.setBookedAmount(bookedScaled);
+        // M56：不记账（中性）单独成桶——调拨与状态转移成对出现、净额恒 0，
+        // 混进「未记账」会让财务每次打开估值页都要重新判断一笔结构性假缺口
+        resp.setNeutralAmount(neutralScaled);
         // 「未记账」只对<b>本期业务</b>有意义：期初库存由期初凭证承担，不属于漏账
-        resp.setUnbookedAmount(scale(businessAmount.subtract(bookedAmount)));
+        resp.setUnbookedAmount(unbookedScaled);
         resp.setOpeningInvAmount(openingScaled);
         resp.setGlAmount(glAmount);
         resp.setOpeningGlAmount(openingGlAmount);
         resp.setVariance(variance);
         resp.setBookedVariance(bookedVariance);
         resp.setBalanced(bookedVariance.signum() == 0);
-        resp.setNote("对账口径：1405 余额 − 期初 1405 − 已记账业务金额 = 真正差异。"
-                + "MES 完工入库/领料出库、盘点盈亏、手工库存修正目前不进总账，单列为「未记账业务」，"
-                + "不计入对账判定；真正差异非 0 常见于期初库存未录、手工凭证直接调整 1405、重估金额与凭证不一致、舍入");
+        resp.setNote("口径三分：本期业务金额 = 已记账 + 不记账（净额0）+ 应记未记。"
+                + "调拨与库存状态转移本来就不产生凭证（同一物料成对 ±、合计恒 0，SAP 的 311/312、321/322 同样如此），"
+                + "所以单列「不记账」而不算漏账；按仓库过滤时调拨的一侧会落在这里，全仓口径才为 0。"
+                + "「应记未记」只可能是尚未登记记账口径的新类型（见「记账范围自检」）。"
+                + "真正差异看 bookedVariance：1405 余额 − 期初 1405 − 已记账金额，"
+                + "非 0 常见于期初库存未录、手工凭证直接调整存货科目、重估金额与凭证不一致、舍入");
         return resp;
     }
 

@@ -36,7 +36,16 @@ public class ValuationResponse {
 
     /** 其中已经进总账的部分（采购入库 / 销售出库 / 成本重估） */
     private BigDecimal bookedAmount;
-    /** 其中还没进总账的部分（MES 完工入库/领料出库、盘点盈亏、手工库存修正） */
+    /**
+     * 其中<b>不记账</b>的部分（M56）：调拨一对 + 六种库存状态转移。
+     *
+     * <p>它们在同一物料上成对 ±、净额恒 0（搬仓库、换质量状态都不改变存货总额），
+     * SAP 的 311/312、321/322 同样不产生 FI 凭证。单列成桶而不是并进 {@code unbookedAmount}，
+     * 否则报表会永久挂着一笔结构性假缺口。
+     */
+    private BigDecimal neutralAmount;
+
+    /** 其中应记而未记的部分（含尚未登记记账口径的新类型） */
     private BigDecimal unbookedAmount;
 
     /** 结存金额里属于库存期初的部分（M54）：既不进 bookedAmount，也不算未记账 */

@@ -2,8 +2,10 @@ package com.yichen.report.controller;
 
 import com.yichen.common.Result;
 import com.yichen.report.dto.CostLedgerResponse;
+import com.yichen.report.dto.TransScopeResponse;
 import com.yichen.report.dto.ValuationResponse;
 import com.yichen.report.service.InventoryCostService;
+import com.yichen.report.service.TransScopeService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -25,6 +27,7 @@ import java.time.LocalDate;
 public class InventoryCostController {
 
     private final InventoryCostService inventoryCostService;
+    private final TransScopeService transScopeService;
 
     /**
      * 成本明细账：单物料的数量金额式账页，含期初、逐笔结存、期末与台账对账。
@@ -50,5 +53,19 @@ public class InventoryCostController {
             @RequestParam(required = false) Long warehouseId,
             @RequestParam(required = false) Long materialId) {
         return Result.ok(inventoryCostService.valuation(asOf, warehouseId, materialId));
+    }
+
+    /**
+     * 记账范围自检（M56）：区间内每种库存流水类型该不该记总账，以及有没有「没登记口径」的新类型。
+     *
+     * <p>流量口径（{@code [from, to)}），与估值表的时点口径参数不同，刻意不复用同一个字段。
+     */
+    @GetMapping("/trans-scope")
+    @PreAuthorize("hasAuthority('report:analysis')")
+    public Result<TransScopeResponse> transScope(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) Long warehouseId) {
+        return Result.ok(transScopeService.scope(from, to, warehouseId));
     }
 }

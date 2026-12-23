@@ -216,6 +216,8 @@ export interface ValuationResponse {
   totalQty?: number
   totalAmount?: number
   bookedAmount?: number
+  /** 不记账（中性）桶：调拨 + 库存状态转移，成对 ±、净额恒 0（M56） */
+  neutralAmount?: number
   unbookedAmount?: number
   glAmount?: number
   openingGlAmount?: number
@@ -231,6 +233,41 @@ export function costLedgerReport(params: {
   return request.get('/v1/reports/inventory/cost-ledger', { params })
 }
 
+export interface TransScopeRow {
+  transType?: string
+  /** 中文名；未登记类型为 null，页面回落显示原码 */
+  transTypeName?: string | null
+  /** BOOKED / NEUTRAL / UNBOOKED */
+  scope?: string
+  registered?: boolean
+  lineCount?: number
+  qty?: number
+  amount?: number
+}
+
+export interface TransScopeResponse {
+  from?: string
+  to?: string
+  warehouseId?: number
+  rows?: TransScopeRow[]
+  bookedAmount?: number
+  neutralAmount?: number
+  unbookedAmount?: number
+  /** 尚未登记记账口径的类型码 */
+  unknownTypes?: string[]
+  /** 中性流水净额；带仓库过滤时为 null（调拨的一对腿被拆开） */
+  neutralNetCheck?: number | null
+  note?: string
+}
+
 export function valuationReport(params: { asOf?: string; warehouseId?: number; materialId?: number }) {
   return request.get('/v1/reports/inventory/valuation', { params })
+}
+
+/**
+ * 记账范围自检（M56）：区间内每种库存流水类型该不该记总账，以及有没有没登记口径的新类型。
+ * 流量口径 [from, to)，与估值表的时点口径不是同一件事。
+ */
+export function transScopeReport(params: { from?: string; to?: string; warehouseId?: number }) {
+  return request.get('/v1/reports/inventory/trans-scope', { params })
 }
