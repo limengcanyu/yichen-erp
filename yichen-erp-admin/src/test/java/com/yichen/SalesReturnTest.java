@@ -312,7 +312,8 @@ class SalesReturnTest extends PostgresIntegrationTest {
         Fixture f = fixture("10", "10");
         var ret = ret(f, "3");
         String period = LocalDate.now().toString().substring(0, 7);
-        periodService.close(period, "销售退货测试关账");
+        // M58 起关账前跑检查清单：退货单仍是草稿，属真实例外，按放行口径关账
+        periodService.close(period, "销售退货测试关账", true, "退货测试造数，单据本就停在草稿");
         try {
             BusinessException e = assertThrows(BusinessException.class, () -> returnService.approve(ret.getId()));
             assertEquals(ErrorCode.PERIOD_CLOSED.getCode(), e.getCode());

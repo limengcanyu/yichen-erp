@@ -24,4 +24,23 @@ public interface FinPeriodMapper extends BaseMapper<FinPeriod> {
     @Select("SELECT doc_no FROM fin_voucher WHERE status = 'POSTED' AND deleted = FALSE "
             + "AND to_char(voucher_date, 'YYYY-MM') = #{period} AND total_debit <> total_credit")
     List<String> selectUnbalancedDocNos(@org.apache.ibatis.annotations.Param("period") String period);
+
+    /**
+     * 该期间内「分录金额异常」的已记账凭证单号（M58 兜底检查）。
+     * <p>异常定义：某条分录借方与贷方同时为正，或两边都为 0——两种都是
+     * {@code FinanceService.post} 会拒掉的形态，能出现只说明数据被直接改过。
+     */
+    @Select("SELECT v.doc_no FROM fin_voucher v "
+            + "JOIN fin_voucher_line l ON l.voucher_id = v.id AND l.deleted = FALSE "
+            + "WHERE v.status = 'POSTED' AND v.deleted = FALSE "
+            + "AND to_char(v.voucher_date, 'YYYY-MM') = #{period} "
+            + "AND ((l.debit_amount > 0 AND l.credit_amount > 0) "
+            + "     OR (COALESCE(l.debit_amount, 0) = 0 AND COALESCE(l.credit_amount, 0) = 0)) "
+            + "GROUP BY v.doc_no")
+    List<String> selectLineAnomalyDocNos(@org.apache.ibatis.annotations.Param("period") String period);
+
+    /** 该期间内的草稿凭证单号（M58：没过账 = 这笔业务没进账），按单号升序 */
+    @Select("SELECT doc_no FROM fin_voucher WHERE status = 'DRAFT' AND deleted = FALSE "
+            + "AND to_char(voucher_date, 'YYYY-MM') = #{period} ORDER BY doc_no")
+    List<String> selectDraftVoucherDocNos(@org.apache.ibatis.annotations.Param("period") String period);
 }

@@ -3,8 +3,10 @@ package com.yichen.finance.controller;
 import com.yichen.common.Result;
 import com.yichen.finance.dto.ClosingView;
 import com.yichen.finance.dto.PeriodActionRequest;
+import com.yichen.finance.dto.PeriodCloseCheckView;
 import com.yichen.finance.dto.PeriodView;
 import com.yichen.finance.service.FinPeriodService;
+import com.yichen.finance.service.PeriodCloseChecklistService;
 import com.yichen.finance.service.ProfitTransferService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -23,6 +25,7 @@ public class FinPeriodController {
 
     private final FinPeriodService periodService;
     private final ProfitTransferService profitTransferService;
+    private final PeriodCloseChecklistService checklistService;
 
     @GetMapping
     @PreAuthorize("hasAuthority('fin:period')")
@@ -30,11 +33,24 @@ public class FinPeriodController {
         return Result.ok(periodService.list());
     }
 
+    /**
+     * 关账前检查清单（M58）：BLOCK 必须先修，WARN 可填原因放行。
+     * <p>这是「时点快照」，只用于告诉用户现在有什么；关账时服务端会在事务内重跑（设计 D3）。
+     */
+    @GetMapping("/{period}/checks")
+    @PreAuthorize("hasAuthority('fin:period')")
+    public Result<PeriodCloseCheckView> checks(@PathVariable String period) {
+        return Result.ok(checklistService.check(period));
+    }
+
     @PostMapping("/{period}/close")
     @PreAuthorize("hasAuthority('fin:period:close')")
     public Result<PeriodView> close(@PathVariable String period,
                                     @RequestBody(required = false) PeriodActionRequest req) {
-        return Result.ok(periodService.close(period, req == null ? null : req.getRemark()));
+        return Result.ok(periodService.close(period,
+                req == null ? null : req.getRemark(),
+                req != null && Boolean.TRUE.equals(req.getForce()),
+                req == null ? null : req.getForceReason()));
     }
 
     @PostMapping("/{period}/reopen")

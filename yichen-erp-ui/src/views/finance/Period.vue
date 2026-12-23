@@ -79,11 +79,18 @@
 
     <el-table :data="rows" v-loading="loading" border :row-class-name="rowClass">
       <el-table-column prop="period" label="会计期间" width="110" />
-      <el-table-column label="状态" width="90">
+      <el-table-column label="状态" width="110">
         <template #default="{ row }">
           <el-tag :type="row.status === 'CLOSED' ? 'info' : 'success'" size="small">
             {{ row.status === 'CLOSED' ? '已关账' : '未关账' }}
           </el-tag>
+          <el-tooltip
+            v-if="row.status === 'CLOSED' && row.forceReason"
+            placement="top"
+            :content="`带例外放行：${row.forceReason}（${fmtTime(row.forceTime)}）`"
+          >
+            <el-tag type="warning" size="small" effect="plain" class="force-tag">已放行</el-tag>
+          </el-tooltip>
         </template>
       </el-table-column>
       <el-table-column label="凭证数" width="80" align="right">
@@ -122,8 +129,9 @@
       <el-table-column label="备注 / 反关原因" min-width="150">
         <template #default="{ row }">{{ row.reopenReason || row.remark || '-' }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="160" fixed="right">
+      <el-table-column label="操作" width="210" fixed="right">
         <template #default="{ row }">
+          <el-button link type="primary" @click="openCheck(row)">检查</el-button>
           <el-button
             v-if="row.status !== 'CLOSED' && hasPerm('fin:period:close')"
             link type="primary" :disabled="isFuture(row.period)" @click="onClose(row)"
@@ -148,14 +156,76 @@
       </template>
     </el-table>
   </el-card>
+
+  <el-drawer v-model="checkVisible" :title="`关账检查 · ${checking.period || ''}`" size="860px">
+    <div v-loading="checkLoading" class="check-body">
+      <el-alert
+        v-if="!checkLoading && checking.period"
+        :type="verdictType" :closable="false" show-icon class="verdict"
+        :title="verdictTitle"
+      >
+        <div class="verdict-sub">{{ verdictSub }}</div>
+      </el-alert>
+
+      <el-table :data="checking.items" row-key="code" border size="small" class="check-table">
+        <el-table-column type="expand">
+          <template #default="{ row }">
+            <div v-if="row.items && row.items.length" class="detail-list">
+              <div v-for="(d, i) in row.items" :key="i" class="detail-row">
+                <span class="detail-no">{{ d.docNo || '-' }}</span>
+                <span v-if="d.amount != null" class="detail-amt">¥ {{ $money(d.amount) }}</span>
+                <span class="detail-note">{{ d.note || '' }}</span>
+              </div>
+              <div v-if="row.truncated" class="detail-more">仅显示前 {{ row.items.length }} 条，处理后可再次检查</div>
+            </div>
+            <div v-else class="detail-empty">{{ row.error || '该项通过，无明细' }}</div>
+          </template>
+        </el-table-column>
+        <el-table-column label="级别" width="76">
+          <template #default="{ row }">
+            <el-tag :type="row.severity === 'BLOCK' ? 'danger' : 'warning'" size="small" effect="plain">
+              {{ row.severity === 'BLOCK' ? '必须先修' : '可放行' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column prop="name" label="检查项" min-width="170" show-overflow-tooltip />
+        <el-table-column label="结论" width="80">
+          <template #default="{ row }">
+            <el-tag v-if="row.passed" type="success" size="small" effect="plain">通过</el-tag>
+            <el-tag v-else type="danger" size="small">未通过</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="数量" width="66" align="right">
+          <template #default="{ row }">{{ row.count || 0 }}</template>
+        </el-table-column>
+        <el-table-column label="金额" width="100" align="right">
+          <template #default="{ row }">{{ row.amount == null ? '-' : '¥ ' + $money(row.amount) }}</template>
+        </el-table-column>
+        <el-table-column prop="summary" label="说明" min-width="180" show-overflow-tooltip />
+      </el-table>
+
+      <div class="check-note">{{ checking.note }}</div>
+    </div>
+
+    <template #footer>
+      <el-button :loading="checkLoading" @click="recheck">重新检查</el-button>
+      <el-button @click="checkVisible = false">关闭</el-button>
+      <el-button
+        v-if="checking.period && checking.canClose && hasPerm('fin:period:close')"
+        type="primary"
+        @click="closeFromChecklist"
+      >关账</el-button>
+    </template>
+  </el-drawer>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   listPeriods, closePeriod, reopenPeriod, transferProfit, rollbackClosing, type FinPeriod,
   listYears, closeYear, rollbackYear, type YearClosingView,
+  periodChecks, type PeriodCheckView,
 } from '@/api/finance'
 import { useUserStore } from '@/store/user'
 
@@ -231,13 +301,106 @@ async function onRollbackYear(y: YearClosingView) {
   await Promise.all([load(), loadYears()])
 }
 
+const checkVisible = ref(false)
+const checkLoading = ref(false)
+const checking = ref<PeriodCheckView>(blankChecks(''))
+
+function blankChecks(period: string): PeriodCheckView {
+  return { period, checkable: 0, checked: 0, missingCodes: [], blockCount: 0, warnCount: 0,
+    canClose: true, needForce: false, items: [] }
+}
+
+const verdictType = computed(() => {
+  if (checking.value.blockCount > 0) return 'error'
+  if (checking.value.warnCount > 0) return 'warning'
+  return 'success'
+})
+
+const verdictTitle = computed(() => {
+  const v = checking.value
+  if (v.blockCount > 0) return `有 ${v.blockCount} 项必须先修复才能关账`
+  if (v.warnCount > 0) return `有 ${v.warnCount} 项关账例外，可填写原因放行`
+  return '全部检查通过，可以关账'
+})
+
+const verdictSub = computed(() => {
+  const v = checking.value
+  const parts: string[] = [`共 ${v.checkable} 项，本次执行 ${v.checked} 项`]
+  if (v.missingCodes && v.missingCodes.length) {
+    parts.push(`未执行：${v.missingCodes.join('、')}（模块未引入检查实现，不能当作已通过）`)
+  }
+  if (v.from && v.to) parts.push(`区间 ${v.from} ~ ${v.to}`)
+  return parts.join('；')
+})
+
+async function fetchChecks(period: string) {
+  checkLoading.value = true
+  try {
+    checking.value = await periodChecks(period)
+  } finally {
+    checkLoading.value = false
+  }
+  return checking.value
+}
+
+async function openCheck(row: FinPeriod) {
+  checking.value = blankChecks(row.period!)
+  checkVisible.value = true
+  await fetchChecks(row.period!)
+}
+
+async function recheck() {
+  if (checking.value.period) await fetchChecks(checking.value.period)
+}
+
+async function closeFromChecklist() {
+  await doClose(checking.value.period)
+}
+
 async function onClose(row: FinPeriod) {
-  const msg = `期间 ${row.period}：${row.voucherCount || 0} 张已记账凭证，借方合计 ¥ ${row.debitTotal || 0}。关账后该期间不能再记账、冲销。`
-  const ok = await ElMessageBox.confirm(msg, '确认关账', { type: 'warning' })
-    .then(() => true).catch(() => false)
-  if (!ok) return
-  await closePeriod(row.period!, '')
-  ElMessage.success(`期间 ${row.period} 已关账`)
+  await doClose(row.period!)
+}
+
+/**
+ * 关账前先查清单（M58）：BLOCK 不给放行；WARN 必须填原因放行；全绿直接确认。
+ * 清单只是「让人先看见问题」，服务端关账时会在同一事务内重跑，不信任这里的结果。
+ */
+async function doClose(period: string) {
+  const v = await fetchChecks(period)
+  if (v.blockCount > 0) {
+    checkVisible.value = true
+    ElMessage.error(`期间 ${period} 有 ${v.blockCount} 项必须先修复才能关账，清单已展开`)
+    return
+  }
+
+  if (v.warnCount > 0) {
+    const detail = v.items
+      .filter(i => !i.passed && i.severity === 'WARN')
+      .slice(0, 4)
+      .map(i => `· ${i.name}：${i.summary || '未通过'}`)
+      .join('\n')
+    const res = await ElMessageBox.prompt(
+      `期间 ${period} 有 ${v.warnCount} 项关账例外：\n${detail}\n\n放行原因会与放行人、时间、当时的清单快照一起留存到期间上。确认无误请填写原因（至少 4 个字）：`,
+      '带例外关账',
+      {
+        inputType: 'textarea',
+        inputPlaceholder: '如：供应商发票下月才到，2 张入库单未生成凭证，已与采购确认',
+        inputValidator: (val: string) => (!!val && val.trim().length >= 4) || '放行原因至少 4 个字',
+      }
+    ).catch(() => null)
+    if (!res) return
+    await closePeriod(period, '', true, res.value.trim())
+  } else {
+    const ok = await ElMessageBox.confirm(
+      `期间 ${period}：关账检查 ${v.checked} 项全部通过。关账后该期间不能再记账、冲销。`,
+      '确认关账', { type: 'warning' }
+    ).then(() => true).catch(() => false)
+    if (!ok) return
+    await closePeriod(period, '')
+  }
+
+  ElMessage.success(`期间 ${period} 已关账`)
+  checkVisible.value = false
   load()
 }
 
@@ -322,4 +485,17 @@ onMounted(() => {
 .pending { color: #e6a23c; font-size: 13px; }
 .muted { color: #c0c4cc; }
 .vno { color: #909399; font-size: 12px; margin-top: 2px; }
+.force-tag { margin-left: 4px; }
+.check-body { min-height: 200px; }
+.verdict { margin-bottom: 12px; }
+.verdict-sub { margin-top: 4px; font-size: 12px; line-height: 1.6; }
+.check-table { margin-bottom: 10px; }
+.check-note { font-size: 12px; color: #909399; line-height: 1.7; }
+.detail-list { padding: 4px 8px 4px 24px; }
+.detail-row { display: flex; gap: 10px; font-size: 12px; line-height: 1.9; }
+.detail-no { min-width: 150px; color: #303133; }
+.detail-amt { min-width: 100px; text-align: right; color: #606266; }
+.detail-note { color: #909399; }
+.detail-more { font-size: 12px; color: #c0c4cc; padding-left: 2px; }
+.detail-empty { font-size: 12px; color: #909399; padding: 2px 24px; }
 </style>

@@ -293,7 +293,8 @@ class PurchaseReturnTest extends PostgresIntegrationTest {
         Fixture f = fixture("100", "10");
         PurchaseReturn ret = ret(f, "30");
         String period = LocalDate.now().toString().substring(0, 7);
-        periodService.close(period, "采购退货测试关账");
+        // M58 起关账前跑检查清单：这些用例的库里必然有「未审单据」，属真实例外，按放行口径关账
+        periodService.close(period, "采购退货测试关账", true, "退货测试造数，单据本就停在草稿");
         try {
             BusinessException e = assertThrows(BusinessException.class, () -> returnService.approve(ret.getId()));
             assertEquals(ErrorCode.PERIOD_CLOSED.getCode(), e.getCode());

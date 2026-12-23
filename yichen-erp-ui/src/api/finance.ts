@@ -397,6 +397,10 @@ export interface FinPeriod {
   closedBy?: number
   closedTime?: string
   reopenReason?: string
+  /** 关账例外放行（M58）：有值说明这次关账带例外签过字 */
+  forceReason?: string
+  forceBy?: number
+  forceTime?: string
   canReopen?: boolean
   remark?: string
 }
@@ -405,8 +409,50 @@ export function listPeriods() {
   return request.get('/v1/finance/periods')
 }
 
-export function closePeriod(period: string, remark?: string) {
-  return request.post(`/v1/finance/periods/${period}/close`, { remark })
+export function closePeriod(period: string, remark?: string, force?: boolean, forceReason?: string) {
+  return request.post(`/v1/finance/periods/${period}/close`, { remark, force, forceReason })
+}
+
+/** 关账前检查清单（M58）：只看不修，关账时服务端会重跑 */
+export interface PeriodCheckItemDetail {
+  docNo?: string
+  amount?: number
+  note?: string
+}
+
+export interface PeriodCheckItem {
+  code: string
+  name: string
+  module?: string
+  /** BLOCK / WARN */
+  severity: string
+  passed: boolean
+  summary?: string
+  amount?: number
+  count: number
+  items?: PeriodCheckItemDetail[]
+  truncated?: boolean
+  error?: string
+  order?: number
+}
+
+export interface PeriodCheckView {
+  period: string
+  from?: string
+  to?: string
+  checkable: number
+  checked: number
+  missingCodes: string[]
+  blockCount: number
+  warnCount: number
+  canClose: boolean
+  needForce: boolean
+  items: PeriodCheckItem[]
+  note?: string
+}
+
+export function periodChecks(period: string) {
+  return request.get(`/v1/finance/periods/${period}/checks`) as unknown as Promise<PeriodCheckView>
 }
 
 export function reopenPeriod(period: string, reason: string) {

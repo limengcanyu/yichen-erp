@@ -1,0 +1,83 @@
+package com.yichen.common.spi;
+
+import java.time.LocalDate;
+import java.util.List;
+
+/**
+ * 关账前检查项（M58，设计见 {@code docs/period-close-checklist-design.md}）。
+ *
+ * <p>方向说明：关账动作在 {@code yichen-erp-finance}，而检查项的真相分散在各模块
+ * （未审采购单只有 purchase 认识 {@code pur_*} 表，库存流水口径只有 report 认识
+ * {@code TransTypeScope}），业务模块之间又不互相依赖（只依赖 common）。
+ * 因此把「检查」做成 SPI，由 finance 侧聚合。</p>
+ *
+ * <p>两条硬规矩：</p>
+ * <ol>
+ *   <li>聚合方必须 {@code ObjectProvider.orderedStream()} 遍历，<b>不要</b>
+ *       {@code getIfAvailable()}——多实现（{@link #UNREVIEWED_DOC} 有三个模块各报一条）
+ *       时它会抛 {@code NoUniqueBeanDefinitionException}（AGENTS.md 坑 53）。</li>
+ *   <li>同一个 {@link #code()} 允许多个实现，聚合时按 code 合并、严重级取最严。</li>
+ * </ol>
+ */
+public interface PeriodCloseCheck {
+
+    // ---------------------------------------------------------------- 检查项编码（稳定，不随文案改）
+
+    /** 借贷不平衡的已记账凭证 —— BLOCK：数据损坏，放行没有正当理由 */
+    String VOUCHER_UNBALANCED = "VOUCHER_UNBALANCED";
+    /** 分录「借贷同时有数」或「两边都为 0」 —— BLOCK：兜底，正常写入已被 FinanceService.post 拦住 */
+    String VOUCHER_LINE_ANOMALY = "VOUCHER_LINE_ANOMALY";
+    /** 本期草稿凭证（没过账 = 这笔业务没进账） */
+    String DRAFT_VOUCHER = "DRAFT_VOUCHER";
+    /** 期初库存金额 ≠ 期初凭证存货科目净额 */
+    String OPENING_STOCK_MISMATCH = "OPENING_STOCK_MISMATCH";
+    /** 本期「应记未记」的库存流水金额（M56） */
+    String UNBOOKED_STOCK = "UNBOOKED_STOCK";
+    /** 出现未登记记账口径的流水类型（M56） */
+    String UNKNOWN_TRANS_TYPE = "UNKNOWN_TRANS_TYPE";
+    /** 截至期末的缺口单据：凭证已作废 / 缺凭证（M57） */
+    String STOCK_VOUCHER_GAP = "STOCK_VOUCHER_GAP";
+    /** 本期有未审核的业务单据（草稿 / 待审），purchase、sales、inventory 各注册一个实现 */
+    String UNREVIEWED_DOC = "UNREVIEWED_DOC";
+
+    /** 系统应有的检查项全集：缺了要显性告诉用户（「全绿」不能是假的） */
+    List<String> ALL_CODES = List.of(
+            VOUCHER_UNBALANCED,
+            VOUCHER_LINE_ANOMALY,
+            DRAFT_VOUCHER,
+            OPENING_STOCK_MISMATCH,
+            UNBOOKED_STOCK,
+            UNKNOWN_TRANS_TYPE,
+            STOCK_VOUCHER_GAP,
+            UNREVIEWED_DOC);
+
+    /** 严重级：BLOCK 硬拦（必须修好才能关账）/ WARN 可放行（必须填原因） */
+    enum Severity {
+        BLOCK, WARN
+    }
+
+    /** 检查项编码，取值见本接口常量 */
+    String code();
+
+    /** 中文名（列表展示） */
+    String name();
+
+    /** 归属模块（purchase / sales / inventory / finance / report） */
+    String module();
+
+    Severity severity();
+
+    /** 展示排序，小的在前 */
+    default int order() {
+        return 100;
+    }
+
+    /**
+     * 执行检查。
+     *
+     * @param period 期间 {@code yyyy-MM}
+     * @param from   期间首日（含）
+     * @param to     下月首日（<b>不含</b>）——右端点用开区间，避免漏掉月末当天的时分秒（设计 D6）
+     */
+    PeriodCloseCheckResult check(String period, LocalDate from, LocalDate to);
+}

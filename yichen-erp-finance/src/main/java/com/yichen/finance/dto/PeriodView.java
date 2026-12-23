@@ -23,4 +23,8 @@ public class PeriodView {
     /** 结转损益状态：NONE 未结转 / POSTED 已结转 / VOID 已冲销（占位，需反结转才能重结） */
     private String closingStatus = "NONE";
     private String closingVoucherNo;
+    /** 关账例外放行原因（M58）：有值说明这次关账是「带例外签过字」的 */
+    private String forceReason;
+    private Long forceBy;
+    private LocalDateTime forceTime;
 }

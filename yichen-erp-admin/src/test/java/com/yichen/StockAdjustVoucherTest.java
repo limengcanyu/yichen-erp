@@ -176,7 +176,8 @@ class StockAdjustVoucherTest extends PostgresIntegrationTest {
         seed(MAT_A, "100", "10");
         InvCheck check = check(MAT_A, "110");
         String period = periodOf(LocalDate.now());
-        periodService.close(period, "盘点记账测试关账");
+        // M58 起关账前跑检查清单：盘点单仍是草稿，属真实例外，按放行口径关账
+        periodService.close(period, "盘点记账测试关账", true, "盘点测试造数，单据本就停在草稿");
         try {
             BusinessException e = assertThrows(BusinessException.class,
                     () -> checkService.markApproved(check.getId()));
