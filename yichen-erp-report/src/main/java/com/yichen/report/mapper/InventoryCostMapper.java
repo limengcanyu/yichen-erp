@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -59,6 +60,14 @@ public interface InventoryCostMapper {
      * 若再把期初流水算成「已记账」，同一笔钱会被计两次（AGENTS.md 坑 40/47）。
      */
     String OPENING_TRANS_TYPE = "'OPENING_IN'";
+
+    /**
+     * 存货科目编码的 SQL 字面量（M57 缺口对账用；{@code @Select} 只接受编译期常量）。
+     *
+     * <p>业务口径的唯一出处是 {@code StockOpeningGlAdapter.STOCK_SUBJECTS}（1403 原材料 + 1405 库存商品），
+     * 这里是它的字面量副本，由 {@code VoucherGapTest} 断言两者一致——改了一处而忘了另一处会当场红。
+     */
+    String STOCK_SUBJECT_SQL = "'1403','1405'";
 
     /**
      * 期初累计：[最早的流水, beforeTime) 区间的数量与带符号金额。
@@ -163,6 +172,84 @@ public interface InventoryCostMapper {
     List<TransScopeAggRow> selectTransScope(@Param("fromTime") LocalDateTime fromTime,
                                             @Param("toTime") LocalDateTime toTime,
                                             @Param("warehouseId") Long warehouseId);
+
+    /**
+     * 流水的单据级聚合（M57）：已记账流水按 {@code (biz_type, biz_id)} 汇总带符号金额。
+     *
+     * <p>只用 {@link #BOOKED_TRANS_TYPES}——中性（调拨/状态转移）与期初本来就不出凭证，
+     * 放进来会造出批量假缺口（M56 §8、本设计 D3）。
+     *
+     * <p>族映射<b>不在这里做</b>：SQL 里再写一份「MES_WORK_ORDER 属于生产」就会有两份规则。
+     * 这里按原样分组，由 {@code VoucherBizFamily} 在 Java 侧归并。
+     */
+    @Select("<script>"
+            + "SELECT t.biz_type AS biz_type, t.biz_id AS biz_id, "
+            + "BOOL_OR(t.trans_type = 'COST_ADJ') AS cost_adj, "
+            + "MAX(t.biz_no) AS biz_no, COUNT(*) AS line_count, "
+            + "COALESCE(SUM(" + SIGNED_AMOUNT + "), 0) AS amount "
+            + "FROM inv_transaction t "
+            + "WHERE t.deleted = FALSE "
+            + "AND t.trans_type IN (" + BOOKED_TRANS_TYPES + ") "
+            + "AND COALESCE(t.trans_time, t.created_time) &lt; #{toTime} "
+            // 成本重估必须单独成组：它在流水侧挂在工单/物料上（biz_type 是业务单类型），
+            // 凭证侧却挂在「成本重估单」上（COST_ADJUST + 重估单 id）。两组 id 永不相交，
+            // 混在业务单里会同时造出「缺凭证」与「无库存流水」一对假缺口（真机 −3.7 那笔）
+            + "GROUP BY t.biz_type, t.biz_id, CASE WHEN t.trans_type = 'COST_ADJ' THEN TRUE ELSE FALSE END"
+            + "</script>")
+    List<InvDocAggRow> selectInvDocAgg(@Param("toTime") LocalDateTime toTime);
+
+    /**
+     * 凭证的单据级聚合（M57）：只取存货科目的行，按 {@code (biz_type, biz_id)} 汇总。
+     *
+     * <p>三个口径点：
+     * <ul>
+     *   <li>{@code status = 'POSTED'} 才计入 {@code posted_amount}，{@code VOID} 单独成列——
+     *       「凭证作废了、库存没回滚」是真错账，必须能看见（真机 7 张 514.5）；</li>
+     *   <li>排除期初凭证 {@code OPENING}：它的存货金额由 {@code openingGlBalance} 单独承担，
+     *       混进来会让缺口多出整整一个期初（AGENTS.md 坑 75）；</li>
+     *   <li>自定义 SQL 不带逻辑删除，{@code v.deleted} 与 {@code l.deleted} 都要手写。</li>
+     * </ul>
+     */
+    @Select("<script>"
+            + "SELECT v.biz_type AS biz_type, v.biz_id AS biz_id, "
+            + "MAX(v.biz_no) AS biz_no, MAX(v.status) AS status, "
+            + "COUNT(DISTINCT v.id) AS voucher_count, "
+            + "STRING_AGG(DISTINCT v.doc_no, ',') AS voucher_nos, "
+            + "COALESCE(SUM(CASE WHEN v.status = 'POSTED' "
+            + "THEN l.debit_amount - l.credit_amount ELSE 0 END), 0) AS posted_amount, "
+            + "COALESCE(SUM(CASE WHEN v.status = 'VOID' "
+            + "THEN l.debit_amount - l.credit_amount ELSE 0 END), 0) AS void_amount "
+            + "FROM fin_voucher v JOIN fin_voucher_line l ON l.voucher_id = v.id "
+            + "WHERE v.deleted = FALSE AND l.deleted = FALSE "
+            + "AND l.subject_code IN (" + STOCK_SUBJECT_SQL + ") "
+            + "AND v.biz_type &lt;&gt; 'OPENING' "
+            + "AND v.voucher_date &lt;= #{asOf} "
+            + "GROUP BY v.biz_type, v.biz_id"
+            + "</script>")
+    List<VoucherDocAggRow> selectVoucherDocAgg(@Param("asOf") LocalDate asOf);
+
+    @Data
+    class InvDocAggRow {
+        private String bizType;
+        private Long bizId;
+        /** 该组是否「成本重估」流水（trans_type = COST_ADJ），见 selectInvDocAgg 注释 */
+        private Boolean costAdj;
+        private String bizNo;
+        private Long lineCount;
+        private BigDecimal amount;
+    }
+
+    @Data
+    class VoucherDocAggRow {
+        private String bizType;
+        private Long bizId;
+        private String bizNo;
+        private String status;
+        private Long voucherCount;
+        private String voucherNos;
+        private BigDecimal postedAmount;
+        private BigDecimal voidAmount;
+    }
 
     @Data
     class TransScopeAggRow {

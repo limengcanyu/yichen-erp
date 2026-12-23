@@ -271,3 +271,52 @@ export function valuationReport(params: { asOf?: string; warehouseId?: number; m
 export function transScopeReport(params: { from?: string; to?: string; warehouseId?: number }) {
   return request.get('/v1/reports/inventory/trans-scope', { params })
 }
+
+export interface VoucherGapRow {
+  /** MISSING / VOIDED / AMOUNT_DIFF / ORPHAN / UNKEYED */
+  status?: string
+  statusName?: string
+  family?: string
+  familyName?: string
+  bizType?: string | null
+  bizId?: number | null
+  bizNo?: string | null
+  /** 库存流水带符号金额 */
+  invAmount?: number
+  /** 凭证金额（只算 POSTED） */
+  glAmount?: number
+  /** 总账 − 库存（与估值页差异同向） */
+  diff?: number
+  voucherNos?: string | null
+  voucherStatus?: string | null
+  invLineCount?: number
+}
+
+export interface VoucherGapBucket extends VoucherGapRow {
+  docCount?: number
+}
+
+export interface VoucherGapResponse {
+  asOf?: string
+  family?: string | null
+  rows?: VoucherGapRow[]
+  buckets?: VoucherGapBucket[]
+  docCount?: number
+  matchedCount?: number
+  mismatchedCount?: number
+  /** 缺口合计（总账 − 库存），应与 bookedVariance 相等 */
+  gapAmount?: number
+  /** 按族过滤时为 null */
+  bookedVariance?: number | null
+  reconciled?: boolean
+  truncated?: boolean
+  note?: string
+}
+
+/**
+ * 单据级缺口对账（M57）：把「存货科目与账面不平」落到具体单据。
+ * 只读，不补账；按族过滤时不与估值差异比对（bookedVariance 为 null）。
+ */
+export function voucherGapReport(params: { asOf?: string; family?: string; limit?: number }) {
+  return request.get('/v1/reports/inventory/voucher-gap', { params })
+}

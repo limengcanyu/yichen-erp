@@ -218,8 +218,10 @@
       </el-tab-pane>
     </el-tabs>
 
-    <!-- 记账范围自检（M56）：这是机制，不是报表——新增移动类型忘了登记时，这里立刻点名 -->
-    <el-drawer v-model="scopeVisible" title="记账范围自检" size="62%" @open="loadScope">
+    <!-- 记账范围自检（M56 类型级 / M57 单据级）：这是机制，不是报表 -->
+    <el-drawer v-model="scopeVisible" title="记账范围自检" size="72%" @open="loadScope">
+      <el-tabs v-model="scopeTab" @tab-change="onScopeTab">
+      <el-tab-pane label="按类型" name="type">
       <div class="toolbar">
         <span class="field-label">区间</span>
         <el-date-picker v-model="scopeRange" type="daterange" value-format="YYYY-MM-DD"
@@ -278,6 +280,110 @@
         </template>
       </el-table>
       <div class="note">{{ scope.note || '' }}</div>
+      </el-tab-pane>
+
+      <!-- M57 单据级：把「不平」落到具体单据，只读不补账 -->
+      <el-tab-pane label="按单据" name="doc">
+        <div class="toolbar">
+          <span class="field-label">截止日</span>
+          <el-date-picker v-model="gapAsOf" type="date" value-format="YYYY-MM-DD"
+            style="width: 150px; margin-right: 12px" />
+          <span class="field-label">业务族</span>
+          <el-select v-model="gapFamily" clearable placeholder="全部" style="width: 150px; margin-right: 12px"
+            @change="loadGap">
+            <el-option v-for="f in gapFamilies" :key="f.value" :label="f.label" :value="f.value" />
+          </el-select>
+          <el-button @click="loadGap">刷新</el-button>
+          <span class="hint">只读：补账请走生产 / 库存修正的补账接口</span>
+        </div>
+
+        <el-row :gutter="16" class="metrics">
+          <el-col :span="7">
+            <el-card shadow="never"><div class="label">单据级缺口（总账 − 库存）</div>
+              <div class="value small" :class="gapDiffZero ? 'ok' : 'danger'">¥ {{ money(gap.gapAmount) }}</div></el-card>
+          </el-col>
+          <el-col :span="8">
+            <el-card shadow="never"><div class="label">与估值页差异是否一致</div>
+              <div class="value small">
+                <template v-if="gap.bookedVariance === null || gap.bookedVariance === undefined">
+                  按族过滤时不比对
+                </template>
+                <template v-else>
+                  <span :class="gap.reconciled ? 'ok' : 'danger'">
+                    {{ gap.reconciled ? '一致' : '不一致' }}（估值 ¥ {{ money(gap.bookedVariance) }}）
+                  </span>
+                </template>
+              </div></el-card>
+          </el-col>
+          <el-col :span="9">
+            <el-card shadow="never"><div class="label">参与对账 / 一致 / 有差异</div>
+              <div class="value small">
+                {{ gap.docCount || 0 }} 张单 · 一致 {{ gap.matchedCount || 0 }} · 差异 {{ gap.mismatchedCount || 0 }}
+              </div></el-card>
+          </el-col>
+        </el-row>
+
+        <el-table :data="gap.buckets" border class="report-table" style="margin-bottom: 12px">
+          <el-table-column label="分类" width="140">
+            <template #default="{ row }">
+              <el-tag :type="gapTagType(row.status)" size="small" effect="plain">{{ row.statusName }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="单据数" width="90" align="right">
+            <template #default="{ row }">{{ row.docCount || 0 }}</template>
+          </el-table-column>
+          <el-table-column label="库存金额" width="150" align="right">
+            <template #default="{ row }">¥ {{ money(row.invAmount) }}</template>
+          </el-table-column>
+          <el-table-column label="凭证金额" width="150" align="right">
+            <template #default="{ row }">¥ {{ money(row.glAmount) }}</template>
+          </el-table-column>
+          <el-table-column label="差（总账 − 库存）" min-width="160" align="right">
+            <template #default="{ row }">
+              <span :class="Math.abs(Number(row.diff || 0)) < 0.01 ? 'ok' : 'danger'">{{ diffText(row.diff) }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <el-table :data="gap.rows" v-loading="gapLoading" border class="report-table" max-height="400">
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">
+              <el-tag :type="gapTagType(row.status)" size="small" effect="plain">{{ row.statusName }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="familyName" label="业务族" width="120" />
+          <el-table-column label="单据号" min-width="170">
+            <template #default="{ row }">
+              <span v-if="row.bizNo" class="mono">{{ row.bizNo }}</span>
+              <span v-else class="hint">（按族汇总）</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="库存" width="130" align="right">
+            <template #default="{ row }">¥ {{ money(row.invAmount) }}</template>
+          </el-table-column>
+          <el-table-column label="凭证" width="130" align="right">
+            <template #default="{ row }">¥ {{ money(row.glAmount) }}</template>
+          </el-table-column>
+          <el-table-column label="差" width="130" align="right">
+            <template #default="{ row }">
+              <span :class="Math.abs(Number(row.diff || 0)) < 0.01 ? 'ok' : 'danger'">{{ diffText(row.diff) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="凭证号 / 状态" min-width="180">
+            <template #default="{ row }">
+              <span class="mono">{{ row.voucherNos || '-' }}</span>
+              <span v-if="row.voucherStatus" class="hint"> · {{ row.voucherStatus }}</span>
+            </template>
+          </el-table-column>
+          <template #empty>
+            <TableSkeleton v-if="gapLoading" />
+            <span v-else>截至该日期没有缺口单据</span>
+          </template>
+        </el-table>
+        <div v-if="gap.truncated" class="hint">明细已截断，分档汇总仍是全量。</div>
+        <div class="note">{{ gap.note || '' }}</div>
+      </el-tab-pane>
+      </el-tabs>
     </el-drawer>
   </el-card>
 </template>
@@ -289,8 +395,8 @@ import { materialApi, type BaseData } from '@/api/base'
 import { warehouseApi } from '@/api/inventory'
 import { money, price, qty } from '@/utils/format'
 import {
-  costLedgerReport, transScopeReport, valuationReport,
-  type CostLedgerResponse, type TransScopeResponse, type ValuationResponse
+  costLedgerReport, transScopeReport, valuationReport, voucherGapReport,
+  type CostLedgerResponse, type TransScopeResponse, type ValuationResponse, type VoucherGapResponse
 } from '@/api/report'
 
 const activeTab = ref('valuation')
@@ -311,9 +417,27 @@ const ledgerRange = ref<string[]>(defaultRange(90))
 const ledger = ref<CostLedgerResponse>({})
 
 const scopeVisible = ref(false)
+const scopeTab = ref('type')
 const scopeLoading = ref(false)
 const scopeRange = ref<string[]>(defaultRange(30))
 const scope = ref<TransScopeResponse>({})
+
+// M57 单据级缺口
+const gapLoading = ref(false)
+const gapAsOf = ref(fmt(new Date()))
+const gapFamily = ref<string>()
+const gap = ref<VoucherGapResponse>({})
+const gapFamilies = [
+  { value: 'PURCHASE_RECEIVE', label: '采购入库' },
+  { value: 'PURCHASE_RETURN', label: '采购退货' },
+  { value: 'SALES_DELIVERY', label: '销售出库' },
+  { value: 'SALES_RETURN', label: '销售退货' },
+  { value: 'PRODUCTION', label: '生产领料 / 完工' },
+  { value: 'INV_CHECK', label: '库存盘点' },
+  { value: 'MANUAL_ADJUST', label: '库存修正' },
+  { value: 'COST_ADJUST', label: '成本重估' }
+]
+const gapDiffZero = computed(() => Math.abs(Number(gap.value.gapAmount ?? 0)) < 0.01)
 
 const ledgerDiffZero = computed(() => {
   // 阈值取 1 分钱：结存金额是 4 位小数，成本单价也是 4 位，多批次「入库取整 + 出库累加」会留下厘级尾差；
@@ -378,7 +502,42 @@ function openScope() {
   scopeVisible.value = true
 }
 
+/** M57：单据级缺口对账 */
+async function loadGap() {
+  gapLoading.value = true
+  try {
+    gap.value = await voucherGapReport({
+      asOf: gapAsOf.value || undefined,
+      family: gapFamily.value || undefined
+    }) as any as VoucherGapResponse
+  } finally { gapLoading.value = false }
+}
+
+function gapTagType(s?: string) {
+  if (s === 'MISSING') return 'warning'
+  if (s === 'VOIDED') return 'danger'
+  if (s === 'AMOUNT_DIFF') return 'warning'
+  if (s === 'ORPHAN') return 'primary'
+  if (s === 'UNKEYED') return 'info'
+  return 'success'
+}
+
+/** 差额不把负号糊在金额上：说清「总账比库存少 / 多」（与 M55 的 diffText 同一口径） */
+function diffText(v?: number | null) {
+  const n = Number(v ?? 0)
+  if (Math.abs(n) < 0.01) return '一致'
+  return n < 0 ? '总账少 ¥ ' + money(Math.abs(n)) : '总账多 ¥ ' + money(n)
+}
+
+/** 切到「按单据」页签时才拉缺口：打开抽屉默认只查类型级，别让两个接口一起打 */
+function onScopeTab(name: string | number) {
+  if (name === 'doc') loadGap()
+}
+
 async function loadScope() {
+  if (scopeTab.value === 'doc') {
+    return loadGap()
+  }
   scopeLoading.value = true
   try {
     scope.value = await transScopeReport({
