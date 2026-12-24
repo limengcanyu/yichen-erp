@@ -32,8 +32,14 @@ public class BaseSerial extends BaseEntity {
     /** 保修到期（一期只存不建流程） */
     private LocalDate warrantyEnd;
 
-    /** NONE / PENDING / PASSED / FAILED */
+    /** NONE / PENDING / PASSED / FAILED（FAILED 会自动冻结，见 SerialService#judgeInspection） */
     private String inspectionStatus;
+
+    /** 检验结论说明（FAILED 必填，拼进冻结原因） */
+    private String inspectionNote;
+
+    /** 检验结论最后判定时间 */
+    private java.time.LocalDateTime inspectionAt;
 
     /** PURCHASE / PRODUCTION / ADJUST / MANUAL */
     private String sourceType;

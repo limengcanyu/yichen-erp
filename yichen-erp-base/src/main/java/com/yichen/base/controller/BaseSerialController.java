@@ -78,6 +78,22 @@ public class BaseSerialController {
     public record SerialStatusRequest(String status, String reason) {
     }
 
+    /** 检验结论判定（M69）：FAILED 会自动冻结，说明进冻结原因 */
+    @PostMapping("/{id}/inspection")
+    @PreAuthorize("hasAuthority('base:serial:edit')")
+    public Result<BaseSerial> judgeInspection(@PathVariable Long id,
+                                              @RequestBody(required = false) SerialInspectionRequest request) {
+        if (request == null || request.status() == null) {
+            throw new com.yichen.common.BusinessException(com.yichen.common.ErrorCode.PARAM_ERROR,
+                    "请传 {\"status\":\"NONE|PENDING|PASSED|FAILED\",\"note\":\"...\"}");
+        }
+        return Result.ok(serialService.judgeInspection(id, request.status(), request.note()));
+    }
+
+    /** 检验结论请求体（M69） */
+    public record SerialInspectionRequest(String status, String note) {
+    }
+
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAuthority('base:serial:delete')")
     public Result<Void> delete(@PathVariable Long id) {

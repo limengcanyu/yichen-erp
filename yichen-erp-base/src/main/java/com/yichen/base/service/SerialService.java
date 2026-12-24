@@ -44,6 +44,15 @@ public class SerialService {
     public static final String STATUS_ACTIVE = "ACTIVE";
     public static final String STATUS_FROZEN = "FROZEN";
 
+    /** 检验结论（M69）：只有这四种；其余一律 10001 */
+    public static final String INSPECTION_NONE = "NONE";
+    public static final String INSPECTION_PENDING = "PENDING";
+    public static final String INSPECTION_PASSED = "PASSED";
+    public static final String INSPECTION_FAILED = "FAILED";
+
+    /** 检验不合格生成的冻结原因前缀（M69）：出库报错会原样带出，仓管据此判断是质量原因 */
+    public static final String REASON_INSPECTION_FAILED = "检验不合格：";
+
     public static final String SOURCE_PURCHASE = "PURCHASE";
     public static final String SOURCE_PRODUCTION = "PRODUCTION";
     public static final String SOURCE_ADJUST = "ADJUST";
@@ -109,7 +118,10 @@ public class SerialService {
         form.setId(null);
         form.setSerialNo(form.getSerialNo().trim());
         form.setStatus(StringUtils.hasText(form.getStatus()) ? form.getStatus() : STATUS_ACTIVE);
-        form.setInspectionStatus(StringUtils.hasText(form.getInspectionStatus()) ? form.getInspectionStatus() : "NONE");
+        // 建档一律 NONE（M69）：结论只能由 judgeInspection 判定，否则「手工建档带 FAILED」会绕过自动冻结
+        form.setInspectionStatus(INSPECTION_NONE);
+        form.setInspectionNote(null);
+        form.setInspectionAt(null);
         form.setSourceType(StringUtils.hasText(form.getSourceType()) ? form.getSourceType() : SOURCE_MANUAL);
         serialMapper.insert(form);
         return detail(form.getId());
@@ -128,6 +140,11 @@ public class SerialService {
         form.setSourceType(null);
         form.setSourceDocNo(null);
         form.setDocNo(null);
+        // 检验结论只能走 judgeInspection（M69）：通用编辑若能改它，就等于留了「改字段当检验通过」的口子。
+        // 这里置 null 是「不写这一列」（updateById 跳 null，坑 16/61），不是把结论清空
+        form.setInspectionStatus(null);
+        form.setInspectionNote(null);
+        form.setInspectionAt(null);
         validateDates(form);
         serialMapper.updateById(form);
         return detail(id);
@@ -153,6 +170,13 @@ public class SerialService {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
                     "冻结序列号 " + exist.getSerialNo() + " 必须填写原因");
         }
+        // 放行一件被判不合格的货，是全链路里风险最高的动作（M69 D8）：必须写清「谁批准、凭什么」。
+        // 只对「当前 FROZEN → 转 ACTIVE」校验，重复置 ACTIVE 不受影响
+        boolean unfreeze = STATUS_ACTIVE.equals(status) && STATUS_FROZEN.equals(exist.getStatus());
+        if (unfreeze && INSPECTION_FAILED.equals(exist.getInspectionStatus()) && !StringUtils.hasText(why)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "序列号 " + exist.getSerialNo() + " 的检验结论是不合格，放行必须填写原因（谁批准、凭什么）");
+        }
         if (why != null && why.length() > 200) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "原因不能超过 200 字");
         }
@@ -163,6 +187,54 @@ public class SerialService {
                 .set(BaseSerial::getStatusChangedAt, java.time.LocalDateTime.now())
                 .set(BaseSerial::getUpdatedTime, java.time.LocalDateTime.now()));
         return detail(exist.getId());
+    }
+
+    /**
+     * 检验结论判定（M69，{@code docs/serial-inspection-design.md}）。
+     *
+     * <p>结论只有四种，语义按「谁能出库」定：<b>FAILED 自动冻结</b>（复用 M68 的 30006），
+     * PASSED 只写结论、<b>不自动解冻</b>（解冻是责任动作，否则「判合格」就是一条绕过冻结的路），
+     * PENDING 不拦出库（本项目没有质检库存类别，拦了等于入库即停摆）。</p>
+     *
+     * <p>结论与冻结在<b>同一条 UPDATE</b> 里写：分两次会让出库线程读到「结论已 FAILED、状态还 ACTIVE」
+     * 的窗口（D12）。已有冻结原因不被覆盖——人工冻结那句「客户投诉待判定」往往正在处理中。</p>
+     */
+    public BaseSerial judgeInspection(Long id, String status, String note) {
+        String verdict = status == null ? null : status.trim().toUpperCase();
+        if (!INSPECTION_NONE.equals(verdict) && !INSPECTION_PENDING.equals(verdict)
+                && !INSPECTION_PASSED.equals(verdict) && !INSPECTION_FAILED.equals(verdict)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "检验结论只能是 NONE / PENDING / PASSED / FAILED");
+        }
+        BaseSerial exist = getById(id);
+        String remark = note == null ? null : note.trim();
+        if (StringUtils.hasText(remark) && remark.length() > 200) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "说明不能超过 200 字");
+        }
+        boolean failed = INSPECTION_FAILED.equals(verdict);
+        if (failed && !StringUtils.hasText(remark)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "判定不合格必须写清原因（会作为冻结原因带给出库报错）");
+        }
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BaseSerial> wrapper =
+                new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BaseSerial>()
+                        .eq(BaseSerial::getId, id)
+                        .set(BaseSerial::getInspectionStatus, verdict)
+                        .set(BaseSerial::getInspectionNote, StringUtils.hasText(remark) ? remark : null)
+                        .set(BaseSerial::getInspectionAt, now)
+                        .set(BaseSerial::getUpdatedTime, now);
+        if (failed && !STATUS_FROZEN.equals(exist.getStatus())) {
+            wrapper.set(BaseSerial::getStatus, STATUS_FROZEN)
+                    .set(BaseSerial::getStatusReason, REASON_INSPECTION_FAILED + remark)
+                    .set(BaseSerial::getStatusChangedAt, now);
+        }
+        int rows = serialMapper.update(null, wrapper);
+        if (rows == 0) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "序列号不存在或已被删除");
+        }
+        log.info("序列号 {} 检验结论判为 {}（说明：{}）", exist.getSerialNo(), verdict, remark);
+        return detail(id);
     }
 
     /**
