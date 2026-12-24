@@ -157,8 +157,10 @@ public class InvCostAdjustService {
             if (delta.signum() == 0) {
                 continue;
             }
-            InvCostAdjust one = adjustOne(t, delta, workOrder, targetAmount, materialCostAmount,
-                    laborCostAmount, overheadCostAmount, batches.size() > 1);
+            BigDecimal current = nz(t.getCostAmount())
+                    .add(adjustedByTrans.getOrDefault(t.getId(), BigDecimal.ZERO));
+            InvCostAdjust one = adjustOne(t, delta, current, workOrder, targetAmount, materialCostAmount,
+                    laborCostAmount, overheadCostAmount, batches.size() > 1, LocalDate.now());
             if (one == null) {
                 continue;
             }
@@ -212,24 +214,146 @@ public class InvCostAdjustService {
     }
 
     /**
+     * 把<b>某一条入库流水</b>的金额设成目标值（M59-B 制造费用分摊用，设计 D8）。
+     *
+     * <p>与 {@link #adjustByWorkOrder} 的区别是「粒度」：这个只动一条流水，供分配明细逐批回调；
+     * 起点同样是「流水 cost_amount + 该流水已生效 COST_ADJ 差额」，所以反复分配/反分配不会叠账。
+     *
+     * @param transId            inv_transaction.id（必须是完工入库 MES_IN）
+     * @param targetAmount       这条流水的新目标金额（原目标 + 本批分摊额）
+     * @param voucherDate        凭证日期（给历史期间补分配时传期间末日；null = 今天）
+     * @return 落库的调整单（差额小于 0.01 时返回 SKIPPED 单，不动账）
+     */
+    @Transactional
+    public InvCostAdjust adjustByInbound(Long transId, BigDecimal targetAmount,
+                                         BigDecimal materialCostAmount, BigDecimal laborCostAmount,
+                                         BigDecimal overheadCostAmount, LocalDate voucherDate) {
+        if (transId == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "入库流水 id 不能为空");
+        }
+        if (targetAmount == null || targetAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "目标金额必须大于 0");
+        }
+        InvTransaction inbound = transactionMapper.selectById(transId);
+        if (inbound == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "入库流水不存在：" + transId);
+        }
+        if (!"MES_IN".equals(inbound.getTransType())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "只有完工入库流水可以按批重估");
+        }
+        if (nz(inbound.getQuantity()).signum() <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "入库流水数量异常，无法重估");
+        }
+        String workOrder = inbound.getBizNo();
+        BigDecimal current = nz(inbound.getCostAmount())
+                .add(effectiveAdjustments(workOrder).getOrDefault(inbound.getId(), BigDecimal.ZERO));
+        BigDecimal delta = targetAmount.subtract(current).setScale(4, RoundingMode.HALF_UP);
+        if (delta.abs().compareTo(MIN_DIFF) < 0) {
+            String batch = InventoryService.normalizeBatch(inbound.getBatchNo());
+            InvStock stock = inventoryService.getStock(inbound.getMaterialId(), inbound.getWarehouseId(), batch);
+            BigDecimal onHand = stock == null ? BigDecimal.ZERO
+                    : nz(stock.getQuantity()).add(nz(stock.getQcQty())).add(nz(stock.getBlockedQty()));
+            InvCostAdjust skipped = buildEntity(generateDocNo(), workOrder, inbound, batch, onHand,
+                    stock == null ? BigDecimal.ZERO : nz(stock.getCostPrice()),
+                    stock == null ? BigDecimal.ZERO : nz(stock.getCostPrice()),
+                    current, current, BigDecimal.ZERO, null, "SKIPPED",
+                    targetAmount, materialCostAmount, laborCostAmount, overheadCostAmount);
+            skipped.setRemark("目标金额与已入账金额一致（差额 < 0.01），未动账");
+            adjustMapper.insert(skipped);
+            return skipped;
+        }
+        InvStock stock = inventoryService.getStock(inbound.getMaterialId(), inbound.getWarehouseId(),
+                InventoryService.normalizeBatch(inbound.getBatchNo()));
+        BigDecimal onHand = stock == null ? BigDecimal.ZERO
+                : nz(stock.getQuantity()).add(nz(stock.getQcQty())).add(nz(stock.getBlockedQty()));
+        if (onHand.signum() <= 0) {
+            // 这批货已经发完：台账金额动不了（M22-B 口径），差额全部是「已实现」，
+            // 直接进销售成本（借 6401 / 贷 5002），不因为「在手里 0 件」就把这笔成本丢掉
+            return adjustFullyRealized(inbound, delta, current, workOrder, targetAmount,
+                    materialCostAmount, laborCostAmount, overheadCostAmount, voucherDate);
+        }
+        InvCostAdjust one = adjustOne(inbound, delta, current, workOrder, targetAmount, materialCostAmount,
+                laborCostAmount, overheadCostAmount, false, voucherDate);
+        if (one == null) {
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "按批重估未生成调整单");
+        }
+        return one;
+    }
+
+    /**
+     * 批次已全部发出时的重估：只记「已实现差额」（销售成本），不碰台账。
+     * <p>M21-C-1 对「部分已出库」就是这个口径（差额 × 已出库数量进 6401），这里把
+     * 「全部已出库」补齐——否则月末分配遇到一个月初就发完的批次会直接抛 30002 把整次分配打回。
+     */
+    private InvCostAdjust adjustFullyRealized(InvTransaction inbound, BigDecimal delta, BigDecimal currentAmount,
+                                              String workOrderNo,
+                                              BigDecimal targetAmount, BigDecimal materialCostAmount,
+                                              BigDecimal laborCostAmount, BigDecimal overheadCostAmount,
+                                              LocalDate voucherDate) {
+        BigDecimal quantity = nz(inbound.getQuantity());
+        String batch = InventoryService.normalizeBatch(inbound.getBatchNo());
+        BigDecimal oldAmount = currentAmount == null ? nz(inbound.getCostAmount()) : currentAmount;
+        BigDecimal newAmount = oldAmount.add(delta);
+        BigDecimal oldPrice = oldAmount.abs().divide(quantity, 4, RoundingMode.HALF_UP);
+        BigDecimal newPrice = newAmount.abs().divide(quantity, 4, RoundingMode.HALF_UP);
+        String docNo = generateDocNo();
+        InvCostAdjust entity = buildEntity(docNo, workOrderNo, inbound, batch, BigDecimal.ZERO,
+                oldPrice, newPrice, oldAmount, newAmount, BigDecimal.ZERO, null, "ADJUSTED",
+                targetAmount, materialCostAmount, laborCostAmount, overheadCostAmount);
+        entity.setRealizedQty(quantity);
+        entity.setRealizedDiffAmount(delta);
+        entity.setRemark("成本重估：工单 " + workOrderNo + " 目标成本 "
+                + targetAmount.stripTrailingZeros().toPlainString()
+                + "（该批已全部出库，差额 " + delta.stripTrailingZeros().toPlainString()
+                + " 全部进销售成本）" + breakdown(materialCostAmount, laborCostAmount, overheadCostAmount));
+        adjustMapper.insert(entity);
+        // 与 M22-B 的流水形状保持一致（数量 0、金额为差额）：effectiveAdjustments 靠它认「这条入库
+        // 已经调过多少」，不写这一行，重复分配就会把上一轮的分摊额漏掉（坑 90 同源）
+        InvTransaction flow = new InvTransaction();
+        flow.setMaterialId(inbound.getMaterialId());
+        flow.setWarehouseId(inbound.getWarehouseId());
+        flow.setBatchNo(batch);
+        flow.setTransType("COST_ADJ");
+        flow.setBizType("MES_WORK_ORDER");
+        flow.setBizId(inbound.getId());
+        flow.setBizNo(workOrderNo);
+        flow.setQuantity(BigDecimal.ZERO);
+        flow.setCostAmount(delta);
+        flow.setBalanceQty(BigDecimal.ZERO);
+        flow.setStockStatus(InventoryService.STATUS_UNRESTRICTED);
+        flow.setTransTime(java.time.LocalDateTime.now());
+        flow.setRemark("已全部出库批次的重估差额：差额全部进销售成本");
+        transactionMapper.insert(flow);
+        CostAdjustVoucherPort voucherPort = voucherPortProvider.getIfAvailable();
+        if (voucherPort != null) {
+            voucherPort.postCostAdjust(new CostAdjustVoucherPort.CostAdjustVoucher(entity.getId(), docNo,
+                    workOrderNo, voucherDate == null ? LocalDate.now() : voucherDate,
+                    BigDecimal.ZERO, delta));
+        }
+        return entity;
+    }
+
+    /**
      * 把一条入库流水的金额加上 {@code delta}，落一张成本调整单并记账。{@code delta} 为 0 时返回 null。
      *
      * @param sharedTarget 多批分摊时单据上的目标金额仍是「工单目标」，本批分摊额进备注
      */
-    private InvCostAdjust adjustOne(InvTransaction inbound, BigDecimal delta, String workOrderNo,
+    private InvCostAdjust adjustOne(InvTransaction inbound, BigDecimal delta, BigDecimal currentAmount,
+                                    String workOrderNo,
                                     BigDecimal targetAmount, BigDecimal materialCostAmount,
                                     BigDecimal laborCostAmount, BigDecimal overheadCostAmount,
-                                    boolean sharedTarget) {
+                                    boolean sharedTarget, LocalDate voucherDate) {
         String batch = InventoryService.normalizeBatch(inbound.getBatchNo());
         InvStock stock = inventoryService.getStock(inbound.getMaterialId(), inbound.getWarehouseId(), batch);
         BigDecimal onHand = stock == null ? BigDecimal.ZERO
                 : nz(stock.getQuantity()).add(nz(stock.getQcQty())).add(nz(stock.getBlockedQty()));
 
         BigDecimal quantity = nz(inbound.getQuantity());
-        BigDecimal oldAmount = nz(inbound.getCostAmount());
+        // 原金额必须是「当前生效金额」= cost_amount + 该流水已生效的重估差额。用裸 cost_amount 会让
+        // 反分配算错：本轮 delta 是相对 current 算的，再拿裸 cost_amount 当起点，等于把上一轮
+        // 已调过的金额又减一次（M59-B 反分配首轮 3 例红就是这里）
+        BigDecimal oldAmount = currentAmount == null ? nz(inbound.getCostAmount()) : currentAmount;
         BigDecimal newAmount = oldAmount.add(delta);
-        // 原入库单价取这张单自己的（cost_amount / quantity），不能用结存均价：
-        // 结存均价是整批的平均数，多单混批时它代表不了这张单的成本
         BigDecimal inboundUnitPrice = oldAmount.abs().divide(quantity, 4, RoundingMode.HALF_UP);
         BigDecimal newPrice = newAmount.abs().divide(quantity, 4, RoundingMode.HALF_UP);
         // M22-C：金额是「材料 + 人工 + 费用」的制造成本合计，文案不再写「材料成本」，
@@ -271,7 +395,8 @@ public class InvCostAdjustService {
         CostAdjustVoucherPort voucherPort = voucherPortProvider.getIfAvailable();
         if (voucherPort != null) {
             voucherPort.postCostAdjust(new CostAdjustVoucherPort.CostAdjustVoucher(entity.getId(), docNo,
-                    workOrderNo, LocalDate.now(), result.getDiffAmount(), realizedDiff));
+                    workOrderNo, voucherDate == null ? LocalDate.now() : voucherDate,
+                    result.getDiffAmount(), realizedDiff));
         }
         return entity;
     }

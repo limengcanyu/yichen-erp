@@ -39,6 +39,8 @@ public interface PeriodCloseCheck {
     String STOCK_VOUCHER_GAP = "STOCK_VOUCHER_GAP";
     /** 本期有未审核的业务单据（草稿 / 待审），purchase、sales、inventory 各注册一个实现 */
     String UNREVIEWED_DOC = "UNREVIEWED_DOC";
+    /** 本期 5101 制造费用有余额没分配（M59-B）：余额留着说明费用没进产品成本 */
+    String OVERHEAD_UNALLOCATED = "OVERHEAD_UNALLOCATED";
 
     /** 系统应有的检查项全集：缺了要显性告诉用户（「全绿」不能是假的） */
     List<String> ALL_CODES = List.of(
@@ -49,7 +51,8 @@ public interface PeriodCloseCheck {
             UNBOOKED_STOCK,
             UNKNOWN_TRANS_TYPE,
             STOCK_VOUCHER_GAP,
-            UNREVIEWED_DOC);
+            UNREVIEWED_DOC,
+            OVERHEAD_UNALLOCATED);
 
     /** 严重级：BLOCK 硬拦（必须修好才能关账）/ WARN 可放行（必须填原因） */
     enum Severity {

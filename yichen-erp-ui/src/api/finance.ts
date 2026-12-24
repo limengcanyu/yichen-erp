@@ -776,3 +776,105 @@ export function getOpeningArap() {
 export function saveOpeningArap(data: OpeningArapPayload) {
   return request.post('/v1/finance/opening/arap', data)
 }
+
+// ---------------------------------------------------------------- M59-B 制造费用归集与分配
+
+export interface OverheadItemView {
+  lineNo?: number
+  subjectCode: string
+  subjectName?: string
+  amount: number
+  summary?: string
+}
+
+export interface OverheadPeriodView {
+  period: string
+  id?: number | null
+  docNo?: string | null
+  status?: string | null
+  remark?: string | null
+  totalAmount?: number
+  voucherNo?: string | null
+  voucherId?: number | null
+  items?: OverheadItemView[]
+  glBalance?: number
+  glDiff?: number
+  eligibleCount?: number
+  excludedCount?: number
+  excludedAmount?: number
+  allocationId?: number | null
+  allocationDocNo?: string | null
+  allocationStatus?: string | null
+  allocationTotal?: number
+  canSave?: boolean
+  canPost?: boolean
+  canReverse?: boolean
+  canAllocate?: boolean
+  periodClosed?: boolean
+}
+
+export interface OverheadAllocationLineView {
+  lineNo?: number
+  transId?: number
+  workOrderNo?: string
+  materialId?: number
+  materialName?: string
+  quantity?: number
+  baseValue?: number
+  shareAmount?: number
+  oldTargetAmount?: number
+  newTargetAmount?: number
+  adjustDocNo?: string | null
+  status?: string
+  zeroBase?: boolean
+}
+
+export interface OverheadAllocationView {
+  id?: number | null
+  docNo?: string | null
+  period: string
+  baseType?: string
+  baseTotal?: number
+  totalAmount?: number
+  collectTotal?: number
+  excludedCount?: number
+  excludedAmount?: number
+  glBalance?: number
+  glDiff?: number
+  voucherNo?: string | null
+  status?: string | null
+  createdTime?: string
+  lines?: OverheadAllocationLineView[]
+}
+
+export function getOverheadPeriod(period: string) {
+  return request.get('/v1/finance/overhead/period', { params: { period } }) as unknown as Promise<OverheadPeriodView>
+}
+
+export function saveOverheadPeriod(data: { period: string; remark?: string; items: OverheadItemView[] }) {
+  return request.post('/v1/finance/overhead/period', data) as unknown as Promise<OverheadPeriodView>
+}
+
+export function postOverheadPeriod(id: number) {
+  return request.post(`/v1/finance/overhead/period/${id}/post`) as unknown as Promise<OverheadPeriodView>
+}
+
+export function reverseOverheadPeriod(id: number) {
+  return request.post(`/v1/finance/overhead/period/${id}/reverse`) as unknown as Promise<OverheadPeriodView>
+}
+
+export function previewOverheadAllocation(data: { period: string; baseType: string }) {
+  return request.post('/v1/finance/overhead/allocation/preview', data) as unknown as Promise<OverheadAllocationView>
+}
+
+export function applyOverheadAllocation(data: { period: string; baseType: string }) {
+  return request.post('/v1/finance/overhead/allocation', data) as unknown as Promise<OverheadAllocationView>
+}
+
+export function reverseOverheadAllocation(id: number) {
+  return request.post(`/v1/finance/overhead/allocation/${id}/reverse`) as unknown as Promise<OverheadAllocationView>
+}
+
+export function getLatestOverheadAllocation(period: string) {
+  return request.get('/v1/finance/overhead/allocation', { params: { period } }) as unknown as Promise<OverheadAllocationView | null>
+}

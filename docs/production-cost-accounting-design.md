@@ -174,7 +174,7 @@ CREATE INDEX idx_fin_overhead_alloc_line_wo ON fin_overhead_allocation_line (wor
   - 下半区分配：份额标准单选（材料成本 / 数量 / 工时）→ 试算表（入库单、工单、基数、分摊额）→ 应用分配 → 反分配；顶部信息条显示「排除 N 张已含附加费的入库单 ¥X」「5101 余额与本单合计差额 ¥Y」，差额非 0 用黄色警告条（不是红色报错）。
   - 配色沿用 tokens/theme，不写死色值。
 
-## 7. 测试计划（M59-A 8 例 + M59-B 14 例）
+## 7. 测试计划（M59-A 9 例 + M59-B 18 例，实际落地）
 
 **M59-A `WorkOrderCostTest`（8 例）**
 1. 一张工单完工入库：四个分项落库，报表四项之和与 `cost_amount` 一致
@@ -204,7 +204,7 @@ CREATE INDEX idx_fin_overhead_alloc_line_wo ON fin_overhead_allocation_line (wor
 
 回归：`ProductionVoucherTest`、`InventoryCostLedgerTest`、`FixedAssetTest`、`PeriodCloseChecklistTest`、`BalanceSheetTest`、`ProfitStatementTest`（5101 计入存货的口径不变）、`CostAdjustTest`（`adjustByWorkOrder` 委托改造后行为不变）。
 
-测试隔离：新表 `fin_overhead_period / fin_overhead_item / fin_overhead_allocation / fin_overhead_allocation_line` 必须加入 `PostgresIntegrationTest` 的 TRUNCATE 清单（漏了就是跨用例污染，坑 74）。
+测试隔离：新表 `inv_overhead_*` 由 `PostgresIntegrationTest` 按 `pg_tables` 全量遍历 TRUNCATE（KEEP 清单之外自动清），无需手工登记（早先「必须加进 TRUNCATE 清单」的说法已过时）。
 
 ## 8. 不做清单（8 条）
 
@@ -274,12 +274,26 @@ D14：前 N-1 条明细按比例 `setScale(4, HALF_UP)`，最后一个 = 总额 
 
 ### 10.2 M59-B 制造费用归集与分配
 
-（待填）
+**落地范围**：V64 建四张 `inv_overhead_*` 表（期间归集单 + 明细、分配批次 + 分摊明细）；`inventory` 侧 `OverheadService` 做归集/过账/红冲/试算/应用分配/反分配，`finance` 侧 `OverheadVoucherAdapter` 出两张凭证（归集：借 `5101` / 贷明细 6 开头科目；分配：借 `5002` / 贷 `5101`），期间关账检查新增 `OVERHEAD_UNALLOCATED`（WARN，order 85）。前端新增 `/finance/overhead`（财务管理 → 制造费用），零新权限码（沿用 `fin:period`）。
+
+**与设计稿的三处刻意偏差**（实施时踩到才定，理由都记在案）：
+
+| 项 | 设计稿 | 实际 | 理由 |
+|---|---|---|---|
+| 表名 / 模块归属 | `fin_overhead_*`，放 finance | `inv_overhead_*`，放 inventory | 归集与分配本质是库存成本的重估动作，与 M22 成本重估同一族；`inventory` 的反向依赖用 `common.spi.OverheadVoucherPort` 解，`finance` 实现 `OverheadVoucherAdapter`（与 M54 `StockOpeningGlPort` 同范式） |
+| 反分配（D9） | 出一张红字分配凭证 | 直接冲销原分配凭证（`status=VOID`） | 与 M45 核销作废同做法；报表只统计 `POSTED`，`VOID` 天然不计入，也不会让「一期间一张分配凭证」的部分唯一索引撞车 |
+| 已全部出库的批次 | 未覆盖 | 新增 `adjustFullyRealized` | 批次在手量为 0 时 `adjustByInbound` 会抛「无法重估」，但车间费用已经真实发生，只能把差额全额记 `realizedDiffAmount` 进 `6401`，并手工补一条 `quantity=0 / cost_amount=差额 / biz_id=入库流水 id` 的 `COST_ADJ` 流水，否则重复分配会叠账（坑 90 同源） |
+
+**实现期修掉的两个真 bug**：
+1. `InvCostAdjustService.adjustOne` 的新旧金额起点取 `inbound.getCostAmount()`，而 `adjustByInbound` 传的差额是相对「当前金额（= 入账金额 + 已生效 `COST_ADJ`）」算的，反分配时 `oldAmount + delta` 会把金额算成负数、最终差额只剩 −15（应为 −25），成本回不到原值。改为新增 `currentAmount` 参数，起点一律用「当前金额」，价格也按当前金额反推。
+2. `view()` 的 `glDiff` 原本写成 `5101 账面余额 − 归集单合计`，已分配的期间永远显示 −8,000 的假差额。改为与「还挂在 5101 上的金额」比：`stillOnSubject = (已过账 ? 归集合计 : 0) − (已分配 ? 分配金额 : 0)`，`glDiff = glBalance − stillOnSubject`；前端文案同步为「账面 − 还挂在 5101 上的金额，正常 0」。
 
 ### 10.3 测试与回归
 
 - `WorkOrderCostTest` 9 例：分项落库与聚合、分批聚合成一行 + 行展开、退料单列、老流水无分项、期间按 `trans_time` 过滤、暂估标记异常、分项为 0 的工时也落库、单批重估计入实际成本、**分批重估按数量分摊**（旧实现会翻成 60.8 的那条）。
 - 回归：`WorkOrderCostTest` + `CostAdjustTest` 24 例全绿（重估语义改动会影响的就这两类）。
+- `OverheadAllocationTest` 18 例：明细保存即替换、非 6 开头科目拒绝、过账出凭证、重复过账拒绝、已关账期间拒绝、已过账不可再编辑、按材料成本/数量/工时三种标准试算、无基数拒绝、应用分配逐条重估、一期间只允许一次 APPLIED、含 MES 附加费的入库单排除、反分配恢复原成本、反分配后重算基数、既有 `COST_ADJ` 计入起点、已发完批次差额进 `6401`、关账检查「未分配」先 WARN 后通过。
+- 回归：`CostAdjustTest(15) + WorkOrderCostTest(9) + OpenApiCostTest(4)`、`InventoryCostLedgerTest(14) + OpenApiProductionCostTest(6) + StockOpeningTest(16) + PeriodCloseChecklistTest(15)` 两批全绿。
 - 浏览器回归：`yichen-drama/e2e/m59a-check.mjs` 26 项全 OK（侧栏入口 / 首屏取数 / 12 列渲染 / 指标卡合计 / 行展开抽屉 / 只看异常参数 / 关键字参数 / 无页面异常）。
 
 ### 10.4 真机验收
@@ -287,10 +301,16 @@ D14：前 N-1 条明细按比例 `setScale(4, HALF_UP)`，最后一个 = 总额 
 真机（`yichen-postgres` + 后端 18080，2026-12 期间）用开放平台签名接口造数：
 - `WO-M59A-2`：两批入库 2 件 @6.4 + 3 件 @6.4（材料 3.2/4.8、人工 8/12、费用 1.6/2.4、工时 120/180 分），随后重估到 40。
 - 结果：报表一行，`材料 8 / 人工 20 / 费用 4 / 工时 180 分`，重估 2 张共 `+8`，**实际成本 40.00、单位成本 8.0000**；批次台账 `M59A2-A 2×8=16`、`M59A2-B 3×8=24`，合计 40，与工单总额一致。
+**M59-B（制造费用归集 → 分配，2026-12 期间）**：
+- 归集单 `OH202612-001`：6602 车间水电 5,800 + 6601 车间管理人员工资 2,200 = 8,000，过账凭证 `PZ20261224-008`（借 5101 8,000 / 贷 6602 5,800 + 6601 2,200），`glBalance 8,000 / glDiff 0`。
+- 试算：`MATERIAL` 报「基数为 0」（真机 58 张完工入库多数没有分项材料成本），改 `QTY` → 58 行、基数合计 468、分摊合计恰 8,000（尾差被最后一条吸收）。
+- 应用分配 `OA202612-001`，凭证 `PZ20261224-067`（借 5002 8,000 / 贷 5101 8,000），58 张调整单 `CA20261224-006..063`；分配后 `glBalance 0 / glDiff 0`。首行 `MI20261214-001`：数量 10、基数 10、分摊 170.94、原目标 125 → 新目标 295.94。
+- 当期口径：可分配 58 张、已排除 2 张（含 MES 附加费，合计 ¥4.00）。
+- 浏览器回归：`yichen-drama/e2e/m59b-check.mjs` 31 项全 OK（含二级菜单展开、归集明细读输入框值、分摊标准回填、金额输入框不出省略号）。
 - 首版验收留下的 `WO-M59A-1`（旧实现只调最后一批，总额 60.8）已连同其 5 条流水 / 3 张重估单 / 7 张凭证一并清理还原，真机只保留口径正确的一组。
 
 ### 10.5 刻意保留
 
-- 归集单与分配（D4–D7、D11–D16、D18）全部留到 M59-B：`overhead_cost_amount` 目前只承载 MES 推来的附加费，ERP 侧还没有 `5101` 归集与 `5002` 分配的闭环。
-- 按工时 / 数量分配：`labor_minutes` 已落库（M59-A 就为它准备的），但分配算法在 M59-B。
+- MES 推来的附加费与 ERP 归集单两条来源**不做合并**：含 MES 附加费的入库单直接排除在分摊之外（否则同一笔费用计两次），页面上明示张数与金额。
+- 分摊粒度停在「入库流水」：一张入库单多行也不拆到工单工序，工序级成本见 §8。
 - 成本中心 / 部门辅助核算、标准成本与差异分析、约当产量、工序级成本、联产品分品种、Excel 导入导出：见 §8「不做清单」。

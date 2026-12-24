@@ -40,4 +40,15 @@ public interface FinVoucherMapper extends BaseMapper<FinVoucher> {
     @Select("SELECT COUNT(1) FROM fin_voucher "
             + "WHERE biz_type = 'YEAR_CLOSING' AND biz_id = #{year} AND deleted = FALSE")
     int countYearClosing(@Param("year") long year);
+
+    /**
+     * 某科目在指定期间的本期余额（借方为正，只算 POSTED）。
+     * <p>M59-B 用它回答「5101 制造费用上到底挂了多少」（归集单视图的 glBalance / glDiff）。
+     */
+    @org.apache.ibatis.annotations.Select("SELECT COALESCE(SUM(COALESCE(l.debit_amount, 0) - COALESCE(l.credit_amount, 0)), 0) "
+            + "FROM fin_voucher_line l JOIN fin_voucher v ON v.id = l.voucher_id "
+            + "WHERE v.status = 'POSTED' AND v.deleted = FALSE AND l.deleted = FALSE "
+            + "AND l.subject_code = #{code} AND to_char(v.voucher_date, 'YYYY-MM') = #{period}")
+    java.math.BigDecimal selectPeriodDebitBalance(@org.apache.ibatis.annotations.Param("code") String code,
+                                                  @org.apache.ibatis.annotations.Param("period") String period);
 }
