@@ -151,3 +151,76 @@ export function getSerialTrace(serialNo: string) {
 export function serialsByCustomer(params: { customerId: number; keyword?: string; limit?: number }) {
   return request.get('/v1/reports/serial/by-customer', { params })
 }
+
+// ==================== M71 全链追溯报表（按单据 / 按物料 / 按客户） ====================
+
+/**
+ * 反查结果行：`doc*` 是「本单动作」（只有按单据查才有），`last*` 是「全局现状」。
+ * 一张出库单 3 件、其中 1 件已退货时，last* 显示退货、doc* 仍显示出库——两组不能互相替代。
+ */
+export interface TraceRow {
+  serialNo?: string
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  /** IN_STOCK / SOLD / CONSUMED / DISPOSED / SCRAPPED / UNKNOWN（派生，不落库） */
+  status?: string
+  statusName?: string
+  inspectionStatus?: string
+  onHandQty?: number
+  onHandWarehouse?: string
+  lastTransType?: string
+  lastTransTypeName?: string
+  lastTime?: string
+  lastDocNo?: string
+  lastWarehouse?: string
+  docTransType?: string
+  docTransTypeName?: string
+  docQuantity?: number
+  /** IN / OUT，按流水类型判断，不看数量符号 */
+  docDirection?: string
+  docPartnerName?: string
+}
+
+export interface TraceSummary {
+  total: number
+  inStock: number
+  sold: number
+  consumed: number
+  disposed: number
+  /** 派生状态 SCRAPPED（盘亏 / 其他出库 / 退供应商） */
+  out: number
+  unknown: number
+  /** 检验结论 FAILED，与状态轴正交，不参与上面的加总 */
+  failed: number
+  pageSize: number
+}
+
+export interface TracePage {
+  rows: TraceRow[]
+  total: number
+  summary: TraceSummary
+}
+
+/** 按单据号反查（不校验单据是否存在；调拨单会成对出现转出/转入两行） */
+export function traceByDoc(params: {
+  docNo: string
+  status?: string
+  inspectionStatus?: string
+  pageNum?: number
+  pageSize?: number
+}) {
+  return request.get('/v1/reports/serial/by-doc', { params })
+}
+
+/** 按物料 / 关键字反查（两者至少给一个） */
+export function traceSearch(params: {
+  materialId?: number
+  keyword?: string
+  status?: string
+  inspectionStatus?: string
+  pageNum?: number
+  pageSize?: number
+}) {
+  return request.get('/v1/reports/serial/search', { params })
+}

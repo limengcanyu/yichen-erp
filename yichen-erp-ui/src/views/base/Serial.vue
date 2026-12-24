@@ -209,70 +209,8 @@
       </template>
     </el-dialog>
 
-    <!-- 追溯 -->
-    <el-drawer v-model="traceVisible" :title="`序列号追溯 - ${trace?.serialNo || ''}`" size="820px">
-      <div v-loading="traceLoading">
-        <el-descriptions :column="3" border size="small">
-          <el-descriptions-item label="物料">{{ trace?.materialCode }} - {{ trace?.materialName }}</el-descriptions-item>
-          <el-descriptions-item label="当前状态">
-            <el-tag size="small" :type="statusTagType(trace?.status)">{{ trace?.statusName || '—' }}</el-tag>
-          </el-descriptions-item>
-          <el-descriptions-item label="当前在库">
-            <template v-if="(trace?.onHand || []).length">
-              <span v-for="(h, i) in trace?.onHand" :key="i">
-                {{ h.warehouseName }} {{ $qty(h.quantity) }}<span v-if="i < (trace!.onHand!.length - 1)">、</span>
-              </span>
-            </template>
-            <span v-else class="muted">不在库</span>
-          </el-descriptions-item>
-          <el-descriptions-item label="建档来源">
-            {{ SOURCE[trace?.sourceType || 'MANUAL'] || '—' }}{{ trace?.sourceDocNo ? ' · ' + trace.sourceDocNo : '' }}
-          </el-descriptions-item>
-          <el-descriptions-item label="首次入库">
-            {{ (trace?.firstInAt || '').replace('T', ' ').slice(0, 19) || '—' }}
-          </el-descriptions-item>
-          <el-descriptions-item label="关联工单">{{ trace?.workOrderNo || '—' }}</el-descriptions-item>
-        </el-descriptions>
-
-        <h4 class="section">履历时间线（{{ trace?.events?.length || 0 }} 条）</h4>
-        <el-table :data="trace?.events || []" border size="small">
-          <el-table-column label="时间" width="150">
-            <template #default="{ row }">{{ (row.transTime || '').replace('T', ' ').slice(0, 19) }}</template>
-          </el-table-column>
-          <el-table-column prop="transTypeName" label="类型" width="100" />
-          <el-table-column label="单据号" min-width="140">
-            <template #default="{ row }">{{ row.bizNo || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="数量" width="80" align="right">
-            <template #default="{ row }">{{ $qty(row.quantity) }}</template>
-          </el-table-column>
-          <el-table-column label="单价" width="95" align="right">
-            <template #default="{ row }">¥ {{ $price(row.unitCost) }}</template>
-          </el-table-column>
-          <el-table-column prop="warehouseName" label="仓库" width="110" />
-          <el-table-column label="往来单位" min-width="140">
-            <template #default="{ row }">{{ row.partnerName || '—' }}</template>
-          </el-table-column>
-        </el-table>
-
-        <template v-if="(trace?.workOrderComponents || []).length">
-          <h4 class="section">同工单用料（{{ trace?.workOrderComponents?.length }} 行）</h4>
-          <el-table :data="trace?.workOrderComponents || []" border size="small">
-            <el-table-column label="物料" min-width="180">
-              <template #default="{ row }">{{ row.materialCode }} - {{ row.materialName }}</template>
-            </el-table-column>
-            <el-table-column prop="batchNo" label="批次 / 序列号" min-width="180" />
-            <el-table-column label="数量" width="95" align="right">
-              <template #default="{ row }">{{ $qty(row.quantity) }}</template>
-            </el-table-column>
-          </el-table>
-        </template>
-        <p class="hint">
-          口径：全部取自库存流水（同一工单的领料与完工共用 biz_id）。一期只给「同工单范围内」的用料关联，
-          不做「一台成品精确吃掉哪几个原材料序列号」的件级配比——那需要 MES 报工级绑定。
-        </p>
-      </div>
-    </el-drawer>
+    <!-- 追溯：与报表页共用同一份履历视图（M71 抽出） -->
+    <SerialTraceDrawer v-model="traceVisible" :serial-no="traceSerialNo" />
   </el-card>
 </template>
 
@@ -286,15 +224,14 @@ import {
   changeSerialStatus,
   createSerial,
   deleteSerial,
-  getSerialTrace,
   judgeInspection,
   listSerials,
   serialsByCustomer,
   updateSerial,
   type SerialRow,
   type SerialSearchRow,
-  type SerialTrace
 } from '@/api/serial'
+import SerialTraceDrawer from '@/components/SerialTraceDrawer.vue'
 
 /** 检验结论（M69）：label + tag 类型；FAILED 会自动冻结，页面靠这列让人一眼看出为什么出不去 */
 const INSPECTION: Record<string, { label: string; type: 'success' | 'warning' | 'danger' | 'info' }> = {
@@ -489,20 +426,13 @@ async function handleDelete(row: SerialRow) {
   load()
 }
 
-// ---------------- 追溯
+// ---------------- 追溯（抽屉在 SerialTraceDrawer 里，这里只负责给号）
 const traceVisible = ref(false)
-const traceLoading = ref(false)
-const trace = ref<SerialTrace | null>(null)
+const traceSerialNo = ref('')
 
-async function openTrace(row: SerialRow) {
+function openTrace(row: SerialRow) {
+  traceSerialNo.value = row.serialNo || ''
   traceVisible.value = true
-  traceLoading.value = true
-  trace.value = null
-  try {
-    trace.value = await getSerialTrace(row.serialNo!) as any
-  } finally {
-    traceLoading.value = false
-  }
 }
 
 /** 冻结 tag 的悬浮说明：原因 + 冻结日期，出库被拦时仓库能第一时间看到 */
