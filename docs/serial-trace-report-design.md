@@ -101,6 +101,13 @@ CASE WHEN COALESCE(st.qty, 0) &gt; 0 THEN 'IN_STOCK'
      ELSE 'UNKNOWN' END
 ```
 
+**实施中修掉的两处 SQL 缺陷**（真机 + 测试各抓到一处，代码里已带注释）：
+
+1. **`by-doc` 的汇总必须 join 本单流水**：`selectStatusSummary` 原本只 `FROM hit h`，于是 `total` 是「号数」而 `rows` 是「流水行数」——调拨单成对两行时 `total=1`、`rows=2`（例 19 抓到 `expected: <2> but was: <1>`）。修法是汇总 SQL 也带 `<if test='docNo != null'> JOIN inv_transaction t ON … AND t.biz_no = #{docNo} </if>`。
+2. **`by-customer` 的 `keyword` 必须写 `#{keyword,jdbcType=VARCHAR}`**：不写 jdbcType 时，`keyword` 为 `null` 的调用会被 PG 拒成 `could not determine data type of parameter $3`（真机 `10005`，SQL 日志里能看到 `$3` 无类型）。凡「可空字符串参数 + `ILIKE`」都要显式给 jdbcType。
+
+**租户拦截器会连 CTE 名一起拼 `tenant_id`**（首轮 17/19 报 `column reference "tenant_id" is ambiguous`）：`hit` / `stock` / `last_tx` 这些 CTE 没有 `tenant_id` 列，拦截器却对每个表引用都追加条件。三条查询因此都在 Service 层用 `InterceptorIgnoreHelper.handle(IgnoreStrategy.builder().tenantLine(true).build())` 包住、`finally` 里 `clearIgnoreStrategy()`，`tenant_id` 由 SQL 自己写（与既有报表裸 SQL 同一做法）。
+
 **公用 CTE**（两条查询共用，行源都是 `hit`）：
 
 ```sql
@@ -225,23 +232,27 @@ WHERE <与主查询相同的 inspectionStatus / status 过滤>
 
 `SerialSummary`：`total, inStock, sold, consumed, disposed, out, unknown, failed, pageSize`，满足 `inStock + sold + consumed + disposed + out + unknown == total`。SQL 别名 `out_qty` / `unknown_cnt` 在 DTO 上映射为 `out` / `unknown`（避开 `out` 这个 PL/pgSQL 关键字）。
 
-错误码：`10001`（`by-doc` 无 `docNo`；`search` 两者皆空）；`10003` 由 `@PreAuthorize` 抛；其余同既有报表。`pageNum/pageSize` 非法 → clamp，不报错。
+错误码：`10001`（`by-doc` 无 `docNo`；`search` 两者皆空；**`status` / `inspectionStatus` 不在白名单**）；`10003` 由 `@PreAuthorize` 抛；其余同既有报表。`pageNum/pageSize` 非法 → clamp，不报错。
+
+`status` 白名单就是 `SerialStatusDeriver` 的六个常量（`IN_STOCK/SOLD/CONSUMED/DISPOSED/SCRAPPED/UNKNOWN`），`inspectionStatus` 是 `NONE/PENDING/PASSED/FAILED`。白名单在 Service 层做（`normalize`），**不放 SQL**：非法值若直接进 SQL 会被当成「查不到」，用户看到空表会以为数据没了；抛 `10001` 并回显允许值，才能区分「没数据」和「参数错了」。
+
+**既有 `by-customer` 补一道 `m.tracking = 'SERIAL'`**：它是 M65 就有的接口，SQL 只按 `SALE_OUT + customer` 过滤。M71 把它搬进「按客户」tab 后真机立刻看到 `batch_no=DEFAULT`（无批号流水）与 `M16C-PUR-001`（`MAT-001 标准纸箱`，`tracking=NONE`，批号恰好长得像序列号）混在「这个客户买过哪些序列号」里。这类报表口径错就**就地改对**（坑 62），不新开并存接口；改动前已 grep 确认只有 `SerialTraceController` + 两个测试类引用，无开放平台外部依赖。
 
 ## 5. 前端
 
 | 面 | 内容 |
 |----|------|
 | 新页面 | `views/report/SerialTrace.vue`：三个 tab + metric 卡 + 表格 + 分页；行末「履历」按钮 |
-| 按单据 tab | 单号输入（placeholder「出库 / 收货 / 退货 / 工单 / 盘点 / 调拨 / 处置单号」）+ 状态 + 检验结论 + 查询；列：号 / 物料 / **本单动作**（类型 + 数量 + 客户或供应商）/ 在库 / 当前状态 / 最近动作 / 履历 |
+| 按单据 tab | 单号输入（placeholder「出库 / 收货 / 退货 / 工单 / 盘点 / 调拨 / 处置单号」）+ 状态 + 检验结论 + 查询；列：号 / 物料 / **本单动作**（类型 + 数量 + 客户或供应商）/ 在库 / 当前状态 / 检验结论 / 最近动作 / 履历 |
 | 按物料 tab | 物料选择（`materialApi.list`）+ 状态 + 检验结论 + 关键字 + 查询；列：号 / 物料 / 在库（仓 + 数量）/ 当前状态 / 检验结论 / 最近动作 / 最近单据 / 履历 |
 | 按客户 tab | 客户选择（`customerApi`）+ 关键字 + 查询（走既有 `by-customer`，**不分页、不显示 metric 卡**）；列：号 / 物料 / 单据号 / 时间 / 数量 / 客户 |
-| metric 卡 | 总件数 / 在库 / 已售出 / 已报废 / 检验不合格（其余状态合并提示「未知 N 件」） |
+| metric 卡 | 六张：总件数 / 在库 / 已售出 / 已报废 / 检验不合格 / 其他（已出库 + 未知，两个计数合并成一格） |
 | 履历抽屉 | `components/SerialTraceDrawer.vue`（从 `Serial.vue` 抽取）：档案描述 + 时间线 + 在库 + 同工单用料 |
 | 空态 | 「该单据没有涉及序列号件」/「没有匹配的序列号」；不使用 `el-empty` 的英文默认文案 |
-| 列宽预算 | 视口 1560、侧栏 232 → 内容约 1300px。「按单据」列最多：号 150 / 物料 180 / 本单动作 200 / 在库 150 / 状态 110 / 最近动作 170 / 操作 70 = 约 1030px，余量留给「处置单号」这类窄列；**加列前先算总和**（坑 43/59 已反复踩） |
+| 列宽预算 | 视口 1560、侧栏 232 → 内容约 1300px。「按单据」八列：号 150 / 物料 180 / 本单动作 200 / 在库 150 / 状态 110 / 检验结论 100 / 最近动作 170 / 操作 70 = **1130px**，余量约 170px；**加列前先算总和**（坑 43/59 已反复踩——「检验结论」原本漏了这一列，回归脚本第一条断言就抓到） |
 | 状态字典 | 追溯页自有 `TRACE_STATUS`（含 `SCRAPPED` → 「已出库（盘亏/其他出库/退供应商）」），不复用档案页的状态表（D14） |
 
-## 6. 测试口径（`SerialTraceReportTest`，19 例）
+## 6. 测试口径（`SerialTraceReportTest`，20 例）
 
 | # | 用例 | 断言要点 |
 |---|------|---------|
@@ -264,6 +275,7 @@ WHERE <与主查询相同的 inspectionStatus / status 过滤>
 | 17 | `searchRequiresMaterialOrKeyword` | 两者皆空 → `10001` |
 | 18 | `byDocRequiresDocNo` | 空 `docNo` → `10001` |
 | 19 | `byDocTransferPairShowsTwoRows` | 一张调拨单（同号转出+转入）→ 2 行、`docDirection` 分别为 `OUT`/`IN`、`total=2`（D4 的成对口径） |
+| 20 | `byCustomerWithoutKeyword` | `by-customer` 不传 `keyword` 正常返回 1 行（`keyword=null` 时 PG 曾推不出参数类型 → 500）；同一张出库单里再造一条批次物料流水 → 不出现在序列号清单里（`tracking='SERIAL'` 过滤） |
 
 **必跑回归**：`SerialNumberTest`(20)、`SerialInspectionTest`(14)、`SerialDisposalTest`(17)、`PurchaseReturnTest`(16)、`InventoryCostLedgerTest`(14)——后两个虽与 `TransTypeScope` 无关，但改了 `SerialTraceService`（D3）后顺带跑成本很低。
 
@@ -291,4 +303,14 @@ WHERE <与主查询相同的 inspectionStatus / status 过滤>
 | MES / 开放平台 | 无改动 |
 | 其它报表 | 无改动（`Analysis`/`InventoryCost`/`WorkOrderCost` 复用同一权限，互不影响） |
 
-## 9. 交付记录（待填）
+## 9. 交付记录
+
+| 步 | 内容 | 证据 |
+|----|------|------|
+| 设计 | 本文（D1–D15、§4.1 三条 SQL、§6 20 例、§7 自审 Q1–Q10） | 提交 `657fae7` |
+| 后端 | `V71__serial_trace_index.sql`（`idx_inv_trans_biz_no` / `idx_inv_trans_batch`）、`report/support/SerialStatusDeriver.java`、`SerialTraceMapper` 三条查询、`SerialTraceService.query/normalize/fillNames`、`SerialTraceController` +`/by-doc` +`/search`、三个 DTO | 提交 `ecbb736` |
+| 测试 | `SerialTraceReportTest` 20 例全绿；必跑回归 `SerialNumberTest`(20)、`SerialInspectionTest`(14)、`SerialDisposalTest`(17)、`PurchaseReturnTest`(16)、`InventoryCostLedgerTest`(14) 全绿 | `mvn -o test -pl yichen-erp-admin -Dtest=…` |
+| 前端 | `views/report/SerialTrace.vue`（三 tab + 六张卡 + 八列 + 分页）、`components/SerialTraceDrawer.vue`（从 `base/Serial.vue` 抽出）、`api/serial.ts` +3 类型 +2 函数、路由与手写侧栏菜单 | 提交 `9d6f251` |
+| 真机 | 8 个场景（按单据 报废/出库、按物料 13 件与状态分布、状态筛选、检验筛选、空/非法参数、clamp）+ 按客户；真机数据：`SD20261224-001`→`SN2026-M68-NEW`(已报废)、`SD20261224-005`→`SN2026-A003`(已售)、`SN-TEST-01` 共 13 件（在库 7 / 已售 3 / 已投料 2 / 已报废 1 / 不合格 2） | curl 逐条核对，见各步日志 |
+| 回归 | `e2e/m71-serial-trace.mjs`：**26 OK / 0 FAIL**，截图 `m71-01..04` | `node e2e/m71-serial-trace.mjs` |
+| 真机修掉的问题 | ① 按客户 500（`keyword` 缺 `jdbcType`）② 按客户混入 `DEFAULT` / `MAT-001 标准纸箱`（补 `tracking='SERIAL'`）③ 按单据漏「检验结论」列（回归抓到）④ 汇总 `total` 与 `rows` 不一致（例 19 抓到） | — |
