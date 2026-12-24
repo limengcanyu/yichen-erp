@@ -49,6 +49,15 @@
                 <el-tag size="small" :type="statusTagType(row.status)">{{ row.statusName || row.status }}</el-tag>
               </template>
             </el-table-column>
+            <el-table-column label="检验结论" width="100">
+              <template #default="{ row }">
+                <el-tag v-if="row.inspectionStatus && row.inspectionStatus !== 'NONE'"
+                  size="small" :type="row.inspectionStatus === 'FAILED' ? 'danger' : 'info'">
+                  {{ inspectionLabel(row.inspectionStatus) }}
+                </el-tag>
+                <span v-else class="muted">—</span>
+              </template>
+            </el-table-column>
             <el-table-column label="最近动作" width="170">
               <template #default="{ row }">
                 <div>{{ row.lastTransTypeName || row.lastTransType || '—' }}</div>
@@ -65,8 +74,8 @@
             </template>
           </el-table>
 
-          <el-pagination v-if="docPage && docPage.total > 0" class="pager" background
-            :current-page="docPageNum" :page-size="docPageSize" :total="docPage.total"
+          <el-pagination v-if="docPage && Number(docPage.total) > 0" class="pager" background
+            :current-page="docPageNum" :page-size="docPageSize" :total="Number(docPage.total || 0)"
             :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next"
             @current-change="(p: number) => loadDoc(p)"
             @size-change="(s: number) => { docPageSize = s; loadDoc(1) }" />
@@ -143,8 +152,8 @@
             </template>
           </el-table>
 
-          <el-pagination v-if="searchPage && searchPage.total > 0" class="pager" background
-            :current-page="searchPageNum" :page-size="searchPageSize" :total="searchPage.total"
+          <el-pagination v-if="searchPage && Number(searchPage.total) > 0" class="pager" background
+            :current-page="searchPageNum" :page-size="searchPageSize" :total="Number(searchPage.total || 0)"
             :page-sizes="[20, 50, 100]" layout="total, sizes, prev, pager, next"
             @current-change="(p: number) => loadSearch(p)"
             @size-change="(s: number) => { searchPageSize = s; loadSearch(1) }" />
@@ -346,13 +355,15 @@ const MetricCards = defineComponent({
   setup(props) {
     return () => {
       const s = props.summary
+      // 后端开了「long 序列化成字符串」，这里一律先 Number，否则 s.out + s.unknown 会拼成 "00"
+      const n = (v: unknown) => Number(v || 0)
       const cards: [string, string, string][] = [
-        ['总件数', String(s.total), ''],
-        ['在库', String(s.inStock), 'ok'],
-        ['已售出', String(s.sold), ''],
-        ['已报废', String(s.disposed), 'danger'],
-        ['检验不合格', String(s.failed), s.failed > 0 ? 'danger' : ''],
-        ['其他（已出库 / 未知）', String(s.out + s.unknown), '']
+        ['总件数', String(n(s.total)), ''],
+        ['在库', String(n(s.inStock)), 'ok'],
+        ['已售出', String(n(s.sold)), ''],
+        ['已报废', String(n(s.disposed)), 'danger'],
+        ['检验不合格', String(n(s.failed)), n(s.failed) > 0 ? 'danger' : ''],
+        ['其他（已出库 / 未知）', String(n(s.out) + n(s.unknown)), '']
       ]
       return h(ElRow, { gutter: 16, class: 'metrics', style: { marginTop: '12px' } },
         cards.map(([label, value, cls]) => h(ElCol, { span: 4 }, () =>
