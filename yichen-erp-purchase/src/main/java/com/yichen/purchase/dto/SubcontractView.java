@@ -51,6 +51,10 @@ public class SubcontractView {
     private BigDecimal settledProcessingAmount = BigDecimal.ZERO;
     /** 未付 = 应计 − 已付；为负说明账脏，不抹平 */
     private BigDecimal unpaidProcessingAmount = BigDecimal.ZERO;
+    /** 已开票加工费 = 该单所有应付的进项发票净额按截止日重放（正票加、红字减、作废不计） */
+    private BigDecimal invoicedProcessingAmount = BigDecimal.ZERO;
+    /** 未开票 = 应计 − 已开票；为负说明票比账多，不抹平。与「未付」无包含关系（M63 D6） */
+    private BigDecimal uninvoicedProcessingAmount = BigDecimal.ZERO;
     /** 最早到期日（未结应付里最早的那个；全部结清或无应付时为 null） */
     private LocalDate earliestDueDate;
     /** 逾期天数 = 今天 − 最早到期日；未付 ≤ 0 或无到期日为 null */

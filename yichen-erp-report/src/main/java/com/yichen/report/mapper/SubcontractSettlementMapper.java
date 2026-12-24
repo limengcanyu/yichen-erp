@@ -16,8 +16,9 @@ import java.util.List;
  * <ul>
  *   <li>自定义 {@code @Select} 不带逻辑删除，{@code deleted = FALSE} 每张表手写；</li>
  *   <li><b>不要手写 tenant_id</b>——租户拦截器会自动拼；</li>
- *   <li>核销金额<b>不在这里算</b>：它走 {@code ArapService.settledMap}（唯一实现），
- *       本 Mapper 只负责「收货单 → 应付」这一层静态关系。</li>
+ *   <li>核销金额与已开票金额<b>都不在这里算</b>：分别走 {@code ArapService.settledMap} /
+ *       {@code invoicedMap}（唯一实现）。本 Mapper 只负责「收货单 → 应付」这一层静态关系；
+ *       {@code p.invoiced_amount} 取出来只用于体检项四（与重放值比），不参与计算。</li>
  * </ul>
  */
 @Mapper
@@ -36,7 +37,7 @@ public interface SubcontractSettlementMapper {
             + "s.id AS subcontract_id, s.doc_no AS subcontract_no, s.supplier_id AS supplier_id, "
             + "rc.processing_amount AS processing_amount, rc.payable_id AS payable_id, "
             + "p.id AS payable_found_id, p.doc_no AS payable_no, p.amount AS payable_amount, "
-            + "p.due_date AS due_date "
+            + "p.due_date AS due_date, p.invoiced_amount AS payable_invoiced_amount "
             + "FROM pur_subcontract_receipt rc "
             + "JOIN pur_subcontract s ON s.id = rc.subcontract_id AND s.deleted = FALSE "
             + "LEFT JOIN fin_payable p ON p.id = rc.payable_id AND p.deleted = FALSE "

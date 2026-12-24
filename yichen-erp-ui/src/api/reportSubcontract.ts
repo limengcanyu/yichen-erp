@@ -135,6 +135,10 @@ export interface SubcontractSettlementLine {
   settledAmount?: number
   /** 未付 = 应计 − 已付；负数=已付超过应计（账脏，体检会报） */
   unpaidAmount?: number
+  /** 已开票（按发票表重放，M63；不含已付，四数互不包含） */
+  invoicedAmount?: number
+  /** 未开票 = 应计 − 已开票 */
+  uninvoicedAmount?: number
   payableId?: number
   payableFoundId?: number
   payableNo?: string
@@ -145,6 +149,10 @@ export interface SubcontractSettlementLine {
   overdueDays?: number | null
   missingPayable?: boolean
   amountMismatch?: boolean
+  /** 应付 invoiced_amount（当前值） */
+  payableInvoicedAmount?: number
+  /** 这一单的应付已开票额与发票净额不等 */
+  invoicedMismatch?: boolean
 }
 
 /** 结算汇总：一行一个供应商 */
@@ -153,6 +161,10 @@ export interface SubcontractSettlementRow {
   supplierName?: string
   docCount?: number
   accruedAmount?: number
+  /** 已开票（M63） */
+  invoicedAmount?: number
+  /** 未开票 */
+  uninvoicedAmount?: number
   settledAmount?: number
   unpaidAmount?: number
   overdueAmount?: number
@@ -165,13 +177,15 @@ export interface SubcontractSettlementTotals {
   supplierCount?: number
   docCount?: number
   accruedAmount?: number
+  invoicedAmount?: number
+  uninvoicedAmount?: number
   settledAmount?: number
   unpaidAmount?: number
   overdueAmount?: number
   overdueSupplierCount?: number
 }
 
-/** 体检三项：只报单笔异常，healthy=false 时页面给黄条 */
+/** 体检四项：只报单笔异常，healthy=false 时页面给黄条 */
 export interface SubcontractSettlementCheck {
   healthy?: boolean
   receiptWithoutPayableCount?: number
@@ -180,6 +194,9 @@ export interface SubcontractSettlementCheck {
   payableWithoutReceipt?: string[]
   amountMismatchCount?: number
   amountMismatch?: string[]
+  /** ④ 应付已开票额 vs 发票净额（M63） */
+  invoicedMismatchCount?: number
+  invoicedMismatch?: string[]
 }
 
 export interface SubcontractSettlementResponse {

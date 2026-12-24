@@ -17,6 +17,8 @@ public class SubcontractSettlementTotals {
     private int docCount;
     private BigDecimal accruedAmount = BigDecimal.ZERO;
     private BigDecimal settledAmount = BigDecimal.ZERO;
+    private BigDecimal invoicedAmount = BigDecimal.ZERO;
+    private BigDecimal uninvoicedAmount = BigDecimal.ZERO;
     private BigDecimal unpaidAmount = BigDecimal.ZERO;
     private BigDecimal overdueAmount = BigDecimal.ZERO;
     /** 有逾期的供应商数 */

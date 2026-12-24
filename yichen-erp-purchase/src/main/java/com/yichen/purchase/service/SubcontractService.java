@@ -670,6 +670,8 @@ public class SubcontractService {
                 .collect(Collectors.toMap(FinPayable::getId, p -> p, (a, b) -> a));
         BigDecimal settledProcessing = arapService.settledMap("PAY", payableIds, LocalDate.now())
                 .values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal invoicedProcessing = arapService.invoicedMap(payableIds, LocalDate.now())
+                .values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal returnedAmount = view.getReturns().stream().map(SubcontractDocView::getAmount)
                 .map(SubcontractService::nz).reduce(BigDecimal.ZERO, BigDecimal::add);
 
@@ -683,6 +685,9 @@ public class SubcontractService {
         view.setSettledProcessingAmount(settledProcessing);
         // 未付为负是脏数据（体检抓），页面不抹平——抹平会让「已付超过应计」永远看不见
         view.setUnpaidProcessingAmount(accruedProcessing.subtract(settledProcessing));
+        // 票与款是两条线（M63 D6）：已开票 ≠ 已付，两个都按流水重放，都不读当前值
+        view.setInvoicedProcessingAmount(invoicedProcessing);
+        view.setUninvoicedProcessingAmount(accruedProcessing.subtract(invoicedProcessing));
         view.setEarliestDueDate(receipts.stream()
                 .map(r -> payableById.get(r.getPayableId()))
                 .filter(Objects::nonNull)

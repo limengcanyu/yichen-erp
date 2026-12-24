@@ -30,6 +30,10 @@ public class SubcontractSettlementLine {
     private BigDecimal settledAmount;
     /** 未付 = 应计 − 已付，**不抹平负数**（负数=已付超过应计，进体检） */
     private BigDecimal unpaidAmount;
+    /** 已开进项票（截至 asOf 重放：正票加、红字减、作废不计，M63） */
+    private BigDecimal invoicedAmount;
+    /** 未开票 = 应计 − 已开票，**不抹平负数**（票比账多）；与「未付」无包含关系 */
+    private BigDecimal uninvoicedAmount;
 
     /** 收货单上记的应付 id（可为空：加工费为 0 时本来就没有应付） */
     private Long payableId;
@@ -37,6 +41,8 @@ public class SubcontractSettlementLine {
     private Long payableFoundId;
     private String payableNo;
     private BigDecimal payableAmount;
+    /** 应付上的「已开票金额」当前值（只为体检项四对比，口径不用它） */
+    private BigDecimal payableInvoicedAmount;
 
     /** 到期日：优先应付上的 due_date，为空时按「收货日 + 供应商账期」推算（见 estimatedDue） */
     private LocalDate dueDate;
@@ -48,4 +54,6 @@ public class SubcontractSettlementLine {
     private boolean missingPayable;
     /** 应付金额与加工费不等（超过 1 分，体检项三） */
     private boolean amountMismatch;
+    /** 应付当前已开票金额 ≠ 发票净额（超过 1 分，体检项四，M63） */
+    private boolean invoicedMismatch;
 }

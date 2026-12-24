@@ -99,6 +99,9 @@ export interface SubcontractDetail extends Subcontract {
   outsideMaterialAmount?: number
   accruedProcessingAmount?: number
   settledProcessingAmount?: number
+  /** 已开票（M63，与结算页同算法） */
+  invoicedProcessingAmount?: number
+  uninvoicedProcessingAmount?: number
   unpaidProcessingAmount?: number
   earliestDueDate?: string
   overdueDays?: number | null

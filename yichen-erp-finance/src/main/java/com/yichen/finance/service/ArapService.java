@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.finance.dto.InvoiceNetRow;
 import com.yichen.finance.dto.ArapCreateRequest;
 import com.yichen.finance.dto.BackfillResult;
 import com.yichen.finance.dto.SettleRequest;
@@ -16,6 +17,7 @@ import com.yichen.finance.entity.FinVoucher;
 import com.yichen.finance.entity.FinVoucherLine;
 import com.yichen.finance.mapper.FinPayableMapper;
 import com.yichen.finance.mapper.FinReceivableMapper;
+import com.yichen.finance.mapper.FinInvoiceMapper;
 import com.yichen.finance.mapper.FinSettlementMapper;
 import com.yichen.finance.mapper.FinVoucherLineMapper;
 import com.yichen.finance.mapper.FinVoucherMapper;
@@ -66,6 +68,7 @@ public class ArapService {
     private final FinReceivableMapper receivableMapper;
     private final FinPayableMapper payableMapper;
     private final FinSettlementMapper settlementMapper;
+    private final FinInvoiceMapper invoiceMapper;
     private final FinVoucherMapper voucherMapper;
     private final FinVoucherLineMapper voucherLineMapper;
     private final FinanceService financeService;
@@ -253,6 +256,28 @@ public class ArapService {
                         .or().gt(FinSettlement::getReversedDate, day)));
         for (FinSettlement s : rows) {
             out.merge(s.getTargetId(), nz(s.getAmount()), BigDecimal::add);
+        }
+        return out;
+    }
+
+    /**
+     * 某个时点的「已开进项票金额」（M63）重放：{@code status='ISSUED'}、
+     * {@code invoice_date <= asOf}，正票加、红字减、作废排除。
+     *
+     * <p>与 {@link #settledMap} 并列：这两个都是「当前值字段没有历史」的补救，
+     * 报表一律走这里，<b>不要</b>读 {@code fin_payable.invoiced_amount}（坑 63）。
+     *
+     * @param payableIds 应付单 id；空集合返回空 Map（不查库）
+     * @param asOf       截止日，null 取今天
+     */
+    public Map<Long, BigDecimal> invoicedMap(Collection<Long> payableIds, LocalDate asOf) {
+        Map<Long, BigDecimal> out = new HashMap<>();
+        if (payableIds == null || payableIds.isEmpty()) {
+            return out;
+        }
+        LocalDate day = asOf == null ? LocalDate.now() : asOf;
+        for (InvoiceNetRow row : invoiceMapper.sumInputInvoicedByPayables(payableIds, day)) {
+            out.merge(row.getTargetId(), nz(row.getNetAmount()), BigDecimal::add);
         }
         return out;
     }

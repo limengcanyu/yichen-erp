@@ -25,12 +25,16 @@ public class SubcontractSettlementRow {
     private BigDecimal settledAmount = BigDecimal.ZERO;
     /** 未付合计（可为负，负数是账脏） */
     private BigDecimal unpaidAmount = BigDecimal.ZERO;
+    /** 已开票合计（发票净额重放，M63） */
+    private BigDecimal invoicedAmount = BigDecimal.ZERO;
+    /** 未开票合计（可为负） */
+    private BigDecimal uninvoicedAmount = BigDecimal.ZERO;
     /** 逾期未付金额（未付 &gt; 0 且已过到期日的那部分） */
     private BigDecimal overdueAmount = BigDecimal.ZERO;
     /** 最长逾期天数（0 = 没逾期） */
     private int maxOverdueDays;
     /** 最早到期日（未结行里最早的那个） */
     private LocalDate earliestDueDate;
-    /** 该供应商被体检命中的问题数（缺应付 / 金额不等） */
+    /** 该供应商被体检命中的问题数（缺应付 / 金额不等 / 已开票金额不符） */
     private int problemCount;
 }

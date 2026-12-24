@@ -229,10 +229,10 @@ public class InvoiceService {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "该发票已全额红冲，不能再次红冲");
         }
         List<FinInvoiceItem> originalItems = listItems(original.getId());
-        if (originalItems.isEmpty() && "INPUT".equals(original.getInvoiceType())) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR,
-                    "原发票没有明细行，红冲后无法回退入库行已开票数量，请先按入库行重新开票");
-        }
+        // M63：原票是「按总额开」时没有明细行，红字也就没有明细——只回冲应付的已开票金额，
+        // 没有入库行可回退（applyInvoicedQty 对空明细直接 return）。
+        // 首版这里无条件要求「进项必须有明细行」，等于让跨月开错的总额票永远改不了
+        // （作废被「跨月不能作废」拦、红冲被这道守卫拦），委外加工费只能按总额开，必然踩到。
         Map<Long, FinInvoiceItem> originItemMap = new HashMap<>();
         for (FinInvoiceItem item : originalItems) {
             originItemMap.put(item.getId(), item);
@@ -252,7 +252,11 @@ public class InvoiceService {
                 total = total.add(item.getAmount());
             }
             if (items.isEmpty()) {
-                total = zeroIfNull(original.getAmount());
+                // 原票是「按总额开」，没有行可以比对：D2 允许只按金额部分红冲
+                // （req.amount 缺省＝整单冲，沿用原票金额）
+                total = req.getAmount() != null
+                        ? req.getAmount().setScale(4, RoundingMode.HALF_UP)
+                        : zeroIfNull(original.getAmount());
             }
         } else {
             for (RedInvoiceItemRequest itemReq : itemReqs) {
@@ -286,7 +290,8 @@ public class InvoiceService {
         if (total.signum() <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "红冲金额必须大于 0");
         }
-        if (req.getAmount() != null && req.getAmount().subtract(total).abs()
+        // 只有「有明细行」时才可能不一致；总额票的 total 本身就取自 req.amount（D2）
+        if (req.getAmount() != null && !items.isEmpty() && req.getAmount().subtract(total).abs()
                 .compareTo(new BigDecimal("0.01")) > 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
                     "红冲总额与明细行合计不一致（明细合计 " + total.toPlainString() + "）");

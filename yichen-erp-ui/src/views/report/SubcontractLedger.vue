@@ -219,31 +219,29 @@
             · 应付金额与加工费不等 {{ settle.check.amountMismatchCount }} 单：
             {{ (settle.check.amountMismatch || []).join('、') }}
           </div>
+          <div v-if="settle.check.invoicedMismatchCount">
+            · 应付已开票额与发票净额不等 {{ settle.check.invoicedMismatchCount }} 单：
+            {{ (settle.check.invoicedMismatch || []).join('、') }}
+          </div>
         </el-alert>
 
-        <el-row :gutter="16" class="metrics">
-          <el-col :span="6">
-            <el-card shadow="never"><div class="label">应计加工费</div>
-              <div class="value">¥ {{ money(settle.total?.accruedAmount) }}</div>
-              <div class="sub">{{ settle.total?.docCount || 0 }} 张收货单 · {{ settle.total?.supplierCount || 0 }} 个供应商</div></el-card>
-          </el-col>
-          <el-col :span="6">
-            <el-card shadow="never"><div class="label">已付</div>
-              <div class="value ok">¥ {{ money(settle.total?.settledAmount) }}</div>
-              <div class="sub">按核销流水截至 {{ settle.asOf }} 重放</div></el-card>
-          </el-col>
-          <el-col :span="6">
-            <el-card shadow="never"><div class="label">未付</div>
-              <div class="value warn">¥ {{ money(settle.total?.unpaidAmount) }}</div>
-              <div class="sub">含未到期部分</div></el-card>
-          </el-col>
-          <el-col :span="6">
-            <el-card shadow="never"><div class="label">其中逾期</div>
-              <div class="value" :class="Number(settle.total?.overdueAmount) > 0 ? 'danger' : 'ok'">
-                ¥ {{ money(settle.total?.overdueAmount) }}</div>
-              <div class="sub">{{ settle.total?.overdueSupplierCount || 0 }} 个供应商有逾期</div></el-card>
-          </el-col>
-        </el-row>
+        <div class="metrics metrics-flex">
+          <el-card shadow="never"><div class="label">应计加工费</div>
+            <div class="value">¥ {{ money(settle.total?.accruedAmount) }}</div>
+            <div class="sub">{{ settle.total?.docCount || 0 }} 张收货单 · {{ settle.total?.supplierCount || 0 }} 个供应商</div></el-card>
+          <el-card shadow="never"><div class="label">已开票</div>
+            <div class="value">¥ {{ money(settle.total?.invoicedAmount) }}</div>
+            <div class="sub">进项票截至 {{ settle.asOf }} 重放</div></el-card>
+          <el-card shadow="never"><div class="label">未开票</div>
+            <div class="value warn">¥ {{ money(settle.total?.uninvoicedAmount) }}</div>
+            <div class="sub">应计 − 已开票</div></el-card>
+          <el-card shadow="never"><div class="label">已付</div>
+            <div class="value ok">¥ {{ money(settle.total?.settledAmount) }}</div>
+            <div class="sub">核销流水重放</div></el-card>
+          <el-card shadow="never"><div class="label">未付</div>
+            <div class="value warn">¥ {{ money(settle.total?.unpaidAmount) }}</div>
+            <div class="sub">其中逾期 ¥ {{ money(settle.total?.overdueAmount) }}</div></el-card>
+        </div>
 
         <el-table :data="settle.rows || []" v-loading="settleLoading" border stripe size="small"
           @row-click="openSettleLines">
@@ -252,10 +250,18 @@
           <el-table-column label="应计" width="116" align="right">
             <template #default="{ row }">¥ {{ money(row.accruedAmount) }}</template>
           </el-table-column>
-          <el-table-column label="已付" width="116" align="right">
+          <el-table-column label="已开票" width="112" align="right">
+            <template #default="{ row }">¥ {{ money(row.invoicedAmount) }}</template>
+          </el-table-column>
+          <el-table-column label="未开票" width="112" align="right">
+            <template #default="{ row }">
+              <span :class="{ warn: Number(row.uninvoicedAmount) > 0 }">¥ {{ money(row.uninvoicedAmount) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="已付" width="112" align="right">
             <template #default="{ row }">¥ {{ money(row.settledAmount) }}</template>
           </el-table-column>
-          <el-table-column label="未付" width="116" align="right">
+          <el-table-column label="未付" width="112" align="right">
             <template #default="{ row }">
               <span :class="{ danger: Number(row.unpaidAmount) < 0 }">¥ {{ money(row.unpaidAmount) }}</span>
             </template>
@@ -283,7 +289,9 @@
         </el-table>
 
         <div class="hint footnote">
-          应计 = 收货单上的加工费（不含料钱）；已付 = 该应付的核销流水按截止日重放，不读「已核销」当前值。
+          应计 = 收货单上的加工费（不含料钱）；已付 = 该应付的核销流水按截止日重放，不读「已核销」当前值；
+          已开票 = 进项发票按开票日重放（正常票加、红字减、作废不计），同样不读应付上的「已开票」当前值。
+          <b>四个数互不包含</b>：应计 50 / 已开票 20 / 已付 10 / 未付 40 可以同时成立（开了票不等于付了钱）。
           合计跟筛选走（回答「我现在看到的这些一共欠多少」），不跟 2202 总账对——2202 还含采购货款。
           到期日为空的历史应付按「收货日 + 供应商账期」推算，明细里会标「推算」。
         </div>
@@ -339,6 +347,14 @@
           <template #default="{ row }">¥ {{ money(row.processingAmount) }}</template>
         </el-table-column>
         <el-table-column prop="payableNo" label="应付单号" width="140" show-overflow-tooltip />
+        <el-table-column label="已开票" width="106" align="right">
+          <template #default="{ row }">¥ {{ money(row.invoicedAmount) }}</template>
+        </el-table-column>
+        <el-table-column label="未开票" width="106" align="right">
+          <template #default="{ row }">
+            <span :class="{ warn: Number(row.uninvoicedAmount) > 0 }">¥ {{ money(row.uninvoicedAmount) }}</span>
+          </template>
+        </el-table-column>
         <el-table-column label="已付" width="106" align="right">
           <template #default="{ row }">¥ {{ money(row.settledAmount) }}</template>
         </el-table-column>
@@ -364,12 +380,14 @@
           <template #default="{ row }">
             <el-tag v-if="row.missingPayable" type="warning" size="small">没挂应付</el-tag>
             <el-tag v-else-if="row.amountMismatch" type="warning" size="small">金额不等</el-tag>
+            <el-tag v-else-if="row.invoicedMismatch" type="warning" size="small">开票额不等</el-tag>
             <el-tag v-else-if="!Number(row.processingAmount)" type="info" size="small">无加工费</el-tag>
           </template>
         </el-table-column>
       </el-table>
       <div class="hint" style="margin-top: 10px">
-        按到期日升序（无到期日的排最后）。去「财务 → 应付账款」核销后回到本页刷新即可看到已付变化。
+        按到期日升序（无到期日的排最后）。去「财务 → 应付账款」核销后回到本页刷新即可看到已付变化；
+        开票去「财务 → 发票管理」按应付总额开进项票、开错可开红字票，回到本页刷新即可看到未开票变化。
       </div>
     </el-drawer>
   </el-card>
@@ -581,6 +599,17 @@ function fmt(d: Date) {
 .field-label {
   color: var(--el-text-color-secondary);
   font-size: 13px;
+}
+.metrics-flex {
+  display: flex;
+  gap: 12px;
+}
+.metrics-flex > * {
+  flex: 1;
+  min-width: 0;
+}
+.metrics-flex :deep(.el-card__body) {
+  padding: 12px 14px;
 }
 .metrics {
   margin-bottom: 14px;

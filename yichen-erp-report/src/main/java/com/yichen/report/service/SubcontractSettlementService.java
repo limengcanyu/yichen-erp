@@ -36,6 +36,8 @@ import java.util.Objects;
  *   <li><b>应计 = Σ 收货单 processing_amount</b>，不是应付金额——应付被手工改过时，
  *       差额要由体检暴露，不能让「未付」跟着漂（否则「已付超过应计」永远不出现）。</li>
  *   <li><b>已付靠核销流水重放</b>（{@link ArapService#settledMap}），不读 {@code settled_amount}（坑 63）。</li>
+ *   <li><b>已开票靠发票表重放</b>（{@link ArapService#invoicedMap}，M63），不读 {@code invoiced_amount}；
+ *       已开票与已付是两条线，没有包含关系。</li>
  *   <li>核销重放只有一份实现，本服务不写 SQL——两处判「作废日期」必然漂（M52 同款教训）。</li>
  *   <li>到期日优先取应付 {@code due_date}，为空才按「收货日 + 供应商账期」推算并标 {@code estimatedDue}。</li>
  *   <li>合计跟筛选（页面自证），不跟总账对（坑 64）。</li>
@@ -83,6 +85,8 @@ public class SubcontractSettlementService {
         if (Boolean.TRUE.equals(onlyUnpaid)) {
             rows.removeIf(r -> r.getUnpaidAmount().signum() == 0);
         }
+        // 排序沿用 M62「未付降序 → 逾期天数降序 → 名称」，不按未开票排——
+        // 用户进这一页先看「还欠多少钱」，票是第二层信息（M63 D6）
         rows.sort(Comparator.comparing(SubcontractSettlementRow::getUnpaidAmount).reversed()
                 .thenComparing(Comparator.comparingInt(SubcontractSettlementRow::getMaxOverdueDays).reversed())
                 .thenComparing(r -> r.getSupplierName() == null ? "" : r.getSupplierName()));
@@ -124,6 +128,7 @@ public class SubcontractSettlementService {
         List<Long> payableIds = lines.stream().map(SubcontractSettlementLine::getPayableFoundId)
                 .filter(Objects::nonNull).distinct().toList();
         Map<Long, BigDecimal> settledMap = arapService.settledMap("PAY", payableIds, asOf);
+        Map<Long, BigDecimal> invoicedMap = arapService.invoicedMap(payableIds, asOf);
 
         Map<Long, String> names = supplierNames(lines);
         // 账期按供应商缓存：一张单一个供应商，逐行查库会打出几百条 selectById
@@ -139,6 +144,11 @@ public class SubcontractSettlementService {
             l.setSettledAmount(settled);
             l.setUnpaidAmount(processing.subtract(settled));
 
+            BigDecimal invoiced = l.getPayableFoundId() == null ? BigDecimal.ZERO
+                    : invoicedMap.getOrDefault(l.getPayableFoundId(), BigDecimal.ZERO);
+            l.setInvoicedAmount(invoiced);
+            l.setUninvoicedAmount(processing.subtract(invoiced));
+
             // 到期日：先取应付上的列；为空才推算（历史数据由 M60 生成，没写 due_date）
             if (l.getDueDate() == null && l.getReceiptDate() != null) {
                 int days = creditDays.computeIfAbsent(l.getSupplierId(), paymentTerms::creditDays);
@@ -151,6 +161,9 @@ public class SubcontractSettlementService {
 
             l.setAmountMismatch(l.getPayableFoundId() != null
                     && nz(l.getPayableAmount()).subtract(processing).abs().compareTo(TOLERANCE) > 0);
+            // 项四：应付上的当前已开票额 vs 发票表重放的净额（两个口径对不上就是账脏，M63）
+            l.setInvoicedMismatch(l.getPayableFoundId() != null
+                    && nz(l.getPayableInvoicedAmount()).subtract(invoiced).abs().compareTo(TOLERANCE) > 0);
         }
         return lines;
     }
@@ -194,6 +207,8 @@ public class SubcontractSettlementService {
                 r.setAccruedAmount(r.getAccruedAmount().add(processing));
             }
             r.setSettledAmount(r.getSettledAmount().add(nz(l.getSettledAmount())));
+            r.setInvoicedAmount(r.getInvoicedAmount().add(nz(l.getInvoicedAmount())));
+            r.setUninvoicedAmount(r.getUninvoicedAmount().add(nz(l.getUninvoicedAmount())));
             r.setUnpaidAmount(r.getUnpaidAmount().add(nz(l.getUnpaidAmount())));
 
             // 最早到期日按「还有未付的单」取最小到期日，与是否逾期无关
@@ -209,7 +224,7 @@ public class SubcontractSettlementService {
                 r.setOverdueAmount(r.getOverdueAmount().add(nz(l.getUnpaidAmount())));
                 r.setMaxOverdueDays(Math.max(r.getMaxOverdueDays(), l.getOverdueDays()));
             }
-            if (l.isMissingPayable() || l.isAmountMismatch()) {
+            if (l.isMissingPayable() || l.isAmountMismatch() || l.isInvoicedMismatch()) {
                 r.setProblemCount(r.getProblemCount() + 1);
             }
         }
@@ -223,6 +238,8 @@ public class SubcontractSettlementService {
             t.setDocCount(t.getDocCount() + r.getDocCount());
             t.setAccruedAmount(t.getAccruedAmount().add(r.getAccruedAmount()));
             t.setSettledAmount(t.getSettledAmount().add(r.getSettledAmount()));
+            t.setInvoicedAmount(t.getInvoicedAmount().add(r.getInvoicedAmount()));
+            t.setUninvoicedAmount(t.getUninvoicedAmount().add(r.getUninvoicedAmount()));
             t.setUnpaidAmount(t.getUnpaidAmount().add(r.getUnpaidAmount()));
             t.setOverdueAmount(t.getOverdueAmount().add(r.getOverdueAmount()));
             if (r.getOverdueAmount().signum() > 0) {
@@ -247,6 +264,12 @@ public class SubcontractSettlementService {
                 sample(c.getAmountMismatch(), l.getReceiptNo() + "（应付 ¥"
                         + trim(nz(l.getPayableAmount())) + " / 加工费 ¥" + trim(nz(l.getProcessingAmount())) + "）");
             }
+            if (l.isInvoicedMismatch()) {
+                c.setInvoicedMismatchCount(c.getInvoicedMismatchCount() + 1);
+                sample(c.getInvoicedMismatch(), l.getPayableNo() + "（应付记 ¥"
+                        + trim(nz(l.getPayableInvoicedAmount())) + " / 发票净额 ¥"
+                        + trim(nz(l.getInvoicedAmount())) + "）");
+            }
         }
 
         // 项二必须单独查：这些应付的收货单根本不在上面的结果集里
@@ -256,7 +279,8 @@ public class SubcontractSettlementService {
 
         c.setHealthy(c.getReceiptWithoutPayableCount() == 0
                 && c.getPayableWithoutReceiptCount() == 0
-                && c.getAmountMismatchCount() == 0);
+                && c.getAmountMismatchCount() == 0
+                && c.getInvoicedMismatchCount() == 0);
         return c;
     }
 

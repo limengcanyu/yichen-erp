@@ -217,6 +217,8 @@
           <el-descriptions-item label="委外日期">{{ detail.subcontractDate }}</el-descriptions-item>
           <el-descriptions-item label="加工费合计">¥ {{ $money(detail.totalProcessingAmount || 0) }}</el-descriptions-item>
           <el-descriptions-item label="已计加工费">¥ {{ $money(detail.accruedProcessingAmount || 0) }}</el-descriptions-item>
+          <el-descriptions-item label="已开票">¥ {{ $money(detail.invoicedProcessingAmount || 0) }}</el-descriptions-item>
+          <el-descriptions-item label="未开票">¥ {{ $money(detail.uninvoicedProcessingAmount || 0) }}</el-descriptions-item>
           <el-descriptions-item label="已付加工费">¥ {{ $money(detail.settledProcessingAmount || 0) }}</el-descriptions-item>
           <el-descriptions-item label="未付加工费">
             <span :class="{ 'danger-text': Number(detail.unpaidProcessingAmount || 0) < 0 }">
