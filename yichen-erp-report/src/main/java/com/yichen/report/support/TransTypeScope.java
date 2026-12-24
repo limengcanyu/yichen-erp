@@ -30,7 +30,7 @@ public final class TransTypeScope {
     /** 已记账类型的 SQL 字面量（唯一来源，{@link #BOOKED_TYPES} 由它反解） */
     public static final String BOOKED_SQL = "'PUR_IN','PUR_RET','SALE_OUT','SALE_RET','COST_ADJ',"
             + "'MES_IN','MES_OUT','CHECK_IN','CHECK_OUT','OTHER_IN','OTHER_OUT',"
-            + "'SUBCON_OUT','SUBCON_IN','SUBCON_RET'";
+            + "'SUBCON_OUT','SUBCON_IN','SUBCON_RET','SERIAL_SCRAP'";
 
     /** 不记账（中性）类型的 SQL 字面量：调拨一对 + 六种状态转移 */
     public static final String NEUTRAL_SQL = "'TRANSFER_IN','TRANSFER_OUT',"
@@ -65,6 +65,8 @@ public final class TransTypeScope {
         LABELS.put("SUBCON_OUT", "委外发料");
         LABELS.put("SUBCON_IN", "委外收货");
         LABELS.put("SUBCON_RET", "委外退料");
+        // 序列号处置报废（M70）：借 6602 / 贷 1405，与盘亏同口径
+        LABELS.put("SERIAL_SCRAP", "序列号报废");
         LABELS.put("OPENING_IN", "期初入库");
         LABELS.put("TRANSFER_IN", "调拨入库");
         LABELS.put("TRANSFER_OUT", "调拨出库");

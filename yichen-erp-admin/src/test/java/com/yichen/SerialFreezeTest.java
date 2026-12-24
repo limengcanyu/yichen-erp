@@ -186,7 +186,7 @@ class SerialFreezeTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("6 冻结件采购退货：30006（走 decreaseAtCostForLine 分支）")
+    @DisplayName("6 冻结件采购退货：放行（M70 起退供应商=正规出口；改前是 30006）")
     void frozenBlocksPurchaseReturn() {
         PurchaseReceive receive = receive(SERIAL_MAT, "1", "SN-FZ-F");
         Long receiveItemId = jdbc.queryForObject(
@@ -206,10 +206,13 @@ class SerialFreezeTest extends PostgresIntegrationTest {
         req.setItems(new ArrayList<>(List.of(item)));
         PurchaseReturn ret = purchaseReturnService.create(req);
 
-        BusinessException ex = assertThrows(BusinessException.class,
-                () -> purchaseReturnService.approve(ret.getId()));
-        assertEquals(ErrorCode.SERIAL_FROZEN.getCode(), ex.getCode());
-        assertDecimal("1", qtyOf("SN-FZ-F"), "退货被拒后原件仍在库");
+        // M70 起语义改了：退供应商是冻结件的「正规出口」之一（与报废并列），不再拦。
+        // 拦的是销售出库、领料、调拨这类「继续往生产/客户手里走」的动作。
+        purchaseReturnService.approve(ret.getId());
+
+        assertDecimal("0", qtyOf("SN-FZ-F"), "退货成功，库存归零");
+        assertEquals("FROZEN", serialMapper.selectById(serialId("SN-FZ-F")).getStatus(),
+                "退货不改档案状态：货走了但结论还是不合格");
     }
 
     @Test

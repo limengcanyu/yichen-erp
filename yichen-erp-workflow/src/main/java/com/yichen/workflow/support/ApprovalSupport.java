@@ -34,6 +34,7 @@ public final class ApprovalSupport {
         AUDIT_PERMISSION.put(ApprovalBizType.INV_CHECK, "inv:check:audit");
         AUDIT_PERMISSION.put(ApprovalBizType.INV_TRANSFER, "inv:transfer:audit");
         AUDIT_PERMISSION.put(ApprovalBizType.INV_STATUS_TRANSFER, "inv:status:audit");
+        AUDIT_PERMISSION.put(ApprovalBizType.INV_SERIAL_DISPOSAL, "inv:disposal:audit");
 
         BIZ_TYPE_NAME.put(ApprovalBizType.PURCHASE_REQUISITION, "请购单");
         BIZ_TYPE_NAME.put(ApprovalBizType.PURCHASE_QUOTATION, "采购报价单");
@@ -48,6 +49,7 @@ public final class ApprovalSupport {
         BIZ_TYPE_NAME.put(ApprovalBizType.INV_CHECK, "库存盘点单");
         BIZ_TYPE_NAME.put(ApprovalBizType.INV_TRANSFER, "库存调拨单");
         BIZ_TYPE_NAME.put(ApprovalBizType.INV_STATUS_TRANSFER, "库存状态转移单");
+        BIZ_TYPE_NAME.put(ApprovalBizType.INV_SERIAL_DISPOSAL, "序列号处置单");
     }
 
     private ApprovalSupport() {

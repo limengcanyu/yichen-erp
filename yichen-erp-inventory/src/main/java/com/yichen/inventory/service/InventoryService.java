@@ -270,7 +270,7 @@ public class InventoryService {
         }
         BigDecimal unit = unitCost == null ? BigDecimal.ZERO : unitCost;
         String batch = normalizeBatch(batchNo);
-        assertSerialOutbound(materialId, batch);
+        assertSerialOutbound(materialId, batch, transType);
         InvStock stock = getStock(materialId, warehouseId, batch);
         BigDecimal qty = stock == null ? BigDecimal.ZERO : nz(stock.getQuantity());
         BigDecimal available = qty.subtract(stock == null ? BigDecimal.ZERO : nz(stock.getLockedQty()));
@@ -303,7 +303,7 @@ public class InventoryService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "出库数量必须大于 0");
         }
         String batch = normalizeBatch(batchNo);
-        assertSerialOutbound(materialId, batch);
+        assertSerialOutbound(materialId, batch, transType);
         InvStock stock = getStock(materialId, warehouseId, batch);
         BigDecimal qty = stock == null ? BigDecimal.ZERO : nz(stock.getQuantity());
         BigDecimal locked = stock == null ? BigDecimal.ZERO : nz(stock.getLockedQty());
@@ -352,7 +352,7 @@ public class InventoryService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "出库数量必须大于 0");
         }
         assertSerialOutbound(materialId, batchNo == null || batchNo.isBlank()
-                ? BATCH_DEFAULT : normalizeBatch(batchNo));
+                ? BATCH_DEFAULT : normalizeBatch(batchNo), transType);
         IssueResult result = new IssueResult();
         if (batchNo != null && !batchNo.isBlank()) {
             // 指定批次：单批扣减，不足直接报 30001（文案带该批余量）
@@ -795,8 +795,23 @@ public class InventoryService {
         }
     }
 
+    /** 序列号处置报废（M70）：专用流水类型，只有处置单会写 */
+    public static final String TRANS_SERIAL_SCRAP = "SERIAL_SCRAP";
+
+    /** 采购退货（M43 写入的流水类型）：退货回供应商是「不合格品的正规出口」之一，放行冻结件 */
+    private static final String TRANS_PUR_RET = "PUR_RET";
+
     /** 序列号出库守卫：必须指定具体序列号，禁止「未指定批次 → 跨批自动分配」 */
     private void assertSerialOutbound(Long materialId, String batch) {
+        assertSerialOutbound(materialId, batch, null);
+    }
+
+    /**
+     * @param transType 移动类型：只有处置报废与采购退货两种「不合格品正规出口」放行冻结件（M70 D2）。
+     *                  其余一律拦——被冻结的货除了报废、退供应商，就只剩「解冻后正常使用」这条路。
+     *                  已报废（SCRAPPED）的件任何类型都拦，重复审核不会再扣一次账。
+     */
+    private void assertSerialOutbound(Long materialId, String batch, String transType) {
         if (!serialService.isSerialManaged(materialId)) {
             return;
         }
@@ -806,7 +821,8 @@ public class InventoryService {
         }
         // M68：冻结件与无档案件一律不许出库。挂在这里而不是各单据服务里——销售/委外/退货/调拨/
         // 手工其他出库全部经过本方法，一处生效全链覆盖（设计 D2 第一处）
-        serialService.assertReleasable(materialId, batch);
+        boolean allowFrozen = TRANS_SERIAL_SCRAP.equals(transType) || TRANS_PUR_RET.equals(transType);
+        serialService.assertReleasable(materialId, batch, allowFrozen, "出库");
     }
 
     /**
@@ -830,7 +846,7 @@ public class InventoryService {
                 throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH,
                         "序列号 " + batch + " 在库无记录，不能盘亏；请核对号是否输错");
             }
-            serialService.assertReleasable(materialId, batch);
+            serialService.assertReleasable(materialId, batch, false, "盘亏");
         } else {
             // 盘盈属于「东西多出来了」，得先记账再谈冻结；顺手建档，避免造出无档案的库存
             serialService.ensure(materialId, batch, SerialService.SOURCE_ADJUST, null);

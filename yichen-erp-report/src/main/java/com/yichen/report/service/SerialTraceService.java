@@ -35,6 +35,8 @@ public class SerialTraceService {
     private static final String STATUS_SOLD = "SOLD";
     private static final String STATUS_CONSUMED = "CONSUMED";
     private static final String STATUS_SCRAPPED = "SCRAPPED";
+    /** 走序列号处置单报废（M70）：与「普通出库」分开，否则追溯上「报废」和「卖掉了」长得一样 */
+    private static final String STATUS_DISPOSED = "DISPOSED";
     private static final String STATUS_UNKNOWN = "UNKNOWN";
 
     private final SerialTraceMapper traceMapper;
@@ -126,6 +128,9 @@ public class SerialTraceService {
         } else if (isIssue(last)) {
             status = STATUS_CONSUMED;
             name = "已投料";
+        } else if ("SERIAL_SCRAP".equals(last)) {
+            status = STATUS_DISPOSED;
+            name = "已报废";
         } else if ("CHECK_OUT".equals(last) || "OTHER_OUT".equals(last) || "PUR_RET".equals(last)) {
             status = STATUS_SCRAPPED;
             name = "已出库";

@@ -43,6 +43,8 @@ public class SerialService {
 
     public static final String STATUS_ACTIVE = "ACTIVE";
     public static final String STATUS_FROZEN = "FROZEN";
+    /** 已报废（M70）：终态，只能由序列号处置单写入；再次入库会被 ensure 重置为 ACTIVE */
+    public static final String STATUS_SCRAPPED = "SCRAPPED";
 
     /** 检验结论（M69）：只有这四种；其余一律 10001 */
     public static final String INSPECTION_NONE = "NONE";
@@ -92,7 +94,13 @@ public class SerialService {
         if (!StringUtils.hasText(serialNo)) {
             return;
         }
-        if (find(materialId, serialNo) != null) {
+        BaseSerial exist = find(materialId, serialNo);
+        if (exist != null) {
+            // M70：已报废的号再次入库 = 新一次生命周期（退货返工件、供应商重发同号）。
+            // 只能在这里重置：档案页不许手改，处置单只往 SCRAPPED 写。
+            if (STATUS_SCRAPPED.equals(exist.getStatus())) {
+                resetScrapped(exist);
+            }
             return;
         }
         BaseSerial serial = new BaseSerial();
@@ -107,6 +115,26 @@ public class SerialService {
         } catch (DuplicateKeyException e) {
             log.debug("序列号 {}/{} 已被并发建档，忽略", materialId, serialNo);
         }
+    }
+
+    /**
+     * 已报废的号重新入库：状态回 ACTIVE、结论清 NONE、原因清空（M70）。
+     *
+     * <p>用 {@code LambdaUpdateWrapper} 而不是 {@code updateById}：要把 {@code status_reason} 真正清成 null
+     * （坑 16/61）。报废这件事本身留在处置单与 SERIAL_SCRAP 流水里，不靠档案字段记。</p>
+     */
+    private void resetScrapped(BaseSerial exist) {
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        serialMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BaseSerial>()
+                .eq(BaseSerial::getId, exist.getId())
+                .set(BaseSerial::getStatus, STATUS_ACTIVE)
+                .set(BaseSerial::getStatusReason, null)
+                .set(BaseSerial::getStatusChangedAt, now)
+                .set(BaseSerial::getInspectionStatus, INSPECTION_NONE)
+                .set(BaseSerial::getInspectionNote, null)
+                .set(BaseSerial::getInspectionAt, null)
+                .set(BaseSerial::getUpdatedTime, now));
+        log.info("序列号 {} 报废后再次入库，档案已重置为可用", exist.getSerialNo());
     }
 
     /** 手工建档（页面新增）：唯一键同物料 + 序列号 */
@@ -165,6 +193,11 @@ public class SerialService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "序列号状态只能是 ACTIVE 或 FROZEN");
         }
         BaseSerial exist = getById(id);
+        if (STATUS_SCRAPPED.equals(exist.getStatus())) {
+            // 报废是终态（M70）：档案页不许手改，否则「已报废」就成了可随意涂改的标签
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "序列号 " + exist.getSerialNo() + " 已报废，不能再改冻结状态；需复用请走采购/生产入库（入库会自动重置档案）");
+        }
         String why = reason == null ? null : reason.trim();
         if (STATUS_FROZEN.equals(status) && !StringUtils.hasText(why)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
@@ -244,6 +277,18 @@ public class SerialService {
      * 而不是各单据服务里各写一遍——出库有销售/委外/退货/调拨/手工/盘点六条路径，逐条写必漏。</p>
      */
     public void assertReleasable(Long materialId, String serialNo) {
+        assertReleasable(materialId, serialNo, false, "出库");
+    }
+
+    public void assertReleasable(Long materialId, String serialNo, boolean allowFrozen) {
+        assertReleasable(materialId, serialNo, allowFrozen, "出库");
+    }
+
+    /**
+     * @param allowFrozen 放行冻结件但不放行已报废水：只有序列号处置单的报废出库会传 true（M70 D13）
+     * @param action      用于报错文案分流（「出库」/「盘亏」），同一个守卫挂在不同动作上时用户才看得懂
+     */
+    public void assertReleasable(Long materialId, String serialNo, boolean allowFrozen, String action) {
         if (!isSerialManaged(materialId)) {
             return;
         }
@@ -253,11 +298,18 @@ public class SerialService {
             // （报 30001 库存不足），这里不抢语义，否则会改掉 M65 定下的错误码契约
             return;
         }
-        if (STATUS_FROZEN.equals(serial.getStatus())) {
+        if (STATUS_SCRAPPED.equals(serial.getStatus())) {
+            // 报废件一律拦（含处置单自己的重复审核）：一个号只报废一次
+            String reason = serial.getStatusReason() == null ? "未填" : serial.getStatusReason();
+            throw new BusinessException(ErrorCode.SERIAL_FROZEN,
+                    "序列号 " + serialNo + " 已报废（原因：" + reason + "），不能再" + action
+                            + ("出库".equals(action) ? "；确需复用请走采购/生产入库（入库会自动重置档案）" : "；盘亏已由处置单处理，不要再走盘点"));
+        }
+        if (!allowFrozen && STATUS_FROZEN.equals(serial.getStatus())) {
             throw new BusinessException(ErrorCode.SERIAL_FROZEN,
                     "序列号 " + serialNo + " 已冻结（原因：" + (serial.getStatusReason() == null ? "未填" : serial.getStatusReason())
                             + "，冻结于 " + (serial.getStatusChangedAt() == null ? "未知时间"
-                            : serial.getStatusChangedAt().toLocalDate()) + "），不能出库；"
+                            : serial.getStatusChangedAt().toLocalDate()) + "），不能" + action + "；"
                             + "确需动用请先在「序列号档案」解冻");
         }
     }
