@@ -40,14 +40,14 @@
 
 **D4 报废用专用流水类型 `SERIAL_SCRAP`，只由处置单产生。** `OTHER_OUT` 继续拦 `FROZEN` 件——否则「库存修正减」就成了绕过处置的后门。新类型要同批登记四处：`TransTypeScope.BOOKED_SQL` + `LABELS`、前端 `Stock.vue` / `Batch.vue` 的字典（坑 61）、`serialSourceOf`（返回 `MANUAL`，报废不建档）。因为是全新类型、历史无数据，**白名单与记账同批上线不存在「先补账」的顺序问题**（坑 47 的前提是有历史数据）。
 
-**D5 报废记账：借 6602 管理费用 / 贷 1405，不建 1901 待处理财产损溢。** 与盘亏同口径（复用 `StockAdjustVoucherPort`，`bizType=SERIAL_DISPOSAL`、`bizId=处置单 id`、`label="报废"`）。中小企业实务里报废损失进管理费用足够；两段式（1901 → 核销审批）的前提是系统有核销单和核销流程，本系统没有。**整单成本为 0 时不记凭证**（无成本价的件、期初未定价的件，坑 45 同款）：库存照减、档案照置 `SCRAPPED`，只是没有金额可记。
+**D5 报废记账：借 6602 管理费用 / 贷 1405，不建 1901 待处理财产损溢。** 与盘亏同口径（复用 `StockAdjustVoucherPort`，`bizType=INV_SERIAL_DISPOSAL`、`bizId=处置单 id`、`label="报废"`）。中小企业实务里报废损失进管理费用足够；两段式（1901 → 核销审批）的前提是系统有核销单和核销流程，本系统没有。**整单成本为 0 时不记凭证**（无成本价的件、期初未定价的件，坑 45 同款）：库存照减、档案照置 `SCRAPPED`，只是没有金额可记。
 
 **D6 序列号新增状态 `SCRAPPED`（终态）。** 审核时对档案的写入走**独立的 `LambdaUpdateWrapper`**，不复用 `changeStatus`——后者的原因校验、`ACTIVE/FROZEN` 白名单都是为「人在页面上点一下」设计的，机器调用（且要写 `SCRAPPED`）套进去只会互相打架；`updateById` 跳 null 也写不了「清空 `status_reason`」（坑 16/61）。影响三处：
 - `assertReleasable`：`SCRAPPED` 报 `30006`（复用码，文案「已报废（处置单 X），不能出库」——`30006` + `SERIAL_FROZEN` 常量的名字不完美，但新增一个 `30007` 只会让「不能出库」这族判断多一个分支，文档里点明）；
 - `changeStatus`：`SCRAPPED` 拒绝任何手工变更（「已报废的件不能再冻结/解冻」）；
 - `ensure`：**已报废的号再次入库 → 重置为 `ACTIVE` + `NONE`、清 `status_reason`**（新一次生命周期）。处置痕迹在单据里，不靠档案字段承载。
 
-**D7 处置单接审批（M30）。** 报废是资产减损动作，必须有人批。四处同批改（坑 55）：`ApprovalBizType.SERIAL_DISPOSAL` + `ALL`、`ApprovalSupport.AUDIT_PERMISSION` / `BIZ_TYPE_NAME`、`InventoryApprovalCallback.bizTypes()` + 两个 switch。未配规则时「审核即过账」，与盘点单一致。
+**D7 处置单接审批（M30）。** 报废是资产减损动作，必须有人批。四处同批改（坑 55）：`ApprovalBizType.INV_SERIAL_DISPOSAL` + `ALL`、`ApprovalSupport.AUDIT_PERMISSION` / `BIZ_TYPE_NAME`、`InventoryApprovalCallback.bizTypes()` + 两个 switch。未配规则时「审核即过账」，与盘点单一致。
 
 **审批金额（规则按金额分档要用）取「当前结存成本价 × 件数」估算**，提交时算一次、只喂给规则匹配，不落库；真正的记账金额以审核时逐件出库产生的 `cost_amount` 为准（两者可能因同月其他入库而不同）。`CONCEDE` 不动库存，估算金额恒为 0——规则页对让步接收只能配「无金额门槛」的流程，这是它本来的性质。
 
@@ -138,7 +138,7 @@ COMMENT ON COLUMN inv_serial_disposal_item.cost_amount IS '审核时回填：报
 | # | 用例 | 断言 |
 |---|------|------|
 | 1 | 报废：建单 → 审核 | 库存归零、流水 `SERIAL_SCRAP` 一条、档案 `status=SCRAPPED`、`status_reason` 含单号 |
-| 2 | 报废凭证 | 借 6602 / 贷 1405，金额 = 流水 `cost_amount`；`biz_type=SERIAL_DISPOSAL`、`biz_id=单 id` |
+| 2 | 报废凭证 | 借 6602 / 贷 1405，金额 = 流水 `cost_amount`；`biz_type=INV_SERIAL_DISPOSAL`、`biz_id=单 id` |
 | 3 | 报废后该号再出库 | `30006`，文案含「已报废」与处置单号 |
 | 4 | 报废后手工冻结/解冻 | `10001`「已报废的件不能再变更状态」 |
 | 5 | 让步接收：审核 | 库存不变、档案 `ACTIVE`、`inspection_status` 仍 `FAILED`、`status_reason` 含单号 |
@@ -176,8 +176,45 @@ COMMENT ON COLUMN inv_serial_disposal_item.cost_amount IS '审核时回填：报
 | 报表 | `TransTypeScope` 加 `SERIAL_SCRAP`（`BOOKED`），明细账/估值/自检三个出口自动认；不登记会让新流水被算成「未记账」（坑 40/82） |
 | 审批 | `ApprovalBizType.ALL` 加一项 → 规则页下拉自动出现；前端 `BIZ_ROUTES` 加 `/inventory/disposals`（待办箱跳转） |
 | 前端 | 新页面 `views/inventory/Disposal.vue`（`Serial.vue` 对 `SCRAPPED` 件隐藏「冻结/解冻」「判定」按钮）、`api/inventory.ts` 加 8 个函数、路由 + 手写侧栏菜单（坑 49）、`Stock.vue`/`Batch.vue` 字典加 `SERIAL_SCRAP`、`Serial.vue` 状态 tag 加 `SCRAPPED` |
-| 追溯 | 流水 `biz_type=SERIAL_DISPOSAL`、`biz_no=CZ…`；`Batch.vue` / `Serial.vue` 的追溯行若按 `bizType` 给中文名或跳转，要补这一项（坑 58：展示字段的出口清单含追溯） |
+| 追溯 | 流水 `biz_type=INV_SERIAL_DISPOSAL`、`biz_no=CZ…`；`Batch.vue` / `Serial.vue` 的追溯行若按 `bizType` 给中文名或跳转，要补这一项（坑 58：展示字段的出口清单含追溯） |
 | MES | 无改动。领料/发料走 `MES_OUT`，仍被 `30006` 拦——要动不合格件必须先处置 |
 | 开放平台 | 无改动（处置单不对外开放） |
 
-## 9. 交付记录（待填）
+## 9. 交付记录
+
+**交付结论（2026-12-24）**：M70 全链交付。`SerialDisposalTest` 17 例（设计 16 例 + 候选清单 1 例）一次全绿；必跑回归 7 类 **114 例全绿**；真机 8 场景 + 浏览器回归 **28 OK / 0 FAIL**。
+
+| 面 | 交付物 |
+|----|--------|
+| 迁移 | `V70__serial_disposal.sql`：`inv_serial_disposal` / `inv_serial_disposal_item`、`uk_inv_serial_disposal_doc_no`、3 个权限码（`inv:disposal` / `:edit` / `:audit`，`MAX(id)+ROW_NUMBER()` 动态取号 + ADMIN 幂等授权） |
+| 后端 | `InvSerialDisposal` / `InvSerialDisposalItem`、2 个 mapper、`SerialDisposalRequest` / `SerialDisposalResponse` / `SerialDisposalCandidate`、`SerialDisposalService`（建单/改单/删单/审核/驳回/候选/报废过账/让步放行/单号 `SD`+yyyyMMdd+3 位）、`SerialDisposalController`（8 接口） |
+| 守卫 | `InventoryService`：`TRANS_SERIAL_SCRAP` / `TRANS_PUR_RET`、`assertSerialOutbound` 三参重载（`allowFrozen = SERIAL_SCRAP || PUR_RET`）、盘亏文案改「盘亏」 |
+| 档案 | `SerialService`：`STATUS_SCRAPPED`、`resetScrapped`（入库遇报废件重置为 ACTIVE+NONE）、`changeStatus` 拒改报废件、`assertReleasable` 四参重载 |
+| 审批与报表 | `ApprovalBizType.INV_SERIAL_DISPOSAL` + `ALL`、`ApprovalSupport`（`inv:disposal:audit` / 「序列号处置单」）、`InventoryApprovalCallback`（第 4 类 + 两个 switch）、`TransTypeScope`（`SERIAL_SCRAP` 进 `BOOKED` + 中文名）、`SerialTraceService`（`SERIAL_SCRAP` → 「已报废」，不再与普通出库混同） |
+| 测试 | `SerialDisposalTest` 17 例（id 段 883xxx）；`SerialFreezeTest` 例 6 按 D2 新语义改写 |
+| 前端 | `views/inventory/Disposal.vue`（列表/建单/改单/审核/驳回/删除/详情 + 审批轨迹 + 不合格件候选抽屉）、`api/inventory.ts` 8 个函数、路由 + 手写侧栏菜单（坑 49）、`workflow.ts` 的 `BIZ_ROUTES`、`Serial.vue` 报废件 tag 与按钮隐藏、`inventoryTrans.ts` 加 `SERIAL_SCRAP` |
+| 回归 | `e2e/m70-serial-disposal.mjs` + 4 张截图 |
+
+**实测偏离（3 处，均已落地）**
+
+1. **`biz_type` 用 `INV_SERIAL_DISPOSAL` 而不是设计稿里的 `SERIAL_DISPOSAL`**：`ApprovalBizType` 里库存六类单据统一是 `INV_*` 前缀（`INV_CHECK` / `INV_TRANSFER` / `INV_STATUS` 等），改名与既有族保持一致，免得审批规则页出现两种前缀风格。本文档 §3 D5 / D7、§6、§8 的表述已同步更正。
+2. **`SerialFreezeTest.frozenBlocksPurchaseReturn` 按 D2 语义反向改写**：原用例断言「冻结件退货被 30006 拦」，M70 把 `PUR_RET` 加进放行清单后必然 RED。改成「退货放行、库存归零、档案仍 `FROZEN` 且 `inspection_status` 仍 `FAILED`」，DisplayName 改为「放行（M70 起退供应商=正规出口；改前是 30006）」。这条不是修 bug，是设计变更后同步契约。
+3. **故障排查两处口径**：首次 RED 是断言写错（拿单头 `reason` 去比检验说明，实际该比 `inspectionNote`）；查凭证时用了 `fin_voucher.amount`，真列名是 `total_debit` / `total_credit`（分录金额在 `fin_voucher_line.debit_amount` / `credit_amount`）。
+
+**真机 8 场景（`SN2026-M68-NEW` / `SN-M67-P001` / `SN-M67-P002`，yichen_erp 真库）**
+
+| # | 场景 | 结果 |
+|---|------|------|
+| 1 | 判 `SN2026-M68-NEW` 不合格 | `code=0`，档案 `FROZEN` + `inspection_status=FAILED`，原因前缀「检验不合格：」 |
+| 2 | 查候选（`warehouseId=1`） | 只出这一件，带物料编码/名称、所在仓「主仓库」、在库 1、检验说明 |
+| 3 | 建报废单 | `SD20261224-001` / DRAFT / `SCRAP` / 主仓库 / 1 件 |
+| 4 | 审核报废单 | APPROVED；`inv_stock` 该批次 → 0；档案 `SCRAPPED`、原因「报废：外观划伤不可修复（SD20261224-001）」；流水 `SERIAL_SCRAP` `-1` / `88`；凭证 `PZ20261224-106` 借 6602 `88` / 贷 1405 `88` |
+| 5 | 对已报废件再建单 | `10001 序列号 SN2026-M68-NEW 已报废` |
+| 6 | 让步接收单（MES成品仓 / `SN-M67-P001`）审核 | `SD20261224-002` APPROVED；库存**仍为 1**；档案 `ACTIVE` + `inspection_status=FAILED`、原因「让步接收：尺寸超差但可装配于非关键部位（SD20261224-002）」 |
+| 7 | 同一件建第二张单（在途占用） | `10001 序列号 SN-M67-P002 已在处置单 SD20261224-003 中，等那张单审完再处理`；候选清单隐藏该件；删掉草稿后候选恢复 |
+| 8 | 通用 `POST /base/serials/{id}/status` 改报废件 | `10001 已报废，不能再改冻结状态`（终态不可涂改） |
+
+**浏览器回归（`node e2e/m70-serial-disposal.mjs`，28 OK / 0 FAIL）**：侧栏「库存管理 → 序列号处置」入口可达；列表列齐（单号/方式/仓库/原因/状态/制单/审核）且两张真机单方式标签与状态正确；详情抽屉显示明细序列号、结存成本 ¥88.00 与报废原因；新建「让步接收」时候选抽屉明确「只列不合格、仍在库、未被占用」，只出现 `SN-M67-P001`/`SN-M67-P002`、不含已报废件；空原因保存被拦（提示「处置原因不能为空」）且弹窗不关；填原因后保存成功、列表出现草稿、删除有二次确认并生效；序列号档案里报废件显示「已报废」且「判定」「冻结/解冻」按钮均消失。
+
+**现场还原**：验收留下的业务痕迹按惯例保留——`SN2026-M68-NEW` 报废（库存 0、档案 SCRAPPED、凭证 `PZ20261224-106`）、`SN-M67-P001` 让步接收（ACTIVE + FAILED）；占位用的 `SN-M67-P002` 已解冻并把检验结论还原为 `NONE`、`status_reason` 清空，草稿单 `SD20261224-003` 已删除。
+
