@@ -30,6 +30,8 @@ public class SalesReturnCreateRequest {
     @Data
     public static class Item {
         private Long deliveryItemId;
+        /** 本次要退的序列号（M65）：逗号/换行分隔，仅 tracking=SERIAL 的物料使用，个数必须等于 quantity */
+        private String serialNos;
         private BigDecimal quantity;
         private String remark;
     }

@@ -226,6 +226,8 @@ export interface ReturnableLine {
   returnedQty: number
   returnableQty: number
   price: number
+  /** 序列号清单（M65，仅前端草稿态）：退几件就填几个号，保存时随 items 提交 */
+  serialNos?: string
 }
 
 export function listReturns(params: {
@@ -246,7 +248,8 @@ export function listReturnableLines(supplierId: number, keyword?: string) {
 
 export function createReturn(data: {
   supplierId: number; warehouseId: number; returnDate?: string; returnReason?: string
-  remark?: string; items: { receiveItemId: number; quantity: number; remark?: string }[]
+  remark?: string
+  items: { receiveItemId: number; quantity: number; remark?: string; serialNos?: string }[]
 }) {
   return request.post('/v1/purchase/returns', data)
 }

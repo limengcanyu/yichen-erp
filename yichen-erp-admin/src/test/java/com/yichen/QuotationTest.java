@@ -221,7 +221,10 @@ class QuotationTest extends PostgresIntegrationTest {
 
         SalesQuotation loaded = quotationService.detail(q.getId()).getQuotation();
         assertTrue(loaded.getExpired(), "展示层要标已过期");
-        assertEquals(12, loaded.getExpiredDays(), "12-10 到今天 12-22 = 12 天");
+        long expectExpiredDays = java.time.temporal.ChronoUnit.DAYS
+                .between(java.time.LocalDate.of(2026, 12, 10), java.time.LocalDate.now());
+        assertEquals((int) expectExpiredDays, loaded.getExpiredDays(),
+                "12-10 到今天 = " + expectExpiredDays + " 天（不能写死，坑 107）");
 
         BusinessException e = assertThrows(BusinessException.class, () -> quotationService.submit(q.getId()));
         assertEquals(ErrorCode.INVALID_DOC_STATUS.getCode(), e.getCode());

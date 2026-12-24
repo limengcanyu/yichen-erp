@@ -29,6 +29,8 @@ public class SalesReturnItem extends BaseEntity {
     private Long materialId;
     /** 出库行批次；跨批拼接串时审核按原出库流水摊分 */
     private String batchNo;
+    /** 序列号清单（M65）：逗号/换行分隔，仅 tracking=SERIAL 的物料使用；数量必须等于个数 */
+    private String serialNos;
     private BigDecimal quantity;
     /** 原出库售价，服务端强制取 */
     private BigDecimal price;

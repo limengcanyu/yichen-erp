@@ -62,7 +62,7 @@ class ChartOfAccountsTest extends PostgresIntegrationTest {
     // ------------------------------------------------------------ 1 种子完整性
 
     @Test
-    @DisplayName("V60 后科目表 48 个：资产 17 / 负债 9 / 权益 5 / 收入 5 / 支出 12")
+    @DisplayName("V65 后科目表 49 个：资产 18 / 负债 9 / 权益 5 / 收入 5 / 支出 12")
     void seedAccountsComplete() {
         List<FinAccount> all = accountMapper.selectList(null).stream()
                 .filter(a -> !TEST_ONLY_CODES.contains(a.getCode()))
@@ -71,8 +71,9 @@ class ChartOfAccountsTest extends PostgresIntegrationTest {
         Map<String, Long> byCategory = all.stream()
                 .collect(Collectors.groupingBy(FinAccount::getCategory, Collectors.counting()));
 
-        assertEquals(48, all.size(), "总数变了要同步设计文档 §4 与 AGENTS.md 的科目清单");
-        assertEquals(17L, byCategory.getOrDefault("ASSET", 0L));
+        assertEquals(49, all.size(), "总数变了要同步设计文档 §4 与 AGENTS.md 的科目清单；实际科目="
+                + all.stream().map(FinAccount::getCode).sorted().collect(Collectors.joining(",")));
+        assertEquals(18L, byCategory.getOrDefault("ASSET", 0L), "V65 委外多了 1408 委外加工物资");
         assertEquals(9L, byCategory.getOrDefault("LIABILITY", 0L));
         assertEquals(5L, byCategory.getOrDefault("EQUITY", 0L));
         assertEquals(5L, byCategory.getOrDefault("INCOME", 0L));

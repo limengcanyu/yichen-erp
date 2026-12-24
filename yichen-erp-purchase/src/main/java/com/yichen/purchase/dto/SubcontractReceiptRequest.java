@@ -19,5 +19,7 @@ public class SubcontractReceiptRequest {
         private Long itemId;
         private BigDecimal quantity;
         private String batchNo;
+        /** 序列号清单（M65）：成品按序列号管理时必填，个数必须等于 quantity */
+        private String serialNos;
     }
 }

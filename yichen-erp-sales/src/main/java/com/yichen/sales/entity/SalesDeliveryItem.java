@@ -19,6 +19,8 @@ public class SalesDeliveryItem extends BaseEntity {
     private Long materialId;
     /** 出库批次（M16-B）：空 = FIFO 自动分配 */
     private String batchNo;
+    /** 序列号清单（M65）：逗号/换行分隔，仅 tracking=SERIAL 的物料使用；数量必须等于个数 */
+    private String serialNos;
     private BigDecimal quantity;
     private BigDecimal price;
     private BigDecimal amount;

@@ -19,5 +19,7 @@ public class SubcontractIssueRequest {
         private Long componentId;
         private BigDecimal quantity;
         private String batchNo;
+        /** 序列号清单（M65）：组件按序列号管理时必填，个数必须等于 quantity */
+        private String serialNos;
     }
 }

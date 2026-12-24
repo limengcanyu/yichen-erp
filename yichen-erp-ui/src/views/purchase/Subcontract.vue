@@ -364,9 +364,11 @@
             <el-input-number v-model="row.quantity" :min="0" :max="Number(row.available)" :precision="4" :controls="false" style="width: 100%" />
           </template>
         </el-table-column>
-        <el-table-column label="批次（选填）" width="160">
+        <el-table-column label="批次 / 序列号" width="170">
           <template #default="{ row }">
-            <el-input v-model="row.batchNo" placeholder="留空按先进先出" />
+            <el-input v-model="row.batchNo" size="small" placeholder="留空按先进先出" />
+            <!-- 委外发料按件发（序列号物料必须逐号）；收货同理按件回厂 -->
+            <SerialNosEditor v-model="row.serialNos" :quantity="row.quantity" />
           </template>
         </el-table-column>
       </el-table>
@@ -388,6 +390,7 @@ import { useUserStore } from '@/store/user'
 import { materialApi, supplierApi, type BaseData } from '@/api/base'
 import { warehouseApi } from '@/api/inventory'
 import ApprovalTrace from '@/components/ApprovalTrace.vue'
+import SerialNosEditor from '@/components/SerialNosEditor.vue'
 import { isBusy, rowLocked } from '@/utils/actionLock'
 import {
   listSubcontracts, getSubcontract, createSubcontract, updateSubcontract, deleteSubcontract,
@@ -645,7 +648,7 @@ async function doClose() {
 const opVisible = ref(false)
 const opMode = ref<'ISSUE' | 'RECEIPT' | 'RETURN'>('ISSUE')
 const opSaving = ref(false)
-const opLines = ref<{ keyId: number; label: string; available: number; quantity: number; batchNo?: string }[]>([])
+const opLines = ref<{ keyId: number; label: string; available: number; quantity: number; batchNo?: string; serialNos?: string }[]>([])
 
 function openIssue() {
   opMode.value = 'ISSUE'
@@ -692,15 +695,15 @@ async function submitOp() {
     let data: any
     if (opMode.value === 'ISSUE') {
       data = await issueComponents(detail.value.id!, {
-        lines: lines.map(l => ({ componentId: l.keyId, quantity: l.quantity, batchNo: l.batchNo || undefined }))
+        lines: lines.map(l => ({ componentId: l.keyId, quantity: l.quantity, batchNo: l.batchNo || undefined, serialNos: l.serialNos || undefined }))
       })
     } else if (opMode.value === 'RECEIPT') {
       data = await receiveProducts(detail.value.id!, {
-        lines: lines.map(l => ({ itemId: l.keyId, quantity: l.quantity, batchNo: l.batchNo || undefined }))
+        lines: lines.map(l => ({ itemId: l.keyId, quantity: l.quantity, batchNo: l.batchNo || undefined, serialNos: l.serialNos || undefined }))
       })
     } else {
       data = await returnComponents(detail.value.id!, {
-        lines: lines.map(l => ({ componentId: l.keyId, quantity: l.quantity, batchNo: l.batchNo || undefined }))
+        lines: lines.map(l => ({ componentId: l.keyId, quantity: l.quantity, batchNo: l.batchNo || undefined, serialNos: l.serialNos || undefined }))
       })
     }
     detail.value = data

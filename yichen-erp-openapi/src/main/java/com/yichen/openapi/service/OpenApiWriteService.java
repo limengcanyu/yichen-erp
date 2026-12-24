@@ -123,11 +123,12 @@ public class OpenApiWriteService {
             QualityTag qualityTag = new QualityTag(req.getQualityStatus(), req.getInspectionNo());
             // M16-C：批次属性一并落档案（生产/失效日期、供应商批号），FEFO 与过期守卫才有数据
             // 质量标签重载只有 plain batchNo，这里先直接走带 BatchInfo 的重载再补质量列
-            balance = inventoryService.increase(req.getMaterialId(), req.getWarehouseId(),
+            inventoryService.increaseForLine(req.getMaterialId(), req.getWarehouseId(),
                     new com.yichen.inventory.dto.BatchInfo(req.getBatchNo(), req.getSupplierBatchNo(),
                             req.getProductionDate(), req.getExpiryDate(), req.getShelfLifeDays()),
-                    req.getQuantity(), price, "MES_IN", "MES_WORK_ORDER", record.getId(), sourceNo,
-                    qualityTag, null);
+                    req.getSerialNos(), req.getQuantity(), price, "MES_IN", "MES_WORK_ORDER",
+                    record.getId(), sourceNo, qualityTag, null);
+            balance = inventoryService.totalStock(req.getMaterialId(), req.getWarehouseId());
             unitCost = price;
             costAmount = price.multiply(req.getQuantity());
             if (costRemark != null) {
@@ -141,8 +142,8 @@ public class OpenApiWriteService {
             }
         } else {
             // M16-B：未传批次时跨批 FIFO 分配（MES 领料单没有批次概念，靠这里兜底）
-            com.yichen.inventory.dto.IssueResult issue = inventoryService.issue(req.getMaterialId(),
-                    req.getWarehouseId(), req.getBatchNo(), req.getQuantity(),
+            com.yichen.inventory.dto.IssueResult issue = inventoryService.issueForLine(req.getMaterialId(),
+                    req.getWarehouseId(), req.getBatchNo(), req.getSerialNos(), req.getQuantity(),
                     "MES_OUT", "MES_ISSUE", record.getId(), sourceNo, req.getStrategy());
             // 「变动后结存」按该物料在该仓的总量算（跨批出库时最后一批的余量没有业务含义）
             balance = inventoryService.totalStock(req.getMaterialId(), req.getWarehouseId());

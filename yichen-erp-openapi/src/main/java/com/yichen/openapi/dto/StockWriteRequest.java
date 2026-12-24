@@ -27,6 +27,8 @@ public class StockWriteRequest {
     private LocalDate expiryDate;
     /** 保质期天数（M17，入库可选）：不传则取物料主数据；与生产日期一起推算失效日期 */
     private Integer shelfLifeDays;
+    /** 序列号清单（M65，可选）：逗号/换行分隔，仅 tracking=SERIAL 的物料使用，个数必须等于 quantity */
+    private String serialNos;
     /** 出库分配策略（M16-C，出库可选）：FIFO（默认）/ FEFO 先到期先出 */
     private String strategy;
     /** 数量（正数） */

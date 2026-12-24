@@ -7,6 +7,7 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.Result;
 import com.yichen.common.spi.StockAdjustVoucherPort;
+import com.yichen.common.util.SerialNos;
 import com.yichen.inventory.dto.SafetyQtyRequest;
 import com.yichen.inventory.dto.StockAdjustRequest;
 import com.yichen.inventory.dto.StockOpeningRequest;
@@ -26,6 +27,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.List;
 
 /**
  * 库存台账与流水
@@ -144,34 +146,55 @@ public class InventoryController {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "物料/仓库/数量不能为空");
         }
         BigDecimal qty = req.getQuantity();
-        InvTransaction flow;
-        boolean increase;
-        if ("IN".equalsIgnoreCase(req.getDirection())) {
-            flow = inventoryService.increaseTx(req.getMaterialId(), req.getWarehouseId(), qty, req.getPrice(),
-                    "OTHER_IN", "MANUAL_ADJUST", null, null);
-            increase = true;
-        } else if ("OUT".equalsIgnoreCase(req.getDirection())) {
-            flow = inventoryService.decreaseTx(req.getMaterialId(), req.getWarehouseId(), qty,
-                    "OTHER_OUT", "MANUAL_ADJUST", null, null);
-            increase = false;
-        } else {
+        boolean in = "IN".equalsIgnoreCase(req.getDirection());
+        if (!in && !"OUT".equalsIgnoreCase(req.getDirection())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "调整方向只能是 IN 或 OUT");
         }
-        postManualAdjustVoucher(flow, increase);
+        // 序列号物料（M65）：逐件一行流水（一件一桶），金额汇总后记一张凭证，幂等键取首条流水
+        List<String> serialNos = SerialNos.parse(req.getSerialNos());
+        if (!serialNos.isEmpty()) {
+            if (qty.compareTo(BigDecimal.valueOf(serialNos.size())) != 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "数量 " + qty.stripTrailingZeros().toPlainString() + " 与序列号个数 "
+                                + serialNos.size() + " 不一致");
+            }
+            InvTransaction first = null;
+            BigDecimal totalCost = BigDecimal.ZERO;
+            for (String serialNo : serialNos) {
+                InvTransaction one = in
+                        ? inventoryService.increaseTx(req.getMaterialId(), req.getWarehouseId(), serialNo,
+                                BigDecimal.ONE, req.getPrice(), "OTHER_IN", "MANUAL_ADJUST", null, null)
+                        : inventoryService.decreaseTx(req.getMaterialId(), req.getWarehouseId(), serialNo,
+                                BigDecimal.ONE, "OTHER_OUT", "MANUAL_ADJUST", null, null);
+                if (first == null) {
+                    first = one;
+                }
+                totalCost = totalCost.add(one.getCostAmount() == null ? BigDecimal.ZERO : one.getCostAmount());
+            }
+            postManualAdjustVoucher(first, totalCost, in);
+            return Result.ok();
+        }
+        // 非序列号物料保持既有口径：入库落 DEFAULT 桶，出库按 FIFO 跨批分配（不因 M65 改变行为）
+        InvTransaction flow = in
+                ? inventoryService.increaseTx(req.getMaterialId(), req.getWarehouseId(), qty,
+                        req.getPrice(), "OTHER_IN", "MANUAL_ADJUST", null, null)
+                : inventoryService.decreaseTx(req.getMaterialId(), req.getWarehouseId(), qty,
+                        "OTHER_OUT", "MANUAL_ADJUST", null, null);
+        postManualAdjustVoucher(flow, flow.getCostAmount(), in);
         return Result.ok();
     }
 
     /** 手工修正记账：金额取流水 cost_amount（正数），方向只由 increase 决定（M42 C7） */
-    private void postManualAdjustVoucher(InvTransaction flow, boolean increase) {
+    private void postManualAdjustVoucher(InvTransaction flow, BigDecimal amount, boolean increase) {
         if (flow == null) {
             return;
         }
-        BigDecimal amount = flow.getCostAmount() == null ? BigDecimal.ZERO : flow.getCostAmount();
-        if (amount.signum() == 0) {
+        final BigDecimal total = amount == null ? BigDecimal.ZERO : amount;
+        if (total.signum() == 0) {
             return;
         }
         adjustVoucherPort.ifAvailable(port -> port.postAdjust(new StockAdjustVoucherPort.StockAdjustVoucher(
                 "MANUAL_ADJUST", flow.getId(), null, LocalDate.now(),
-                amount.abs(), increase, increase ? "库存修正增" : "库存修正减")));
+                total.abs(), increase, increase ? "库存修正增" : "库存修正减")));
     }
 }

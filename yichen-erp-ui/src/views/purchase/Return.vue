@@ -120,7 +120,13 @@
         <el-table-column label="物料" min-width="180">
           <template #default="{ row }">{{ row.materialCode }} - {{ row.materialName }}</template>
         </el-table-column>
-        <el-table-column prop="batchNo" label="批次" width="110" show-overflow-tooltip />
+        <el-table-column label="批次 / 序列号" width="165">
+          <template #default="{ row }">
+            <div class="cell-sub">{{ row.batchNo || '默认批' }}</div>
+            <!-- 退几件就填几个号；留空则按原桶整件退回（序列号物料后端仍要求逐号） -->
+            <SerialNosEditor v-model="row.serialNos" :quantity="row.quantity" />
+          </template>
+        </el-table-column>
         <el-table-column label="已入库" width="90" align="right">
           <template #default="{ row }">{{ $qty(row.receivedQty) }}</template>
         </el-table-column>
@@ -223,6 +229,7 @@ import {
 } from '@/api/purchase'
 import { isBusy, rowLocked } from '@/utils/actionLock'
 import ApprovalTrace from '@/components/ApprovalTrace.vue'
+import SerialNosEditor from '@/components/SerialNosEditor.vue'
 
 /** 退货原因：与后端 PurchaseReturnService.REASONS 一致（不在范围内的值后端会拒） */
 const REASON_LABEL: Record<string, string> = {
@@ -349,7 +356,11 @@ async function save() {
       returnDate: form.value.returnDate,
       returnReason: form.value.returnReason,
       remark: form.value.remark,
-      items: picked.map(it => ({ receiveItemId: it.receiveItemId, quantity: it.quantity! }))
+      items: picked.map(it => ({
+        receiveItemId: it.receiveItemId,
+        quantity: it.quantity!,
+        serialNos: it.serialNos || undefined
+      }))
     })
     ElMessage.success('退货单已保存')
     formVisible.value = false
@@ -402,6 +413,14 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.cell-sub {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin-bottom: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .danger-text {
   color: var(--el-color-danger);
 }

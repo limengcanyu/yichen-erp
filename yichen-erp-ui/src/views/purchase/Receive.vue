@@ -118,9 +118,11 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="批次" width="150">
+        <!-- 批次与序列号同格：一行可能 100 台整机，序列号单独占一列会把别的列挤没（坑 59） -->
+        <el-table-column label="批次 / 序列号" width="170">
           <template #default="{ row }">
-            <el-input v-model="row.batchNo" placeholder="不填则入默认批" maxlength="64" clearable />
+            <el-input v-model="row.batchNo" size="small" placeholder="批次（不填入默认批）" maxlength="64" clearable />
+            <SerialNosEditor v-model="row.serialNos" :quantity="row.quantity" />
           </template>
         </el-table-column>
         <!-- 批次属性（M16-C）：填了才会进批次档案，FEFO 与过期守卫才有数据可用 -->
@@ -189,7 +191,7 @@
         <el-table-column label="金额" width="100" align="right">
           <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
         </el-table-column>
-        <el-table-column prop="batchNo" label="批次" width="120" />
+        <el-table-column prop="batchNo" label="批次 / 序列号" width="180" />
         <el-table-column prop="expiryDate" label="失效日期" width="105" />
       </el-table>
 
@@ -204,6 +206,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRouter } from 'vue-router'
 import { useUserStore } from '@/store/user'
 import { materialApi, supplierApi, type BaseData } from '@/api/base'
+import SerialNosEditor from '@/components/SerialNosEditor.vue'
 import { warehouseApi } from '@/api/inventory'
 import {
   listOrders, getOrder, listReceives, getReceive, createReceive, approveReceive, deleteReceive,
@@ -217,6 +220,8 @@ interface DraftItem {
   orderItemId?: number; materialId?: number; orderQty: number; receivedQty?: number; quantity?: number
   /** 批次号（M16，可空）：空 = 落 DEFAULT 桶，与历史行为一致 */
   batchNo?: string
+  /** 序列号清单（M65）：物料 tracking=SERIAL 时必填，个数必须等于本次入库数量 */
+  serialNos?: string
   /** 批次属性（M16-C）：随入库一起落到批次档案 */
   supplierBatchNo?: string
   productionDate?: string

@@ -137,6 +137,29 @@
         <el-icon><Plus /></el-icon>
         添加物料
       </button>
+      <el-button type="primary" plain size="small" style="margin-left: 8px" @click="openSerialBatch">
+        批量加序列号
+      </el-button>
+
+      <!-- 序列号物料盘点必须逐件一行（一行一个号），粘贴一列号 → 展开成 N 行 -->
+      <el-dialog v-model="serialBatchVisible" title="批量加序列号" width="520px" append-to-body>
+        <el-form label-width="80px">
+          <el-form-item label="物料">
+            <el-select v-model="serialBatch.materialId" filterable placeholder="选序列号管理的物料" style="width: 100%">
+              <el-option v-for="m in serialMaterials" :key="m.id" :label="`${m.code} - ${m.name}`" :value="m.id!" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="序列号">
+            <el-input v-model="serialBatch.text" type="textarea" :rows="10"
+                      placeholder="每行一个，或用逗号/分号分隔" />
+          </el-form-item>
+        </el-form>
+        <p class="serial-tip">将展开 <b>{{ serialBatchCount }}</b> 行，每行实盘数量默认 1（可逐行改）。</p>
+        <template #footer>
+          <el-button @click="serialBatchVisible = false">取消</el-button>
+          <el-button type="primary" @click="applySerialBatch">展开为明细行</el-button>
+        </template>
+      </el-dialog>
 
       <el-form label-width="90px" style="margin-top: 8px">
         <el-form-item label="备注">
@@ -298,6 +321,38 @@ function onBatchChange(row: DraftItem) {
   }
 }
 function addRow() { form.value.items.push({}) }
+
+const serialBatchVisible = ref(false)
+const serialBatch = ref<{ materialId?: number; text: string }>({ materialId: undefined, text: '' })
+const serialMaterials = computed(() => materials.value.filter(m => (m as any).tracking === 'SERIAL'))
+const serialBatchCount = computed(() =>
+  serialBatch.value.text.split(/[\s,;，；、]+/).map(t => t.trim()).filter(Boolean).length)
+
+function openSerialBatch() {
+  serialBatch.value = { materialId: undefined, text: '' }
+  serialBatchVisible.value = true
+}
+
+function applySerialBatch() {
+  const nos = serialBatch.value.text.split(/[\s,;，；、]+/).map(t => t.trim()).filter(Boolean)
+  if (!serialBatch.value.materialId) {
+    ElMessage.warning('请选择物料')
+    return
+  }
+  if (nos.length === 0) {
+    ElMessage.warning('请粘贴至少一个序列号')
+    return
+  }
+  const exists = new Set(form.value.items.filter(i => i.materialId === serialBatch.value.materialId).map(i => i.batchNo))
+  let skipped = 0
+  for (const no of nos) {
+    if (exists.has(no)) { skipped++; continue }
+    exists.add(no)
+    form.value.items.push({ materialId: serialBatch.value.materialId, batchNo: no, realQty: 1 })
+  }
+  serialBatchVisible.value = false
+  ElMessage.success(skipped ? `已展开 ${nos.length - skipped} 行，跳过 ${skipped} 个重复号` : `已展开 ${nos.length} 行`)
+}
 
 function openCreate() {
   form.value = { warehouseId: warehouses.value[0]?.id, checkDate: undefined, remark: '', items: [{}] }

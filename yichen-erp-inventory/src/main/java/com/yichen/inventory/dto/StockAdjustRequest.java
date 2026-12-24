@@ -15,5 +15,7 @@ public class StockAdjustRequest {
     private String direction;
     private BigDecimal quantity;
     private BigDecimal price;
+    /** 序列号清单（M65，可选）：逗号/换行分隔，个数必须等于 quantity */
+    private String serialNos;
     private String remark;
 }

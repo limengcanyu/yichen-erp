@@ -38,4 +38,12 @@ public class BaseMaterial extends BaseEntity {
      * 所以不存在「未知」语义（0 = 不设安全库存）。
      */
     private BigDecimal safetyStock;
+
+    /**
+     * 追踪方式（M65，对标 SAP MARC-XCHPF / MARC-SERNP，Odoo product.template.tracking）：
+     * {@code NONE} 不追踪（落 DEFAULT 桶）/ {@code LOT} 按批次（base_batch）/ {@code SERIAL} 按序列号（单件）。
+     *
+     * <p>只约束新建单据，不改历史库存：把一个已有批次库存的物料改成 SERIAL 需要人工把批次拆成件。
+     */
+    private String tracking;
 }

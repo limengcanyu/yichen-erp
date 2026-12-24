@@ -264,7 +264,9 @@ public class PurchaseReturnService {
             item.setReceiveId(src.getReceiveId());
             item.setOrderItemId(src.getOrderItemId());
             item.setMaterialId(src.getMaterialId());
+            // 序列号物料：行 batch_no 是一个序列号串，退货必须指明具体哪几件
             item.setBatchNo(src.getBatchNo());
+            item.setSerialNos(reqItem.getSerialNos());
             item.setQuantity(reqItem.getQuantity());
             // 原入库单价：服务端强制取，前端传什么都不看（设计 §5-Q5）
             item.setPrice(nz(src.getPrice()));
@@ -367,8 +369,9 @@ public class PurchaseReturnService {
         BigDecimal totalAmount = BigDecimal.ZERO;
         Map<Long, BigDecimal> amountByReceive = new LinkedHashMap<>();
         for (PurchaseReturnItem item : items) {
-            inventoryService.decreaseAtCost(item.getMaterialId(), ret.getWarehouseId(), item.getBatchNo(),
-                    item.getQuantity(), nz(item.getPrice()), "PUR_RET", "PURCHASE_RETURN", ret.getId(), ret.getDocNo());
+            inventoryService.decreaseAtCostForLine(item.getMaterialId(), ret.getWarehouseId(), item.getBatchNo(),
+                    item.getSerialNos(), item.getQuantity(), nz(item.getPrice()),
+                    "PUR_RET", "PURCHASE_RETURN", ret.getId(), ret.getDocNo());
 
             BigDecimal qty = item.getQuantity().setScale(4, RoundingMode.HALF_UP);
             // 只增字段，用数据库侧累加，避免读改写丢失并发更新（坑 16 的反面：这里的 null 语义是 0）

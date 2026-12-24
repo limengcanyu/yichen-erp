@@ -205,6 +205,8 @@ private static final List<RowDef> ROWS = List.of(
 
 **合计：26 + 22 = 48 个科目。**
 
+> 后续补注（2026-12-24）：V65 委外加工又加了 `1408 委外加工物资`（ASSET），当前种子是 **49 个 / 资产 18**。`ChartOfAccountsTest.seedAccountsComplete` 已同步；再加科目时这个用例与 AGENTS.md 的清单要一起改。
+
 ---
 
 ## 5. 资产负债表行映射（`ROWS` 重写）

@@ -2,9 +2,13 @@ package com.yichen.inventory.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yichen.base.entity.BaseBatch;
+import com.yichen.base.entity.BaseMaterial;
+import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.service.BatchService;
+import com.yichen.base.service.SerialService;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.util.SerialNos;
 import com.yichen.inventory.dto.BatchInfo;
 import com.yichen.inventory.dto.CostAdjustResult;
 import com.yichen.inventory.dto.IssueResult;
@@ -61,6 +65,8 @@ public class InventoryService {
     private final InvTransactionMapper transactionMapper;
     private final StockDailyService stockDailyService;
     private final BatchService batchService;
+    private final SerialService serialService;
+    private final BaseMaterialMapper baseMaterialMapper;
 
     /**
      * 某业务单据（出库方向）实际动到的批次与成本（M44 销售退货用）。
@@ -135,7 +141,9 @@ public class InventoryService {
     public BigDecimal increase(Long materialId, Long warehouseId, BatchInfo batch, BigDecimal quantity, BigDecimal price,
                                String transType, String bizType, Long bizId, String bizNo,
                                QualityTag qualityTag, String stockStatus) {
-        if (batch != null && batch.getBatchNo() != null && !batch.getBatchNo().isBlank()) {
+        // 序列号物料不建批次档案：序列号是「一件一桶」，不是一批（M65）
+        if (batch != null && batch.getBatchNo() != null && !batch.getBatchNo().isBlank()
+                && !serialService.isSerialManaged(materialId)) {
             batchService.ensureBatch(materialId, batch.getBatchNo(), batch.getSupplierBatchNo(),
                     batch.getProductionDate(), batch.getExpiryDate(), batch.getShelfLifeDays(),
                     sourceTypeOf(transType), bizNo);
@@ -177,6 +185,7 @@ public class InventoryService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "入库数量必须大于 0");
         }
         String batch = normalizeBatch(batchNo);
+        assertSerialInbound(materialId, batch, quantity);
         String status = normalizeStatus(stockStatus != null ? stockStatus : statusOfQuality(qualityTag));
         BigDecimal costAmount = quantity.multiply(price == null ? BigDecimal.ZERO : price);
         InvStock stock = getOrCreateStock(materialId, warehouseId, batch);
@@ -197,6 +206,10 @@ public class InventoryService {
         InvTransaction flow = writeTransaction(materialId, warehouseId, batch, transType, bizType, bizId, bizNo,
                 quantity, costAmount, statusQty(stock, status), qualityTag, status);
         stockDailyService.capture(LocalDate.now(), materialId);
+        // 序列号物料：首次出现即建档（与批次 ensureBatch 同范式，D6）
+        if (serialService.isSerialManaged(materialId)) {
+            serialService.ensure(materialId, batch, serialSourceOf(transType), bizNo);
+        }
         return new IncreaseOutcome(stock.getQuantity(), flow);
     }
 
@@ -257,6 +270,7 @@ public class InventoryService {
         }
         BigDecimal unit = unitCost == null ? BigDecimal.ZERO : unitCost;
         String batch = normalizeBatch(batchNo);
+        assertSerialOutbound(materialId, batch);
         InvStock stock = getStock(materialId, warehouseId, batch);
         BigDecimal qty = stock == null ? BigDecimal.ZERO : nz(stock.getQuantity());
         BigDecimal available = qty.subtract(stock == null ? BigDecimal.ZERO : nz(stock.getLockedQty()));
@@ -289,6 +303,7 @@ public class InventoryService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "出库数量必须大于 0");
         }
         String batch = normalizeBatch(batchNo);
+        assertSerialOutbound(materialId, batch);
         InvStock stock = getStock(materialId, warehouseId, batch);
         BigDecimal qty = stock == null ? BigDecimal.ZERO : nz(stock.getQuantity());
         BigDecimal locked = stock == null ? BigDecimal.ZERO : nz(stock.getLockedQty());
@@ -336,6 +351,8 @@ public class InventoryService {
         if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "出库数量必须大于 0");
         }
+        assertSerialOutbound(materialId, batchNo == null || batchNo.isBlank()
+                ? BATCH_DEFAULT : normalizeBatch(batchNo));
         IssueResult result = new IssueResult();
         if (batchNo != null && !batchNo.isBlank()) {
             // 指定批次：单批扣减，不足直接报 30001（文案带该批余量）
@@ -656,6 +673,166 @@ public class InventoryService {
      * 只对指定批次生效——自动分配时过期批次会被 FEFO/FIFO 排到最后，
      * 若最终仍要动用它，说明可用量本就不够，报 30001 比报「批次过期」更接近事实。
      */
+    // ---------------------------------------------------------------- 序列号（M65）
+
+    /**
+     * 按「单据行」入库：序列号物料把行内 serial_nos 展开成 N 次「1 件」的入库，其余物料走原路径。
+     *
+     * @param serialNosRaw 逗号/换行分隔的序列号清单（只有 tracking=SERIAL 的物料会用到）
+     * @return 实际入库的桶（序列号物料是该行序列号的逗号串，其余是批次号），调用方写回单据行
+     */
+    @Transactional
+    public String increaseForLine(Long materialId, Long warehouseId, String batchNo, String serialNosRaw,
+                                  BigDecimal quantity, BigDecimal price, String transType, String bizType,
+                                  Long bizId, String bizNo, QualityTag qualityTag, String stockStatus) {
+        return increaseForLine(materialId, warehouseId, batchNo == null ? null : BatchInfo.of(batchNo), serialNosRaw,
+                quantity, price, transType, bizType, bizId, bizNo, qualityTag, stockStatus);
+    }
+
+    /** 按「单据行」入库（带批次属性）：序列号物料忽略批次属性（序列号不是批次，效期不落档案） */
+    @Transactional
+    public String increaseForLine(Long materialId, Long warehouseId, BatchInfo batch, String serialNosRaw,
+                                  BigDecimal quantity, BigDecimal price, String transType, String bizType,
+                                  Long bizId, String bizNo, QualityTag qualityTag, String stockStatus) {
+        if (!serialService.isSerialManaged(materialId)) {
+            increase(materialId, warehouseId, batch, quantity, price, transType, bizType, bizId, bizNo,
+                    qualityTag, stockStatus);
+            return normalizeBatch(batch == null ? null : batch.getBatchNo());
+        }
+        List<String> serialNos = requireSerialNos(materialId, serialNosRaw, quantity);
+        for (String serialNo : serialNos) {
+            increase(materialId, warehouseId, serialNo, BigDecimal.ONE, price, transType, bizType, bizId, bizNo,
+                    qualityTag, stockStatus);
+        }
+        return SerialNos.join(serialNos);
+    }
+
+    /**
+     * 按「单据行」出库：序列号物料逐件扣减并合并成本；其余物料走原路径（未指定批次时跨批分配）。
+     * 调用方把 {@link IssueResult#batchNos()} 写回单据行的 batch_no（与跨批出库的既有语义一致）。
+     */
+    @Transactional
+    public IssueResult issueForLine(Long materialId, Long warehouseId, String batchNo, String serialNosRaw,
+                                    BigDecimal quantity, String transType, String bizType, Long bizId, String bizNo) {
+        return issueForLine(materialId, warehouseId, batchNo, serialNosRaw, quantity,
+                transType, bizType, bizId, bizNo, null);
+    }
+
+    /** 按「单据行」出库（带分配策略）：序列号物料每件就是一个桶，策略对它没有意义，忽略即可 */
+    @Transactional
+    public IssueResult issueForLine(Long materialId, Long warehouseId, String batchNo, String serialNosRaw,
+                                    BigDecimal quantity, String transType, String bizType, Long bizId, String bizNo,
+                                    String strategy) {
+        if (!serialService.isSerialManaged(materialId)) {
+            return issue(materialId, warehouseId, batchNo, quantity, transType, bizType, bizId, bizNo, strategy);
+        }
+        List<String> serialNos = requireSerialNos(materialId, serialNosRaw, quantity);
+        IssueResult merged = new IssueResult();
+        for (String serialNo : serialNos) {
+            IssueResult one = issue(materialId, warehouseId, serialNo, BigDecimal.ONE,
+                    transType, bizType, bizId, bizNo);
+            merged.getAllocations().addAll(one.getAllocations());
+            merged.setTotalQty(merged.getTotalQty().add(one.getTotalQty()));
+            merged.setTotalCostAmount(merged.getTotalCostAmount().add(one.getTotalCostAmount()));
+        }
+        return merged;
+    }
+
+    /** 按「单据行」按原价扣减（采购退货用）：序列号物料逐件扣，其余物料走原路径 */
+    @Transactional
+    public void decreaseAtCostForLine(Long materialId, Long warehouseId, String batchNo, String serialNosRaw,
+                                      BigDecimal quantity, BigDecimal unitCost, String transType, String bizType,
+                                      Long bizId, String bizNo) {
+        if (!serialService.isSerialManaged(materialId)) {
+            decreaseAtCost(materialId, warehouseId, batchNo, quantity, unitCost, transType, bizType, bizId, bizNo);
+            return;
+        }
+        List<String> serialNos = requireSerialNos(materialId, serialNosRaw, quantity);
+        for (String serialNo : serialNos) {
+            decreaseAtCost(materialId, warehouseId, serialNo, BigDecimal.ONE, unitCost,
+                    transType, bizType, bizId, bizNo);
+        }
+    }
+
+    /** 序列号清单必填且个数必须等于数量（序列号物料不存在「只给一半」） */
+    private List<String> requireSerialNos(Long materialId, String serialNosRaw, BigDecimal quantity) {
+        List<String> serialNos = SerialNos.parse(serialNosRaw);
+        if (serialNos.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "物料「" + materialName(materialId) + "」按序列号管理，必须逐件指定序列号");
+        }
+        if (quantity != null && quantity.compareTo(BigDecimal.valueOf(serialNos.size())) != 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "数量 " + quantity.stripTrailingZeros().toPlainString() + " 与序列号个数 "
+                            + serialNos.size() + " 不一致");
+        }
+        return serialNos;
+    }
+
+    /** 序列号入库守卫：数量必须 1、桶名必须是序列号本身、该件不能已在任一仓库有量（退货回库时桶为 0，放行） */
+    private void assertSerialInbound(Long materialId, String batch, BigDecimal quantity) {
+        if (!serialService.isSerialManaged(materialId)) {
+            return;
+        }
+        if (BATCH_DEFAULT.equals(batch)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "物料「" + materialName(materialId) + "」按序列号管理，必须逐件指定序列号");
+        }
+        if (quantity.compareTo(BigDecimal.ONE) != 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "物料按序列号管理，每次只能入库 1 件（当前 "
+                            + quantity.stripTrailingZeros().toPlainString() + "）");
+        }
+        Long inStock = stockMapper.selectCount(new LambdaQueryWrapper<InvStock>()
+                .eq(InvStock::getMaterialId, materialId)
+                .eq(InvStock::getBatchNo, batch)
+                .apply("quantity - COALESCE(locked_qty, 0) > 0"));
+        if (inStock != null && inStock > 0) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "序列号 " + batch + " 已有库存在账，不能重复入库（退回请走退货单或期初）");
+        }
+    }
+
+    /** 序列号出库守卫：必须指定具体序列号，禁止「未指定批次 → 跨批自动分配」 */
+    private void assertSerialOutbound(Long materialId, String batch) {
+        if (!serialService.isSerialManaged(materialId)) {
+            return;
+        }
+        if (BATCH_DEFAULT.equals(batch)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "物料「" + materialName(materialId) + "」按序列号管理，出库必须逐件指定序列号");
+        }
+    }
+
+    /** 序列号首次建档的来源（比批次多认 PROD_RECEIPT / OPENING_IN） */
+    private String serialSourceOf(String transType) {
+        if (transType == null) {
+            return SerialService.SOURCE_MANUAL;
+        }
+        return switch (transType) {
+            case "PUR_IN" -> SerialService.SOURCE_PURCHASE;
+            // SUBCON_IN：委外收货回厂的成品，是我方工艺在供应商处加工出来的，与自制同属「生产来源」
+            // （否则追溯里这条链会被标成 MANUAL，用户看不出它是加工出来的）
+            case "MES_IN", "PROD_RECEIPT", "SUBCON_IN" -> SerialService.SOURCE_PRODUCTION;
+            case "CHECK_IN", "OPENING_IN" -> SerialService.SOURCE_ADJUST;
+            default -> SerialService.SOURCE_MANUAL;
+        };
+    }
+
+    /** 物料名（错误提示用）：查不到退回 id，不让一次提示把业务挡住 */
+    private boolean isSerialTracked(Long materialId) {
+        BaseMaterial material = materialId == null ? null : baseMaterialMapper.selectById(materialId);
+        return material != null && "SERIAL".equals(material.getTracking());
+    }
+
+    private String materialName(Long materialId) {
+        if (materialId == null) {
+            return "";
+        }
+        BaseMaterial material = baseMaterialMapper.selectById(materialId);
+        return material == null ? ("#" + materialId) : material.getName();
+    }
+
     private void assertBatchUsable(Long materialId, String batch) {
         if (BATCH_DEFAULT.equals(batch)) {
             return;
@@ -810,16 +987,24 @@ public class InventoryService {
         if (others.isEmpty()) {
             return "";
         }
-        StringBuilder sb = new StringBuilder("（同一物料其它批次尚有可用量：");
+        // 序列号物料的桶名就是序列号，提示「请指定批次」会让用户去找一个不存在的批次号（M65 真机踩到）
+        boolean serial = isSerialTracked(materialId);
+        StringBuilder sb = new StringBuilder(serial
+                ? "（该序列号在本仓无可用量，可能已出库或在其它仓；同物料其它在库号："
+                : "（同一物料其它批次尚有可用量：");
         for (int i = 0; i < others.size(); i++) {
             InvStock s = others.get(i);
             if (i > 0) {
                 sb.append("、");
             }
-            sb.append("批次 ").append(s.getBatchNo()).append(" ")
-                    .append(nz(s.getQuantity()).stripTrailingZeros().toPlainString());
+            if (serial) {
+                sb.append(s.getBatchNo());
+            } else {
+                sb.append("批次 ").append(s.getBatchNo()).append(" ")
+                        .append(nz(s.getQuantity()).stripTrailingZeros().toPlainString());
+            }
         }
-        return sb.append("，请指定批次出库）").toString();
+        return sb.append(serial ? "）" : "，请指定批次出库）").toString();
     }
 
     private InvStock getOrCreateStock(Long materialId, Long warehouseId) {

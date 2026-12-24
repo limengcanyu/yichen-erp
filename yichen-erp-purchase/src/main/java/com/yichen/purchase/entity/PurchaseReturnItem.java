@@ -26,6 +26,8 @@ public class PurchaseReturnItem extends BaseEntity {
     private Long materialId;
     /** 从入库行继承，退货必须同批 */
     private String batchNo;
+    /** 序列号清单（M65）：逗号/换行分隔，仅 tracking=SERIAL 的物料使用；数量必须等于个数 */
+    private String serialNos;
     private BigDecimal quantity;
     /** 原入库单价，服务端强制取 */
     private BigDecimal price;

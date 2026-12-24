@@ -180,6 +180,7 @@ public class SalesDeliveryService {
             // M16-B：空批次存 null（不是 DEFAULT），审核时才按 FIFO 自动分配
             item.setBatchNo(org.springframework.util.StringUtils.hasText(reqItem.getBatchNo())
                     ? InventoryService.normalizeBatch(reqItem.getBatchNo()) : null);
+            item.setSerialNos(reqItem.getSerialNos());
             item.setQuantity(reqItem.getQuantity());
             item.setPrice(orderItem.getPrice());
             item.setAmount(reqItem.getQuantity().multiply(orderItem.getPrice()));
@@ -278,8 +279,8 @@ public class SalesDeliveryService {
                         "出库数量超过订单行可发数量（可发 " + allowable.toPlainString() + "）");
             }
             // 扣减库存（不足抛 30001，整个事务回滚）：指定批次只扣该批，未指定跨批 FIFO 分配
-            com.yichen.inventory.dto.IssueResult issue = inventoryService.issue(item.getMaterialId(),
-                    delivery.getWarehouseId(), item.getBatchNo(), item.getQuantity(),
+            com.yichen.inventory.dto.IssueResult issue = inventoryService.issueForLine(item.getMaterialId(),
+                    delivery.getWarehouseId(), item.getBatchNo(), item.getSerialNos(), item.getQuantity(),
                     "SALE_OUT", "SALES_DELIVERY", delivery.getId(), delivery.getDocNo());
             // 回写实际出库批次，便于事后追溯「这批货到底出的哪几批」
             boolean batchChanged = !issue.batchNos().equals(item.getBatchNo());

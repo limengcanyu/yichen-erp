@@ -348,7 +348,8 @@ const menus: MenuNode[] = [
       { path: '/base/materials', title: '物料管理', keywords: 'wlgl material' },
       { path: '/base/customers', title: '客户管理', keywords: 'khgl customer' },
       { path: '/base/suppliers', title: '供应商管理', keywords: 'gysgl supplier' },
-      { path: '/base/batches', title: '批次档案', permission: 'base:batch', keywords: 'pcda batch pici xiaoqi' }
+      { path: '/base/batches', title: '批次档案', permission: 'base:batch', keywords: 'pcda batch pici xiaoqi' },
+      { path: '/base/serials', title: '序列号档案', permission: 'base:serial', keywords: 'xlhda serial sn xuliehao' }
     ]
   },
   {

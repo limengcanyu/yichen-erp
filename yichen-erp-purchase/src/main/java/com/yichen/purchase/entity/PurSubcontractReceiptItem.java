@@ -20,6 +20,8 @@ public class PurSubcontractReceiptItem extends BaseEntity {
     private Long itemId;
     private Long materialId;
     private String batchNo;
+    /** 序列号清单（M65）：逗号/换行分隔，仅 tracking=SERIAL 的物料使用；数量必须等于个数 */
+    private String serialNos;
     private BigDecimal quantity;
     private BigDecimal componentCostAmount;
     private BigDecimal processingAmount;

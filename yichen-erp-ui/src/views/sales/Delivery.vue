@@ -110,10 +110,10 @@
         <el-table-column label="可发" width="100" align="right">
           <template #default="{ row }">{{ $qty(row.orderQty - (row.deliveredQty || 0)) }}</template>
         </el-table-column>
-        <el-table-column label="批次" width="170">
+        <el-table-column label="批次 / 序列号" width="180">
           <template #default="{ row }">
             <el-select
-              v-model="row.batchNo" clearable filterable allow-create default-first-option
+              v-model="row.batchNo" clearable filterable allow-create default-first-option size="small"
               placeholder="自动（FIFO）" style="width: 100%" @focus="refreshBatches(row)"
             >
               <el-option
@@ -121,6 +121,8 @@
                 :label="`${b.batchNo}（余 ${$qty(b.quantity)}）`" :value="b.batchNo"
               />
             </el-select>
+            <!-- 序列号物料出库必须逐件指定（禁止跨批自动分配），填了就以它为准 -->
+            <SerialNosEditor v-model="row.serialNos" :quantity="row.quantity" />
           </template>
         </el-table-column>
         <el-table-column label="本次出库" width="150">
@@ -171,7 +173,7 @@
           <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
         </el-table-column>
         <el-table-column label="批次" width="150">
-          <template #default="{ row }">{{ row.batchNo || '—' }}</template>
+          <template #default="{ row }">{{ row.serialNos || row.batchNo || '—' }}</template>
         </el-table-column>
         <el-table-column label="数量" width="90" align="right">
           <template #default="{ row }">{{ $qty(row.quantity) }}</template>
@@ -202,12 +204,15 @@ import {
 } from '@/api/sales'
 import { isBusy, rowLocked } from '@/utils/actionLock'
 import ApprovalTrace from '@/components/ApprovalTrace.vue'
+import SerialNosEditor from '@/components/SerialNosEditor.vue'
 
 interface OrderRow { id?: number; docNo?: string; totalAmount?: number; status?: string }
 interface DraftItem {
   orderItemId?: number; materialId?: number; orderQty: number; deliveredQty?: number; quantity?: number
   /** M16-B：出库批次，空 = 按 DEFAULT 优先 → 建账最早自动分配（FIFO） */
   batchNo?: string | null
+  /** 序列号清单（M65）：物料 tracking=SERIAL 时必填，个数必须等于本次出库数量 */
+  serialNos?: string
 }
 
 const router = useRouter()

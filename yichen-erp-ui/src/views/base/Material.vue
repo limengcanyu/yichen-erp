@@ -16,8 +16,11 @@ const columns = [
   { prop: 'purchasePrice', label: '采购价', width: 110, price: true },
   { prop: 'salePrice', label: '销售价', width: 110, price: true },
   { prop: 'safetyStock', label: '安全库存', width: 105, price: true, formatter: (v: number) => (Number(v) ? String(v) : '—') },
-  { prop: 'shelfLifeDays', label: '保质期', width: 95, formatter: (v: number) => (v ? `${v} 天` : '—') }
+  { prop: 'shelfLifeDays', label: '保质期', width: 95, formatter: (v: number) => (v ? `${v} 天` : '—') },
+  { prop: 'tracking', label: '追踪方式', width: 110, formatter: (v: string) => TRACKING_LABELS[v || 'NONE'] }
 ]
+
+const TRACKING_LABELS: Record<string, string> = { NONE: '不追踪', LOT: '按批次', SERIAL: '按序列号' }
 
 const suppliers = ref<BaseData[]>([])
 
@@ -34,6 +37,17 @@ const formFields = computed(() => [
   { prop: 'leadTimeDays', label: '采购提前期', type: 'number', precision: 0, placeholder: '天，下单时据此推算交期' },
   { prop: 'shelfLifeDays', label: '保质期', type: 'number', precision: 0, placeholder: '天，入库给生产日期时推算失效日期；空=不管效期' },
   {
+    prop: 'tracking',
+    label: '追踪方式',
+    type: 'select',
+    placeholder: '不追踪 / 按批次 / 按序列号（单件）',
+    options: [
+      { label: '不追踪', value: 'NONE' },
+      { label: '按批次（同一批出入）', value: 'LOT' },
+      { label: '按序列号（一件一码）', value: 'SERIAL' }
+    ]
+  },
+  {
     prop: 'defaultSupplierId',
     label: '默认供应商',
     type: 'select',
@@ -45,7 +59,8 @@ const formFields = computed(() => [
 
 const emptyForm = {
   code: '', name: '', category: '', spec: '', unit: '',
-  purchasePrice: 0, salePrice: 0, safetyStock: 0, leadTimeDays: 0, shelfLifeDays: undefined, defaultSupplierId: undefined, remark: ''
+  purchasePrice: 0, salePrice: 0, safetyStock: 0, leadTimeDays: 0, shelfLifeDays: undefined,
+  tracking: 'NONE', defaultSupplierId: undefined, remark: ''
 }
 
 onMounted(async () => {

@@ -31,6 +31,8 @@ public class PurchaseReceiveItem extends BaseEntity {
     private BigDecimal returnedQty;
     /** 入库批次（M16），空表示未指定批次（落 DEFAULT） */
     private String batchNo;
+    /** 序列号清单（M65）：逗号/换行分隔，仅 tracking=SERIAL 的物料使用；数量必须等于个数 */
+    private String serialNos;
     /** 供应商批号（M16-C，对应 SAP LICHA） */
     private String supplierBatchNo;
     /** 生产日期（M16-C，SAP HSDAT）：与保质期一起决定失效日期 */

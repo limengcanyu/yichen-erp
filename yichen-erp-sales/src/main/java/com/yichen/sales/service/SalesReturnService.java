@@ -17,6 +17,8 @@ import com.yichen.finance.dto.VoucherPostRequest;
 import com.yichen.finance.service.ArapService;
 import com.yichen.finance.service.FinanceService;
 import com.yichen.inventory.dto.BatchOutflow;
+import com.yichen.base.service.SerialService;
+import com.yichen.common.util.SerialNos;
 import com.yichen.inventory.service.InventoryService;
 import com.yichen.sales.dto.SalesReturnCreateRequest;
 import com.yichen.sales.dto.SalesReturnResponse;
@@ -87,6 +89,7 @@ public class SalesReturnService {
     private final BaseWarehouseMapper warehouseMapper;
     private final BaseMaterialMapper materialMapper;
     private final InventoryService inventoryService;
+    private final SerialService serialService;
     private final FinanceService financeService;
     private final ArapService arapService;
     private final ApprovalEngine approvalEngine;
@@ -264,6 +267,7 @@ public class SalesReturnService {
             item.setOrderItemId(src.getOrderItemId());
             item.setMaterialId(src.getMaterialId());
             item.setBatchNo(src.getBatchNo());
+            item.setSerialNos(reqItem.getSerialNos());
             item.setQuantity(reqItem.getQuantity());
             // 原出库售价：服务端强制取，前端传什么都不看（设计 §5①）
             item.setPrice(nz(src.getPrice()));
@@ -530,6 +534,29 @@ public class SalesReturnService {
         String bizType = "SALES_RETURN";
         Long bizId = item.getReturnId();
         String bizNo = businessNo;
+
+        // 序列号物料（M65）：一件一桶，退回必须指明具体序列号，逐号放回同名桶（不做比例摊分）
+        if (serialService.isSerialManaged(item.getMaterialId())) {
+            List<String> serialNos = SerialNos.parse(item.getSerialNos());
+            if (serialNos.isEmpty()) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "物料按序列号管理，退货必须逐件指定序列号");
+            }
+            if (item.getQuantity() != null
+                    && item.getQuantity().compareTo(java.math.BigDecimal.valueOf(serialNos.size())) != 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR,
+                        "退货数量 " + item.getQuantity().stripTrailingZeros().toPlainString()
+                                + " 与序列号个数 " + serialNos.size() + " 不一致");
+            }
+            java.math.BigDecimal unitCost = item.getQuantity().signum() > 0
+                    ? itemCost.divide(item.getQuantity(), 4, RoundingMode.HALF_UP) : java.math.BigDecimal.ZERO;
+            for (String serialNo : serialNos) {
+                inventoryService.increase(item.getMaterialId(), delivery.getWarehouseId(), serialNo,
+                        java.math.BigDecimal.ONE, unitCost, "SALE_RET", bizType, bizId, bizNo,
+                        null, null);
+            }
+            return;
+        }
 
         List<BatchOutflow> batches = inventoryService.outboundBatches(SRC_BIZ_TYPE, delivery.getId(),
                 item.getMaterialId());

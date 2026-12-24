@@ -454,7 +454,11 @@ class PurchaseQuotationTest extends PostgresIntegrationTest {
         var expiredPage = quotationService.page(1, 50, null, null, null, true, null);
         assertEquals(1, expiredPage.getRecords().size(), "未结的过期单只有一张");
         assertEquals(expired.getId(), expiredPage.getRecords().get(0).getId());
-        assertEquals(12, expiredPage.getRecords().get(0).getExpiredDays(), "2026-12-10 到期 → 2026-12-22 共 12 天");
+        // 过期天数按「到期日 → 今天」实时算：写死 12 会让这个用例在 12-23 之后就红（坑 107）
+        long expectExpiredDays = java.time.temporal.ChronoUnit.DAYS
+                .between(java.time.LocalDate.of(2026, 12, 10), java.time.LocalDate.now());
+        assertEquals((int) expectExpiredDays, expiredPage.getRecords().get(0).getExpiredDays(),
+                "2026-12-10 到期 → 今天共 " + expectExpiredDays + " 天");
 
         var bySupplier = quotationService.page(1, 50, null, null, null, null, SUPPLIER_B);
         assertEquals(1, bySupplier.getRecords().size());

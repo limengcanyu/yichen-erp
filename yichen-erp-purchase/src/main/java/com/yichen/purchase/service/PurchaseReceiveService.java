@@ -182,6 +182,7 @@ public class PurchaseReceiveService {
             // 批次空值存 null（不归一成 DEFAULT）：null 表示「未指定批次」，明细才看得出这是默认桶入库
             item.setBatchNo(StringUtils.hasText(reqItem.getBatchNo())
                     ? InventoryService.normalizeBatch(reqItem.getBatchNo()) : null);
+            item.setSerialNos(reqItem.getSerialNos());
             item.setSupplierBatchNo(reqItem.getSupplierBatchNo());
             item.setProductionDate(reqItem.getProductionDate());
             item.setExpiryDate(reqItem.getExpiryDate());
@@ -275,12 +276,17 @@ public class PurchaseReceiveService {
             }
             // 增加库存（内部事务嵌套，共用外层事务）；带批次属性走 BatchInfo 重载，顺带建档（M16-C）
             // 生产日期 / 失效日期 / 供应商批号落在档案上，FEFO 与过期守卫才有数据可用
-            inventoryService.increase(item.getMaterialId(), receive.getWarehouseId(),
+            // 序列号物料（M65）：行内 serial_nos 逐件入库，返回实际桶名（序列号串）写回行
+            String bucket = inventoryService.increaseForLine(item.getMaterialId(), receive.getWarehouseId(),
                     BatchInfo.of(item.getBatchNo(), item.getSupplierBatchNo(),
                             item.getProductionDate(), item.getExpiryDate()),
-                    item.getQuantity(), item.getPrice(),
+                    item.getSerialNos(), item.getQuantity(), item.getPrice(),
                     "PUR_IN", "PURCHASE_RECEIVE", receive.getId(), receive.getDocNo(),
                     null, null);
+            if (item.getSerialNos() != null && !item.getSerialNos().isBlank()) {
+                item.setBatchNo(bucket);
+                receiveItemMapper.updateById(item);
+            }
             // 回写采购订单行已收数量
             BigDecimal newReceived = received.add(item.getQuantity());
             orderItem.setReceivedQty(newReceived);

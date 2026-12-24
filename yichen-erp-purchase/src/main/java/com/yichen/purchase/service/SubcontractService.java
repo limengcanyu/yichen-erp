@@ -328,8 +328,9 @@ public class SubcontractService {
             }
 
             // 库存出库：拿实际成本（可能跨多个批次，成本按批分别算）
-            IssueResult result = inventoryService.issue(comp.getMaterialId(), sub.getWarehouseId(),
-                    line.getBatchNo(), qty, "SUBCON_OUT", BIZ_TYPE_ISSUE, issue.getId(), issue.getDocNo());
+            IssueResult result = inventoryService.issueForLine(comp.getMaterialId(), sub.getWarehouseId(),
+                    line.getBatchNo(), line.getSerialNos(), qty,
+                    "SUBCON_OUT", BIZ_TYPE_ISSUE, issue.getId(), issue.getDocNo());
             BigDecimal cost = nz(result.getTotalCostAmount());
 
             PurSubcontractIssueItem item = new PurSubcontractIssueItem();
@@ -339,6 +340,7 @@ public class SubcontractService {
             item.setComponentId(comp.getId());
             item.setMaterialId(comp.getMaterialId());
             item.setBatchNo(StringUtils.hasText(line.getBatchNo()) ? line.getBatchNo() : result.batchNos());
+            item.setSerialNos(line.getSerialNos());
             item.setQuantity(qty);
             item.setCostAmount(cost);
             item.setUnitCost(result.averageUnitCost());
@@ -498,8 +500,9 @@ public class SubcontractService {
             BigDecimal unitCost = componentCost.add(processing).divide(qty, 4, RoundingMode.HALF_UP);
 
             // 成品入库：成本自带料钱（不能只写加工费，否则出库结转 COGS 会漏）
-            inventoryService.increase(parent.getMaterialId(), sub.getWarehouseId(), line.getBatchNo(), qty, unitCost,
-                    "SUBCON_IN", BIZ_TYPE_RECEIPT, receipt.getId(), receipt.getDocNo());
+            String bucket = inventoryService.increaseForLine(parent.getMaterialId(), sub.getWarehouseId(),
+                    line.getBatchNo(), line.getSerialNos(), qty, unitCost,
+                    "SUBCON_IN", BIZ_TYPE_RECEIPT, receipt.getId(), receipt.getDocNo(), null, null);
 
             PurSubcontractReceiptItem item = new PurSubcontractReceiptItem();
             item.setReceiptId(receipt.getId());
@@ -507,7 +510,8 @@ public class SubcontractService {
             item.setLineNo(++lineNo);
             item.setItemId(parent.getId());
             item.setMaterialId(parent.getMaterialId());
-            item.setBatchNo(line.getBatchNo());
+            item.setBatchNo(org.springframework.util.StringUtils.hasText(line.getSerialNos()) ? bucket : line.getBatchNo());
+            item.setSerialNos(line.getSerialNos());
             item.setQuantity(qty);
             item.setComponentCostAmount(componentCost);
             item.setProcessingAmount(processing);

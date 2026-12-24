@@ -1,0 +1,132 @@
+import request from './request'
+
+/**
+ * 序列号档案与追溯（M65）
+ *
+ * 档案 CRUD 走 base，追溯走 report（要 join 客户/供应商，base 不能反向依赖 sales）。
+ */
+
+export interface SerialRow {
+  id?: number
+  serialNo?: string
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  /** 父批次（一期只读） */
+  batchNo?: string
+  productionDate?: string
+  warrantyEnd?: string
+  /** NONE / PENDING / PASSED / FAILED（只存不建流程） */
+  inspectionStatus?: string
+  /** PURCHASE / PRODUCTION / ADJUST / MANUAL */
+  sourceType?: string
+  sourceDocNo?: string
+  /** ACTIVE 可用 / FROZEN 冻结（人为决定；在库/已售由流水派生） */
+  status?: string
+  remark?: string
+  createdTime?: string
+  /** 派生：当前在库数量（一件一桶，正常 0 或 1） */
+  onHandQty?: number
+  /** 派生：有量时所在的仓库 */
+  warehouseId?: number
+}
+
+export interface SerialTraceEvent {
+  flowId?: number
+  transTime?: string
+  transType?: string
+  transTypeName?: string
+  bizType?: string
+  bizId?: number
+  bizNo?: string
+  warehouseId?: number
+  warehouseName?: string
+  quantity?: number
+  costAmount?: number
+  unitCost?: number
+  /** 销售出库给客户名、采购入库给供应商名 */
+  partnerName?: string
+  remark?: string
+}
+
+export interface SerialTraceComponent {
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  batchNo?: string
+  quantity?: number
+}
+
+export interface SerialTrace {
+  serialNo?: string
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  status?: string
+  statusName?: string
+  sourceType?: string
+  sourceDocNo?: string
+  firstInAt?: string
+  onHand?: { warehouseId?: number; warehouseName?: string; quantity?: number }[]
+  events?: SerialTraceEvent[]
+  workOrderNo?: string
+  workOrderComponents?: SerialTraceComponent[]
+}
+
+export interface SerialSearchRow {
+  serialNo?: string
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  docNo?: string
+  transTime?: string
+  quantity?: number
+  customerId?: number
+  customerName?: string
+}
+
+export function listSerials(params: {
+  pageNum: number
+  pageSize: number
+  materialId?: number
+  keyword?: string
+  inStock?: boolean
+}) {
+  return request.get('/v1/base/serials', { params })
+}
+
+export function getSerial(id: number) {
+  return request.get(`/v1/base/serials/${id}`)
+}
+
+/** 某物料在某仓还有量的序列号清单（单据行选择器用） */
+export function serialOptions(materialId: number, warehouseId?: number) {
+  return request.get('/v1/base/serials/options', { params: { materialId, warehouseId } })
+}
+
+export function createSerial(data: Partial<SerialRow>) {
+  return request.post('/v1/base/serials', data)
+}
+
+export function updateSerial(id: number, data: Partial<SerialRow>) {
+  return request.put(`/v1/base/serials/${id}`, data)
+}
+
+/** 冻结 / 解冻（人为决定，与库存状态无关；有在库量时不能删） */
+export function changeSerialStatus(id: number, status: 'ACTIVE' | 'FROZEN') {
+  return request.post(`/v1/base/serials/${id}/status`, null, { params: { status } })
+}
+
+export function deleteSerial(id: number) {
+  return request.delete(`/v1/base/serials/${id}`)
+}
+
+/** 正查：一个序列号的完整履历（来源、时间线、在库位置、关联工单用料） */
+export function getSerialTrace(serialNo: string) {
+  return request.get('/v1/reports/serial/trace', { params: { serialNo } })
+}
+
+/** 反查：某客户买到过哪些序列号 */
+export function serialsByCustomer(params: { customerId: number; keyword?: string; limit?: number }) {
+  return request.get('/v1/reports/serial/by-customer', { params })
+}

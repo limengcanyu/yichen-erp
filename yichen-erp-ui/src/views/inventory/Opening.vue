@@ -120,6 +120,7 @@
 
       <div class="form-line">
         <el-button @click="addRow">+ 加一行</el-button>
+        <el-button type="primary" plain @click="openSerialBatch">批量加序列号</el-button>
         <div class="totals">
           <span class="sum">合计数量 <b>{{ $qty(totalQty) }}</b></span>
           <span class="sum">合计金额 <b>¥ {{ $money(totalAmount) }}</b></span>
@@ -131,6 +132,37 @@
         <el-button type="primary" :loading="saving" @click="submit">保存期初</el-button>
         <span class="hint">保存后会用这份明细全量重建期初流水与台账</span>
       </div>
+
+      <!-- 序列号物料期初必须逐件一行（一行一个号、数量恒 1）：粘贴一列号 → 展开成 N 行 -->
+      <el-dialog v-model="serialBatchVisible" title="批量加序列号" width="560px" append-to-body>
+        <el-form label-width="80px">
+          <el-form-item label="物料">
+            <el-select v-model="serialBatch.materialId" filterable placeholder="选序列号管理的物料" style="width: 100%">
+              <el-option v-for="m in serialMaterials" :key="m.id" :label="`${m.code} - ${m.name}`" :value="m.id!" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="仓库">
+            <el-select v-model="serialBatch.warehouseId" placeholder="选择仓库" style="width: 100%">
+              <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id!" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="单价">
+            <el-input-number v-model="serialBatch.price" :min="0" :controls="false" :precision="4"
+                             placeholder="留空 = 采购价" style="width: 100%" />
+          </el-form-item>
+          <el-form-item label="序列号">
+            <el-input v-model="serialBatch.text" type="textarea" :rows="10"
+                      placeholder="每行一个，或用逗号/分号分隔（Excel 复制一列直接贴）" />
+          </el-form-item>
+        </el-form>
+        <p class="serial-tip">
+          将展开 <b>{{ serialBatchCount }}</b> 行，每行数量 1、批次 = 序列号。已存在的号会被后端拒绝。
+        </p>
+        <template #footer>
+          <el-button @click="serialBatchVisible = false">取消</el-button>
+          <el-button type="primary" @click="applySerialBatch">展开为明细行</el-button>
+        </template>
+      </el-dialog>
     </template>
   </el-card>
 </template>
@@ -192,6 +224,52 @@ function openingDateOf(p: string) {
   const d = new Date(y, m - 1, 1)
   d.setDate(d.getDate() - 1)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+const serialBatchVisible = ref(false)
+const serialBatch = ref<{ materialId?: number; warehouseId?: number; price: number | null; text: string }>({
+  materialId: undefined, warehouseId: undefined, price: null, text: ''
+})
+/** 只列 tracking=SERIAL 的物料：其他物料批量加号没有意义（后端也会拒） */
+const serialMaterials = computed(() => materials.value.filter(m => (m as any).tracking === 'SERIAL'))
+const serialBatchCount = computed(() =>
+  serialBatch.value.text.split(/[\s,;，；、]+/).map(t => t.trim()).filter(Boolean).length)
+
+function openSerialBatch() {
+  serialBatch.value = {
+    materialId: undefined,
+    warehouseId: warehouses.value[0]?.id,
+    price: null,
+    text: ''
+  }
+  serialBatchVisible.value = true
+}
+
+function applySerialBatch() {
+  const nos = serialBatch.value.text.split(/[\s,;，；、]+/).map(t => t.trim()).filter(Boolean)
+  if (!serialBatch.value.materialId || !serialBatch.value.warehouseId) {
+    ElMessage.warning('请选择物料和仓库')
+    return
+  }
+  if (nos.length === 0) {
+    ElMessage.warning('请粘贴至少一个序列号')
+    return
+  }
+  const seen = new Set(rows.value.filter(r => r.materialId === serialBatch.value.materialId).map(r => r.batchNo))
+  let skipped = 0
+  for (const no of nos) {
+    if (seen.has(no)) { skipped++; continue }
+    seen.add(no)
+    rows.value.push({
+      materialId: serialBatch.value.materialId,
+      warehouseId: serialBatch.value.warehouseId,
+      batchNo: no,
+      quantity: 1,
+      price: serialBatch.value.price
+    })
+  }
+  serialBatchVisible.value = false
+  ElMessage.success(skipped ? `已展开 ${nos.length - skipped} 行，跳过 ${skipped} 个重复号` : `已展开 ${nos.length} 行`)
 }
 
 function addRow() {
