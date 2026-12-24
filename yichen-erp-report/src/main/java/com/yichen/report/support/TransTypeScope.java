@@ -36,7 +36,17 @@ public final class TransTypeScope {
     public static final String NEUTRAL_SQL = "'TRANSFER_IN','TRANSFER_OUT',"
             + "'UN_TO_QC','UN_TO_BLOCK','QC_TO_UN','QC_TO_BLOCK','BLOCK_TO_UN','BLOCK_TO_QC'";
 
+    /**
+     * 「消耗类」出库的 SQL 字面量（M72 库龄报表判「最后动销日」用，见 {@code docs/stock-aging-design.md} D15）。
+     *
+     * <p><b>调拨与状态转移刻意不在内</b>：把货从一个仓搬到另一个仓、从非限制挪到质检，都不是需求发生。
+     * 把它们算成动销，呆滞料会被「内部搬仓」洗白——这是库龄报表最容易被写错的地方。</p>
+     */
+    public static final String CONSUME_SQL = "'SALE_OUT','MES_OUT','SUBCON_OUT',"
+            + "'PUR_RET','PUR_RETURN','SERIAL_SCRAP','CHECK_OUT','OTHER_OUT'";
+
     public static final List<String> BOOKED_TYPES = split(BOOKED_SQL);
+    public static final List<String> CONSUME_TYPES = split(CONSUME_SQL);
     public static final List<String> NEUTRAL_TYPES = split(NEUTRAL_SQL);
 
     /**
@@ -98,6 +108,11 @@ public final class TransTypeScope {
     /** 是否已登记过口径（自检用来点出「新类型忘了登记」） */
     public static boolean registered(String transType) {
         return transType != null && (BOOKED_TYPES.contains(transType) || NEUTRAL_TYPES.contains(transType));
+    }
+
+    /** 是否「消耗类」出库（动销口径，见 {@link #CONSUME_SQL}） */
+    public static boolean isConsume(String transType) {
+        return transType != null && CONSUME_TYPES.contains(transType);
     }
 
     /** 中文名；未登记返回 null，由调用方决定回落成原码 */
