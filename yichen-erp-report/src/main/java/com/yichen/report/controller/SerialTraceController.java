@@ -1,6 +1,7 @@
 package com.yichen.report.controller;
 
 import com.yichen.common.Result;
+import com.yichen.report.dto.SerialSearchPage;
 import com.yichen.report.dto.SerialSearchRow;
 import com.yichen.report.dto.SerialTraceView;
 import com.yichen.report.service.SerialTraceService;
@@ -41,5 +42,34 @@ public class SerialTraceController {
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) Integer limit) {
         return Result.ok(serialTraceService.searchByCustomer(customerId, keyword, limit));
+    }
+
+    /**
+     * 反查（M71）：按单据号。不校验单据存在性——「单据不存在」与「单里没有序列号件」是同一句话。
+     * 一张调拨单会成对出现转出/转入两行（每流水一行）。
+     */
+    @GetMapping("/by-doc")
+    @PreAuthorize("hasAuthority('report:analysis')")
+    public Result<SerialSearchPage> byDoc(
+            @RequestParam String docNo,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String inspectionStatus,
+            @RequestParam(required = false) Integer pageNum,
+            @RequestParam(required = false) Integer pageSize) {
+        return Result.ok(serialTraceService.searchByDoc(docNo, status, inspectionStatus, pageNum, pageSize));
+    }
+
+    /** 反查（M71）：按物料 / 关键字 + 状态 + 检验结论，分页；`materialId` 与 `keyword` 至少给一个 */
+    @GetMapping("/search")
+    @PreAuthorize("hasAuthority('report:analysis')")
+    public Result<SerialSearchPage> search(
+            @RequestParam(required = false) Long materialId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String inspectionStatus,
+            @RequestParam(required = false) Integer pageNum,
+            @RequestParam(required = false) Integer pageSize) {
+        return Result.ok(serialTraceService.search(materialId, keyword, status, inspectionStatus,
+                pageNum, pageSize));
     }
 }

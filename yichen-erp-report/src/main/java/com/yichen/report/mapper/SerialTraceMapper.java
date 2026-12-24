@@ -105,4 +105,167 @@ public interface SerialTraceMapper {
     /** 今天（演示/测试用，避免在服务里直接依赖时钟） */
     @Select("SELECT CURRENT_DATE")
     LocalDate selectToday();
+
+    // ==================== M71 反查（按单据 / 按物料+关键字） ====================
+
+    /**
+     * 公用 CTE：行源 `hit` + 在库 `stock` + 最后一条流水 `last_tx`。
+     *
+     * <p>三个口径点：
+     * <ul>
+     *   <li>`hit` 只认 `tracking = 'SERIAL'` 的物料——批次物料（LOT）在 `batch_no` 里放的是批号，
+     *       混进来会造出「批次号被当成序列号」的假数据；</li>
+     *   <li>`stock` / `last_tx` 都按 <b>(物料, 号) 两键</b>分，不按号单键：schema 的唯一键是
+     *       `uk(tenant_id, material_id, serial_no)`，同号挂不同物料在库里是允许的；</li>
+     *   <li>`last_tx` 用 `DISTINCT ON ... ORDER BY id DESC`，与 M65 时间线的升序同一基准（D11）。</li>
+     * </ul>
+     *
+     * <p>维度条件用 `<choose>`：`docNo` 非空走「按单据」，否则走「按物料 / 关键字」。
+     * 两种维度共用这一段，避免三份 SQL 各写一遍 hit 条件而漂掉。</p>
+     */
+    String BASE_CTE = "WITH hit AS ("
+            + "SELECT DISTINCT t.material_id, t.batch_no AS serial_no FROM inv_transaction t "
+            + "JOIN base_material m ON m.id = t.material_id "
+            + "WHERE t.tenant_id = #{tenantId} AND t.deleted = FALSE "
+            + "AND m.tracking = 'SERIAL' AND t.batch_no IS NOT NULL AND t.batch_no &lt;&gt; '' "
+            + "<choose>"
+            + "<when test='docNo != null'>AND t.biz_no = #{docNo} </when>"
+            + "<otherwise>"
+            + "<if test='materialId != null'>AND t.material_id = #{materialId} </if>"
+            + "<if test='keyword != null'>AND (t.batch_no ILIKE '%' || #{keyword} || '%' "
+            + "OR m.code ILIKE '%' || #{keyword} || '%' OR m.name ILIKE '%' || #{keyword} || '%') </if>"
+            + "</otherwise>"
+            + "</choose>"
+            + "), stock AS ("
+            + "SELECT s.material_id, s.batch_no AS serial_no, SUM(s.quantity) AS qty, "
+            + "string_agg(DISTINCT w.name, '、') AS warehouse_name "
+            + "FROM inv_stock s LEFT JOIN base_warehouse w ON w.id = s.warehouse_id "
+            + "WHERE s.tenant_id = #{tenantId} AND s.deleted = FALSE AND s.quantity &gt; 0 "
+            + "AND s.batch_no IN (SELECT serial_no FROM hit) "
+            + "GROUP BY s.material_id, s.batch_no"
+            + "), last_tx AS ("
+            + "SELECT DISTINCT ON (t.material_id, t.batch_no) t.material_id, t.batch_no AS serial_no, "
+            + "t.id, t.trans_type, t.trans_time, t.biz_no, w.name AS warehouse_name "
+            + "FROM inv_transaction t LEFT JOIN base_warehouse w ON w.id = t.warehouse_id "
+            + "WHERE t.tenant_id = #{tenantId} AND t.deleted = FALSE "
+            + "AND t.batch_no IN (SELECT serial_no FROM hit) "
+            + "ORDER BY t.material_id, t.batch_no, t.id DESC"
+            + ")";
+
+    /** 三个反查共用的一串 join（`hit` → 物料 / 在库 / 最后流水 / 序列号档案） */
+    String BASE_JOIN = " JOIN base_material m ON m.id = h.material_id "
+            + " LEFT JOIN stock st ON st.material_id = h.material_id AND st.serial_no = h.serial_no "
+            + " LEFT JOIN last_tx lt ON lt.material_id = h.material_id AND lt.serial_no = h.serial_no "
+            + " LEFT JOIN base_serial b ON b.tenant_id = #{tenantId} AND b.material_id = h.material_id "
+            + "   AND b.serial_no = h.serial_no AND b.deleted = FALSE ";
+
+    /** 两个筛选（检验结论 / 派生状态）；`status` 与 `inspectionStatus` 为空即不筛 */
+    String FILTERS = "<if test='inspectionStatus != null'>"
+            + "AND COALESCE(b.inspection_status, 'NONE') = #{inspectionStatus} </if>"
+            + "<if test='status != null'>AND (" + com.yichen.report.support.SerialStatusDeriver.STATUS_CASE_SQL
+            + ") = #{status} </if>";
+
+    /** 按物料 / 关键字反查（分页） */
+    @Select("<script>" + BASE_CTE
+            + "SELECT h.serial_no, h.material_id, m.code AS material_code, m.name AS material_name, "
+            + "COALESCE(st.qty, 0) AS on_hand_qty, st.warehouse_name AS on_hand_warehouse, "
+            + "lt.trans_type AS last_trans_type, lt.trans_time AS last_time, lt.biz_no AS last_doc_no, "
+            + "lt.warehouse_name AS last_warehouse, "
+            + "COALESCE(b.inspection_status, 'NONE') AS inspection_status, "
+            + "(" + com.yichen.report.support.SerialStatusDeriver.STATUS_CASE_SQL + ") AS status, "
+            + "COUNT(*) OVER() AS total_count "
+            + "FROM hit h" + BASE_JOIN
+            + "WHERE 1 = 1 " + FILTERS
+            + "ORDER BY lt.id DESC NULLS LAST "
+            + "OFFSET #{offset} LIMIT #{limit}"
+            + "</script>")
+    List<com.yichen.report.dto.SerialRow> searchSerials(@Param("tenantId") Long tenantId,
+                                                        @Param("docNo") String docNo,
+                                                        @Param("materialId") Long materialId,
+                                                        @Param("keyword") String keyword,
+                                                        @Param("status") String status,
+                                                        @Param("inspectionStatus") String inspectionStatus,
+                                                        @Param("offset") int offset,
+                                                        @Param("limit") int limit);
+
+    /**
+     * 按单据号反查（分页）：<b>每流水一行</b>——调拨单同一张单会成对出现转出/转入两行（D4）。
+     * `doc*` 是本单动作，`last*` 是全局现状（D15），两者不能互相替代。
+     */
+    @Select("<script>" + BASE_CTE
+            + "SELECT h.serial_no, h.material_id, m.code AS material_code, m.name AS material_name, "
+            + "t.trans_type AS doc_trans_type, t.quantity AS doc_quantity, "
+            + "COALESCE(sc.name, sp.name) AS doc_partner_name, "
+            + "COALESCE(st.qty, 0) AS on_hand_qty, st.warehouse_name AS on_hand_warehouse, "
+            + "lt.trans_type AS last_trans_type, lt.trans_time AS last_time, lt.biz_no AS last_doc_no, "
+            + "lt.warehouse_name AS last_warehouse, "
+            + "COALESCE(b.inspection_status, 'NONE') AS inspection_status, "
+            + "(" + com.yichen.report.support.SerialStatusDeriver.STATUS_CASE_SQL + ") AS status, "
+            + "COUNT(*) OVER() AS total_count "
+            + "FROM hit h"
+            + " JOIN inv_transaction t ON t.tenant_id = #{tenantId} AND t.deleted = FALSE "
+            + "   AND t.material_id = h.material_id AND t.batch_no = h.serial_no AND t.biz_no = #{docNo} "
+            + " LEFT JOIN sales_delivery sd ON t.biz_type = 'SALES_DELIVERY' AND sd.id = t.biz_id "
+            + " LEFT JOIN base_customer sc ON sc.id = sd.customer_id "
+            + " LEFT JOIN purchase_receive pr ON t.biz_type = 'PURCHASE_RECEIVE' AND pr.id = t.biz_id "
+            + " LEFT JOIN base_supplier sp ON sp.id = pr.supplier_id "
+            + BASE_JOIN
+            + "WHERE 1 = 1 " + FILTERS
+            + "ORDER BY t.id DESC "
+            + "OFFSET #{offset} LIMIT #{limit}"
+            + "</script>")
+    List<com.yichen.report.dto.SerialRow> searchByDoc(@Param("tenantId") Long tenantId,
+                                                      @Param("docNo") String docNo,
+                                                      @Param("materialId") Long materialId,
+                                                      @Param("keyword") String keyword,
+                                                      @Param("status") String status,
+                                                      @Param("inspectionStatus") String inspectionStatus,
+                                                      @Param("offset") int offset,
+                                                      @Param("limit") int limit);
+
+    /**
+     * 分项计数（不受分页影响）：`hit` / join / 筛选与对应主查询完全一致，只把投影换成计数。
+     *
+     * <p>为什么不从分页行里数：分页只回 20 行，`summary` 要的是全集。
+     * 为什么另起一条 SQL 而不在投影里堆 8 个 `SUM(...) OVER()`：窗口函数算的是「当前结果集」，
+     * 加了 `LIMIT` 之后语义要靠人脑推，独立查询一眼就对。</p>
+     */
+    @Select("<script>" + BASE_CTE
+            + "SELECT COUNT(*) AS total, "
+            + "COALESCE(SUM(CASE WHEN ("
+            + com.yichen.report.support.SerialStatusDeriver.STATUS_CASE_SQL
+            + ") = 'IN_STOCK' THEN 1 ELSE 0 END), 0) AS in_stock, "
+            + "COALESCE(SUM(CASE WHEN ("
+            + com.yichen.report.support.SerialStatusDeriver.STATUS_CASE_SQL
+            + ") = 'SOLD' THEN 1 ELSE 0 END), 0) AS sold, "
+            + "COALESCE(SUM(CASE WHEN ("
+            + com.yichen.report.support.SerialStatusDeriver.STATUS_CASE_SQL
+            + ") = 'CONSUMED' THEN 1 ELSE 0 END), 0) AS consumed, "
+            + "COALESCE(SUM(CASE WHEN ("
+            + com.yichen.report.support.SerialStatusDeriver.STATUS_CASE_SQL
+            + ") = 'DISPOSED' THEN 1 ELSE 0 END), 0) AS disposed, "
+            + "COALESCE(SUM(CASE WHEN ("
+            + com.yichen.report.support.SerialStatusDeriver.STATUS_CASE_SQL
+            + ") = 'SCRAPPED' THEN 1 ELSE 0 END), 0) AS \"out\", "
+            + "COALESCE(SUM(CASE WHEN ("
+            + com.yichen.report.support.SerialStatusDeriver.STATUS_CASE_SQL
+            + ") = 'UNKNOWN' THEN 1 ELSE 0 END), 0) AS \"unknown\", "
+            + "COALESCE(SUM(CASE WHEN COALESCE(b.inspection_status, 'NONE') = 'FAILED' "
+            + "THEN 1 ELSE 0 END), 0) AS failed "
+            + "FROM hit h"
+            // 按单据时行源也是「每流水一行」（调拨成对），汇总必须跟着 join，
+            // 否则 total 会变成「号数」而 rows 是「流水行数」，两者对不上（例 19 抓到）
+            + "<if test='docNo != null'>"
+            + " JOIN inv_transaction t ON t.tenant_id = #{tenantId} AND t.deleted = FALSE "
+            + "   AND t.material_id = h.material_id AND t.batch_no = h.serial_no AND t.biz_no = #{docNo} "
+            + "</if>"
+            + BASE_JOIN
+            + "WHERE 1 = 1 " + FILTERS
+            + "</script>")
+    com.yichen.report.dto.SerialSummary selectStatusSummary(@Param("tenantId") Long tenantId,
+                                                            @Param("docNo") String docNo,
+                                                            @Param("materialId") Long materialId,
+                                                            @Param("keyword") String keyword,
+                                                            @Param("status") String status,
+                                                            @Param("inspectionStatus") String inspectionStatus);
 }
