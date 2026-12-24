@@ -29,6 +29,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'purchase/requisitions', component: () => import('@/views/purchase/Requisition.vue'), meta: { title: '采购申请', permission: 'purchase:requisition', desc: '采购申请的提出、审批与转采购订单' } },
       { path: 'purchase/receives', component: () => import('@/views/purchase/Receive.vue'), meta: { title: '采购入库单', permission: 'purchase:receive', desc: '采购入库单与库存接收入账' } },
       { path: 'purchase/returns', component: () => import('@/views/purchase/Return.vue'), meta: { title: '采购退货单', permission: 'purchase:return', desc: '按原入库行退货、冲减库存与应付' } },
+      { path: 'purchase/subcontracts', component: () => import('@/views/purchase/Subcontract.vue'), meta: { title: '委外加工单', permission: 'purchase:subcontract', desc: '我方供料、供应商加工：发料/收货/退料与加工费应付' } },
       { path: 'inventory/stocks', component: () => import('@/views/inventory/Stock.vue'), meta: { title: '库存台账', permission: 'inv:stock', desc: '实时库存台账与安全库存预警' } },
       { path: 'inventory/warehouses', component: () => import('@/views/inventory/Warehouse.vue'), meta: { title: '仓库管理', permission: 'inv:warehouse', desc: '维护仓库档案与库位信息' } },
       { path: 'inventory/checks', component: () => import('@/views/inventory/Check.vue'), meta: { title: '库存盘点', permission: 'inv:check', desc: '定期盘点与账实差异处理' } },

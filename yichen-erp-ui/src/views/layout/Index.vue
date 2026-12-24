@@ -357,7 +357,8 @@ const menus: MenuNode[] = [
       { path: '/purchase/requisitions', title: '采购申请', permission: 'purchase:requisition', keywords: 'cgpurchase requisition sqd' },
       { path: '/purchase/orders', title: '采购订单', permission: 'purchase:order', keywords: 'cgdd order' },
       { path: '/purchase/receives', title: '采购入库单', permission: 'purchase:receive', keywords: 'cgrkd receive' },
-      { path: '/purchase/returns', title: '采购退货', permission: 'purchase:return', keywords: 'cgth return tuihuo' }
+      { path: '/purchase/returns', title: '采购退货', permission: 'purchase:return', keywords: 'cgth return tuihuo' },
+      { path: '/purchase/subcontracts', title: '委外加工', permission: 'purchase:subcontract', keywords: 'wwjg subcontract weiwai waixie 委外 外协' }
     ]
   },
   {

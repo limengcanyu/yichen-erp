@@ -7,6 +7,7 @@ import com.yichen.purchase.service.PurchaseQuotationService;
 import com.yichen.purchase.service.PurchaseReceiveService;
 import com.yichen.purchase.service.PurchaseRequisitionService;
 import com.yichen.purchase.service.PurchaseReturnService;
+import com.yichen.purchase.service.SubcontractService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -27,6 +28,7 @@ public class PurchaseApprovalCallback implements ApprovalCallback {
     private final PurchaseOrderService orderService;
     private final PurchaseReceiveService receiveService;
     private final PurchaseReturnService returnService;
+    private final SubcontractService subcontractService;
 
     @Override
     public String bizType() {
@@ -36,7 +38,8 @@ public class PurchaseApprovalCallback implements ApprovalCallback {
     @Override
     public List<String> bizTypes() {
         return List.of(ApprovalBizType.PURCHASE_REQUISITION, ApprovalBizType.PURCHASE_QUOTATION,
-                ApprovalBizType.PURCHASE_ORDER, ApprovalBizType.PURCHASE_RECEIVE, ApprovalBizType.PURCHASE_RETURN);
+                ApprovalBizType.PURCHASE_ORDER, ApprovalBizType.PURCHASE_RECEIVE, ApprovalBizType.PURCHASE_RETURN,
+                ApprovalBizType.SUBCONTRACT);
     }
 
     @Override
@@ -47,6 +50,7 @@ public class PurchaseApprovalCallback implements ApprovalCallback {
             case ApprovalBizType.PURCHASE_ORDER -> orderService.markApproved(bizId);
             case ApprovalBizType.PURCHASE_RECEIVE -> receiveService.markApproved(bizId);
             case ApprovalBizType.PURCHASE_RETURN -> returnService.markApproved(bizId);
+            case ApprovalBizType.SUBCONTRACT -> subcontractService.markApproved(bizId);
             default -> throw new IllegalStateException("采购模块收到未接入的单据类型：" + bizType);
         }
     }
@@ -59,6 +63,7 @@ public class PurchaseApprovalCallback implements ApprovalCallback {
             case ApprovalBizType.PURCHASE_ORDER -> orderService.markRejected(bizId, comment);
             case ApprovalBizType.PURCHASE_RECEIVE -> receiveService.markRejected(bizId, comment);
             case ApprovalBizType.PURCHASE_RETURN -> returnService.markRejected(bizId, comment);
+            case ApprovalBizType.SUBCONTRACT -> subcontractService.markRejected(bizId, comment);
             default -> throw new IllegalStateException("采购模块收到未接入的单据类型：" + bizType);
         }
     }

@@ -63,7 +63,7 @@ public class BalanceSheetService {
             new RowDef(ASSET, CURRENT, "其他应收款", List.of("1221"), false),
             // 存货含在制品与车间费用：5001/5002/5101 的 category 虽是 EXPENSE（借增），
             // 但它们是成本类（编码 5 开头）不是损益类，余额就是 WIP。用友/金蝶的「存货」同样含「生产成本」余额（M51-B）。
-            new RowDef(ASSET, CURRENT, "存货", List.of("1403", "1405", "1406", "5001", "5002", "5101"), false),
+            new RowDef(ASSET, CURRENT, "存货", List.of("1403", "1405", "1406", "1408", "5001", "5002", "5101"), false),
             // ---- 资产 · 非流动资产
             // 固定资产 / 无形资产按净值列示：备抵科目（1602/1702）贷方余额在 subjectBalance 里是负数，
             // 与主体科目相加即净值，不需要为备抵科目写特判（M39 设计 C7）
