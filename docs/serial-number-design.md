@@ -231,14 +231,14 @@ CREATE INDEX IF NOT EXISTS idx_base_serial_batch ON base_serial (tenant_id, mate
 
 ## 7. 不做（明确排除，避免下期重复讨论）
 
-1. **MES 报工/工序级序列号绑定**（哪道工序装了哪个件）：需要 MES 侧改造与报工行结构，一期只做「同工单关联」。
+1. **MES 报工/工序级序列号绑定**（哪道工序装了哪个件）：需要 MES 侧改造与报工行结构，一期只做「同工单关联」。**（M66 已补一半）** MES 侧的「完工逐台采号 → `WO_COMPLETED` 带 `serialNos` → ERP 建 N 个 `qty=1` 桶 + `base_serial(PRODUCTION)`」已落地，见 `yichen-mes/docs/serial-production-design.md`；仍**没做**的是工序级绑定（哪个号是哪道工序装上/产出的）。
 2. **序列号条码/二维码打印与扫码枪录入**：需要标签模板与打印适配。
 3. **系统生成序列号规则**（前缀+流水，如 `YC-2026-000001`）：本期由人工/供应商提供。
 4. **保修管理**（保内/保外判定、维修工单联动）：本期只存 `warranty_end` 字段，不建流程。
 5. **序列号合并/拆分**（一套设备拆成部件、部件组装成设备）：需要「序列号 BOM」，属装配管理。
 6. **按序列号冻结/召回**：本期有 `status=FROZEN` 的档案级冻结，但不做「一键召回某批序列号」。
 7. **历史批次库存自动迁移成序列号档案**：需要人决定「哪一批里哪几个是哪些序列号」，不自动做（D3）。
-8. **MES 侧序列号录入**：开放接口 `StockWriteRequest` 本期就加 `serialNos` 字段，但 MES 前端/报工**不改**——所以 SERIAL 物料在 MES 领料/完工会被 ERP 以 10001 明确拒绝（「按序列号管理，必须逐件指定」），不会静默落 DEFAULT 桶。MES 侧接入排 MES 的下一期。
+8. **MES 侧序列号录入**：~~开放接口 `StockWriteRequest` 本期就加 `serialNos` 字段，但 MES 前端/报工不改~~ **M66 已补**：MES 完工按 `md_material.tracking=SERIAL` 强制逐台采号（`wo_order_serial` 留痕），`WO_COMPLETED`/`StockWriteRequest` 带 `serialNos`，ERP 侧建桶与建档。**仍未接入**的是 MES 的**领料出库**（发料时指定出哪个号）——那一段目前仍由 ERP 侧按 10001 拒绝，MES 领料不做序列号选择。
 9. **委外工序中的半成品序列号（在供应商处的件）**：委外发料/收货按整件进出，在供应商处期间序列号的位置显示「委外中」由流水派生，不做台账。
 
 ## 8. 自审（Q1–Q8）
@@ -320,3 +320,11 @@ MES 侧录入、条码打印、系统自动生成序列号、保修流程、序�
 - 浏览器回归：`yichen-drama/e2e/m65-check.mjs` **19 项全过**（侧栏入口、档案两个 tab、登记弹窗、物料页追踪方式列、入库「填号」→ 粘贴 3 号 → 行内「3 个号」、出库明细列与「填号」、期初批量加号统计 2 行、盘点批量加号、无接口/前端异常）。
 - **e2e 抓到一个真缺陷**：`SerialNosEditor` 的「当前 N 个」盯着已确认的 `modelValue` 而不是弹窗里的 `text`，粘贴 100 行时计数器一直显示 `当前 0 个`——等于这个实时提示形同虚设。改成 `draftCount`（弹窗打开时算 `text`，关闭时算 `modelValue`）。
 - 假号出库的提示文案按 tracking 分流（`InventoryService.batchHint`）：SERIAL 输出「该序列号在本仓无可用量，可能已出库或在其它仓；同物料其它在库号：…」，不再让用户去填一个不存在的「批次」。
+
+## 9. M66 对接交付记录（2026-12-24）
+
+MES 侧完工采号已联通，ERP 侧本轮**生产代码零改动**（`StockWriteRequest.serialNos` 与 `increaseForLine` 在 M65 就绪），只补了 3 例开放接口测试 `OpenApiSerialInboundTest`：带号建 N 个 `qty=1` 桶 + `base_serial`（`source_type=PRODUCTION`、`source_doc_no=工单号`）、`SERIAL` 物料不带号 10001 拒绝、`NONE` 物料传号忽略。
+
+真机核对（`WO202612240001` 三台 / `WO202612240002` 两台）：`base_serial` 落 `SN2026-M66-A~E`、`inv_stock` 五桶各 `1.0000`、来源单号与工单一致；成本价 `0`（工单成本未归集，走暂估，与 M41 口径一致）。
+
+第三张单 `WO202612240003`（plan 2，物料成本价 100）走同一链路，落 `SN2026-M66-F/G`、两桶各 `1.0000` 且 `cost_price=100.0000`、`base_serial` 两行 `PRODUCTION / WO202612240003`、MES 回写 `finished_inbound_no=MI20261224-007`——这张才有非零成本，验证了「成本随入库进库存单价」这一段不是只在 0 成本下成立。
