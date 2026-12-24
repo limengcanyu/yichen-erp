@@ -57,7 +57,8 @@ const routes: RouteRecordRaw[] = [
       { path: 'finance/overhead', component: () => import('@/views/finance/Overhead.vue'), meta: { title: '制造费用', permission: 'fin:period', desc: '月末归集车间费用并分配到完工入库批次：借 5101 / 贷 明细科目，分配借 5002 / 贷 5101' } },
       { path: 'report/analysis', component: () => import('@/views/report/Analysis.vue'), meta: { title: '经营分析', permission: 'report:analysis', desc: '账龄、价格趋势与库存周转分析' } },
       { path: 'report/inventory-cost', component: () => import('@/views/report/InventoryCost.vue'), meta: { title: '存货成本', permission: 'report:analysis', desc: '成本明细账与结存估值，含与存货科目 1405 的对账' } },
-      { path: 'report/work-order-cost', component: () => import('@/views/report/WorkOrderCost.vue'), meta: { title: '工单成本', permission: 'report:analysis', desc: '工单级材料 / 人工 / 制造费用分项与实际成本，含成本重估差额与分批明细' } }
+      { path: 'report/work-order-cost', component: () => import('@/views/report/WorkOrderCost.vue'), meta: { title: '工单成本', permission: 'report:analysis', desc: '工单级材料 / 人工 / 制造费用分项与实际成本，含成本重估差额与分批明细' } },
+      { path: 'report/subcontract', component: () => import('@/views/report/SubcontractLedger.vue'), meta: { title: '委外台账', permission: 'report:analysis', desc: '委外单台账与在外物资余额，按供应商汇总在外料并与 1408 委托加工物资对账' } }
     ]
   }
 ]

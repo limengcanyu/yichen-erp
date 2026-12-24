@@ -266,7 +266,7 @@ import { changePassword } from '@/api/auth'
 import { runLocked } from '@/utils/actionLock'
 import {
   DataBoard, Setting, Goods, ShoppingCart, Box, Sell, Wallet, Connection, TrendCharts,
-  Fold, Expand, ArrowRight, ArrowDown, Brush, Check, Menu, Close, Search, Stamp, Histogram
+  Fold, Expand, ArrowRight, ArrowDown, Brush, Check, Menu, Close, Search, Stamp, Histogram, Files
 } from '@element-plus/icons-vue'
 
 const route = useRoute()
@@ -341,6 +341,7 @@ const menus: MenuNode[] = [
   { path: '/report/analysis', title: '经营分析', icon: TrendCharts, permission: 'report:analysis', keywords: 'jfx report analysis', group: 'overview' },
   { path: '/report/inventory-cost', title: '存货成本', icon: Box, permission: 'report:analysis', keywords: 'chcb cost ledger 明细账 估值 结存 1405', group: 'overview' },
   { path: '/report/work-order-cost', title: '工单成本', icon: Histogram, permission: 'report:analysis', keywords: 'gdcb cost 料工费 生产成本 work order wo', group: 'overview' },
+  { path: '/report/subcontract', title: '委外台账', icon: Files, permission: 'report:analysis', keywords: 'wwtz subcontract 委外 在外 1408 台账', group: 'overview' },
   {
     path: '/base', title: '基础资料', icon: Goods, permission: 'biz:base', keywords: 'jczl base', group: 'biz',
     children: [
