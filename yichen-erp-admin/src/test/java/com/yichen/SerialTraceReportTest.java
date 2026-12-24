@@ -22,6 +22,7 @@ import com.yichen.purchase.entity.PurchaseReceive;
 import com.yichen.purchase.service.PurchaseOrderService;
 import com.yichen.purchase.service.PurchaseReceiveService;
 import com.yichen.report.dto.SerialRow;
+import com.yichen.report.dto.SerialSearchRow;
 import com.yichen.report.dto.SerialSearchPage;
 import com.yichen.report.service.SerialTraceService;
 import com.yichen.sales.dto.DeliveryRequest;
@@ -411,6 +412,25 @@ class SerialTraceReportTest extends PostgresIntegrationTest {
         for (SerialRow row : page.getRows()) {
             assertEquals("IN_STOCK", row.getStatus(), "调拨不改变在库总量，状态仍是在库");
         }
+    }
+
+    @Test
+    @DisplayName("20 按客户反查不带关键字：正常返回，且批次物料不进序列号清单")
+    void byCustomerWithoutKeyword() {
+        receiveViaApi("SN-TR-O1");
+        String docNo = deliverViaApi("SN-TR-O1");
+        Long deliveryId = jdbc.queryForObject(
+                "SELECT id FROM sales_delivery WHERE doc_no = ?", Long.class, docNo);
+        // 同一张出库单里再来一条批次物料的流水：它不是序列号，不该出现在「这个客户买过哪些序列号」里
+        jdbc.update("INSERT INTO inv_transaction (id, tenant_id, material_id, warehouse_id, batch_no, "
+                        + "trans_type, biz_type, biz_id, biz_no, quantity, cost_amount, balance_qty, status, deleted) "
+                        + "VALUES (?, 1, ?, ?, 'LOT-SOLD-1', 'SALE_OUT', 'SALES_DELIVERY', ?, ?, -1, 5, 0, 'ENABLED', FALSE)",
+                IdWorker.getId(), LOT_MAT, WH1, deliveryId, docNo);
+
+        List<SerialSearchRow> rows = traceService.searchByCustomer(CUSTOMER, null, 10);
+
+        assertEquals(1, rows.size(), "keyword 为 null 时 PG 推不出参数类型曾直接 500；批次物料也不该进来");
+        assertTrue(rows.stream().noneMatch(r -> "LOT-SOLD-1".equals(r.getSerialNo())));
     }
 
     // ------------------------------------------------------------ 造数辅助

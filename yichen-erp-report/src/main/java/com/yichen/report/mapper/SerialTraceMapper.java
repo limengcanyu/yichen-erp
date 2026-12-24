@@ -78,9 +78,16 @@ public interface SerialTraceMapper {
             + "JOIN base_customer c ON c.id = sd.customer_id "
             + "JOIN base_material m ON m.id = t.material_id "
             + "WHERE t.tenant_id = #{tenantId} AND t.trans_type = 'SALE_OUT' AND t.deleted = FALSE "
+            // 只认序列号物料：批次物料的 batch_no 是批号（大量历史流水是 'DEFAULT'），
+            // 混进「这个客户买过哪些序列号」就是噪音（M71 在「按客户」tab 上看到 DEFAULT 才发现）
+            + "AND m.tracking = 'SERIAL' "
             + "AND sd.customer_id = #{customerId} "
-            + "AND (#{keyword} IS NULL OR #{keyword} = '' OR t.batch_no ILIKE '%' || #{keyword} || '%' "
-            + "     OR m.code ILIKE '%' || #{keyword} || '%' OR m.name ILIKE '%' || #{keyword} || '%') "
+            // keyword 必须显式给 jdbcType：不传时 `$ Is NULL` 让 PG 推不出参数类型，
+            // 真机直接 500「could not determine data type of parameter」（M71 的「按客户」tab 一进就撞上）
+            + "AND (#{keyword,jdbcType=VARCHAR} IS NULL OR #{keyword,jdbcType=VARCHAR} = '' "
+            + "     OR t.batch_no ILIKE '%' || #{keyword,jdbcType=VARCHAR} || '%' "
+            + "     OR m.code ILIKE '%' || #{keyword,jdbcType=VARCHAR} || '%' "
+            + "     OR m.name ILIKE '%' || #{keyword,jdbcType=VARCHAR} || '%') "
             + "ORDER BY t.id DESC LIMIT #{limit}")
     List<SerialSearchRow> searchByCustomer(@Param("tenantId") Long tenantId,
                                           @Param("customerId") Long customerId,
