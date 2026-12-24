@@ -63,6 +63,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'report/work-order-cost', component: () => import('@/views/report/WorkOrderCost.vue'), meta: { title: '工单成本', permission: 'report:analysis', desc: '工单级材料 / 人工 / 制造费用分项与实际成本，含成本重估差额与分批明细' } },
       { path: 'report/subcontract', component: () => import('@/views/report/SubcontractLedger.vue'), meta: { title: '委外台账', permission: 'report:analysis', desc: '委外单台账与在外物资余额，按供应商汇总在外料并与 1408 委托加工物资对账' } },
       { path: 'report/serial-trace', component: () => import('@/views/report/SerialTrace.vue'), meta: { title: '序列号追溯', permission: 'report:analysis', desc: '按单据 / 物料 / 客户反查序列号全链履历，含在库位置与派生状态' } },
+      { path: 'report/stock-aging', component: () => import('@/views/report/StockAging.vue'), meta: { title: '库龄分析', permission: 'report:analysis', desc: '按 FIFO 分层估算存货库龄与呆滞，含六档分布与台账对账差额' } },
     ]
   }
 ]

@@ -394,3 +394,92 @@ export function workOrderCostReport(params: {
 export function workOrderBatches(workOrderNo: string) {
   return request.get(`/v1/reports/production/work-order-cost/${encodeURIComponent(workOrderNo)}/batches`)
 }
+
+// ---------------- 存货库龄与呆滞分析（M72） ----------------
+
+/** 库龄分层里的一段：同一入库批次被后续出库按 FIFO 消耗后剩下的一块 */
+export interface AgingLayer {
+  /** 入库时间；空表示「无入库日期」层（台账比流水多出来的量） */
+  inTime?: string
+  qty?: number
+  ageDays?: number
+  bucket?: string
+  bizNo?: string
+}
+
+/** 一个库龄档位的汇总；`rowCount` 之和 ≥ 明细行数（跨档行会在多档各计一次） */
+export interface AgingBucket {
+  bucket?: string
+  qty?: number
+  amount?: number
+  rowCount?: number
+}
+
+export interface StockAgingRow {
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  unit?: string
+  warehouseId?: number
+  warehouseName?: string
+  batchNo?: string
+  stockQty?: number
+  costPrice?: number
+  amount?: number
+  /** 质检 / 冻结 / 锁定三个桶只做只读展示，不进库龄 */
+  qcQty?: number
+  blockedQty?: number
+  lockedQty?: number
+  oldestAgeDays?: number | null
+  newestAgeDays?: number | null
+  weightedAgeDays?: number | null
+  oldestBucket?: string
+  layerCount?: number
+  ageDetail?: AgingLayer[]
+  lastOutDate?: string | null
+  idleDays?: number | null
+  idleTag?: string
+  /** 台账 − 回放：正 = 台账多（历史直改台账），负 = 流水多（先出后入） */
+  reconQty?: number
+  overIssuedQty?: number
+  hasNoDateLayer?: boolean
+}
+
+export interface StockAgingResponse {
+  asOf?: string
+  pageNum?: number
+  pageSize?: number
+  total?: number
+  rows?: StockAgingRow[]
+  buckets?: AgingBucket[]
+  /** 对账口径：只随「仓库 + 关键字」变 */
+  ledgerTotalQty?: number
+  ledgerTotalAmount?: number
+  /** 页面口径：整行数量，跨档行会让它大于某档的数字 */
+  filteredQty?: number
+  filteredAmount?: number
+  reconQty?: number
+  overIssuedQty?: number
+  qcQty?: number
+  blockedQty?: number
+  lockedQty?: number
+  slowQty?: number
+  slowAmount?: number
+  slowRowCount?: number
+  deadQty?: number
+  deadAmount?: number
+  deadRowCount?: number
+  unknownQty?: number
+  unknownAmount?: number
+  unknownRowCount?: number
+  txCount?: number
+  txLimitExceeded?: boolean
+}
+
+/** 存货库龄与呆滞分析（M72）：单接口，一次回放给明细 + 六档汇总 + 两套合计 */
+export function stockAging(params: {
+  warehouseId?: number; keyword?: string; bucket?: string; idleTag?: string
+  sort?: string; pageNum?: number; pageSize?: number
+}) {
+  return request.get('/v1/reports/stock/aging', { params })
+}
