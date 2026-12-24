@@ -1,6 +1,7 @@
 package com.yichen.base.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.yichen.base.dto.SerialAvailableView;
 import com.yichen.base.dto.SerialStockFact;
 import com.yichen.base.entity.BaseSerial;
 import org.apache.ibatis.annotations.Param;
@@ -33,4 +34,31 @@ public interface BaseSerialMapper extends BaseMapper<BaseSerial> {
             + "GROUP BY i.material_id, i.batch_no"
             + "</script>")
     List<SerialStockFact> selectStockFacts(@Param("materialIds") Collection<Long> materialIds);
+
+    /**
+     * 「可选号」清单（M67）：某物料在某仓、非限制量 > 0、且档案未冻结/未删除的序列号。
+     *
+     * <p>与 {@link #selectInStockBatchNos} 同一条事实（inv_stock 是数量唯一来源），
+     * 多带成本与日期给选择器显示；额外信任 {@code base_serial.status='ACTIVE'}——人为冻结的件不给选。
+     * 裸 SQL 拿不到 MyBatis-Plus 的租户拦截器，所以这里<b>显式带 tenant_id</b>（比既有 options 查询更严）。
+     */
+    @Select("<script>"
+            + "SELECT s.serial_no AS serialNo, i.quantity AS quantity, i.cost_price AS costPrice, "
+            + "s.production_date AS productionDate, s.warranty_end AS warrantyEnd, "
+            + "s.inspection_status AS inspectionStatus "
+            + "FROM base_serial s JOIN inv_stock i "
+            + "  ON i.material_id = s.material_id AND i.batch_no = s.serial_no "
+            + "WHERE s.deleted = FALSE AND i.deleted = FALSE "
+            + "  AND s.tenant_id = #{tenantId} AND i.tenant_id = #{tenantId} "
+            + "  AND s.material_id = #{materialId} AND s.status = 'ACTIVE' "
+            + "  AND i.quantity - COALESCE(i.locked_qty, 0) > 0 "
+            + "<if test='warehouseId != null'>AND i.warehouse_id = #{warehouseId} </if>"
+            + "<if test='keyword != null and keyword != \"\"'>AND s.serial_no ILIKE CONCAT('%', #{keyword}, '%') </if>"
+            + "ORDER BY s.serial_no LIMIT #{limit}"
+            + "</script>")
+    List<SerialAvailableView> selectAvailableForIssue(@Param("tenantId") Long tenantId,
+                                                      @Param("materialId") Long materialId,
+                                                      @Param("warehouseId") Long warehouseId,
+                                                      @Param("keyword") String keyword,
+                                                      @Param("limit") int limit);
 }

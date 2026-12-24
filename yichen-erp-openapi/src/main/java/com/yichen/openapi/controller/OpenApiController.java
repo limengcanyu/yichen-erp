@@ -1,6 +1,7 @@
 package com.yichen.openapi.controller;
 
 import com.yichen.base.entity.BaseCustomer;
+import com.yichen.base.dto.SerialAvailableView;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseSupplier;
 import com.yichen.base.entity.BaseWarehouse;
@@ -104,6 +105,22 @@ public class OpenApiController {
             @RequestParam(required = false) Long warehouseId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime updatedTimeAfter) {
         return Result.ok(queryService.stocks(pageNum, pageSize, materialId, warehouseId, updatedTimeAfter));
+    }
+
+    /**
+     * 可选序列号清单（M67）：给 MES 领料/退料/报废的「选号」弹窗用。
+     *
+     * <p>只返回 {@code inv_stock} 非限制量 &gt; 0 且档案 ACTIVE 的件；物料不存在 / 不按序列号管理 /
+     * 该仓无在库件，一律 <b>空数组</b>而不是报错（客户端据此显示不同文案）。
+     */
+    @GetMapping("/inventory/serials")
+    @PreAuthorize("hasAuthority('SCOPE_inventory:read')")
+    public Result<List<SerialAvailableView>> serials(
+            @RequestParam Long materialId,
+            @RequestParam(required = false) Long warehouseId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "500") int limit) {
+        return Result.ok(queryService.serials(materialId, warehouseId, keyword, limit));
     }
 
     /**

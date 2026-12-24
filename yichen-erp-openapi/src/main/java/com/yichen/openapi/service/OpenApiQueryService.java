@@ -3,6 +3,7 @@ package com.yichen.openapi.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yichen.base.entity.BaseCustomer;
+import com.yichen.base.dto.SerialAvailableView;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseSupplier;
 import com.yichen.base.entity.BaseWarehouse;
@@ -10,6 +11,7 @@ import com.yichen.base.mapper.BaseCustomerMapper;
 import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.base.mapper.BaseSupplierMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
+import com.yichen.base.service.SerialService;
 import com.yichen.common.BusinessException;
 import com.yichen.common.spi.ApprovalBizType;
 import com.yichen.common.spi.ApprovalTraceInfo;
@@ -82,9 +84,18 @@ public class OpenApiQueryService {
     private final PurchaseRequisitionMapper requisitionMapper;
     private final PurchaseRequisitionItemMapper requisitionItemMapper;
     private final PurchaseOrderItemMapper purchaseOrderItemMapper;
+    private final SerialService serialService;
 
     /** 审批链快照（M31）：workflow 未安装时为空，接口照常返回、审批字段留 NONE */
     private final ObjectProvider<ApprovalTracePort> approvalTracePort;
+
+    /**
+     * 可选序列号（M67）：直接委托 {@link SerialService#availableForIssue}，
+     * 不在这里再写一遍「什么算可用」——口径一旦分两处，MES 看到的就是第三个数。
+     */
+    public List<SerialAvailableView> serials(Long materialId, Long warehouseId, String keyword, int limit) {
+        return serialService.availableForIssue(materialId, warehouseId, keyword, limit);
+    }
 
     public OpenPage<BaseMaterial> materials(long pageNum, long pageSize, String keyword, LocalDateTime after) {
         LambdaQueryWrapper<BaseMaterial> w = new LambdaQueryWrapper<>();

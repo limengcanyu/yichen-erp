@@ -3,6 +3,7 @@ package com.yichen.base.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yichen.base.dto.SerialAvailableView;
 import com.yichen.base.dto.SerialStockFact;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseSerial;
@@ -11,6 +12,7 @@ import com.yichen.base.mapper.BaseSerialMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.util.SerialNos;
+import com.yichen.framework.config.TenantContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -46,6 +48,9 @@ public class SerialService {
     public static final String SOURCE_PRODUCTION = "PRODUCTION";
     public static final String SOURCE_ADJUST = "ADJUST";
     public static final String SOURCE_MANUAL = "MANUAL";
+
+    /** 可选号单次上限：超过这个量级说明该用 keyword 收窄，而不是把整仓刷到前端 */
+    public static final int MAX_AVAILABLE_LIMIT = 500;
 
     private final BaseSerialMapper serialMapper;
     private final BaseMaterialMapper materialMapper;
@@ -190,6 +195,21 @@ public class SerialService {
     /** 单据行选择器：某物料在某仓还有量的序列号 */
     public List<String> options(Long materialId, Long warehouseId) {
         return serialMapper.selectInStockBatchNos(materialId, warehouseId);
+    }
+
+    /**
+     * 可选号明细（M67）：给 MES 领料/退料/报废的选择器用，带成本与日期。
+     *
+     * <p>三种「没得选」的情况一律返回空列表，不抛错（设计 §5.1）：物料不存在、物料不按序列号管理、
+     * 该仓没有在库件。客户端据此显示不同文案，不必为每种情况各写一条远程判断。
+     */
+    public List<SerialAvailableView> availableForIssue(Long materialId, Long warehouseId, String keyword, int limit) {
+        if (materialId == null || !isSerialManaged(materialId)) {
+            return List.of();
+        }
+        int capped = Math.max(1, Math.min(limit, MAX_AVAILABLE_LIMIT));
+        return serialMapper.selectAvailableForIssue(TenantContext.getTenantId(), materialId, warehouseId,
+                keyword == null ? null : keyword.trim(), capped);
     }
 
     public BaseSerial find(Long materialId, String serialNo) {
