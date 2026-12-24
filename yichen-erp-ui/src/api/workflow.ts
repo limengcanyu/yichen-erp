@@ -130,5 +130,6 @@ export const BIZ_ROUTES: Record<string, string> = {
   SALES_RETURN: '/sales/returns',
   INV_CHECK: '/inventory/checks',
   INV_TRANSFER: '/inventory/transfers',
-  INV_STATUS_TRANSFER: '/inventory/status-transfers'
+  INV_STATUS_TRANSFER: '/inventory/status-transfers',
+  INV_SERIAL_DISPOSAL: '/inventory/disposals'
 }

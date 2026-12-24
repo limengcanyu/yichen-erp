@@ -372,7 +372,8 @@ const menus: MenuNode[] = [
       { path: '/inventory/transfers', title: '库存调拨', permission: 'inv:transfer', keywords: 'kcdb transfer' },
       { path: '/inventory/status-transfers', title: '库存状态转移', permission: 'inv:status', keywords: 'kcztzy status transfer zj' },
       { path: '/inventory/cost-adjusts', title: '成本重估单', permission: 'inv:stock', keywords: 'cbzgzt cost adjust adjust' },
-      { path: '/inventory/opening', title: '库存期初', permission: 'inv:opening', keywords: 'kcqc opening qichu' }
+      { path: '/inventory/opening', title: '库存期初', permission: 'inv:opening', keywords: 'kcqc opening qichu' },
+      { path: '/inventory/disposals', title: '序列号处置', permission: 'inv:disposal', keywords: 'xlhcz serial disposal baofei rangbu 报废 让步接收' }
     ]
   },
   {

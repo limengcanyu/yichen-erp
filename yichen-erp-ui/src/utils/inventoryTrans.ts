@@ -8,7 +8,7 @@
  * 与后端对齐的全集（yichen-erp-inventory / yichen-erp-openapi 写入处）：
  *   PUR_IN / PUR_RET / SALE_OUT / SALE_RET / OTHER_IN / OTHER_OUT
  *   CHECK_IN / CHECK_OUT / TRANSFER_IN / TRANSFER_OUT
- *   MES_IN / MES_OUT / COST_ADJ
+ *   MES_IN / MES_OUT / COST_ADJ / SERIAL_SCRAP
  *   UN_TO_QC / UN_TO_BLOCK / QC_TO_UN / QC_TO_BLOCK / BLOCK_TO_UN / BLOCK_TO_QC
  */
 export const TRANS_LABELS: Record<string, string> = {
@@ -26,6 +26,8 @@ export const TRANS_LABELS: Record<string, string> = {
   MES_OUT: 'MES 领料出库',
   // 成本重估：quantity=0，只记金额差额（M22-B / 坑 39）
   COST_ADJ: '成本重估',
+  // 序列号处置报废（M70）：借 6602 / 贷 1405，与盘亏同口径；单独一类才能事后分清「报废」与「手工修正减」
+  SERIAL_SCRAP: '序列号报废',
   // 质量状态转移：成对 ±数量，不进总账
   UN_TO_QC: '非限制转质检',
   UN_TO_BLOCK: '非限制转冻结',

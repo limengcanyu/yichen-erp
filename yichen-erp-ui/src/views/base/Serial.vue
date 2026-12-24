@@ -27,7 +27,10 @@
           </el-table-column>
           <el-table-column label="档案状态" width="110">
             <template #default="{ row }">
-              <el-tooltip v-if="row.status === 'FROZEN'" :content="freezeTip(row)" placement="top">
+              <el-tooltip v-if="row.status === 'SCRAPPED'" :content="scrapTip(row)" placement="top">
+                <el-tag size="small" type="info" effect="dark">已报废</el-tag>
+              </el-tooltip>
+              <el-tooltip v-else-if="row.status === 'FROZEN'" :content="freezeTip(row)" placement="top">
                 <el-tag size="small" type="danger" effect="dark">冻结</el-tag>
               </el-tooltip>
               <el-tag v-else size="small" type="success">可用</el-tag>
@@ -74,8 +77,11 @@
             <template #default="{ row }">
               <el-button link type="primary" @click="openTrace(row)">追溯</el-button>
               <el-button v-if="hasPerm('base:serial:edit')" link type="primary" @click="openEdit(row)">编辑</el-button>
-              <el-button v-if="hasPerm('base:serial:edit')" link type="primary" @click="openInspection(row)">判定</el-button>
-              <el-button v-if="hasPerm('base:serial:edit')" link type="warning" @click="toggleStatus(row)">
+              <el-button
+                v-if="hasPerm('base:serial:edit') && row.status !== 'SCRAPPED'"
+                link type="primary" @click="openInspection(row)"
+              >判定</el-button>
+              <el-button v-if="hasPerm('base:serial:edit') && row.status !== 'SCRAPPED'" link type="warning" @click="toggleStatus(row)">
                 {{ row.status === 'FROZEN' ? '解冻' : '冻结' }}
               </el-button>
               <el-button v-if="hasPerm('base:serial:delete')" link type="danger" @click="handleDelete(row)">删除</el-button>
@@ -503,6 +509,13 @@ async function openTrace(row: SerialRow) {
 function freezeTip(row: SerialRow) {
   const reason = row.statusReason ? `原因：${row.statusReason}` : '原因：未填'
   const when = row.statusChangedAt ? ` · 冻结于 ${String(row.statusChangedAt).slice(0, 10)}` : ''
+  return reason + when
+}
+
+/** 已报废 tag 的悬浮说明：报废原因里带处置单号，直接看得到是哪张单报的 */
+function scrapTip(row: SerialRow) {
+  const reason = row.statusReason ? row.statusReason : '报废原因未填'
+  const when = row.statusChangedAt ? ` · 报废于 ${String(row.statusChangedAt).slice(0, 10)}` : ''
   return reason + when
 }
 
