@@ -25,6 +25,10 @@ export interface SerialRow {
   status?: string
   /** 冻结原因（M68：冻结必填，解冻清空） */
   statusReason?: string
+  /** 检验结论说明（M69：判不合格必填，会拼进冻结原因） */
+  inspectionNote?: string
+  /** 检验结论判定时间（M69） */
+  inspectionAt?: string
   /** 状态最后变更时间（ISO 字符串） */
   statusChangedAt?: string
   remark?: string
@@ -124,6 +128,14 @@ export function updateSerial(id: number, data: Partial<SerialRow>) {
  */
 export function changeSerialStatus(id: number, status: 'ACTIVE' | 'FROZEN', reason?: string) {
   return request.post(`/v1/base/serials/${id}/status`, { status, reason })
+}
+
+/**
+ * 检验结论判定（M69）：判不合格会自动冻结该件（复用 M68 的 30006），
+ * 判合格**不会**自动解冻；待检不拦出库。
+ */
+export function judgeInspection(id: number, status: 'NONE' | 'PENDING' | 'PASSED' | 'FAILED', note?: string) {
+  return request.post(`/v1/base/serials/${id}/inspection`, { status, note })
 }
 
 export function deleteSerial(id: number) {

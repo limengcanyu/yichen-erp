@@ -51,16 +51,30 @@
               <span v-if="row.sourceDocNo" class="muted"> · {{ row.sourceDocNo }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="生产日期" width="110">
-            <template #default="{ row }">{{ row.productionDate || '—' }}</template>
+          <el-table-column label="检验结论" width="104">
+            <template #default="{ row }">
+              <el-tooltip
+                v-if="row.inspectionStatus && row.inspectionStatus !== 'NONE'"
+                :content="inspectionTip(row)"
+                placement="top"
+              >
+                <el-tag size="small" :type="INSPECTION[row.inspectionStatus]?.type || 'info'">
+                  {{ INSPECTION[row.inspectionStatus]?.label || row.inspectionStatus }}
+                </el-tag>
+              </el-tooltip>
+              <span v-else class="muted">未检</span>
+            </template>
           </el-table-column>
-          <el-table-column label="保修到期" width="110">
-            <template #default="{ row }">{{ row.warrantyEnd || '—' }}</template>
+          <el-table-column label="生产 / 保修" min-width="168">
+            <template #default="{ row }">
+              {{ row.productionDate || '—' }} <span class="muted">/</span> {{ row.warrantyEnd || '—' }}
+            </template>
           </el-table-column>
-          <el-table-column label="操作" width="230" fixed="right" class-name="op-col">
+          <el-table-column label="操作" width="280" fixed="right" class-name="op-col">
             <template #default="{ row }">
               <el-button link type="primary" @click="openTrace(row)">追溯</el-button>
               <el-button v-if="hasPerm('base:serial:edit')" link type="primary" @click="openEdit(row)">编辑</el-button>
+              <el-button v-if="hasPerm('base:serial:edit')" link type="primary" @click="openInspection(row)">判定</el-button>
               <el-button v-if="hasPerm('base:serial:edit')" link type="warning" @click="toggleStatus(row)">
                 {{ row.status === 'FROZEN' ? '解冻' : '冻结' }}
               </el-button>
@@ -144,6 +158,51 @@
       </template>
     </el-dialog>
 
+    <!-- 检验结论判定（M69） -->
+    <el-dialog v-model="inspectionVisible" :title="`检验结论 - ${inspectionTarget?.serialNo || ''}`" width="480px">
+      <el-alert
+        v-if="inspectionForm.status === 'FAILED'"
+        type="error"
+        :closable="false"
+        show-icon
+        title="判不合格会自动冻结该件，销售出库/委外发料/采购退货/调拨/盘亏全部会被拦住"
+        style="margin-bottom: 12px"
+      />
+      <el-alert
+        v-else-if="inspectionForm.status === 'PASSED' && inspectionTarget?.status === 'FROZEN'"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="判合格不会自动解冻；如需放行，请在列表里单独解冻并填写原因"
+        style="margin-bottom: 12px"
+      />
+      <el-form :model="inspectionForm" label-width="90px">
+        <el-form-item label="检验结论" required>
+          <el-radio-group v-model="inspectionForm.status">
+            <el-radio-button value="PASSED">合格</el-radio-button>
+            <el-radio-button value="FAILED">不合格</el-radio-button>
+            <el-radio-button value="PENDING">待检</el-radio-button>
+            <el-radio-button value="NONE">撤销</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+        <el-form-item :label="inspectionForm.status === 'FAILED' ? '不合格原因' : '说明'"
+                      :required="inspectionForm.status === 'FAILED'">
+          <el-input
+            v-model="inspectionForm.note"
+            type="textarea"
+            :rows="3"
+            :placeholder="inspectionForm.status === 'FAILED'
+              ? '写清来源与缺陷，如：来料检验 IQC-20261224-003 外观划伤，整批退回'
+              : '可选，如检验单号或复检结论'"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="inspectionVisible = false">取消</el-button>
+        <el-button type="primary" :loading="inspectionSaving" @click="submitInspection">确定</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 追溯 -->
     <el-drawer v-model="traceVisible" :title="`序列号追溯 - ${trace?.serialNo || ''}`" size="820px">
       <div v-loading="traceLoading">
@@ -222,6 +281,7 @@ import {
   createSerial,
   deleteSerial,
   getSerialTrace,
+  judgeInspection,
   listSerials,
   serialsByCustomer,
   updateSerial,
@@ -229,6 +289,14 @@ import {
   type SerialSearchRow,
   type SerialTrace
 } from '@/api/serial'
+
+/** 检验结论（M69）：label + tag 类型；FAILED 会自动冻结，页面靠这列让人一眼看出为什么出不去 */
+const INSPECTION: Record<string, { label: string; type: 'success' | 'warning' | 'danger' | 'info' }> = {
+  NONE: { label: '未检', type: 'info' },
+  PENDING: { label: '待检', type: 'warning' },
+  PASSED: { label: '合格', type: 'success' },
+  FAILED: { label: '不合格', type: 'danger' }
+}
 
 const SOURCE: Record<string, string> = {
   PURCHASE: '采购入库',
@@ -328,8 +396,62 @@ async function save() {
   }
 }
 
+/** 检验结论判定弹窗（M69） */
+const inspectionVisible = ref(false)
+const inspectionSaving = ref(false)
+const inspectionTarget = ref<SerialRow | null>(null)
+const inspectionForm = ref<{ status: 'NONE' | 'PENDING' | 'PASSED' | 'FAILED'; note: string }>({
+  status: 'PASSED',
+  note: ''
+})
+
+function openInspection(row: SerialRow) {
+  inspectionTarget.value = row
+  const current = (row.inspectionStatus || 'NONE') as 'NONE' | 'PENDING' | 'PASSED' | 'FAILED'
+  inspectionForm.value = { status: current === 'NONE' ? 'PASSED' : current, note: row.inspectionNote || '' }
+  inspectionVisible.value = true
+}
+
+async function submitInspection() {
+  const form = inspectionForm.value
+  if (form.status === 'FAILED' && !form.note.trim()) {
+    return ElMessage.warning('判不合格必须写清原因（会作为冻结原因带给出库报错）')
+  }
+  inspectionSaving.value = true
+  try {
+    await judgeInspection(inspectionTarget.value!.id!, form.status, form.note.trim() || undefined)
+    ElMessage.success(form.status === 'FAILED' ? '已判不合格，该件已冻结' : '检验结论已保存')
+    inspectionVisible.value = false
+    load()
+  } finally {
+    inspectionSaving.value = false
+  }
+}
+
+/** 检验列悬浮说明：结论说明 + 判定时间 */
+function inspectionTip(row: SerialRow) {
+  const note = row.inspectionNote ? `说明：${row.inspectionNote}` : '说明：未填'
+  const when = row.inspectionAt ? ` · 判定于 ${String(row.inspectionAt).slice(0, 10)}` : ''
+  return note + when
+}
+
 async function toggleStatus(row: SerialRow) {
   if (row.status === 'FROZEN') {
+    if (row.inspectionStatus === 'FAILED') {
+      // 放行一件判了不合格的货，是全链路风险最高的动作（M69 D8）：原因必填，别等后端 10001
+      const { value } = await ElMessageBox.prompt(
+        `${row.serialNo} 的检验结论是「不合格」。放行必须写清依据（谁批准、凭什么）：`, '解冻确认（不合格件）',
+        {
+          type: 'warning',
+          inputPlaceholder: '例如：让步接收，技术部特批 2026-12-24',
+          inputValidator: (v: string) => (v && v.trim() ? true : '放行不合格品必须填写原因')
+        }
+      )
+      await changeSerialStatus(row.id!, 'ACTIVE', value.trim())
+      ElMessage.success('已解冻')
+      load()
+      return
+    }
     await ElMessageBox.confirm(
       `解冻后 ${row.serialNo} 可以正常出库，确定放行？`, '解冻确认', { type: 'warning' }
     )

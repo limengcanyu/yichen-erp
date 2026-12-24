@@ -254,8 +254,13 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 115. **一件一桶的件级物料，「盘盈」在接口层根本加不了量——`adjust?direction=IN` 会先撞 `assertSerialInbound` 的 30002**：M68 想用 `POST /inventory/stocks/adjust` 给一个已有库存的序列号盘盈 1 件，得到 `30002 已有库存在账，不能重复入库（退回请走退货单或期初）`。这不是 bug：`direction=IN` 走 `increaseTx`，比 `doAdjustQty` 更早。件级物料的「多出来一件」只能是一个**全新的号**（自动建档）或走退货单；测试里写 `qtyOf(号)` 期望从 1 变 2 的断言，在服务层能过、在接口层必挂。**验证件级盘盈要按真实入口造数，别拿服务层方法当接口语义。**
 
 116. **`ElMessageBox.confirm` 的 box 里可能残留上一个 prompt 的 `input`，判断「是确认框还是输入框」要用 `input:visible`**：M68 回归先弹 prompt（冻结要填原因）、再弹 confirm（解冻确认），断言 `confirmBox.locator('input').count() === 0` 恒为假——DOM 里前后两个 `.el-message-box` 都在，取 `.first()` 拿到的可见框里也可能带隐藏 input。写 `input:visible` 才对应「用户此刻能不能输入」。
+117. **`xxx_at` 字段要先定死表达「最近一次动作」还是「结论何时成立」——两者混用时报表必须带状态条件**：M69 的 `judgeInspection` 对 `NONE`（撤销）也写 `inspection_at=now()`，因为撤销本身是一次判定动作；前端对 `NONE` 不渲染 tooltip，所以界面看不出错位，但任何「按判定时间筛选/统计」的报表都必须加 `inspection_status <> 'NONE'`，否则「未检」的件也会落进「本月判定过的件」。**判据：加一个时间戳列时先写清它的语义；语义是「动作时间」而状态可能是「无」，那么所有按它取数的出口都要配一个状态条件。**
+118. **加表格列之前先扫「语义成对的列」，合并比把按钮藏进「更多」划算**：M69 要给序列号档案加「检验结论」列，操作列 230px 已装 4 个按钮（设计原方案是「把删除收进更多下拉」）。落地改成「生产日期」+「保修到期」合并成「生产 / 保修」（同一件事的两个日期，`min-width 168`），一次腾出 110px，操作列加宽到 280px 且不牺牲任何功能。**判据：列放不下时先找「起止/生产-保修/原价-折扣/发出-开票」这类成对列，合并是零交互成本；把动作收进菜单则是每次操作都多一次点击。**
 
-## 7. 当前进度（2026-12-24，M68 交付）
+## 7. 当前进度（2026-12-24，M69 交付）
+
+**序列号检验结论判定联动冻结（M69，V69）**：`base_serial.inspection_status` 自 V67 建表起**从未被任何业务写过**（`ensure` 只写 `NONE`），M69 第一次给它建立判定入口。新增 `POST /api/v1/base/serials/{id}/inspection`（`{status, note}`）：判 `FAILED` **必须写说明**、写说明的同时自动冻结该件（复用 M68 的 `30006` 与 `status_reason` 前缀「检验不合格：」）；判 `PASSED` **不会**自动解冻（解冻是责任动作）；`PENDING` 不参与拦截；结论可任意改判、判 `NONE` 撤销。同时堵两个口子：通用 `PUT` 传 `inspectionStatus` 一律无效（置 null = 不写该列）、手工建档一律 `NONE`。`V69` 加 `inspection_note` / `inspection_at`，并把「FAILED 自动冻结」写进列注释。**`FAILED` 件解冻必须填原因**（`10001`「放行必须填写原因（谁批准、凭什么）」）。前端 `Serial.vue` 加「检验结论」列（tag + tooltip 显示说明与判定日期）、判定弹窗（选不合格出红色告警条）、不合格件解冻改 prompt 必填。设计/交付见 `docs/serial-inspection-design.md`（含 3 处实测偏离），测试 `SerialInspectionTest` 14 例，含既有 6 类回归 73 例全绿，真机 9 场景，浏览器回归 `e2e/m69-serial-inspection.mjs` 20 OK / 0 FAIL。
+
 
 **序列号冻结生效（M68，V68）**：把 M65 的「冻结」从标签变成真拦截。`base_serial` 加 `status_reason` / `status_changed_at`；冻结必填原因（解冻清空），错误码 `30006 SERIAL_FROZEN` 文案带号、原因、冻结日期与「先解冻」的下一步。守卫挂两处：出库公共闸 `assertSerialOutbound`（销售出库、委外发料、采购退货、调拨、手工其他出库全覆盖）与账实修正 `doAdjustQty`（盘点盘亏不经出库链，靠 `assertSerialAdjust` 拦；盘盈放行、按号建档）。选号接口 `options` / `availableForIssue` 只出 ACTIVE。前端 `Serial.vue` 冻结改 prompt 必填、解冻走确认框、状态标签悬浮显示原因与日期。设计/交付见 `docs/serial-freeze-design.md`（含 3 处实测偏离），测试 `SerialFreezeTest` 14 例，回归 59 例全绿，浏览器回归 `e2e/m68-serial-freeze.mjs` 15 OK / 0 FAIL。
 

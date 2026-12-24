@@ -170,4 +170,38 @@ COMMENT ON COLUMN base_serial.inspection_at IS '检验结论最后判定时间';
 | 开放平台 | 无改动（判定接口不对外开放，D10-7） |
 | 批次 | 无改动（D4） |
 
-## 8. 交付记录（待填）
+## 8. 交付记录
+
+**交付结论（2026-12-24）**：M69 全链交付。`SerialInspectionTest` 14 例一次全绿；含既有 6 类回归 **73 例全绿**；真机 9 场景 + 浏览器回归 **20 OK / 0 FAIL**。
+
+| 面 | 交付物 |
+|----|--------|
+| 迁移 | `V69__serial_inspection.sql`：`base_serial` 加 `inspection_note VARCHAR(200)`、`inspection_at TIMESTAMP`，并重写 `inspection_status` 注释（写明 FAILED 自动冻结） |
+| 后端 | `BaseSerial`（+2 字段）、`SerialService`（`INSPECTION_*` 常量、`REASON_INSPECTION_FAILED`、`judgeInspection`、`create` 一律 NONE、`update` 封堵结论三列、`changeStatus` 解冻门槛）、`BaseSerialController`（`POST /{id}/inspection`） |
+| 测试 | `SerialInspectionTest` 14 例（`id` 段 882xxx） |
+| 前端 | `serial.ts`（`judgeInspection` + 两个新字段）、`Serial.vue`（「检验结论」列 + tooltip、判定弹窗、不合格件解冻改 prompt） |
+| 回归 | `e2e/m69-serial-inspection.mjs` + 4 张截图 |
+
+**实测偏离（3 处，均已落地）**
+
+1. **列宽不是按 §7 的两个选项做的**：最终把「生产日期」+「保修到期」合并成一列「生产 / 保修」（`min-width 168`，`2026-01-01 / 2027-01-01`），操作列 230 → 280px。原因是坑 59 的判据——这两列本来就回答同一件事（这件什么时候造的、保到什么时候），合并比「把删除塞进更多」对用户更自然，也不必让人多点一次才找得到删除。
+2. **判 `NONE` 只清 `inspection_note`，`inspection_at` 仍写当前时间**：`inspection_at` 表达「最近一次判定动作发生在什么时候」，撤销本身也是一次判定动作；前端对 `NONE` 不渲染 tooltip，所以界面上不会出现「未检 + 判定日期」的错位。若将来做「按判定时间统计」，NONE 行会带时间戳，需在报表侧按 `inspection_status <> 'NONE'` 过滤。
+3. **冻结拦截发生在出库单「审核」而不是「创建」**：`POST /sales/deliveries` 只落草稿不校验序列号，`approve` 才走 `assertSerialOutbound` 报 30006（与 M68 同一位置）。验收脚本必须按「建单 → 审核」两步走，只建单看不到拦截。
+
+**真机 9 场景（`SN2026-A001/A002/A003`，yichen_erp 真库）**
+
+| # | 场景 | 结果 |
+|---|------|------|
+| 1 | 判 FAILED 不写说明 | `10001 判定不合格必须写清原因（会作为冻结原因带给出库报错）` |
+| 2 | 判 FAILED 带说明 | `code=0`；`inspection_status=FAILED`、`inspection_note`/`inspection_at` 落库、`status=FROZEN`、`status_reason=检验不合格：IQC-20261224-003 外观划伤，整批退回` |
+| 3 | 该件建销售出库单（草稿） | 建单成功、`inv_transaction` 无新增（草稿不动库存） |
+| 4 | 审核该出库单 | `30006 序列号 SN2026-A003 已冻结（原因：检验不合格：…，冻结于 2026-12-24），不能出库`；单据仍 DRAFT、流水 0 条 |
+| 5 | 解冻不填原因 | `10001 序列号 SN2026-A003 的检验结论是不合格，放行必须填写原因（谁批准、凭什么）` |
+| 6 | 解冻填原因 | `code=0`，`status=ACTIVE` 且 `inspection_status` 仍 `FAILED` |
+| 7 | 再次审核同一出库单 | 成功，`SD20261224-005` → APPROVED（证明门槛只拦「未放行的不合格件」） |
+| 8 | 人工冻结后判 PASSED | `status` 仍 `FROZEN`、`status_reason` 保持人工原因（D2/D7） |
+| 9 | 通用 `PUT` 传 `inspectionStatus=FAILED` | 返回 `code=0` 但库里仍 `NONE`、未冻结（D5 口子已堵）；判 `NONE` 后 `inspection_note` 清空 |
+
+**浏览器回归（`node e2e/m69-serial-inspection.mjs`，20 OK / 0 FAIL）**：表头多「检验结论」且「生产/保修」已合并；判定弹窗标题带序列号；选「不合格」出现红色「会自动冻结」告警条；不写原因点确定被拦且弹窗不关；写原因后 toast「已判不合格，该件已冻结」、行内结论变红、档案状态自动变「冻结」；悬浮 tag 看到说明与判定日期（`判定于 2026-12-24`）；解冻弹窗标题「解冻确认（不合格件）」带输入框、空原因被 `.el-message-box__errormsg` 拦成「放行不合格品必须填写原因」；填原因后回「可用」且结论仍「不合格」。
+
+**现场还原**：A001/A002/A003 验收后全部恢复 `status=ACTIVE`、`inspection_status=NONE`、`status_reason` 清空；真库多出一张已审核的销售订单 `SO20261224-003` 与出库单 `SD20261224-005`（业务痕迹，按惯例保留）。
