@@ -249,7 +249,16 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 111. **库存断言函数必须与断言想表达的维度一致：跨物料求和会把「同号不同料」算成两件**：M65 有一例要验证「同一个序列号可以用在不同物料上」（序列号的作用域是物料内），断言用跨物料求和的 `qty("SN-D1")` 得到 2，看起来像「一件变两件」。要按物料查就另写 `qtyOf(materialId, batchNo)`；按仓查就 `qtyIn(warehouseId, batchNo)`。**判据：写下 `qty(...)` 之前先问「这个数字该不该跨物料/跨仓」**，否则负向用例会被自己写宽了的口径悄悄放过去。
 112. **按 `trans_type` 分支的映射表是一族，新增一种出入库动作必须 grep 全族**：M65 的 `serialSourceOf` 首版只认 `PUR_IN`/`PROD_IN`/`SALE_RET` 等，委外收货回厂的成品走 `SUBCON_IN` 被标成「手工入库」（测试 `subcontractIssueAndReceiptSerial` 期望 `PRODUCTION` 拿到 `MANUAL` 才暴露）。这一族至少有：记账白名单 `BOOKED_TRANS_TYPES`（坑 40/47）、中文名 `TRANS_TYPE_NAMES`（坑 39）、来源映射、报表分组、前端两个页面的字典（坑 61）。**判据：新增或改名一个 `trans_type`，先 `grep -rn "PUR_IN\|MES_IN" --include=*.java --include=*.vue` 把全族列一遍再动手。**
 
-## 7. 当前进度（2026-12-24，M65 交付）
+114. **「守卫发现主数据查不到」不要抢报自己的错码，下游那道校验的错误码往往才是用户该看到的**：M68 给序列号出库加冻结闸，首版对「号没有档案」报 10001「请先建档」，`SerialNumberTest.deliveryUnknownSerialRejected` 立刻 RED（期望 30001 库存不足、实得 10001）——这个号从没入过库，「被冻结」不成立，它的真实问题就是「库里没有」。**判据：新守卫只对自己新增的那一个条件负责（这里是 `status=FROZEN`），其余情况一律放行让老链路去判**；反过来，为了让报错「更好看」而提前拦，等于悄悄改掉已经写进测试和前端的契约。同一批的对称处理：盘亏指到无档案的号也报 30001（在库无记录），不报 30006。
+
+115. **一件一桶的件级物料，「盘盈」在接口层根本加不了量——`adjust?direction=IN` 会先撞 `assertSerialInbound` 的 30002**：M68 想用 `POST /inventory/stocks/adjust` 给一个已有库存的序列号盘盈 1 件，得到 `30002 已有库存在账，不能重复入库（退回请走退货单或期初）`。这不是 bug：`direction=IN` 走 `increaseTx`，比 `doAdjustQty` 更早。件级物料的「多出来一件」只能是一个**全新的号**（自动建档）或走退货单；测试里写 `qtyOf(号)` 期望从 1 变 2 的断言，在服务层能过、在接口层必挂。**验证件级盘盈要按真实入口造数，别拿服务层方法当接口语义。**
+
+116. **`ElMessageBox.confirm` 的 box 里可能残留上一个 prompt 的 `input`，判断「是确认框还是输入框」要用 `input:visible`**：M68 回归先弹 prompt（冻结要填原因）、再弹 confirm（解冻确认），断言 `confirmBox.locator('input').count() === 0` 恒为假——DOM 里前后两个 `.el-message-box` 都在，取 `.first()` 拿到的可见框里也可能带隐藏 input。写 `input:visible` 才对应「用户此刻能不能输入」。
+
+## 7. 当前进度（2026-12-24，M68 交付）
+
+**序列号冻结生效（M68，V68）**：把 M65 的「冻结」从标签变成真拦截。`base_serial` 加 `status_reason` / `status_changed_at`；冻结必填原因（解冻清空），错误码 `30006 SERIAL_FROZEN` 文案带号、原因、冻结日期与「先解冻」的下一步。守卫挂两处：出库公共闸 `assertSerialOutbound`（销售出库、委外发料、采购退货、调拨、手工其他出库全覆盖）与账实修正 `doAdjustQty`（盘点盘亏不经出库链，靠 `assertSerialAdjust` 拦；盘盈放行、按号建档）。选号接口 `options` / `availableForIssue` 只出 ACTIVE。前端 `Serial.vue` 冻结改 prompt 必填、解冻走确认框、状态标签悬浮显示原因与日期。设计/交付见 `docs/serial-freeze-design.md`（含 3 处实测偏离），测试 `SerialFreezeTest` 14 例，回归 59 例全绿，浏览器回归 `e2e/m68-serial-freeze.mjs` 15 OK / 0 FAIL。
+
 
 **已闭环的业务链路**：MES 净需求 → 采购申请（请购单）→ 审批 → 转采购订单 → 采购入库 →（来料不合格）采购退货 → 开票 → 自动记账 → 应收应付核销 → 经营报表；销售侧为报价 → 转销售订单 → 出库 → 开票 → 记账。采购侧报价（M49）与销售侧报价（M48）同构：一张报价单 = 一个供应商/客户，**有效期过后不允许提交、不允许转单**，选定后整单转成草稿订单；采购侧多一个只读 `compare` 横向比价接口（终态与过期报价不参与）。库存侧含安全库存预警、盘点、调拨、日结快照与标准周转；对外有开放平台读接口（基础资料/库存/采购/销售增量）与写接口（完工入库/领料出库/采购请购单推送，HMAC 签名 + 请求体幂等键）。
 

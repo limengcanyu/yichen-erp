@@ -23,6 +23,10 @@ export interface SerialRow {
   sourceDocNo?: string
   /** ACTIVE 可用 / FROZEN 冻结（人为决定；在库/已售由流水派生） */
   status?: string
+  /** 冻结原因（M68：冻结必填，解冻清空） */
+  statusReason?: string
+  /** 状态最后变更时间（ISO 字符串） */
+  statusChangedAt?: string
   remark?: string
   createdTime?: string
   /** 派生：当前在库数量（一件一桶，正常 0 或 1） */
@@ -112,9 +116,14 @@ export function updateSerial(id: number, data: Partial<SerialRow>) {
   return request.put(`/v1/base/serials/${id}`, data)
 }
 
-/** 冻结 / 解冻（人为决定，与库存状态无关；有在库量时不能删） */
-export function changeSerialStatus(id: number, status: 'ACTIVE' | 'FROZEN') {
-  return request.post(`/v1/base/serials/${id}/status`, null, { params: { status } })
+/**
+ * 冻结 / 解冻（人为决定，与库存状态无关；有在库量时不能删）
+ *
+ * <p>M68：冻结必须给原因（进 body，不再用 query 传 status），解冻可不填；
+ * 冻结后这件在销售出库、委外发料、采购退货、调拨、盘亏五条路上都会被拦。</p>
+ */
+export function changeSerialStatus(id: number, status: 'ACTIVE' | 'FROZEN', reason?: string) {
+  return request.post(`/v1/base/serials/${id}/status`, { status, reason })
 }
 
 export function deleteSerial(id: number) {

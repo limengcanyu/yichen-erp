@@ -25,11 +25,12 @@
           <el-table-column label="物料" min-width="170">
             <template #default="{ row }">{{ row.materialCode }} - {{ row.materialName }}</template>
           </el-table-column>
-          <el-table-column label="档案状态" width="90">
+          <el-table-column label="档案状态" width="110">
             <template #default="{ row }">
-              <el-tag size="small" :type="row.status === 'FROZEN' ? 'danger' : 'success'">
-                {{ row.status === 'FROZEN' ? '冻结' : '可用' }}
-              </el-tag>
+              <el-tooltip v-if="row.status === 'FROZEN'" :content="freezeTip(row)" placement="top">
+                <el-tag size="small" type="danger" effect="dark">冻结</el-tag>
+              </el-tooltip>
+              <el-tag v-else size="small" type="success">可用</el-tag>
             </template>
           </el-table-column>
           <el-table-column label="在库" width="90" align="right">
@@ -328,9 +329,26 @@ async function save() {
 }
 
 async function toggleStatus(row: SerialRow) {
-  const next = row.status === 'FROZEN' ? 'ACTIVE' : 'FROZEN'
-  await changeSerialStatus(row.id!, next)
-  ElMessage.success(next === 'FROZEN' ? '已冻结' : '已解冻')
+  if (row.status === 'FROZEN') {
+    await ElMessageBox.confirm(
+      `解冻后 ${row.serialNo} 可以正常出库，确定放行？`, '解冻确认', { type: 'warning' }
+    )
+    await changeSerialStatus(row.id!, 'ACTIVE')
+    ElMessage.success('已解冻')
+    load()
+    return
+  }
+  // 冻结必须写原因：出库被拦时要把原因原样告诉仓库，否则只能去翻聊天记录
+  const { value } = await ElMessageBox.prompt(
+    `冻结 ${row.serialNo} 后，它在销售出库、委外发料、采购退货、调拨、盘亏都出不去。请填冻结原因：`,
+    '冻结序列号',
+    {
+      inputPlaceholder: '例如：客户投诉异响，待质量判定',
+      inputValidator: (v: string) => (v && v.trim() ? (v.trim().length <= 200 || '原因不能超过 200 字') : '请填写冻结原因')
+    }
+  )
+  await changeSerialStatus(row.id!, 'FROZEN', value.trim())
+  ElMessage.success('已冻结')
   load()
 }
 
@@ -357,6 +375,13 @@ async function openTrace(row: SerialRow) {
   } finally {
     traceLoading.value = false
   }
+}
+
+/** 冻结 tag 的悬浮说明：原因 + 冻结日期，出库被拦时仓库能第一时间看到 */
+function freezeTip(row: SerialRow) {
+  const reason = row.statusReason ? `原因：${row.statusReason}` : '原因：未填'
+  const when = row.statusChangedAt ? ` · 冻结于 ${String(row.statusChangedAt).slice(0, 10)}` : ''
+  return reason + when
 }
 
 function statusTagType(status?: string) {

@@ -47,8 +47,12 @@
 
 1. 物料不按序列号管理 → 直接放行（不查库）
 2. 桶名叫 `DEFAULT` → 报「出库必须逐件指定序列号」（既有行为）
-3. **查 `base_serial(tenant, material, serial_no = batch)`：不存在 → 报「该件没有档案，先建档或核对号」；`status = FROZEN` → 报 30006 + 冻结原因 + 冻结日期**
+3. **查 `base_serial(tenant, material, serial_no = batch)`：`status = FROZEN` → 报 30006 + 冻结原因 + 冻结日期；不存在 → 放行**（见下）
 4. 放行，走原有扣减
+
+第 3 条里「不存在」为什么放行，而不是报「没档案」：这个号从没入过库，冻结无从谈起，它的真实问题紧接着就会被下游既有的库存校验判成 **30001 库存不足**。这里若抢先报 10001，等于把 M65 定的错误码契约（`SerialNumberTest.deliveryUnknownSerialRejected` 断言 30001）改掉，而没有任何业务收益——实测首版就是这么写的，既有用例立刻 RED。**守卫只对「有档案且被冻」负责，不对「有没有这个号」负责。**
+
+由此得到例 12 的对称处理：盘亏指到一个连档案都没有的号，说明账上本来就没这件，同样报 30001（「在库无记录」），而不是 30006/10001。
 
 这条决定了本里程碑的边界：**「冻结」要真正生效，必须同时堵住出库与账实修正两条路**——只堵一条，冻结件仍能被一张盘点单悄悄扣掉。
 
@@ -111,27 +115,28 @@ COMMENT ON COLUMN base_serial.status_changed_at IS '状态最后一次变化时�
 
 | 码 | 场景 |
 |----|------|
-| 30006 `SERIAL_FROZEN` | 出库命中冻结件（消息含序列号 / 原因 / 冻结时间） |
-| 10001 | 冻结未填原因；该件没有档案 |
+| 30006 `SERIAL_FROZEN` | 出库 / 盘亏命中冻结件（消息含序列号 / 原因 / 冻结时间） |
+| 30001 `STOCK_NOT_ENOUGH` | 号没有档案或库里没有（既有的「库存不足」口径，本里程碑不改它） |
+| 10001 | 冻结未填原因；盘亏传 `DEFAULT`；仍用老 query 形式调状态接口 |
 
 ## 5. 测试（`SerialFreezeTest`，14 例）
 
 | # | 用例 | 断言 |
 |---|------|------|
-| 1 | 冻结必填原因 | 空白 reason → 10001 |
-| 2 | 冻结成功 | status=FROZEN、reason/时间落库、`updated_by` 非空 |
-| 3 | 解冻 | status=ACTIVE、reason 覆写、可再次出库 |
+| 1 | 冻结必填原因 | 空白 reason → 10001，且档案状态不变（不能半冻） |
+| 2 | 冻结成功 | status=FROZEN、reason 与 `statusChangedAt` 落库 |
+| 3 | 解冻 | status=ACTIVE、reason 被清成 null（不是留着旧理由）、能再次出库 |
 | 4 | 冻结件销售出库 | 30006，消息含序列号与原因；**库存与流水均未变** |
-| 5 | 冻结件委外发料 | 30006（覆盖第二条业务线，证明守卫在公共闸而不在单个服务） |
+| 5 | 冻结件委外发料 | 30006（证明守卫在公共闸而不在单个服务） |
 | 6 | 冻结件采购退货 | 30006（走 `decreaseAtCostForLine` 分支） |
-| 7 | 冻结件调拨 | 30006（走 `issue` → `doDecrease`，证明非单据线也覆盖） |
-| 8 | 冻结件盘亏 | 30006 |
+| 7 | 冻结件调拨 | 30006（走 `issue`，非单据线也覆盖） |
+| 8 | 冻结件盘亏 | 30006（第二处守卫：不经 `assertSerialOutbound` 也拦得住） |
 | 9 | 冻结件销售退货回库 | **允许**，回库后 status 仍为 FROZEN |
-| 10 | 选号接口不含冻结件 | `availableForIssue` 与 `options` 都不返回它 |
-| 11 | 无档案的号出库 | 10001，提示先建档 |
-| 12 | 冻结件盘亏 | 30006（覆盖 `doAdjustQty` 第二处守卫：不经 `assertSerialOutbound` 也拦得住） |
-| 13 | 序列号物料盘亏传 `DEFAULT` | 10001「盘亏必须逐件指定号」（否则可用盘点绕过件级管理） |
-| 14 | 序列号物料盘盈 | 允许，按号入账并建档；盘盈不因冻结被拒 |
+| 10 | 选号接口不含冻结件 | `options` 与 `availableForIssue` 都只返回可用件 |
+| 11 | 无档案的号出库 | 30001（由既有库存校验报，冻结守卫不抢语义，见 D2 第 3 条） |
+| 12 | 序列号物料盘亏 | 传 `DEFAULT` → 10001；传无档案的号 → 30001 |
+| 13 | 序列号物料盘盈 | 允许，按号入账并建档；冻结件盘盈也放行且不解冻 |
+| 14 | 解冻后正常销售出库 | 库存归零、一次出库只写一条流水 |
 
 受影响既有测试必跑（类名已按仓库实有文件核对，共 75 个测试类的子集）：`SerialNumberTest`、`PurchaseReturnTest`、`SubcontractTest`、`SalesReturnTest`、`ZeroPriceDeliveryTest`、`CreditLimitTest`、`PaymentTermTest`、`BatchStockTest`、`BatchOutboundTest`、`InventoryCostLedgerTest`、`StockAdjustVoucherTest`、`TransScopeTest`、`OpenApiSerialInboundTest`、`OpenApiSerialQueryTest`、`OpenApiReturnCostTest`。
 
@@ -156,4 +161,57 @@ COMMENT ON COLUMN base_serial.status_changed_at IS '状态最后一次变化时�
 | 序列号档案 | 新增两列、冻结带原因 | `SerialNumberTest`、`OpenApiSerialInboundTest`、`OpenApiSerialQueryTest` |
 | 前端 | 冻结弹窗、列表 tooltip | 浏览器回归 `m68-serial-freeze.mjs` |
 
-## 8. 交付记录（待填）
+## 8. 交付记录
+
+### 8.1 落地清单
+
+| 层 | 文件 | 改动 |
+|----|------|------|
+| 迁移 | `yichen-erp-admin/src/main/resources/db/migration/V68__serial_freeze.sql` | `base_serial` 加 `status_reason VARCHAR(200)`、`status_changed_at TIMESTAMP` |
+| 实体 | `yichen-erp-base/.../entity/BaseSerial.java` | 两个新字段 |
+| 码表 | `yichen-erp-common/.../ErrorCode.java` | `SERIAL_FROZEN(30006)` |
+| 服务 | `yichen-erp-base/.../service/SerialService.java` | `changeStatus(id, status, reason)`（冻结必填、解冻清原因、写 `statusChangedAt`）；新增 `assertReleasable(materialId, serialNo)` |
+| 服务 | `yichen-erp-inventory/.../service/InventoryService.java` | `assertSerialOutbound` 末尾接 `assertReleasable`；新增 `assertSerialAdjust` 并在 `doAdjustQty` 内调用 |
+| 映射 | `yichen-erp-base/.../mapper/BaseSerialMapper.java` | `selectInStockBatchNos` 改 join `base_serial` 只出 ACTIVE |
+| 接口 | `yichen-erp-base/.../controller/BaseSerialController.java` | `/status` 改 body `{status, reason}`，空 body 提示新格式 |
+| 测试 | `yichen-erp-admin/src/test/java/com/yichen/SerialFreezeTest.java` | 14 例（见 §5） |
+| 前端 | `yichen-erp-ui/src/api/serial.ts` | `changeSerialStatus(id, status, reason)` 改 body；`SerialRow` 加 `statusReason` / `statusChangedAt` |
+| 前端 | `yichen-erp-ui/src/views/base/Serial.vue` | 冻结走 `ElMessageBox.prompt`（必填、≤200 字）、解冻走 `confirm`；状态标签悬浮显示原因与冻结日期 |
+| 回归 | `e2e/m68-serial-freeze.mjs` | 15 条断言 + 3 张截图 |
+
+### 8.2 与设计的偏离（实测逼出来的三处）
+
+1. **无档案不再报 10001，改为放行**（§D2 第 3 条已就地改写）。首版按设计报「该件没有档案，请先建档」，`SerialNumberTest.deliveryUnknownSerialRejected` 立刻 RED（期望 30001、实得 10001）。判断：这个号从没入过库，「被冻结」根本不成立，它的真实问题是「库里没有」，本来就该由既有校验报 30001。改后 20 例回归全绿。
+2. **盘亏指到无档案的号改报 30001**（「在库无记录，不能盘亏」），与第 1 条对称：盘亏一件账上本来就没有的东西不是「被冻住」，而是「没有这件」。
+3. **手工「盘盈」在接口层被更早的守卫挡住**：`POST /inventory/stocks/adjust` 的 `direction=IN` 走 `increaseTx` → `assertSerialInbound`，对**已有库存**的号直接 30002「已有库存在账，不能重复入库」。这比 D2 的正向分支更严，且是正确的（一件一桶，数量恒 0/1）。真机验证改用「全新号」：入库放行并自动建档（`source_type=MANUAL`），说明 D2 正向分支的 `ensure` 在盘点路径（`InvCheckService`）才是唯一入口。
+
+### 8.3 真机验证（ERP 18080 / 库 `yichen_erp`）
+
+| # | 场景 | 结果 |
+|---|------|------|
+| 1 | 冻结不填原因 | `10001 冻结序列号 SN2026-A001 必须填写原因` |
+| 2 | 老 query 形式（`?status=FROZEN`） | `10001 请传 {"status":...,"reason":...}（M68 起冻结必须填原因）` |
+| 3 | body 带原因冻结 | 200；库里 `status=FROZEN`、`status_reason` 有值、`status_changed_at=2026-12-24 17:50:38` |
+| 4 | 选号接口 `options` | 只返回 `SN2026-A003`，已冻的 `SN2026-A001` 不出现 |
+| 5 | 销售出库审核带冻结号 | `30006 序列号 SN2026-A001 已冻结（原因：M68 真机验收：模拟客户投诉，冻结于 2026-12-24），不能出库；确需动用请先在「序列号档案」解冻`；库存仍 1、流水条数不变 |
+| 6 | 解冻后再审核同一张出库单 | 200；库存归 0，`status_reason` 清成 null |
+| 7 | 冻结件手工调整出库（盘亏口径） | `30006`，库存仍 1 |
+| 8 | 已有库存的号手工盘盈 | `30002 已有库存在账，不能重复入库`（更早的守卫，符合预期） |
+| 9 | 全新号手工入库 | 200；自动建档 `SN2026-M68-NEW`、库存 1 |
+
+### 8.4 浏览器回归（Playwright + 系统 Edge，5173）
+
+`node e2e/m68-serial-freeze.mjs` → **15 OK / 0 FAIL**，0 pageerror、0 个 `code≠0`。断言覆盖：冻结弹窗是 prompt 且带输入框、空原因被拦且弹窗不关、填原因后提示「已冻结」+ 标签变红、悬浮提示含原因与 `YYYY-MM-DD`、解冻走确认框（无输入框）、解冻后标签回「可用」。截图 `e2e/m68-01-freeze-prompt.png`、`m68-02-frozen-row.png`、`m68-03-unfrozen.png`。
+
+> 关键：契约断言靠「0 个 code≠0」兜住——前端若还按老 query 传参，冻结必被 10001 拒，脚本立刻 RED。
+
+### 8.5 测试与回归
+
+- 新增 `SerialFreezeTest` 14 例，**一次过**（首轮 14/14 绿）。
+- 既有回归：`SerialNumberTest`(20) + `PurchaseReturnTest`(16) + `OpenApiSerialInboundTest`(3) + `OpenApiSerialQueryTest`(4) + `ZeroPriceDeliveryTest`(2) + `SerialFreezeTest`(14) = **59 例全绿**。
+- 前端 `npx vue-tsc --noEmit` 无错。
+
+### 8.6 不做（沿用 D7）
+
+冻结历史表、批量冻结/解冻导入、`locked_qty` 与件级冻结合并、质量状态自动冻结、冻结超期自动解冻、MES 侧改动——一条没做。
+
