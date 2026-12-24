@@ -444,7 +444,7 @@ V60 一并 `UPDATE`（只更新 `item IS NULL` 的行，不覆盖已配好的）
 | `ui/src/views/finance/BalanceSheet.vue` | `withGroups()` → `Block[]`；`tr.group` / `tr.summary` / `tr.total` 三档渲染；`SUB_TITLE` 映射；新增 group/summary 两段样式 |
 | `test/ChartOfAccountsTest.java` | 新增 10 例 |
 | `test/BalanceSheetTest.java` | 行数断言 12 → 33 |
-| `yichen-e2e/e2e/m53-check.mjs` | 新增浏览器回归 55 项 |
+| `e2e/m53-check.mjs` | 新增浏览器回归 55 项 |
 
 ### 10.2 实现期修正（设计稿与实际不一致处）
 
@@ -472,4 +472,4 @@ V60 一并 `UPDATE`（只更新 `item IS NULL` 的行，不覆盖已配好的）
 
 ### 10.5 浏览器回归
 
-`yichen-e2e/e2e/m53-check.mjs` **55 项全 OK**（首次 51/4，4 个 FAIL 是脚本自身把分组标题行算进明细，改按 class 计数后全绿）。断言覆盖：5 分组标题 / 4 小计行 / 资产 11 明细 + 负债权益 14 明细 / 三向勾稽 / 存货 codes 含 1403、5101 / 资产合计 82,227.79 / 本年利润 −7,520.01 / 无 pageerror、console error、api 非 0。截图 `e2e/m53-balance-sheet.png`。
+`e2e/m53-check.mjs` **55 项全 OK**（首次 51/4，4 个 FAIL 是脚本自身把分组标题行算进明细，改按 class 计数后全绿）。断言覆盖：5 分组标题 / 4 小计行 / 资产 11 明细 + 负债权益 14 明细 / 三向勾稽 / 存货 codes 含 1403、5101 / 资产合计 82,227.79 / 本年利润 −7,520.01 / 无 pageerror、console error、api 非 0。截图 `e2e/m53-balance-sheet.png`。

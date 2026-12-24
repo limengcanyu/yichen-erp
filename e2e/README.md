@@ -1,0 +1,38 @@
+# e2e — ERP 前端浏览器回归
+
+每个里程碑一个 `mXX-check.mjs`，用 Playwright-core 驱动本机 Microsoft Edge 逐页点真实页面，
+断言接口 `code === 0`、页面上没有 `.el-message--error`、浏览器没有 `pageerror` / `console.error`。
+`mXX-*.png` 是运行时的截图，被对应的设计文档（`docs/*-design.md`）引用，不要删。
+
+## 先决条件
+
+| 服务 | 端口 | 起法 |
+|------|------|------|
+| PostgreSQL 18 | 15432 | `docker compose up -d postgres redis` |
+| 后端 | 18080 | `mvn spring-boot:run -pl yichen-erp-admin` |
+| 前端 | 5173 | `cd yichen-erp-ui && npm run dev` |
+
+浏览器固定用系统 Edge：`/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge`（headless + `--no-sandbox`）。
+
+## 跑法
+
+```bash
+cd e2e && npm install     # 只需一次，装 playwright-core 1.66.0
+cd ..                     # 必须回到仓库根再跑，脚本里截图路径是相对的 e2e/xxx.png
+node e2e/m66-check.mjs
+```
+
+## 脚本清单
+
+| 里程碑 | 脚本 | 覆盖 |
+|--------|------|------|
+| M32~M35 | `m32-check` ~ `m35b-check` | 会计期间、结转、期初余额、资产负债表、年度结转 |
+| M36~M39 | `m36-check` ~ `m39-check` | 现金流量表、收付款记账、账期、固定资产 |
+| M40~M43 | `m40-check` ~ `m43-check` | 存货估值、生产记账、盘点记账、采购退货 |
+| M44~M47 | `m44-check` ~ `m47-check` | 销售退货、核销作废、红字发票、信用额度 |
+| M48~M50 | `m48-check` ~ `m50-check` | 销售报价、采购报价、账龄表 |
+| M51~M58 | `m51-check` ~ `m58-check` | 利润表、间接法现金流、科目体系、库存期初、期初往来、记账口径、凭证缺口、关账清单 |
+| M59~M63 | `m59a-check` ~ `m63-check` | 工单成本、制造费用、委外、委外台账、其他 |
+| M64~M66 | `m64-check` ~ `m66-check` | 序列号档案、出库填号、生产完工采号 |
+
+新增里程碑脚本：命名 `m<N>-check.mjs`，断言里带 `check('...')`，跑通后在这里登记一行。

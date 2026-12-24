@@ -145,7 +145,7 @@ balanced    = |variance| < 0.01      // 容差按界面两位小数（坑 42）
 | `yichen-erp-ui/src/views/report/SubcontractLedger.vue` | 新建（两 tab + 指标卡 + 下钻抽屉 + CSV 导出走 `utils/csv`） |
 | `yichen-erp-ui/src/router/index.ts`、`views/layout/Index.vue` | 各加一行（坑 49 两处，无权限行） |
 | `yichen-erp-admin/src/test/java/com/yichen/SubcontractLedgerTest.java` | 新建 |
-| `yichen-e2e/e2e/m61-check.mjs` | 新建 |
+| `e2e/m61-check.mjs` | 新建 |
 
 ## 6. 测试计划（预计 12–14 例）
 
@@ -208,7 +208,7 @@ M60 §8 第 6 条原文：「委外台账报表、按供应商的在外物资余
 | 前端 | `ui/src/api/reportSubcontract.ts`、`ui/src/views/report/SubcontractLedger.vue` | 两 tab（单据台账 / 在外物资余额）+ 下钻抽屉；台账先加载、在外物资懒加载 |
 | 接线 | `ui/src/router/index.ts`、`ui/src/views/layout/Index.vue` | 路由 `/report/subcontract` + 侧栏「概览」组（坑 49 只剩这两处，零新权限码） |
 | 测试 | `yichen-erp-admin/src/test/java/com/yichen/SubcontractLedgerTest.java` | 15 例（计划 12–14，实际 15，见 10.2-3） |
-| 回归 | `yichen-e2e/e2e/m61-check.mjs` | 21 项 + 两张截图 |
+| 回归 | `e2e/m61-check.mjs` | 21 项 + 两张截图 |
 | 迁移 | 无 | 零新表零迁移，符合 §4 |
 
 ### 10.2 与设计稿的偏差（4 条）

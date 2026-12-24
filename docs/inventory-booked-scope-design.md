@@ -223,4 +223,4 @@ businessAmount = bookedAmount + unbookedAmount + neutralAmount
 
 **真机**（`yichen_erp`，2026-12-23）：自检 16 行 —— 已记账 10 类合计 `66,071.0507`、不记账 6 类净额 `0`、应记未记 `0`、`unknownTypes=[]`；`TRANSFER_IN 169.5 / TRANSFER_OUT −169.5`、`UN_TO_QC` 等状态转移净额 0。估值 `totalAmount = bookedAmount = 66,071.0507`、`neutralAmount = 0`、`unbookedAmount = 0`、`variance = bookedVariance = −896.2`（与 M56 之前逐位一致，属已知未分类差异，见坑 73）。按仓库过滤（`warehouseId=1`）：`neutralAmount = −169.5`、`unbookedAmount = 0`、`booked + neutral + unbooked = 62,718.6287 = totalAmount − openingInvAmount`，恒等式成立；自检 `neutralNetCheck = null` 且 note 点明「按仓库过滤不参与判定」。
 
-**浏览器回归**：`yichen-e2e/e2e/m56-check.mjs` **24 项全 OK**（指标卡三桶、全仓两桶为 0、自检抽屉调用与 16 行、标签「已记账 / 不记账」、无未登记告警、切仓库后「中性净额不判定」、无接口与页面异常），截图 `e2e/m56-trans-scope.png`、`e2e/m56-trans-scope-wh.png`。
+**浏览器回归**：`e2e/m56-check.mjs` **24 项全 OK**（指标卡三桶、全仓两桶为 0、自检抽屉调用与 16 行、标签「已记账 / 不记账」、无未登记告警、切仓库后「中性净额不判定」、无接口与页面异常），截图 `e2e/m56-trans-scope.png`、`e2e/m56-trans-scope-wh.png`。

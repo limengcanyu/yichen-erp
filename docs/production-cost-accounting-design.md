@@ -264,7 +264,7 @@ D14：前 N-1 条明细按比例 `setScale(4, HALF_UP)`，最后一个 = 总额 
 - `OpenApiWriteService.stampCostBreakdown(...)`：入库写完后按 `biz_type + biz_id + trans_type` 回填分项；`StockWriteRequest` 补 `laborMinutes`（此前 MES 一直在推，ERP 侧没字段，被 Jackson 静默丢弃）。
 - report 模块三件套：`WorkOrderCostMapper`（分页 / count / 退料汇总 / 重估汇总 / 分批明细）、`WorkOrderCostService`、`WorkOrderCostController`（`GET /api/v1/reports/production/work-order-cost` 与 `.../{workOrderNo}/batches`，权限沿用 `report:analysis`）。
 - 前端 `/report/work-order-cost`（`WorkOrderCost.vue`）+ 路由 + 侧栏手写菜单三处（坑 49）+ `api/report.ts` 两个方法。
-- 测试 `WorkOrderCostTest` 9 例；浏览器回归 `yichen-e2e/e2e/m59a-check.mjs` 26 项。
+- 测试 `WorkOrderCostTest` 9 例；浏览器回归 `e2e/m59a-check.mjs` 26 项。
 
 **与设计的偏差（都是真机/测试逼出来的，不是偷懒）**：
 1. **D8 提前落地**：设计把「分摊落到入库流水粒度」放在 M59-B，但真机第一次重估就暴露——`adjustByWorkOrder` 只改「最新一张入库流水」，两批 2 + 3 件、目标 40 元时得到 `12.8 + 40 = 52.8`，与「工单成本 = 40」直接矛盾。本次直接把 `adjustByWorkOrder` 改成「差额按各批数量比例分摊、最后一批吸收尾差、每批一张调整单」，M59-B 只需再补「费用分摊调用它」。
@@ -294,7 +294,7 @@ D14：前 N-1 条明细按比例 `setScale(4, HALF_UP)`，最后一个 = 总额 
 - 回归：`WorkOrderCostTest` + `CostAdjustTest` 24 例全绿（重估语义改动会影响的就这两类）。
 - `OverheadAllocationTest` 18 例：明细保存即替换、非 6 开头科目拒绝、过账出凭证、重复过账拒绝、已关账期间拒绝、已过账不可再编辑、按材料成本/数量/工时三种标准试算、无基数拒绝、应用分配逐条重估、一期间只允许一次 APPLIED、含 MES 附加费的入库单排除、反分配恢复原成本、反分配后重算基数、既有 `COST_ADJ` 计入起点、已发完批次差额进 `6401`、关账检查「未分配」先 WARN 后通过。
 - 回归：`CostAdjustTest(15) + WorkOrderCostTest(9) + OpenApiCostTest(4)`、`InventoryCostLedgerTest(14) + OpenApiProductionCostTest(6) + StockOpeningTest(16) + PeriodCloseChecklistTest(15)` 两批全绿。
-- 浏览器回归：`yichen-e2e/e2e/m59a-check.mjs` 26 项全 OK（侧栏入口 / 首屏取数 / 12 列渲染 / 指标卡合计 / 行展开抽屉 / 只看异常参数 / 关键字参数 / 无页面异常）。
+- 浏览器回归：`e2e/m59a-check.mjs` 26 项全 OK（侧栏入口 / 首屏取数 / 12 列渲染 / 指标卡合计 / 行展开抽屉 / 只看异常参数 / 关键字参数 / 无页面异常）。
 
 ### 10.4 真机验收
 
@@ -306,7 +306,7 @@ D14：前 N-1 条明细按比例 `setScale(4, HALF_UP)`，最后一个 = 总额 
 - 试算：`MATERIAL` 报「基数为 0」（真机 58 张完工入库多数没有分项材料成本），改 `QTY` → 58 行、基数合计 468、分摊合计恰 8,000（尾差被最后一条吸收）。
 - 应用分配 `OA202612-001`，凭证 `PZ20261224-067`（借 5002 8,000 / 贷 5101 8,000），58 张调整单 `CA20261224-006..063`；分配后 `glBalance 0 / glDiff 0`。首行 `MI20261214-001`：数量 10、基数 10、分摊 170.94、原目标 125 → 新目标 295.94。
 - 当期口径：可分配 58 张、已排除 2 张（含 MES 附加费，合计 ¥4.00）。
-- 浏览器回归：`yichen-e2e/e2e/m59b-check.mjs` 31 项全 OK（含二级菜单展开、归集明细读输入框值、分摊标准回填、金额输入框不出省略号）。
+- 浏览器回归：`e2e/m59b-check.mjs` 31 项全 OK（含二级菜单展开、归集明细读输入框值、分摊标准回填、金额输入框不出省略号）。
 - 首版验收留下的 `WO-M59A-1`（旧实现只调最后一批，总额 60.8）已连同其 5 条流水 / 3 张重估单 / 7 张凭证一并清理还原，真机只保留口径正确的一组。
 
 ### 10.5 刻意保留

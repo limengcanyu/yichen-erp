@@ -323,7 +323,7 @@ SAP 的 RFQ 是一张单发给 N 个供应商，各自回报价挂在同一 RFQ 
 
 **测试与验收**
 
-`yichen-erp-admin/src/test/java/com/yichen/PurchaseQuotationTest.java`（23 例）、`yichen-e2e/e2e/m49-check.mjs`（49 项断言）、`docs/images/m49-{list,form,detail,compare,order-source}.png`。
+`yichen-erp-admin/src/test/java/com/yichen/PurchaseQuotationTest.java`（23 例）、`e2e/m49-check.mjs`（49 项断言）、`docs/images/m49-{list,form,detail,compare,order-source}.png`。
 
 ### 12.2 真机验收（2026-12-22）
 

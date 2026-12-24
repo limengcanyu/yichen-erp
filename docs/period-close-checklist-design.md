@@ -286,7 +286,7 @@ POST /api/v1/finance/periods/{period}/close        (fin:period:close)
 | 前端 | `views/finance/Period.vue` | 行内「检查」+ 抽屉（判定条/分级表/可展开明细/重新检查）+ 关账前查清单 + 强制填原因 + 「已放行」标签 |
 | 测试 | `admin/src/test/java/com/yichen/PeriodCloseChecklistTest.java` | 15 例 |
 | 测试 | `PurchaseReturnTest` / `SalesReturnTest` / `StockAdjustVoucherTest` | 三个「已关账期间回滚」用例改为放行关账（口径变更，见 10.4） |
-| 回归 | `yichen-e2e/e2e/m58-check.mjs` | 30 项 |
+| 回归 | `e2e/m58-check.mjs` | 30 项 |
 
 ### 10.2 真机数字（`yichen-postgres` / 2026-12）
 

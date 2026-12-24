@@ -241,7 +241,7 @@ C4 与 `FinanceService.post` 已有的「每条分录借或贷有且仅有一个
 
 ### 8.4 浏览器回归
 
-脚本 `yichen-e2e/e2e/m34-check.mjs`（playwright-core + 本地 Edge，headless）：
+脚本 `e2e/m34-check.mjs`（playwright-core + 本地 Edge，headless）：
 
 - 期初页摘要：`启用期间 2026-12 / 期初日期 2026-11-30 / 期初凭证 PZ20261221-009 / 借贷合计 ¥28,000.00`，明细 3 行
 - 警示条：`期初日期之后已有 41 张凭证：重建期初会改变这些月份的余额起点，但不会改动任何已有凭证`

@@ -328,7 +328,7 @@ M51 已确立：`4103` 只是结转那一刻的快照，结转之后的新业务
 - `yichen-erp-finance/.../dto/CashFlowIndirect.java`、`CashFlowIndirectRow.java`、`SubjectChange.java`
 - `yichen-erp-finance/.../service/CashFlowIndirectService.java`
 - `yichen-erp-admin/src/test/java/com/yichen/CashFlowIndirectTest.java`（12 例）
-- `yichen-e2e/e2e/m52-check.mjs`（18 项断言）
+- `e2e/m52-check.mjs`（18 项断言）
 
 **修改**
 - `CashFlowView.java`：加 `indirect` 字段

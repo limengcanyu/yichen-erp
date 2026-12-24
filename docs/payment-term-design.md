@@ -244,7 +244,7 @@ A：不会。`deliveryDate` 是「什么时候交货」，`paymentDays` 是「�
 - `views/report/Analysis.vue`：账龄说明文案改成账期口径
 
 **验证脚本（1）**
-- `yichen-e2e/e2e/m38-check.mjs`（新增，18 项断言）
+- `e2e/m38-check.mjs`（新增，18 项断言）
 
 **截图（1）**
 - `docs/images/m38-aging.png`——应付账龄页：鑫达五金厂「逾期 1-30 天 ¥200.00 / 90 天以上 ¥300.00」，合计行同步，顶部「已逾期 ¥500.00」

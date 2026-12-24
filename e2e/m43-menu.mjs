@@ -1,0 +1,22 @@
+import { chromium } from 'playwright-core'
+const EDGE = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
+const BASE = 'http://localhost:5173'
+const browser = await chromium.launch({ executablePath: EDGE, headless: true, args: ['--no-sandbox'] })
+const page = await browser.newPage({ viewport: { width: 1500, height: 1150 } })
+await page.goto(BASE + '/login', { waitUntil: 'networkidle' })
+await page.fill('input[placeholder="请输入用户名"]', 'admin')
+await page.fill('input[placeholder="请输入密码"]', 'admin123')
+await page.click('button.submit')
+await page.waitForURL(u => !u.pathname.includes('/login'), { timeout: 15000 })
+await page.waitForTimeout(1500)
+const menu = page.locator('.side-menu')
+console.log('--- 菜单项 ---')
+console.log((await menu.innerText()).replace(/\n+/g, ' / '))
+console.log('--- 采购管理节点 ---')
+const node = menu.locator('.el-sub-menu').filter({ hasText: '采购管理' }).first()
+console.log('count', await node.count())
+await node.locator('.el-sub-menu__title').click().catch(e => console.log('click err', e.message))
+await page.waitForTimeout(900)
+console.log('--- 展开后 ---')
+console.log((await menu.innerText()).replace(/\n+/g, ' / '))
+await browser.close()

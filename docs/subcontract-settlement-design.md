@@ -152,7 +152,7 @@ M61 把「料」这条线闭环了（在外物资余额与 1408 逐分对得上�
 | 前端 | `views/report/SubcontractLedger.vue` | 台账列改「已计加工费」；新增第三个 tab「加工费结算」（懒加载、4 张指标卡、8 列、体检黄条、下钻抽屉、`只看未付`、截止日禁未来） |
 | 测试 | `SubcontractSettlementTest`（新，15 例） | 见 10.3 |
 | 测试 | `SubcontractLedgerTest` | 断言改用 `getAccruedProcessingAmount()` |
-| 回归 | `yichen-e2e/e2e/m62-check.mjs`（新，29 项） | 见 10.3 |
+| 回归 | `e2e/m62-check.mjs`（新，29 项） | 见 10.3 |
 
 零新表、零迁移、零新权限码（复用 `report:analysis`，所以坑 49 只剩「路由 + 侧栏」两处，而本期不加页面、侧栏不动）。
 
@@ -167,7 +167,7 @@ M61 把「料」这条线闭环了（在外物资余额与 1408 逐分对得上�
 
 - `SubcontractSettlementTest` **15 例**（计划 12，多出 `dueTodayIsNotOverdue`、`earliestDueDateVisibleBeforeDue`、`zeroProcessingSupplierProducesNoRow` 三例，覆盖上面 10.2 的第 2、3 条）。
 - 必跑回归四类 **60 例全绿**：`SubcontractTest` 21 + `PaymentTermTest` 9 + `SubcontractSettlementTest` 15 + `SubcontractLedgerTest` 15。
-- 浏览器回归 `yichen-e2e/e2e/m62-check.mjs` **29 项全过**（三个 tab 齐全 / 指标卡 50-20-30 / 未逾期也显示 2027-01-23 / 抽屉含应付单号与「推算」/ `只看未付` / 截止日回退到 12-01 表为空 / 未来日期禁选 / 采购委外详情「已计·已付·未付·最早到期·应付单号」/ 无接口异常）。
+- 浏览器回归 `e2e/m62-check.mjs` **29 项全过**（三个 tab 齐全 / 指标卡 50-20-30 / 未逾期也显示 2027-01-23 / 抽屉含应付单号与「推算」/ `只看未付` / 截止日回退到 12-01 表为空 / 未来日期禁选 / 采购委外详情「已计·已付·未付·最早到期·应付单号」/ 无接口异常）。
 - 过程中两次真机/环境教训（已写进 AGENTS.md 坑 99、坑 100）：报表行级派生列不能只在异常分支赋值；改 `report` 后必须先 `install` 再跑 `-pl yichen-erp-admin` 的测试，否则跑的是旧 jar。
 
 ### 10.4 真机验收数据（`yichen_erp`，asOf 2026-12-24）

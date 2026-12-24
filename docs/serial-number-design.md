@@ -317,7 +317,7 @@ MES 侧录入、条码打印、系统自动生成序列号、保修流程、序�
 - 后端全量：**725 例 / 71 类，0 失败 0 错误**（BUILD SUCCESS）。首轮全量 725 例中 3 例红，全部是「与 M65 无关的历史脆弱断言」，逐条记进 AGENTS.md 坑 107/108：
   - `QuotationTest.expiredCannotSubmit`、`PurchaseQuotationTest.pageFilters` 把「到期→今天多少天」写死成 12（写用例那天是 12-22，跑到 12-24 变 14）→ 改成 `ChronoUnit.DAYS.between(到期日, LocalDate.now())` 现算。
   - `ChartOfAccountsTest.seedAccountsComplete` 断言 48 个科目，V65 委外加了 `1408 委外加工物资` 后是 49（ASSET 17→18），M60 那轮没跑到这个类 → 改 49/18，并把失败消息改成打印实际科目清单。
-- 浏览器回归：`yichen-e2e/e2e/m65-check.mjs` **19 项全过**（侧栏入口、档案两个 tab、登记弹窗、物料页追踪方式列、入库「填号」→ 粘贴 3 号 → 行内「3 个号」、出库明细列与「填号」、期初批量加号统计 2 行、盘点批量加号、无接口/前端异常）。
+- 浏览器回归：`e2e/m65-check.mjs` **19 项全过**（侧栏入口、档案两个 tab、登记弹窗、物料页追踪方式列、入库「填号」→ 粘贴 3 号 → 行内「3 个号」、出库明细列与「填号」、期初批量加号统计 2 行、盘点批量加号、无接口/前端异常）。
 - **e2e 抓到一个真缺陷**：`SerialNosEditor` 的「当前 N 个」盯着已确认的 `modelValue` 而不是弹窗里的 `text`，粘贴 100 行时计数器一直显示 `当前 0 个`——等于这个实时提示形同虚设。改成 `draftCount`（弹窗打开时算 `text`，关闭时算 `modelValue`）。
 - 假号出库的提示文案按 tracking 分流（`InventoryService.batchHint`）：SERIAL 输出「该序列号在本仓无可用量，可能已出库或在其它仓；同物料其它在库号：…」，不再让用户去填一个不存在的「批次」。
 
