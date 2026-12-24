@@ -56,7 +56,15 @@ import java.util.stream.Collectors;
 public class CashFlowIndirectService {
 
     // ---- 营运资本：全部凭证
-    private static final List<String> INVENTORY_CODES = List.of("1403", "1405", "1406", "5001", "5002");
+    /**
+     * 存货类营运资本科目。
+     * <p><b>1471 存货跌价准备必须在清单里</b>（M73 D12）：计提跌价是「借 6702 贷 1471」的无现金凭证，
+     * 1471 不放进来就会掉进「其他」行，而「其他」是给「账没分类清楚」的科目兜底的 —— 1471 的分类明明很明确
+     * （存货类营运资本、经营活动）。放进来后：计提期存货类合计下降 = 经营现金流的加回项，转回期反向。
+     * <p>已知缺口（M52 遗留，本里程碑刻意不补）：{@code 1408 委外加工物资} 与 {@code 5101 制造费用}
+     * 也不在清单里。补它们会改变历史期间的间接法数字，属于「改口径」不是「加功能」，需要单独一个里程碑。
+     */
+    private static final List<String> INVENTORY_CODES = List.of("1403", "1405", "1406", "5001", "5002", "1471");
     private static final List<String> AR_CODES = List.of("1122", "1123", "1221");
     private static final List<String> AP_CODES = List.of("2202", "2203", "2211", "2221", "2241");
 

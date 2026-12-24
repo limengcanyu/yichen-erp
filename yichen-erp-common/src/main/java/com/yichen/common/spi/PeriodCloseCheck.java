@@ -42,6 +42,9 @@ public interface PeriodCloseCheck {
     /** 本期 5101 制造费用有余额没分配（M59-B）：余额留着说明费用没进产品成本 */
     String OVERHEAD_UNALLOCATED = "OVERHEAD_UNALLOCATED";
 
+    /** 本期有存货结存但没生成跌价计提单（M73）：无需计提也要留一张差额为 0 的单据 */
+    String IMPAIRMENT_NOT_PROVISIONED = "IMPAIRMENT_NOT_PROVISIONED";
+
     /** 系统应有的检查项全集：缺了要显性告诉用户（「全绿」不能是假的） */
     List<String> ALL_CODES = List.of(
             VOUCHER_UNBALANCED,
@@ -52,7 +55,8 @@ public interface PeriodCloseCheck {
             UNKNOWN_TRANS_TYPE,
             STOCK_VOUCHER_GAP,
             UNREVIEWED_DOC,
-            OVERHEAD_UNALLOCATED);
+            OVERHEAD_UNALLOCATED,
+            IMPAIRMENT_NOT_PROVISIONED);
 
     /** 严重级：BLOCK 硬拦（必须修好才能关账）/ WARN 可放行（必须填原因） */
     enum Severity {

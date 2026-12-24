@@ -86,6 +86,15 @@ public class FinanceService {
     public static final String BIZ_TYPE_ASSET_DISPOSAL = "ASSET_DISPOSAL";
 
     /**
+     * 存货跌价准备计提/转回凭证（M73）：借 6702 贷 1471，或反向转回，一期一张。
+     * <p>biz_id = fin_inventory_impairment.id（一期间一张有效单，天然唯一）。
+     * <p>不进关账豁免白名单——计提必须落在未关账期间（M73 D10 已把守卫前置到生成，双保险）。
+     * <p>顺带一条：{@code FinanceService.post} 对差额为 0 的场景根本不会被调用（M73 D6 直接不出凭证），
+     * 否则会撞「每条分录必须有且仅有一个正数金额」。
+     */
+    public static final String BIZ_TYPE_INVENTORY_IMPAIRMENT = "INVENTORY_IMPAIRMENT";
+
+    /**
      * 关账豁免白名单：只有这三类凭证允许写进已关账期间。
      * 用常量集合而不是 if 套 if——第四个例外出现时只改这一处。
      */
