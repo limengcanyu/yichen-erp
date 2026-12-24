@@ -133,16 +133,61 @@ public class SerialService {
         return detail(id);
     }
 
-    public BaseSerial changeStatus(Long id, String status) {
+    /**
+     * 冻结 / 解冻（M68）：状态变更必须说明原因。
+     *
+     * <p>冻结时原因的必填不是形式主义——出库被拒时，报错要能直接告诉业务员「找谁、为什么」。
+     * 解冻时原因选填；不填就把说明清空（{@code status_reason} 表达的是「当前状态为什么是这样」，
+     * 解冻了还留着冻结原因会误导下一次判断）。</p>
+     *
+     * <p>用 {@code LambdaUpdateWrapper} 而不是 {@code updateById}：解冻要把 {@code status_reason}
+     * 真正清成 null，而 {@code updateById} 会跳过 null 字段（坑 16/61）。</p>
+     */
+    public BaseSerial changeStatus(Long id, String status, String reason) {
         if (!STATUS_ACTIVE.equals(status) && !STATUS_FROZEN.equals(status)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "序列号状态只能是 ACTIVE 或 FROZEN");
         }
         BaseSerial exist = getById(id);
-        BaseSerial patch = new BaseSerial();
-        patch.setId(id);
-        patch.setStatus(status);
-        serialMapper.updateById(patch);
+        String why = reason == null ? null : reason.trim();
+        if (STATUS_FROZEN.equals(status) && !StringUtils.hasText(why)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "冻结序列号 " + exist.getSerialNo() + " 必须填写原因");
+        }
+        if (why != null && why.length() > 200) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "原因不能超过 200 字");
+        }
+        serialMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<BaseSerial>()
+                .eq(BaseSerial::getId, id)
+                .set(BaseSerial::getStatus, status)
+                .set(BaseSerial::getStatusReason, StringUtils.hasText(why) ? why : null)
+                .set(BaseSerial::getStatusChangedAt, java.time.LocalDateTime.now())
+                .set(BaseSerial::getUpdatedTime, java.time.LocalDateTime.now()));
         return detail(exist.getId());
+    }
+
+    /**
+     * 出库/盘亏前的件级守卫（M68）：冻结件与无档案件一律拒绝。
+     *
+     * <p>挂在库存层的公共闸上（{@code InventoryService.assertSerialOutbound} 与 {@code doAdjustQty}），
+     * 而不是各单据服务里各写一遍——出库有销售/委外/退货/调拨/手工/盘点六条路径，逐条写必漏。</p>
+     */
+    public void assertReleasable(Long materialId, String serialNo) {
+        if (!isSerialManaged(materialId)) {
+            return;
+        }
+        BaseSerial serial = find(materialId, serialNo);
+        if (serial == null) {
+            // 没档案 = 这个号从没入过库，冻结无从谈起；「能不能出库」仍交给下游既有的库存校验
+            // （报 30001 库存不足），这里不抢语义，否则会改掉 M65 定下的错误码契约
+            return;
+        }
+        if (STATUS_FROZEN.equals(serial.getStatus())) {
+            throw new BusinessException(ErrorCode.SERIAL_FROZEN,
+                    "序列号 " + serialNo + " 已冻结（原因：" + (serial.getStatusReason() == null ? "未填" : serial.getStatusReason())
+                            + "，冻结于 " + (serial.getStatusChangedAt() == null ? "未知时间"
+                            : serial.getStatusChangedAt().toLocalDate()) + "），不能出库；"
+                            + "确需动用请先在「序列号档案」解冻");
+        }
     }
 
     public void delete(Long id) {

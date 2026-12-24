@@ -18,8 +18,15 @@ import java.util.List;
  */
 public interface BaseSerialMapper extends BaseMapper<BaseSerial> {
 
-    /** 某物料在某仓的可用序列号（单据行选择器用）：只列桶里有非限制量的 */
+    /**
+     * 某物料在某仓的可用序列号（单据行选择器用）：只列桶里有非限制量的。
+     *
+     * <p>M68：额外信任 {@code base_serial.status='ACTIVE'}——冻结件不给选。这只是「别让人选到不该动的」，
+     * 业务守卫仍在库存层的 {@code assertSerialOutbound}（选择器能被脚本绕过，守卫不能）。</p>
+     */
     @Select("SELECT i.batch_no FROM inv_stock i "
+            + "JOIN base_serial s ON s.material_id = i.material_id AND s.serial_no = i.batch_no "
+            + "AND s.deleted = FALSE AND s.status = 'ACTIVE' "
             + "WHERE i.material_id = #{materialId} AND i.warehouse_id = #{warehouseId} "
             + "AND i.quantity - COALESCE(i.locked_qty, 0) > 0 AND i.deleted = FALSE "
             + "ORDER BY i.batch_no")

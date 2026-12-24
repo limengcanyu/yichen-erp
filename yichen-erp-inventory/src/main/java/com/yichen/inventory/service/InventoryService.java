@@ -556,6 +556,8 @@ public class InventoryService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "修正数量不能为 0");
         }
         String batch = normalizeBatch(batchNo);
+        // M68 第二处守卫：盘亏不许动冻结件，盘盈要按号建档（本方法不经过 assertSerialOutbound）
+        assertSerialAdjust(materialId, batch, diffQty);
         InvStock stock = getOrCreateStock(materialId, warehouseId, batch);
         BigDecimal oldQty = nz(stock.getQuantity());
         BigDecimal newQty = oldQty.add(diffQty);
@@ -801,6 +803,37 @@ public class InventoryService {
         if (BATCH_DEFAULT.equals(batch)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
                     "物料「" + materialName(materialId) + "」按序列号管理，出库必须逐件指定序列号");
+        }
+        // M68：冻结件与无档案件一律不许出库。挂在这里而不是各单据服务里——销售/委外/退货/调拨/
+        // 手工其他出库全部经过本方法，一处生效全链覆盖（设计 D2 第一处）
+        serialService.assertReleasable(materialId, batch);
+    }
+
+    /**
+     * 账实修正的件级守卫（M68）：盘亏拦冻结件、盘盈按号建档。
+     *
+     * <p>{@code doAdjustQty} 自己算差异、自己改账面，<b>不经过</b> {@code assertSerialOutbound}
+     * （盘点盘亏走的是 {@code InvCheckService → adjustQtyTx}）；少了这一处，冻结件能被一张盘点单悄悄扣掉。</p>
+     */
+    private void assertSerialAdjust(Long materialId, String batch, BigDecimal diffQty) {
+        if (!serialService.isSerialManaged(materialId)) {
+            return;
+        }
+        if (BATCH_DEFAULT.equals(batch)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "物料「" + materialName(materialId) + "」按序列号管理，账实修正必须逐件指定序列号");
+        }
+        if (diffQty.signum() < 0) {
+            // 盘亏是「这件没了」：连档案都没有说明账上本来就没这件，先报库存不足（30001），
+            // 与出库口的既有语义一致；有档案才谈得上冻结
+            if (serialService.find(materialId, batch) == null) {
+                throw new BusinessException(ErrorCode.STOCK_NOT_ENOUGH,
+                        "序列号 " + batch + " 在库无记录，不能盘亏；请核对号是否输错");
+            }
+            serialService.assertReleasable(materialId, batch);
+        } else {
+            // 盘盈属于「东西多出来了」，得先记账再谈冻结；顺手建档，避免造出无档案的库存
+            serialService.ensure(materialId, batch, SerialService.SOURCE_ADJUST, null);
         }
     }
 

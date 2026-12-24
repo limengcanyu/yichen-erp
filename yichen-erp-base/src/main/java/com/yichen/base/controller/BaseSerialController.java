@@ -62,11 +62,20 @@ public class BaseSerialController {
         return Result.ok(serialService.update(id, serial));
     }
 
-    /** 冻结 / 解冻（人为决定，与库存状态无关） */
+    /** 冻结 / 解冻（人为决定，与库存状态无关）：必须说明原因（M68，见 SerialService#changeStatus） */
     @PostMapping("/{id}/status")
     @PreAuthorize("hasAuthority('base:serial:edit')")
-    public Result<BaseSerial> changeStatus(@PathVariable Long id, @RequestParam String status) {
-        return Result.ok(serialService.changeStatus(id, status));
+    public Result<BaseSerial> changeStatus(@PathVariable Long id,
+                                           @RequestBody(required = false) SerialStatusRequest request) {
+        if (request == null || request.status() == null) {
+            throw new com.yichen.common.BusinessException(com.yichen.common.ErrorCode.PARAM_ERROR,
+                    "请传 {\"status\":\"FROZEN|ACTIVE\",\"reason\":\"...\"}（M68 起冻结必须填原因）");
+        }
+        return Result.ok(serialService.changeStatus(id, request.status(), request.reason()));
+    }
+
+    /** 冻结/解冻请求体（M68） */
+    public record SerialStatusRequest(String status, String reason) {
     }
 
     @DeleteMapping("/{id}")

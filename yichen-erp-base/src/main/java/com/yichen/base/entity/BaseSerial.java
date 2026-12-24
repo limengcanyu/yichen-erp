@@ -43,6 +43,12 @@ public class BaseSerial extends BaseEntity {
     /** ACTIVE / FROZEN（人为冻结；在库与已出货由流水派生） */
     private String status;
 
+    /** 当前状态的说明：冻结原因 / 解冻原因（只保留最近一次，M68） */
+    private String statusReason;
+
+    /** 状态最后一次变化时间（M68） */
+    private java.time.LocalDateTime statusChangedAt;
+
     /** 派生：当前在库数量（跨仓合计），不落库 */
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private java.math.BigDecimal onHandQty;
