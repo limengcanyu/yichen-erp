@@ -878,3 +878,112 @@ export function reverseOverheadAllocation(id: number) {
 export function getLatestOverheadAllocation(period: string) {
   return request.get('/v1/finance/overhead/allocation', { params: { period } }) as unknown as Promise<OverheadAllocationView | null>
 }
+
+// ---------------------------------------------------------------- M73 存货跌价准备
+
+export interface ImpairmentSkipped {
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  qty?: number
+  costAmount?: number
+  reason?: string
+}
+
+export interface ImpairmentOverview {
+  period: string
+  asOfDate?: string
+  status?: string
+  docId?: number | null
+  docNo?: string | null
+  voucherNo?: string | null
+  totalCostAmount?: number
+  totalNrvAmount?: number
+  requiredProvision?: number
+  previousProvision?: number
+  deltaAmount?: number
+  itemCount?: number
+  skippedCount?: number
+  costZeroWarning?: boolean
+  skipped?: ImpairmentSkipped[]
+}
+
+export interface ImpairmentItem {
+  id?: number
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  unit?: string
+  category?: string
+  qty?: number
+  unrestrictedQty?: number
+  costAmount?: number
+  costPrice?: number
+  estimatedPrice?: number
+  priceSource?: string
+  sellingExpense?: number
+  taxAmount?: number
+  furtherCost?: number
+  nrvPrice?: number
+  nrvAmount?: number
+  impairmentAmount?: number
+}
+
+export interface ImpairmentDoc {
+  id?: number
+  docNo?: string
+  status?: string
+  period?: string
+  asOfDate?: string
+  totalCostAmount?: number
+  totalNrvAmount?: number
+  requiredProvision?: number
+  previousProvision?: number
+  deltaAmount?: number
+  itemCount?: number
+  skippedCount?: number
+  voucherId?: number | null
+  voucherNo?: string | null
+  postedBy?: number
+  postedTime?: string
+  remark?: string
+  createdTime?: string
+  items?: ImpairmentItem[]
+}
+
+export function impairmentOverview(period: string) {
+  return request.get('/v1/finance/impairment/overview', { params: { period } }) as unknown as Promise<ImpairmentOverview>
+}
+
+export function generateImpairment(period: string) {
+  return request.post('/v1/finance/impairment/generate', null, { params: { period } }) as unknown as Promise<ImpairmentDoc>
+}
+
+export function listImpairment(params: { pageNum?: number; pageSize?: number; period?: string; status?: string }) {
+  return request.get('/v1/finance/impairment', { params }) as unknown as Promise<{
+    records?: ImpairmentDoc[]
+    total?: number
+  }>
+}
+
+export function getImpairment(id: number) {
+  return request.get(`/v1/finance/impairment/${id}`) as unknown as Promise<ImpairmentDoc>
+}
+
+export function updateImpairmentItem(id: number, itemId: number, data: {
+  estimatedPrice?: number
+  sellingExpense?: number
+  taxAmount?: number
+  furtherCost?: number
+  remark?: string
+}) {
+  return request.put(`/v1/finance/impairment/${id}/item/${itemId}`, data) as unknown as Promise<ImpairmentDoc>
+}
+
+export function postImpairment(id: number) {
+  return request.post(`/v1/finance/impairment/${id}/post`) as unknown as Promise<ImpairmentDoc>
+}
+
+export function closeImpairment(id: number, reason?: string) {
+  return request.post(`/v1/finance/impairment/${id}/close`, null, { params: { reason } }) as unknown as Promise<ImpairmentDoc>
+}

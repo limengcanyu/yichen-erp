@@ -404,7 +404,8 @@ const menus: MenuNode[] = [
       { path: '/finance/assets', title: '固定资产', permission: 'fin:asset', keywords: 'gdzc fixed asset 折旧 报废 卡片' },
       { path: '/finance/opening', title: '期初余额', permission: 'fin:opening', keywords: 'qcye opening 期初' },
       { path: '/finance/overhead', title: '制造费用', permission: 'fin:period', keywords: 'zzfy overhead 归集 分配 分摊' },
-      { path: '/finance/prepayments', title: '预付款', permission: 'fin:prepayment:view', keywords: 'yfk prepayment 预付 定金 冲抵' }
+      { path: '/finance/prepayments', title: '预付款', permission: 'fin:prepayment:view', keywords: 'yfk prepayment 预付 定金 冲抵' },
+      { path: '/finance/impairment', title: '存货跌价', permission: 'fin:impairment', keywords: 'chdj impairment 跌价 减值 可变现 nrv 存货' }
     ]
   },
   { path: '/system/open-apps', title: '开放平台', icon: Connection, permission: 'openapi:app', keywords: 'kfpt open api', group: 'sys' },
