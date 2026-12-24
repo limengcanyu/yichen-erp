@@ -9,11 +9,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 委外加工单详情（M60）。
+ * 委外加工单详情（M60，M62 补加工费结算）。
  *
- * <p>四个小计分别回答四个问题：{@code issuedAmount} 在外有多少料、
- * {@code outsideMaterialAmount} 还没收回（或退）的料值多少钱、
- * {@code paidProcessingAmount} 累计欠/付多少加工费、{@code receivedQty} 收回来多少件。</p>
+ * <p>小计各回答一个问题：{@code issuedAmount} 在外有多少料、
+ * {@code outsideMaterialAmount} 还没收回（或退）的料值多少钱、{@code receivedQty} 收回来多少件；
+ * 加工费拆成三个数（M62）：{@code accruedProcessingAmount} 收货累计应计多少（欠过多少）、
+ * {@code settledProcessingAmount} 已付多少、{@code unpaidProcessingAmount} 未付多少。</p>
+ *
+ * <p><b>M62 改名</b>：原 {@code paidProcessingAmount} 语义其实是「应计」，却在前端显示成「已付加工费」
+ * ——用户会以为钱已付出。这里改名并补真已付/未付，不再保留旧字段（见 docs/subcontract-settlement-design.md D12）。</p>
  */
 @Data
 public class SubcontractView {
@@ -41,7 +45,18 @@ public class SubcontractView {
     private BigDecimal receivedQty = BigDecimal.ZERO;
     private BigDecimal issuedAmount = BigDecimal.ZERO;
     private BigDecimal outsideMaterialAmount = BigDecimal.ZERO;
-    private BigDecimal paidProcessingAmount = BigDecimal.ZERO;
+    /** 应计加工费 = Σ 收货单 processing_amount（含已付，是「欠过多少」） */
+    private BigDecimal accruedProcessingAmount = BigDecimal.ZERO;
+    /** 已付 = 该单所有应付的核销流水重放（不读 settled_amount） */
+    private BigDecimal settledProcessingAmount = BigDecimal.ZERO;
+    /** 未付 = 应计 − 已付；为负说明账脏，不抹平 */
+    private BigDecimal unpaidProcessingAmount = BigDecimal.ZERO;
+    /** 最早到期日（未结应付里最早的那个；全部结清或无应付时为 null） */
+    private LocalDate earliestDueDate;
+    /** 逾期天数 = 今天 − 最早到期日；未付 ≤ 0 或无到期日为 null */
+    private Integer overdueDays;
+    /** 应付单号（最多 3 个，用「、」连接），供用户去应付页核销 */
+    private String payableNos;
 
     /** 关单提示（未收完 / 还有料在外时给出） */
     private String closeNotice;

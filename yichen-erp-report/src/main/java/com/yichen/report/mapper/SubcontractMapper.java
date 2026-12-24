@@ -74,7 +74,7 @@ public interface SubcontractMapper {
             + "COALESCE(it.ordered_qty, 0) AS ordered_qty, COALESCE(it.received_qty, 0) AS received_qty, "
             + "COALESCE(isu.issued_amount, 0) AS issued_amount, "
             + "COALESCE(rcv.comp_amount, 0) AS received_component_amount, "
-            + "COALESCE(rcv.proc_amount, 0) AS paid_processing_amount, "
+            + "COALESCE(rcv.proc_amount, 0) AS accrued_processing_amount, "
             + "COALESCE(ret.returned_amount, 0) AS returned_amount, "
             + OUTSIDE_SQL + " AS outside_amount, "
             + "GREATEST(isu.last_date, rcv.last_date, ret.last_date, s.subcontract_date) AS last_move_date "

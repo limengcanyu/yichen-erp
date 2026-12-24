@@ -28,6 +28,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -210,6 +211,50 @@ public class ArapService {
 
     private static BigDecimal nz(BigDecimal v) {
         return v == null ? BigDecimal.ZERO : v;
+    }
+
+    // ------------------------------------------------------------ 只读：供业务侧算「已付/未付」
+
+    /**
+     * 批量取应付单（M62）。空集合直接返回空表——{@code selectBatchIds(empty)} 会拼出 {@code IN ()}。
+     */
+    public List<FinPayable> payablesByIds(Collection<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        return payableMapper.selectBatchIds(ids);
+    }
+
+    /**
+     * 某个时点的「已核销金额」重放（M62 起的<b>唯一实现</b>）。
+     *
+     * <p>口径与账龄表一致（{@code docs/ar-ap-aging-design.md}，坑 63）：
+     * {@code settle_date <= asOf AND (未作废 OR 作废日期 > asOf)}。
+     * <b>不能</b>读 {@code settled_amount}——那是当前值，带 asOf 必然错。
+     *
+     * <p>反例：今天收、今天又作废的一笔，{@code settle_date} 仍是今天；
+     * 只有再判 {@code reversed_date > asOf} 才能把「历史时点当时还没作废」区分开。
+     *
+     * @param settleType RECEIVE / PAY
+     * @param targetIds  应收/应付单 id；空集合返回空 Map
+     * @param asOf       截止日，null 取今天
+     */
+    public Map<Long, BigDecimal> settledMap(String settleType, Collection<Long> targetIds, LocalDate asOf) {
+        Map<Long, BigDecimal> out = new HashMap<>();
+        if (!StringUtils.hasText(settleType) || targetIds == null || targetIds.isEmpty()) {
+            return out;
+        }
+        LocalDate day = asOf == null ? LocalDate.now() : asOf;
+        List<FinSettlement> rows = settlementMapper.selectList(new LambdaQueryWrapper<FinSettlement>()
+                .eq(FinSettlement::getSettleType, settleType.toUpperCase())
+                .in(FinSettlement::getTargetId, targetIds)
+                .le(FinSettlement::getSettleDate, day)
+                .and(w -> w.ne(FinSettlement::getStatus, FinSettlement.STATUS_REVERSED)
+                        .or().gt(FinSettlement::getReversedDate, day)));
+        for (FinSettlement s : rows) {
+            out.merge(s.getTargetId(), nz(s.getAmount()), BigDecimal::add);
+        }
+        return out;
     }
 
     public IPage<FinReceivable> receivables(long pageNum, long pageSize, Long customerId, String status, String keyword) {

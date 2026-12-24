@@ -97,7 +97,12 @@ export interface SubcontractDetail extends Subcontract {
   issuedAmount?: number
   /** 还在供应商处的料（1408 余额口径） */
   outsideMaterialAmount?: number
-  paidProcessingAmount?: number
+  accruedProcessingAmount?: number
+  settledProcessingAmount?: number
+  unpaidProcessingAmount?: number
+  earliestDueDate?: string
+  overdueDays?: number | null
+  payableNos?: string
   canEdit?: boolean
   canSubmit?: boolean
   canAudit?: boolean

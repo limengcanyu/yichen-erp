@@ -3,9 +3,7 @@ package com.yichen.purchase.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
-import com.yichen.base.entity.BaseSupplier;
 import com.yichen.base.entity.BaseWarehouse;
-import com.yichen.base.mapper.BaseSupplierMapper;
 import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
@@ -27,6 +25,7 @@ import com.yichen.purchase.mapper.PurchaseOrderItemMapper;
 import com.yichen.purchase.mapper.PurchaseOrderMapper;
 import com.yichen.purchase.mapper.PurchaseReceiveItemMapper;
 import com.yichen.purchase.mapper.PurchaseReceiveMapper;
+import com.yichen.purchase.support.PaymentTerms;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -54,7 +53,7 @@ public class PurchaseReceiveService {
     private final PurchaseOrderMapper orderMapper;
     private final PurchaseOrderItemMapper orderItemMapper;
     private final BaseWarehouseMapper warehouseMapper;
-    private final BaseSupplierMapper supplierMapper;
+    private final PaymentTerms paymentTerms;
     private final InventoryService inventoryService;
     private final FinanceService financeService;
     private final ArapService arapService;
@@ -339,17 +338,14 @@ public class PurchaseReceiveService {
     /**
      * 账期天数（M38）：订单级 paymentDays 覆盖供应商默认账期，缺省 30 天。
      * <p>入库单可能未关联订单，供应商也可能已被软删——都退到下一层，不能 500。
+     * <p>「供应商 → 天数」这一段收敛到 {@link PaymentTerms}（M62）：委外加工费也要同一口径。
      */
     private int paymentTermDays(Long orderId, Long supplierId) {
         if (orderId != null) {
             com.yichen.purchase.entity.PurchaseOrder order = orderMapper.selectById(orderId);
             if (order != null && order.getPaymentDays() != null) return order.getPaymentDays();
         }
-        if (supplierId != null) {
-            BaseSupplier supplier = supplierMapper.selectById(supplierId);
-            if (supplier != null && supplier.getCreditDays() != null) return supplier.getCreditDays();
-        }
-        return 30;
+        return paymentTerms.creditDays(supplierId);
     }
 
     @Transactional

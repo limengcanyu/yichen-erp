@@ -216,7 +216,18 @@
           <el-descriptions-item label="收料仓库">{{ detail.warehouseName }}</el-descriptions-item>
           <el-descriptions-item label="委外日期">{{ detail.subcontractDate }}</el-descriptions-item>
           <el-descriptions-item label="加工费合计">¥ {{ $money(detail.totalProcessingAmount || 0) }}</el-descriptions-item>
-          <el-descriptions-item label="已付加工费">¥ {{ $money(detail.paidProcessingAmount || 0) }}</el-descriptions-item>
+          <el-descriptions-item label="已计加工费">¥ {{ $money(detail.accruedProcessingAmount || 0) }}</el-descriptions-item>
+          <el-descriptions-item label="已付加工费">¥ {{ $money(detail.settledProcessingAmount || 0) }}</el-descriptions-item>
+          <el-descriptions-item label="未付加工费">
+            <span :class="{ 'danger-text': Number(detail.unpaidProcessingAmount || 0) < 0 }">
+              ¥ {{ $money(detail.unpaidProcessingAmount || 0) }}
+            </span>
+          </el-descriptions-item>
+          <el-descriptions-item label="最早到期">
+            {{ detail.earliestDueDate || '—' }}
+            <span v-if="Number(detail.overdueDays || 0) > 0" class="danger-text">（逾期 {{ detail.overdueDays }} 天）</span>
+          </el-descriptions-item>
+          <el-descriptions-item label="应付单号" :span="2">{{ detail.payableNos || '—' }}</el-descriptions-item>
           <el-descriptions-item label="成品进度">
             {{ $qty(detail.receivedQty || 0) }} / {{ $qty(detail.orderedQty || 0) }}
           </el-descriptions-item>

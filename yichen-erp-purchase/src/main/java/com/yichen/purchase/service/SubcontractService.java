@@ -47,6 +47,7 @@ import com.yichen.purchase.mapper.PurSubcontractReceiptItemMapper;
 import com.yichen.purchase.mapper.PurSubcontractReceiptMapper;
 import com.yichen.purchase.mapper.PurSubcontractReturnItemMapper;
 import com.yichen.purchase.mapper.PurSubcontractReturnMapper;
+import com.yichen.purchase.support.PaymentTerms;
 import com.yichen.workflow.service.ApprovalEngine;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -60,6 +61,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -118,6 +120,7 @@ public class SubcontractService {
     private final PurSubcontractReturnItemMapper returnItemMapper;
     private final BaseSupplierMapper supplierMapper;
     private final BaseWarehouseMapper warehouseMapper;
+    private final PaymentTerms paymentTerms;
     private final BaseMaterialMapper materialMapper;
     private final InventoryService inventoryService;
     private final FinanceService financeService;
@@ -551,6 +554,8 @@ public class SubcontractService {
             arap.setBizNo(receipt.getDocNo());
             arap.setAmount(processingTotal);
             arap.setBizDate(receiptDate);
+            // 到期日 = 收货日 + 供应商账期（M62 补齐 M60 的漏项，口径与采购入库 M38 一致）
+            arap.setDueDate(receiptDate.plusDays(paymentTerms.creditDays(sub.getSupplierId())));
             arap.setRemark("委外加工费 " + sub.getDocNo());
             FinPayable payable = arapService.ensurePayable(arap);
             receipt.setPayableId(payable.getId());
@@ -653,11 +658,18 @@ public class SubcontractService {
         view.setReceipts(receiptDocs(sub.getId(), materials));
         view.setReturns(returnDocs(sub.getId(), materials));
 
-        // 「已付加工费」只算收货单里的加工费部分：收货单金额含转出的料钱，直接累加会把料钱算成加工费
-        BigDecimal paidProcessing = receiptMapper.selectList(
-                        new LambdaQueryWrapper<PurSubcontractReceipt>()
-                                .eq(PurSubcontractReceipt::getSubcontractId, sub.getId()))
-                .stream().map(r -> nz(r.getProcessingAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        // 加工费三个数（M62）：收货单金额含转出的料钱，只有 processing_amount 是加工费
+        List<PurSubcontractReceipt> receipts = receiptMapper.selectList(
+                new LambdaQueryWrapper<PurSubcontractReceipt>()
+                        .eq(PurSubcontractReceipt::getSubcontractId, sub.getId()));
+        BigDecimal accruedProcessing = receipts.stream()
+                .map(r -> nz(r.getProcessingAmount())).reduce(BigDecimal.ZERO, BigDecimal::add);
+        List<Long> payableIds = receipts.stream().map(PurSubcontractReceipt::getPayableId)
+                .filter(Objects::nonNull).distinct().toList();
+        Map<Long, FinPayable> payableById = arapService.payablesByIds(payableIds).stream()
+                .collect(Collectors.toMap(FinPayable::getId, p -> p, (a, b) -> a));
+        BigDecimal settledProcessing = arapService.settledMap("PAY", payableIds, LocalDate.now())
+                .values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal returnedAmount = view.getReturns().stream().map(SubcontractDocView::getAmount)
                 .map(SubcontractService::nz).reduce(BigDecimal.ZERO, BigDecimal::add);
 
@@ -667,7 +679,20 @@ public class SubcontractService {
         // 还在供应商处的料 = 已发料金额 − 已随收货转出的组件成本 − 已退料金额（1408 的应有余额）
         view.setOutsideMaterialAmount(issuedAmount.subtract(receivedComponentTotal).subtract(returnedAmount)
                 .max(BigDecimal.ZERO));
-        view.setPaidProcessingAmount(paidProcessing);
+        view.setAccruedProcessingAmount(accruedProcessing);
+        view.setSettledProcessingAmount(settledProcessing);
+        // 未付为负是脏数据（体检抓），页面不抹平——抹平会让「已付超过应计」永远看不见
+        view.setUnpaidProcessingAmount(accruedProcessing.subtract(settledProcessing));
+        view.setEarliestDueDate(receipts.stream()
+                .map(r -> payableById.get(r.getPayableId()))
+                .filter(Objects::nonNull)
+                .map(FinPayable::getDueDate).filter(Objects::nonNull)
+                .min(Comparator.naturalOrder()).orElse(null));
+        LocalDate earliestDue = view.getEarliestDueDate();
+        view.setOverdueDays(earliestDue == null || view.getUnpaidProcessingAmount().signum() <= 0 ? null
+                : (int) java.time.temporal.ChronoUnit.DAYS.between(earliestDue, LocalDate.now()));
+        view.setPayableNos(payableIds.stream().map(payableById::get).filter(Objects::nonNull)
+                .map(FinPayable::getDocNo).limit(3).collect(Collectors.joining("、")));
 
         boolean approved = STATUS_APPROVED.equals(sub.getStatus());
         view.setCanEdit(editable(sub));

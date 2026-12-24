@@ -15,8 +15,8 @@ export interface SubcontractLedgerRow {
   totalProcessingAmount?: number
   issuedAmount?: number
   receivedComponentAmount?: number
-  /** 已付加工费（只算加工费，不含料钱） */
-  paidProcessingAmount?: number
+  /** 应计加工费（只算加工费，不含料钱）——原名 paidProcessingAmount，语义其实是应计，M62 改名 */
+  accruedProcessingAmount?: number
   returnedAmount?: number
   /** 在供应商处的料（1408 上还占着的钱） */
   outsideAmount?: number
@@ -118,3 +118,83 @@ export const subcontractOutsideReport = (params: { asOf?: string; supplierId?: n
 export const subcontractOutsideLines = (params: { supplierId: number; asOf?: string }):
   Promise<SubcontractOutsideLine[]> =>
   request.get('/v1/reports/subcontract/outside/lines', { params })
+
+// ---------------------------------------------------------------- 加工费结算（M62）
+
+/** 结算明细：一行一张委外收货单 */
+export interface SubcontractSettlementLine {
+  receiptId?: number
+  receiptNo?: string
+  receiptDate?: string
+  subcontractId?: number
+  subcontractNo?: string
+  supplierId?: number
+  supplierName?: string
+  /** 应计：收货单上的加工费 */
+  processingAmount?: number
+  settledAmount?: number
+  /** 未付 = 应计 − 已付；负数=已付超过应计（账脏，体检会报） */
+  unpaidAmount?: number
+  payableId?: number
+  payableFoundId?: number
+  payableNo?: string
+  payableAmount?: number
+  dueDate?: string
+  /** 到期日是按「收货日 + 供应商账期」推算的（应付上没写 due_date） */
+  estimatedDue?: boolean
+  overdueDays?: number | null
+  missingPayable?: boolean
+  amountMismatch?: boolean
+}
+
+/** 结算汇总：一行一个供应商 */
+export interface SubcontractSettlementRow {
+  supplierId?: number
+  supplierName?: string
+  docCount?: number
+  accruedAmount?: number
+  settledAmount?: number
+  unpaidAmount?: number
+  overdueAmount?: number
+  maxOverdueDays?: number
+  earliestDueDate?: string
+  problemCount?: number
+}
+
+export interface SubcontractSettlementTotals {
+  supplierCount?: number
+  docCount?: number
+  accruedAmount?: number
+  settledAmount?: number
+  unpaidAmount?: number
+  overdueAmount?: number
+  overdueSupplierCount?: number
+}
+
+/** 体检三项：只报单笔异常，healthy=false 时页面给黄条 */
+export interface SubcontractSettlementCheck {
+  healthy?: boolean
+  receiptWithoutPayableCount?: number
+  receiptWithoutPayable?: string[]
+  payableWithoutReceiptCount?: number
+  payableWithoutReceipt?: string[]
+  amountMismatchCount?: number
+  amountMismatch?: string[]
+}
+
+export interface SubcontractSettlementResponse {
+  asOf?: string
+  rows?: SubcontractSettlementRow[]
+  total?: SubcontractSettlementTotals
+  check?: SubcontractSettlementCheck
+}
+
+/** 加工费结算：按供应商汇总（合计跟筛选，页面自证） */
+export const subcontractSettlementReport = (params: { asOf?: string; supplierId?: number; onlyUnpaid?: boolean }):
+  Promise<SubcontractSettlementResponse> =>
+  request.get('/v1/reports/subcontract/settlement', { params })
+
+/** 加工费结算下钻：某供应商的收货单明细 */
+export const subcontractSettlementLines = (params: { supplierId: number; asOf?: string }):
+  Promise<SubcontractSettlementLine[]> =>
+  request.get('/v1/reports/subcontract/settlement/lines', { params })

@@ -103,7 +103,7 @@ class SubcontractLedgerTest extends PostgresIntegrationTest {
         assertEquals(0, new BigDecimal("10").compareTo(row.getOrderedQty()));
         assertEquals(0, new BigDecimal("10").compareTo(row.getPendingQty()), "没收货时待收 = 订单量");
         assertEquals(0, new BigDecimal("100").compareTo(row.getIssuedAmount()), "10 件 × 10.00 元/件");
-        assertEquals(0, BigDecimal.ZERO.compareTo(row.getPaidProcessingAmount()), "没收货就没有已付加工费");
+        assertEquals(0, BigDecimal.ZERO.compareTo(row.getAccruedProcessingAmount()), "没收货就没有应计加工费（M62 由 paid 改名）");
         assertEquals(0, new BigDecimal("100").compareTo(row.getOutsideAmount()));
         assertNotNull(row.getLastMoveDate());
         assertFalse(row.isLossPending());

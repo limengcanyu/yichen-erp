@@ -36,7 +36,8 @@ public class SubcontractLedgerRow {
     /** 已随收货转出的组件成本（1408 贷方） */
     private BigDecimal receivedComponentAmount;
     /** 已付加工费（只算加工费，不含料钱，坑 97） */
-    private BigDecimal paidProcessingAmount;
+    /** 应计加工费 = Σ 收货单 processing_amount（M62 由 paidProcessingAmount 改名：原名与前端的「已付」标签一起误导了半年） */
+    private BigDecimal accruedProcessingAmount;
     /** 已退料金额（1408 贷方） */
     private BigDecimal returnedAmount;
 

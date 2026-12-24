@@ -86,8 +86,8 @@
               <span :class="{ warn: Number(row.outsideAmount) > 0 }">¥ {{ money(row.outsideAmount) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="已付加工费" width="106" align="right">
-            <template #default="{ row }">¥ {{ money(row.paidProcessingAmount) }}</template>
+          <el-table-column label="已计加工费" width="106" align="right">
+            <template #default="{ row }">¥ {{ money(row.accruedProcessingAmount) }}</template>
           </el-table-column>
           <el-table-column prop="lastMoveDate" label="最后变动" width="106" />
           <el-table-column label="在外天数" width="90" align="right">
@@ -192,6 +192,102 @@
           硬算就是编数。合计与对账用全量，不受供应商筛选影响。
         </div>
       </el-tab-pane>
+
+      <!-- 加工费结算（M62） -->
+      <el-tab-pane label="加工费结算" name="settlement">
+        <div class="toolbar">
+          <el-date-picker v-model="settleAsOf" type="date" value-format="YYYY-MM-DD"
+            placeholder="截止日" style="width: 150px" :disabled-date="futureDate"
+            @change="loadSettlement" />
+          <el-checkbox v-model="settleOnlyUnpaid" @change="loadSettlement">只看未付</el-checkbox>
+          <el-button @click="loadSettlement">刷新</el-button>
+          <span class="field-label">核销与付款在「财务 → 应付账款」，这里只读</span>
+        </div>
+
+        <el-alert v-if="settle.check && settle.check.healthy === false" type="warning" show-icon
+          :closable="false" style="margin-bottom: 12px"
+          title="账目体检发现单笔异常（合计恒等，问题只在单笔）">
+          <div v-if="settle.check.receiptWithoutPayableCount">
+            · 有加工费没挂应付 {{ settle.check.receiptWithoutPayableCount }} 单：
+            {{ (settle.check.receiptWithoutPayable || []).join('、') }}
+          </div>
+          <div v-if="settle.check.payableWithoutReceiptCount">
+            · 应付找不到收货单 {{ settle.check.payableWithoutReceiptCount }} 张：
+            {{ (settle.check.payableWithoutReceipt || []).join('、') }}
+          </div>
+          <div v-if="settle.check.amountMismatchCount">
+            · 应付金额与加工费不等 {{ settle.check.amountMismatchCount }} 单：
+            {{ (settle.check.amountMismatch || []).join('、') }}
+          </div>
+        </el-alert>
+
+        <el-row :gutter="16" class="metrics">
+          <el-col :span="6">
+            <el-card shadow="never"><div class="label">应计加工费</div>
+              <div class="value">¥ {{ money(settle.total?.accruedAmount) }}</div>
+              <div class="sub">{{ settle.total?.docCount || 0 }} 张收货单 · {{ settle.total?.supplierCount || 0 }} 个供应商</div></el-card>
+          </el-col>
+          <el-col :span="6">
+            <el-card shadow="never"><div class="label">已付</div>
+              <div class="value ok">¥ {{ money(settle.total?.settledAmount) }}</div>
+              <div class="sub">按核销流水截至 {{ settle.asOf }} 重放</div></el-card>
+          </el-col>
+          <el-col :span="6">
+            <el-card shadow="never"><div class="label">未付</div>
+              <div class="value warn">¥ {{ money(settle.total?.unpaidAmount) }}</div>
+              <div class="sub">含未到期部分</div></el-card>
+          </el-col>
+          <el-col :span="6">
+            <el-card shadow="never"><div class="label">其中逾期</div>
+              <div class="value" :class="Number(settle.total?.overdueAmount) > 0 ? 'danger' : 'ok'">
+                ¥ {{ money(settle.total?.overdueAmount) }}</div>
+              <div class="sub">{{ settle.total?.overdueSupplierCount || 0 }} 个供应商有逾期</div></el-card>
+          </el-col>
+        </el-row>
+
+        <el-table :data="settle.rows || []" v-loading="settleLoading" border stripe size="small"
+          @row-click="openSettleLines">
+          <el-table-column prop="supplierName" label="供应商" min-width="180" show-overflow-tooltip />
+          <el-table-column prop="docCount" label="收货单" width="84" align="right" />
+          <el-table-column label="应计" width="116" align="right">
+            <template #default="{ row }">¥ {{ money(row.accruedAmount) }}</template>
+          </el-table-column>
+          <el-table-column label="已付" width="116" align="right">
+            <template #default="{ row }">¥ {{ money(row.settledAmount) }}</template>
+          </el-table-column>
+          <el-table-column label="未付" width="116" align="right">
+            <template #default="{ row }">
+              <span :class="{ danger: Number(row.unpaidAmount) < 0 }">¥ {{ money(row.unpaidAmount) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="逾期未付" width="116" align="right">
+            <template #default="{ row }">
+              <span :class="{ danger: Number(row.overdueAmount) > 0 }">¥ {{ money(row.overdueAmount) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="最长逾期" width="94" align="right">
+            <template #default="{ row }">
+              <span :class="{ danger: Number(row.maxOverdueDays) > 0 }">
+                {{ Number(row.maxOverdueDays) > 0 ? `${row.maxOverdueDays} 天` : '—' }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="earliestDueDate" label="最早到期" width="106" />
+          <el-table-column label="标记" width="130">
+            <template #default="{ row }">
+              <el-tag v-if="Number(row.problemCount) > 0" type="warning" size="small">
+                {{ row.problemCount }} 处待查
+              </el-tag>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <div class="hint footnote">
+          应计 = 收货单上的加工费（不含料钱）；已付 = 该应付的核销流水按截止日重放，不读「已核销」当前值。
+          合计跟筛选走（回答「我现在看到的这些一共欠多少」），不跟 2202 总账对——2202 还含采购货款。
+          到期日为空的历史应付按「收货日 + 供应商账期」推算，明细里会标「推算」。
+        </div>
+      </el-tab-pane>
     </el-tabs>
 
     <el-drawer v-model="linesVisible" :title="linesTitle" size="60%">
@@ -233,6 +329,49 @@
         最多列 200 行，按最后变动日升序（最老的在前）。需要处理请回「采购 → 委外加工」里收货或退料。
       </div>
     </el-drawer>
+
+    <el-drawer v-model="settleLinesVisible" :title="settleLinesTitle" size="64%">
+      <el-table :data="settleLines" v-loading="settleLinesLoading" border stripe size="small">
+        <el-table-column prop="receiptNo" label="收货单号" width="140" show-overflow-tooltip />
+        <el-table-column prop="receiptDate" label="收货日期" width="106" />
+        <el-table-column prop="subcontractNo" label="委外单号" width="140" show-overflow-tooltip />
+        <el-table-column label="加工费" width="106" align="right">
+          <template #default="{ row }">¥ {{ money(row.processingAmount) }}</template>
+        </el-table-column>
+        <el-table-column prop="payableNo" label="应付单号" width="140" show-overflow-tooltip />
+        <el-table-column label="已付" width="106" align="right">
+          <template #default="{ row }">¥ {{ money(row.settledAmount) }}</template>
+        </el-table-column>
+        <el-table-column label="未付" width="106" align="right">
+          <template #default="{ row }">
+            <span :class="{ danger: Number(row.unpaidAmount) < 0 }">¥ {{ money(row.unpaidAmount) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="到期日" width="140">
+          <template #default="{ row }">
+            {{ row.dueDate || '—' }}
+            <el-tag v-if="row.estimatedDue" type="info" size="small">推算</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="逾期" width="84" align="right">
+          <template #default="{ row }">
+            <span :class="{ danger: Number(row.overdueDays) > 0 }">
+              {{ Number(row.overdueDays) > 0 ? `${row.overdueDays} 天` : '—' }}
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="标记" width="150">
+          <template #default="{ row }">
+            <el-tag v-if="row.missingPayable" type="warning" size="small">没挂应付</el-tag>
+            <el-tag v-else-if="row.amountMismatch" type="warning" size="small">金额不等</el-tag>
+            <el-tag v-else-if="!Number(row.processingAmount)" type="info" size="small">无加工费</el-tag>
+          </template>
+        </el-table-column>
+      </el-table>
+      <div class="hint" style="margin-top: 10px">
+        按到期日升序（无到期日的排最后）。去「财务 → 应付账款」核销后回到本页刷新即可看到已付变化。
+      </div>
+    </el-drawer>
   </el-card>
 </template>
 
@@ -243,8 +382,9 @@ import { supplierApi, type BaseData } from '@/api/base'
 import { money, qty } from '@/utils/format'
 import {
   subcontractLedgerReport, subcontractOutsideLines, subcontractOutsideReport,
+  subcontractSettlementLines, subcontractSettlementReport,
   type SubcontractLedgerRow, type SubcontractLedgerSummary, type SubcontractOutsideLine,
-  type SubcontractOutsideResponse
+  type SubcontractOutsideResponse, type SubcontractSettlementLine, type SubcontractSettlementResponse
 } from '@/api/reportSubcontract'
 
 const activeTab = ref('ledger')
@@ -278,6 +418,18 @@ const summary = ref<SubcontractLedgerSummary>({})
 const outsideLoading = ref(false)
 const outsideAsOf = ref(fmt(new Date()))
 const outside = ref<SubcontractOutsideResponse>({})
+
+// ---------------- 加工费结算（M62）
+const settleLoading = ref(false)
+const settleAsOf = ref(fmt(new Date()))
+const settleOnlyUnpaid = ref(false)
+const settle = ref<SubcontractSettlementResponse>({})
+const settleLinesVisible = ref(false)
+const settleLinesLoading = ref(false)
+const settleLines = ref<SubcontractSettlementLine[]>([])
+const settleLinesSupplier = ref('')
+
+const settleLinesTitle = computed(() => `加工费明细 · ${settleLinesSupplier.value}`)
 
 // ---------------- 下钻
 const linesVisible = ref(false)
@@ -351,10 +503,41 @@ async function openLines(row: any) {
   }
 }
 
+async function loadSettlement() {
+  settleLoading.value = true
+  try {
+    settle.value = await subcontractSettlementReport({
+      asOf: settleAsOf.value || undefined,
+      onlyUnpaid: settleOnlyUnpaid.value
+    })
+  } finally {
+    settleLoading.value = false
+  }
+}
+
+async function openSettleLines(row: any) {
+  settleLinesSupplier.value = row.supplierName || ''
+  settleLinesVisible.value = true
+  settleLinesLoading.value = true
+  try {
+    settleLines.value = await subcontractSettlementLines({
+      supplierId: row.supplierId,
+      asOf: settleAsOf.value || undefined
+    })
+  } catch {
+    settleLines.value = []
+  } finally {
+    settleLinesLoading.value = false
+  }
+}
+
 function onTabChange(name: string) {
-  // 在外物资懒加载：台账是默认页，别为了一个 tab 多打一次接口
+  // 两个非默认 tab 都懒加载：台账是默认页，别为了一个 tab 多打接口
   if (name === 'outside' && !(outside.value.rows || []).length) {
     loadOutside()
+  }
+  if (name === 'settlement' && !(settle.value.rows || []).length && !settle.value.check) {
+    loadSettlement()
   }
 }
 
