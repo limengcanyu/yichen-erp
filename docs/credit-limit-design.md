@@ -194,7 +194,7 @@ yichen-erp-admin/src/test/java/com/yichen/CreditLimitTest.java   新增（15 例
 4. `CreditLimitTest` 15 例，全绿。
 5. 前端：`CreditLimit.vue`、订单页信用条、客户表单三字段、路由 + 侧栏（坑 49 三处）。
 6. 真机造数：一客户额度 100、已开票未收 60、在审订单 30 → 再下 20 的单提交应被拒（文案点名 110 > 100）。
-7. 浏览器回归（`yichen-drama/e2e/m47-check.mjs`）：侧栏入口 → 视图 → 行内改额度 → 订单页信用条变红 → 提交被拒 → 调大额度后提交通过。
+7. 浏览器回归（`yichen-e2e/e2e/m47-check.mjs`）：侧栏入口 → 视图 → 行内改额度 → 订单页信用条变红 → 提交被拒 → 调大额度后提交通过。
 8. 文档同步（`AGENTS.md` 进度段与验证手段、`docs/progress-log.md`）→ 提交推送。
 
 ## 9. 自审 Q1–Q16
@@ -324,7 +324,7 @@ yichen-erp-admin/src/test/java/com/yichen/CreditLimitTest.java   新增（15 例
 
 定向回归（因 `SalesOrderService`/`SalesDeliveryService`/`FinReceivableMapper` 被改）：`SalesPromiseWriteTest` 13 + `SalesPromiseAttainmentTest` 14 + `SalesReturnTest` 17 + `CreditNoteTest` 13 = **57 例全绿**。全仓规模 **51 类 / 433 例**。
 
-### 12.5 浏览器回归（`yichen-drama/e2e/m47-check.mjs`）
+### 12.5 浏览器回归（`yichen-e2e/e2e/m47-check.mjs`）
 
 **32 项全通过**：侧栏折叠分组下「客户信用」入口（坑 49 三处齐改的验证点）、视图 8 个列头、只看超限过滤、明细抽屉三段、改额度写库后列表刷新为 ¥3,000.00 / 52.0%、订单页信用条两态（额度充足绿 → 超限红并带四个数）、客户页两列表头与两个表单字段、超限处理下拉两项；全程 `code≠0` 接口 0 条、`pageerror` 0 条。
 

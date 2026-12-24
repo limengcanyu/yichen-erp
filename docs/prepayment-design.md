@@ -251,7 +251,7 @@ ALTER TABLE fin_settlement ADD COLUMN prepayment_id BIGINT;
 - 改动（`yichen-erp-finance`）：`FinSettlement`（+`prepaymentId`）、`ArapService`（`SUBJECT_PREPAY`、`settle` 拆分、`consumePrepayment` / `restorePrepayment`、`reverseSettlement` 回调、应付分支补 `requireUpdated`）
 - 前端：`api/prepayment.ts`、`views/finance/Prepayment.vue`、路由 + 手写侧栏菜单（坑 49 三处）、`VoucherList.vue` 补全 22 类 `BIZ_LABELS`（坑 61 同类：缺 `SUBCONTRACT_`/`ASSET_`/`OVERHEAD_`/`PERIOD_CLOSING` 等一直显示裸码）、`SubcontractLedger.vue` 改「已付」副标题与脚注
 - 测试：`PrepaymentTest` 15 例
-- 回归脚本：`yichen-drama/e2e/m64-check.mjs`（25 项）
+- 回归脚本：`yichen-e2e/e2e/m64-check.mjs`（25 项）
 
 ### 10.3 测试与回归
 

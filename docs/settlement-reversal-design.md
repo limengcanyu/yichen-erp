@@ -325,7 +325,7 @@ A：不会。`settled` 只会因 `settle` 增加、因 `reduceReceivable` 间接
 ### 10.5 回归与浏览器
 
 - 全量回归：52 类分批跑（5 类一批 + 失败自动重跑），**全部 OK**；
-- 浏览器回归 `yichen-drama/e2e/m45-check.mjs`：**21/21 全 OK**，零 `pageerror` / `console.error` / API `code≠0`。截图 `/tmp/m45-settlement-history.png`、`/tmp/m45-confirm.png`、`/tmp/m45-reversed.png`、`/tmp/m45-receivable-after.png`、`/tmp/m45-voucher.png`。
+- 浏览器回归 `yichen-e2e/e2e/m45-check.mjs`：**21/21 全 OK**，零 `pageerror` / `console.error` / API `code≠0`。截图 `/tmp/m45-settlement-history.png`、`/tmp/m45-confirm.png`、`/tmp/m45-reversed.png`、`/tmp/m45-receivable-after.png`、`/tmp/m45-voucher.png`。
 
 ### 10.6 明确没做
 

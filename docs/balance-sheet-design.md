@@ -276,7 +276,7 @@ M33 结转损益、M34 期初余额之后，账上第一次同时具备「期初
 
 ### 8.5 浏览器回归（Playwright + Edge headless）
 
-脚本 `/Users/rock/IdeaProjects/yichen-drama/e2e/m35-check.mjs`，9 项断言全过：
+脚本 `/Users/rock/IdeaProjects/yichen-e2e/e2e/m35-check.mjs`，9 项断言全过：
 
 - 两栏标题 = `资产` / `负债和所有者权益`；平衡标签 = `借贷平衡`
 - 期间提示 = `期末 = 截至 2026-12-21；年初 = 截至 2025-12-31`

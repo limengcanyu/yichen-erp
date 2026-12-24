@@ -209,7 +209,7 @@ A：不要。它们是**真机历史数据**，处理方式各有不同（补账
 | `yichen-erp-ui/src/api/report.ts` | **改**。`VoucherGapRow`/`VoucherGapBucket`/`VoucherGapResponse` 类型 + `voucherGapReport()` |
 | `yichen-erp-ui/src/views/report/InventoryCost.vue` | **改**。自检抽屉改 `el-tabs`：`按类型`（M56 内容原样）+ `按单据`（截止日、业务族下拉、三张指标卡、分档表、缺口明细表、口径说明）；切页签才请求（`onScopeTab`），打开抽屉默认只查类型级 |
 | `docs/voucher-gap-reconcile-design.md` | **新增**。本设计稿 |
-| `yichen-drama/e2e/m57-check.mjs` | **新增**。浏览器回归 28 项 |
+| `yichen-e2e/e2e/m57-check.mjs` | **新增**。浏览器回归 28 项 |
 
 ### 10.2 真机验收（`asOf=2026-12-23`）
 

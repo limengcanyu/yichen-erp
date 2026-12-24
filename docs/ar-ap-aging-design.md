@@ -414,6 +414,6 @@ V58 之前的行只有 `created_time`；`due_date` 也可能为空（M12 时期�
 - `asOf=2026-12-01` → 0 行；`asOf=2027-01-01` → `10001 截止日不能晚于今天`；
 - 明细 `CUST-001` 三行，出现「账龄 1 天 / 逾期 52 天」这类组合，证明两个天数确实分开算。
 
-**浏览器回归**：`yichen-drama/e2e/m50-check.mjs`，19 项全 OK，0 `pageerror`、0 接口 `code≠0`。两个脚本层面的坑：`el-radio-button` 要点 `__inner`（点 `input` 被 span 拦）；`Analysis.vue` 三个 tab 的表体都在 DOM（`v-show`），计数必须加 `:visible`（同坑 33 一族）。
+**浏览器回归**：`yichen-e2e/e2e/m50-check.mjs`，19 项全 OK，0 `pageerror`、0 接口 `code≠0`。两个脚本层面的坑：`el-radio-button` 要点 `__inner`（点 `input` 被 span 拦）；`Analysis.vue` 三个 tab 的表体都在 DOM（`v-show`），计数必须加 `:visible`（同坑 33 一族）。
 
 **已知近似（已在 §10 声明，验收时不要当缺陷）**：历史行 `biz_date` 为回填值，真机旧单全部落 0-30 档；`amount` 无变更历史，历史时点显示当前金额。
