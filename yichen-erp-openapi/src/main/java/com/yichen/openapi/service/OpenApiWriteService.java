@@ -8,6 +8,7 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.ProductionVoucherPort;
 import com.yichen.inventory.dto.QualityTag;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.entity.InvTransaction;
@@ -151,6 +152,10 @@ public class OpenApiWriteService {
             unitCost = issue.averageUnitCost();
         }
 
+        // M59-A：分项成本与退料来源落库。必须在这里做——increase/issue 的入参里没有这些字段，
+        // 而工单成本报表要读结构化数据（此前只写进 remark 文本）
+        stampCostBreakdown(record.getId(), req, API_INBOUND.equals(api));
+
         // M41：库存动完紧接着记账，同一事务——记账失败整单回滚，绝不留「存货动了、总账没动」
         postProductionVoucher(api, record.getId(), sourceNo, req, costAmount);
 
@@ -167,6 +172,54 @@ public class OpenApiWriteService {
 
         idempotency.markSuccess(record, response);
         return response;
+    }
+
+    /**
+     * 回填完工入库成本分项与来源单号（M59-A）。
+     *
+     * <p>只有入库才有分项；退料也是入库，但它带 {@code sourceBizNo}（原领料单号），
+     * 报表据此把它从「完工入库」里摘出来单列——两者在流水里同为 {@code MES_IN + MES_WORK_ORDER}。
+     * 出库只回填 {@code source_biz_no}（留溯源位），不写分项。
+     *
+     * <p>按 {@code biz_type + biz_id + trans_type} 定位：跨批 FIFO 出库会写多条流水，
+     * 用 {@code biz_id} 一次性刷全部行是对的（它们属于同一张 MES 单据）。
+     */
+    private void stampCostBreakdown(Long recordId, StockWriteRequest req, boolean inbound) {
+        String transType = inbound ? "MES_IN" : "MES_OUT";
+        LambdaUpdateWrapper<InvTransaction> wrapper = Wrappers.<InvTransaction>lambdaUpdate()
+                .eq(InvTransaction::getBizType, "MES_WORK_ORDER")
+                .eq(InvTransaction::getBizId, recordId)
+                .eq(InvTransaction::getTransType, transType);
+        boolean touched = false;
+        if (StringUtils.hasText(req.getSourceBizNo())) {
+            wrapper.set(InvTransaction::getSourceBizNo, req.getSourceBizNo().trim());
+            touched = true;
+        }
+        if (inbound) {
+            if (req.getMaterialCostAmount() != null) {
+                wrapper.set(InvTransaction::getMaterialCostAmount, req.getMaterialCostAmount());
+                touched = true;
+            }
+            if (req.getLaborCostAmount() != null) {
+                wrapper.set(InvTransaction::getLaborCostAmount, req.getLaborCostAmount());
+                touched = true;
+            }
+            if (req.getOverheadCostAmount() != null) {
+                wrapper.set(InvTransaction::getOverheadCostAmount, req.getOverheadCostAmount());
+                touched = true;
+            }
+            if (req.getLaborMinutes() != null) {
+                wrapper.set(InvTransaction::getLaborMinutes, req.getLaborMinutes());
+                touched = true;
+            }
+        }
+        if (!touched) {
+            // 一项都没有就不发这条 UPDATE：MES 领料从来不传这些字段，白写一次库
+            return;
+        }
+        // update(entity, wrapper) 不触发 MetaObjectHandler（坑 37），显式补审计时间
+        wrapper.set(InvTransaction::getUpdatedTime, java.time.LocalDateTime.now());
+        transactionMapper.update(null, wrapper);
     }
 
     /**

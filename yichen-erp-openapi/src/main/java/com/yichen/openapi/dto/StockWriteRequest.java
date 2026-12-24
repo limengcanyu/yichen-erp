@@ -45,6 +45,13 @@ public class StockWriteRequest {
     private BigDecimal laborCostAmount;
     /** 工单制造费用总额（M22-C，入库可选）：按人工成本附加率在 MES 侧算出，ERP 只入账不再分摊 */
     private BigDecimal overheadCostAmount;
+    /**
+     * 工单累计报工工时（分钟，M59-A，入库可选）。
+     *
+     * <p>MES 从 M22-C-1 起就一直在推这个字段，ERP 侧因为没有对应属性被 Jackson 静默丢弃（多余字段不报错）。
+     * M59-A 落库后，制造费用可以按「工时」标准分摊（用友/金蝶都支持按工时分配）。
+     */
+    private Integer laborMinutes;
     /** 本次入库冲销的原出库业务单号（退料/红冲用），有值时按原出库成本入账 */
     private String sourceBizNo;
     /** 外部业务单号（工单号/领料单号），写入库存流水 biz_no */

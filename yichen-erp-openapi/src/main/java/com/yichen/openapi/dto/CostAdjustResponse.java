@@ -7,8 +7,10 @@ import java.math.BigDecimal;
 /** 产成品成本重估结果（M22-B） */
 @Data
 public class CostAdjustResponse {
-    /** 成本调整单号（SKIPPED 也有单号，便于回答「为什么没改金额」） */
+    /** 成本调整单号（SKIPPED 也有单号，便于回答「为什么没改金额」）；多批入库时是其中第一张 */
     private String docNo;
+    /** 多批入库按数量分摊时的全部调整单号（逗号分隔）；单批时与 docNo 相同 */
+    private String docNos;
     private String workOrderNo;
     /** ADJUSTED 已重估 / SKIPPED 差额过小未动账 */
     private String status;

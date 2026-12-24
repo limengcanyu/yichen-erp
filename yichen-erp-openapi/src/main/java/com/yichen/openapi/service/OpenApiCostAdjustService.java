@@ -93,7 +93,7 @@ public class OpenApiCostAdjustService {
                 materialPart, req.getLaborCostAmount(), req.getOverheadCostAmount());
         CostAdjustResponse response = toResponse(outcome);
         // 幂等记录挂单据号：从「工单」能反查到被哪张成本调整单纠过账
-        record.setDocNo(outcome.getDocNo());
+        record.setDocNo(outcome.getDocNos() == null ? outcome.getDocNo() : outcome.getDocNos());
         idempotency.markSuccess(record, response);
         return response;
     }
@@ -101,6 +101,7 @@ public class OpenApiCostAdjustService {
     private CostAdjustResponse toResponse(CostAdjustOutcome outcome) {
         CostAdjustResponse response = new CostAdjustResponse();
         response.setDocNo(outcome.getDocNo());
+        response.setDocNos(outcome.getDocNos());
         response.setWorkOrderNo(outcome.getWorkOrderNo());
         response.setStatus(outcome.getStatus());
         response.setQuantity(outcome.getQuantity());

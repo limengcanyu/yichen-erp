@@ -320,3 +320,77 @@ export interface VoucherGapResponse {
 export function voucherGapReport(params: { asOf?: string; family?: string; limit?: number }) {
   return request.get('/v1/reports/inventory/voucher-gap', { params })
 }
+
+/* ---------------- M59-A 工单成本 ---------------- */
+
+/** 工单成本表一行：一张工单的一个产出成品 */
+export interface WorkOrderCostRow {
+  workOrderNo?: string
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  quantity?: number
+  materialCost?: number
+  laborCost?: number
+  overheadCost?: number
+  laborMinutes?: number
+  /** 入账金额 − 三项分项之和（单价四舍五入的尾差） */
+  roundingDiff?: number
+  adjustAmount?: number
+  adjustCount?: number
+  /** 实际成本 = 入账金额 + 重估差额 */
+  actualCost?: number
+  unitCost?: number
+  returnQty?: number
+  returnAmount?: number
+  /** V63 之前的老流水没有分项，页面显示「-」而不是 ¥0.00 */
+  componentMissing?: boolean
+  /** 有完工数量但料工费全 0（暂估价） */
+  abnormal?: boolean
+  firstTime?: string
+  lastTime?: string
+}
+
+export interface WorkOrderCostSummary {
+  workOrderCount?: number
+  quantity?: number
+  materialCost?: number
+  laborCost?: number
+  overheadCost?: number
+  adjustAmount?: number
+  actualCost?: number
+  returnAmount?: number
+  abnormalCount?: number
+}
+
+export interface WorkOrderCostResponse {
+  period?: string
+  total?: number
+  pageNum?: number
+  pageSize?: number
+  records?: WorkOrderCostRow[]
+  /** 当前筛选结果的合计（与 M50 账龄同口径） */
+  summary?: WorkOrderCostSummary
+}
+
+/** 某工单的分批入库明细 */
+export interface WorkOrderBatch {
+  transId?: number
+  batchNo?: string
+  quantity?: number
+  costAmount?: number
+  unitCost?: number
+  transTime?: string
+}
+
+/** 工单成本表（M59-A）：料 / 工 / 费分项 + 成本重估差额 */
+export function workOrderCostReport(params: {
+  period?: string; keyword?: string; onlyAbnormal?: boolean; pageNum?: number; pageSize?: number
+}) {
+  return request.get('/v1/reports/production/work-order-cost', { params })
+}
+
+/** 某工单的分批入库明细（成本重估按流水粒度，所以能按批看） */
+export function workOrderBatches(workOrderNo: string) {
+  return request.get(`/v1/reports/production/work-order-cost/${encodeURIComponent(workOrderNo)}/batches`)
+}

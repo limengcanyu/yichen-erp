@@ -14,6 +14,8 @@ public class CostAdjustOutcome {
     /** 单据状态：ADJUSTED 已重估 / SKIPPED 差额过小未动账 */
     String status;
     String docNo;
+    /** 多批入库分摊时会产生多张调整单，这里给出全部单号（逗号分隔）；单批时与 docNo 相同 */
+    String docNos;
     String workOrderNo;
     Long materialId;
     Long warehouseId;
