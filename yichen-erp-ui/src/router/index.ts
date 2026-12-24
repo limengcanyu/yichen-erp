@@ -55,6 +55,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'finance/assets', component: () => import('@/views/finance/FixedAsset.vue'), meta: { title: '固定资产', permission: 'fin:asset', desc: '资产卡片、月度折旧与报废处置' } },
       { path: 'finance/opening', component: () => import('@/views/finance/Opening.vue'), meta: { title: '期初余额', permission: 'fin:opening', desc: '账套启用前的科目余额，落成一张期初凭证作为余额起点' } },
       { path: 'finance/overhead', component: () => import('@/views/finance/Overhead.vue'), meta: { title: '制造费用', permission: 'fin:period', desc: '月末归集车间费用并分配到完工入库批次：借 5101 / 贷 明细科目，分配借 5002 / 贷 5101' } },
+      { path: 'finance/prepayments', component: () => import('@/views/finance/Prepayment.vue'), meta: { title: '预付款', permission: 'fin:prepayment:view', desc: '付给供应商但还没有应付可挂的钱：登记借 1123 / 贷现金银行，冲抵应付时借 2202 / 贷 1123' } },
       { path: 'report/analysis', component: () => import('@/views/report/Analysis.vue'), meta: { title: '经营分析', permission: 'report:analysis', desc: '账龄、价格趋势与库存周转分析' } },
       { path: 'report/inventory-cost', component: () => import('@/views/report/InventoryCost.vue'), meta: { title: '存货成本', permission: 'report:analysis', desc: '成本明细账与结存估值，含与存货科目 1405 的对账' } },
       { path: 'report/work-order-cost', component: () => import('@/views/report/WorkOrderCost.vue'), meta: { title: '工单成本', permission: 'report:analysis', desc: '工单级材料 / 人工 / 制造费用分项与实际成本，含成本重估差额与分批明细' } },

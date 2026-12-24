@@ -12,12 +12,14 @@ import com.yichen.finance.dto.SettleRequest;
 import com.yichen.finance.dto.VoucherPostRequest;
 import com.yichen.finance.entity.FinPayable;
 import com.yichen.finance.entity.FinReceivable;
+import com.yichen.finance.entity.FinPrepayment;
 import com.yichen.finance.entity.FinSettlement;
 import com.yichen.finance.entity.FinVoucher;
 import com.yichen.finance.entity.FinVoucherLine;
 import com.yichen.finance.mapper.FinPayableMapper;
 import com.yichen.finance.mapper.FinReceivableMapper;
 import com.yichen.finance.mapper.FinInvoiceMapper;
+import com.yichen.finance.mapper.FinPrepaymentMapper;
 import com.yichen.finance.mapper.FinSettlementMapper;
 import com.yichen.finance.mapper.FinVoucherLineMapper;
 import com.yichen.finance.mapper.FinVoucherMapper;
@@ -54,6 +56,8 @@ public class ArapService {
     private static final String SUBJECT_BANK = "1002";
     private static final String SUBJECT_AR = "1122";
     private static final String SUBJECT_AP = "2202";
+    /** M64：预付账款（M53 已有科目）。只由预付冲抵使用，手工核销页不开放 PREPAY（见 prepayment-design §3 D3） */
+    private static final String SUBJECT_PREPAY = "1123";
 
     /** 收款 / 付款凭证类型：方向是报表与审计的第一分类位，特意分成两个值 */
     public static final String BIZ_TYPE_RECEIPT = "RECEIPT";
@@ -71,6 +75,7 @@ public class ArapService {
     private final FinInvoiceMapper invoiceMapper;
     private final FinVoucherMapper voucherMapper;
     private final FinVoucherLineMapper voucherLineMapper;
+    private final FinPrepaymentMapper prepaymentMapper;
     private final FinanceService financeService;
 
     /** 销售出库审核后生成应收（幂等） */
@@ -311,6 +316,27 @@ public class ArapService {
      */
     @Transactional
     public void settle(String type, Long id, SettleRequest req) {
+        // 预付冲抵只能走 PrepaymentService：手工核销传 PREPAY 会绕过预付单余额校验（D3）
+        if (FinPrepayment.METHOD_PREPAY.equalsIgnoreCase(req.getMethod() == null ? "" : req.getMethod().trim())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "预付冲抵请在「预付款」页面操作，核销方式请选现金或银行");
+        }
+        doSettle(type, id, req, null);
+    }
+
+    /**
+     * M64：用预付款冲抵应付（内部入口，只由 {@code PrepaymentService.apply} 调用）。
+     * <p>与普通核销的唯一差别：结算方式固定 PREPAY（贷记 1123）、流水记下 {@code prepayment_id}、
+     * 并在这里扣减预付单余额——三件事必须与应付回写、凭证记账同一事务。
+     */
+    @Transactional
+    public void settleWithPrepayment(String type, Long id, SettleRequest req, Long prepaymentId) {
+        if (prepaymentId == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "缺少预付单");
+        }
+        doSettle(type, id, req, prepaymentId);
+    }
+
+    private void doSettle(String type, Long id, SettleRequest req, Long prepaymentId) {
         if (!"RECEIVE".equalsIgnoreCase(type) && !"PAY".equalsIgnoreCase(type)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "核销类型只能是 RECEIVE 或 PAY");
         }
@@ -349,8 +375,12 @@ public class ArapService {
             BigDecimal newSettled = settled.add(amount);
             ap.setSettledAmount(newSettled);
             ap.setStatus(newSettled.compareTo(total) >= 0 ? "SETTLED" : "PARTIAL");
-            payableMapper.updateById(ap);
+            // M64：顺手补上乐观锁检查（坑 52）——预付冲抵与手工核销可能同时打同一张应付
+            requireUpdated(payableMapper.updateById(ap), "应付单");
             docNo = ap.getDocNo();
+            if (prepaymentId != null) {
+                consumePrepayment(prepaymentId, ap, amount);
+            }
         }
 
         FinSettlement record = new FinSettlement();
@@ -360,6 +390,7 @@ public class ArapService {
         record.setSettleDate(req.getSettleDate() != null ? req.getSettleDate() : LocalDate.now());
         record.setMethod(StringUtils.hasText(req.getMethod()) ? req.getMethod() : "OTHER");
         record.setStatus("NORMAL");
+        record.setPrepaymentId(prepaymentId);
         record.setRemark((StringUtils.hasText(req.getRemark()) ? req.getRemark() + " / " : "") + docNo);
         record.setDocNo(nextSettlementDocNo());
         settlementMapper.insert(record);
@@ -401,6 +432,11 @@ public class ArapService {
         }
 
         String targetDocNo = revertTarget(s, amount, receive);
+
+        // M64：冲抵流水作废时，钱回到预付单余额（不回银行——银行那笔在登记预付时就付掉了）
+        if (s.getPrepaymentId() != null) {
+            restorePrepayment(s, amount);
+        }
 
         // 红冲凭证：科目与原凭证完全对称，结算科目取原核销的 method（不能用当天默认）
         postReversalVoucher(s, amount, receive, targetDocNo, origin.getDocNo());
@@ -582,15 +618,70 @@ public class ArapService {
     /**
      * 结算方式 → 结算科目。OTHER 暂时按银行存款处理：票据/第三方支付要先有 1121 / 1012 等科目
      * 与结算方式主数据，本项目还没有（见设计文档 §C3，不要当 bug 改）
+     *
+     * <p>M64 加 PREPAY → 1123 预付账款：只在「用预付款冲抵应付」的凭证里出现（借 2202 / 贷 1123）。
+     * 登记预付的反方向（借 1123 / 贷 1001|1002）由 {@code PrepaymentService} 用本方法取 1001/1002 后手工拼，
+     * 所以这里是 public——**不要再写第二份 method→科目 映射**（坑 61：重复的字典表必然缺一半）。
      */
-    private String settleSubject(String method) {
+    public String settleSubject(String method) {
         String m = method == null ? "OTHER" : method.trim().toUpperCase();
         return switch (m) {
             case "CASH" -> SUBJECT_CASH;
             case "BANK", "OTHER" -> SUBJECT_BANK;
+            case FinPrepayment.METHOD_PREPAY -> SUBJECT_PREPAY;
             default -> throw new BusinessException(ErrorCode.PARAM_ERROR,
                     "结算方式只能是 CASH / BANK / OTHER，当前：" + method);
         };
+    }
+
+    /**
+     * 冲抵时扣减预付单余额并重算状态（M64 / D6）。
+     * <p>三条校验在 {@code PrepaymentService} 里已预校验过一遍（文案按「冲抵」说），
+     * 这里是**同一事务内**的第二道：并发下另一个请求可能刚花掉余额，靠乐观锁 + 余额复查拦住。
+     */
+    private void consumePrepayment(Long prepaymentId, FinPayable ap, BigDecimal amount) {
+        FinPrepayment pp = prepaymentMapper.selectById(prepaymentId);
+        if (pp == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "预付单不存在");
+        }
+        if (!pp.isActive()) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "预付单 " + pp.getDocNo() + " 已作废，不能冲抵");
+        }
+        if (!pp.getSupplierId().equals(ap.getSupplierId())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "预付单 " + pp.getDocNo() + " 不属于该应付的供应商，不能冲抵");
+        }
+        BigDecimal unapplied = pp.unappliedAmount();
+        if (amount.compareTo(unapplied) > 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "冲抵金额超过预付未冲抵余额（剩余 " + unapplied.toPlainString() + "）");
+        }
+        BigDecimal applied = (pp.getAppliedAmount() == null ? BigDecimal.ZERO : pp.getAppliedAmount()).add(amount);
+        pp.setAppliedAmount(applied);
+        pp.setStatus(applied.compareTo(pp.getAmount()) >= 0 ? FinPrepayment.STATUS_CLOSED : FinPrepayment.STATUS_PARTIAL);
+        requireUpdated(prepaymentMapper.updateById(pp), "预付单");
+    }
+
+    /** 作废冲抵时把钱退回预付单（M64 / D5）：余额减回、状态从 CLOSED 回 PARTIAL、从 PARTIAL 回 OPEN */
+    private void restorePrepayment(FinSettlement s, BigDecimal amount) {
+        FinPrepayment pp = prepaymentMapper.selectById(s.getPrepaymentId());
+        if (pp == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND,
+                    "冲抵所指的预付单不存在（" + s.getDocNo() + "），无法回退预付余额");
+        }
+        BigDecimal applied = pp.getAppliedAmount() == null ? BigDecimal.ZERO : pp.getAppliedAmount();
+        BigDecimal restored = applied.subtract(amount);
+        if (restored.signum() < 0) {
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR,
+                    "回退后预付单 " + pp.getDocNo() + " 已冲抵金额为负，请检查数据一致性");
+        }
+        pp.setAppliedAmount(restored);
+        // 已作废的预付单不动状态：它的 VOID 是终态，钱退回账面后余额只是「账面数」，不再参与冲抵
+        if (pp.isActive()) {
+            pp.setStatus(restored.signum() == 0 ? FinPrepayment.STATUS_OPEN
+                    : (restored.compareTo(pp.getAmount()) >= 0 ? FinPrepayment.STATUS_CLOSED : FinPrepayment.STATUS_PARTIAL));
+        }
+        requireUpdated(prepaymentMapper.updateById(pp), "预付单");
     }
 
     /** 核销单 → 被核销的应收/应付单号，批量取（不做 N+1） */

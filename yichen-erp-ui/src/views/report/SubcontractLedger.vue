@@ -237,7 +237,7 @@
             <div class="sub">应计 − 已开票</div></el-card>
           <el-card shadow="never"><div class="label">已付</div>
             <div class="value ok">¥ {{ money(settle.total?.settledAmount) }}</div>
-            <div class="sub">核销流水重放</div></el-card>
+            <div class="sub">核销流水重放（含预付冲抵）</div></el-card>
           <el-card shadow="never"><div class="label">未付</div>
             <div class="value warn">¥ {{ money(settle.total?.unpaidAmount) }}</div>
             <div class="sub">其中逾期 ¥ {{ money(settle.total?.overdueAmount) }}</div></el-card>
@@ -293,6 +293,8 @@
           已开票 = 进项发票按开票日重放（正常票加、红字减、作废不计），同样不读应付上的「已开票」当前值。
           <b>四个数互不包含</b>：应计 50 / 已开票 20 / 已付 10 / 未付 40 可以同时成立（开了票不等于付了钱）。
           合计跟筛选走（回答「我现在看到的这些一共欠多少」），不跟 2202 总账对——2202 还含采购货款。
+          M64 起预付冲抵也进「已付」：钱在「财务 → 预付款」登记时就已付出，冲抵只是从 1123 转到 2202，
+          所以本页不单列「已预付」——那会把同一笔钱数两次。
           到期日为空的历史应付按「收货日 + 供应商账期」推算，明细里会标「推算」。
         </div>
       </el-tab-pane>

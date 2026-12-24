@@ -25,6 +25,12 @@ public class FinSettlement extends BaseEntity {
     private String method;
 
     /**
+     * M64：method = PREPAY 时指向 fin_prepayment.id ——「这笔冲抵花的是哪张预付单」。
+     * <p>作废冲抵时靠它把钱退回预付余额；普通核销为 null。
+     */
+    private Long prepaymentId;
+
+    /**
      * 作废日期（M50/V58）：status 置 REVERSED 的同一次 update 写入。
      * <p>账龄表做「asOf 时点重放」要用它判断「当时这笔核销是否已作废」；
      * 不能用 updated_time（任何无关更新都会刷新它）。
