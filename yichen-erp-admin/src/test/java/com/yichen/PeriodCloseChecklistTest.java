@@ -152,7 +152,13 @@ class PeriodCloseChecklistTest extends PostgresIntegrationTest {
         PeriodCloseCheckItemView unbooked = item(view, PeriodCloseCheck.UNBOOKED_STOCK);
         assertFalse(unbooked.isPassed());
         assertEquals(0, new BigDecimal("70").compareTo(unbooked.getAmount().abs()));
-        assertEquals(2, view.getWarnCount(), "两项都是 WARN");
+        // 三项目前都会命中：造了库存流水（7 件 / 70 元）却没有跌价计提单，M73 的
+        // IMPAIRMENT_NOT_PROVISIONED 也会 WARN。**新增关账检查项时要回来核这一条**
+        // （AGENTS.md 坑 135）——期望值跟「系统应有检查项」一起变。
+        assertEquals(3, view.getWarnCount(), "三条 WARN：UNKNOWN_TRANS_TYPE + UNBOOKED_STOCK + "
+                + "IMPAIRMENT_NOT_PROVISIONED（M73 起有结存没计提跌价单也 WARN）；实际未通过="
+                + view.getItems().stream().filter(i -> !i.isPassed())
+                        .map(i -> i.getCode() + "/" + i.getSeverity()).toList());
         assertTrue(view.isCanClose(), "WARN 不阻止关账（只是要放行）");
         assertTrue(view.isNeedForce());
     }
