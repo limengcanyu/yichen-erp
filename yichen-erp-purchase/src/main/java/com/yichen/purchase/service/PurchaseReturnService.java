@@ -14,6 +14,7 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.ApprovalBizType;
 import com.yichen.finance.dto.VoucherPostRequest;
+import com.yichen.finance.dto.ArapAdjustSource;
 import com.yichen.finance.service.ArapService;
 import com.yichen.finance.service.FinanceService;
 import com.yichen.inventory.service.InventoryService;
@@ -397,7 +398,9 @@ public class PurchaseReturnService {
         for (Map.Entry<Long, BigDecimal> entry : amountByReceive.entrySet()) {
             arapService.reducePayable("PURCHASE_RECEIVE", entry.getKey(), entry.getValue(),
                     "采购退货 " + ret.getDocNo() + " 冲减 "
-                            + entry.getValue().stripTrailingZeros().toPlainString());
+                            + entry.getValue().stripTrailingZeros().toPlainString(),
+                    // M83：带上退货单信息，财务侧记进 fin_arap_adjust（一张退货单可能冲多张入库单）
+                    new ArapAdjustSource("PURCHASE_RETURN", ret.getId(), ret.getDocNo(), ret.getReturnDate()));
         }
 
         // 4) 凭证：借 2202 / 贷 1405，一张退货单一条（金额 0 不记账，设计 §5-Q10）

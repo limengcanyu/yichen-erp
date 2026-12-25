@@ -7,16 +7,19 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.finance.constant.VoucherBizType;
 import com.yichen.finance.dto.InvoiceNetRow;
+import com.yichen.finance.dto.ArapAdjustSource;
 import com.yichen.finance.dto.ArapCreateRequest;
 import com.yichen.finance.dto.BackfillResult;
 import com.yichen.finance.dto.SettleRequest;
 import com.yichen.finance.dto.VoucherPostRequest;
+import com.yichen.finance.entity.FinArapAdjust;
 import com.yichen.finance.entity.FinPayable;
 import com.yichen.finance.entity.FinReceivable;
 import com.yichen.finance.entity.FinPrepayment;
 import com.yichen.finance.entity.FinSettlement;
 import com.yichen.finance.entity.FinVoucher;
 import com.yichen.finance.entity.FinVoucherLine;
+import com.yichen.finance.mapper.FinArapAdjustMapper;
 import com.yichen.finance.mapper.FinPayableMapper;
 import com.yichen.finance.mapper.FinReceivableMapper;
 import com.yichen.finance.mapper.FinInvoiceMapper;
@@ -94,6 +97,8 @@ public class ArapService {
     private final FinVoucherMapper voucherMapper;
     private final FinVoucherLineMapper voucherLineMapper;
     private final FinPrepaymentMapper prepaymentMapper;
+    /** M83：冲减流水，只由本类两个 reduce 方法写（见 FinArapAdjust 注释） */
+    private final FinArapAdjustMapper arapAdjustMapper;
     private final FinanceService financeService;
 
     /** 销售出库审核后生成应收（幂等） */
@@ -168,6 +173,18 @@ public class ArapService {
      */
     @Transactional
     public FinPayable reducePayable(String bizType, Long bizId, BigDecimal amount, String remark) {
+        return reducePayable(bizType, bizId, amount, remark, null);
+    }
+
+    /**
+     * 冲减应付，并把这次冲减记进 {@code fin_arap_adjust}（M83）。
+     *
+     * <p>{@code source} 为 null 时不记流水（保持旧行为）；退货入口必须传，否则对账单倒推不出
+     * 「某日当时的金额」（{@code docs/arap-statement-design.md} D1）。</p>
+     */
+    @Transactional
+    public FinPayable reducePayable(String bizType, Long bizId, BigDecimal amount, String remark,
+                                    ArapAdjustSource source) {
         if (amount == null || amount.signum() <= 0) return null;
         FinPayable ap = payableMapper.selectOne(new LambdaQueryWrapper<FinPayable>()
                 .eq(FinPayable::getBizType, bizType)
@@ -192,6 +209,8 @@ public class ArapService {
         ap.setRemark(StringUtils.hasText(ap.getRemark())
                 ? ap.getRemark() + "；" + remark : remark);
         payableMapper.updateById(ap);
+        appendAdjust(FinArapAdjust.TYPE_PAYABLE, ap.getId(), ap.getBizType(), ap.getBizNo(),
+                ap.getSupplierId(), amount, remark, source);
         return ap;
     }
 
@@ -208,6 +227,15 @@ public class ArapService {
      */
     @Transactional
     public FinReceivable reduceReceivable(String bizType, Long bizId, BigDecimal amount, String remark) {
+        return reduceReceivable(bizType, bizId, amount, remark, null);
+    }
+
+    /**
+     * 冲减应收，并把这次冲减记进 {@code fin_arap_adjust}（M83）。{@link #reducePayable} 的镜像。
+     */
+    @Transactional
+    public FinReceivable reduceReceivable(String bizType, Long bizId, BigDecimal amount, String remark,
+                                          ArapAdjustSource source) {
         if (amount == null || amount.signum() <= 0) return null;
         FinReceivable ar = receivableMapper.selectOne(new LambdaQueryWrapper<FinReceivable>()
                 .eq(FinReceivable::getBizType, bizType)
@@ -232,7 +260,41 @@ public class ArapService {
         ar.setRemark(StringUtils.hasText(ar.getRemark())
                 ? ar.getRemark() + "；" + remark : remark);
         receivableMapper.updateById(ar);
+        appendAdjust(FinArapAdjust.TYPE_RECEIVABLE, ar.getId(), ar.getBizType(), ar.getBizNo(),
+                ar.getCustomerId(), amount, remark, source);
         return ar;
+    }
+
+    /**
+     * 追加一行冲减流水（M83）。{@code source} 为 null 时什么都不做。
+     *
+     * <p>唯一键 {@code (tenant_id, arap_type, biz_type, biz_id, target_id)} 兜「同一退货单重复冲同一原单」：
+     * 撞键抛 {@link BusinessException} 并让整个事务回滚——冲减本身不是幂等动作
+     * （原单 amount 已经被改小过），静默吞掉会让「金额被减了两次、流水只记一次」两张表都对不上。</p>
+     */
+    private void appendAdjust(String arapType, Long targetId, String targetBizType, String targetBizNo,
+                              Long partnerId, BigDecimal amount, String remark, ArapAdjustSource source) {
+        if (source == null) return;
+        FinArapAdjust adj = new FinArapAdjust();
+        adj.setArapType(arapType);
+        adj.setTargetId(targetId);
+        adj.setTargetBizType(targetBizType);
+        adj.setTargetBizNo(targetBizNo);
+        adj.setPartnerId(partnerId);
+        adj.setAmount(amount.setScale(4, RoundingMode.HALF_UP));
+        // 冲减发生日取来源单据业务日期：对账单按它落期间，不能用 created_time（那是写库时间）
+        adj.setAdjustDate(source.bizDate() != null ? source.bizDate() : LocalDate.now());
+        adj.setBizType(source.bizType());
+        adj.setBizId(source.bizId());
+        adj.setBizNo(source.bizNo());
+        adj.setRemark(remark);
+        try {
+            arapAdjustMapper.insert(adj);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "该单据已冲减过这一笔" + ("RECEIVABLE".equals(arapType) ? "应收" : "应付")
+                            + "，不能重复冲减（" + (source.bizNo() == null ? "" : source.bizNo() + "）"));
+        }
     }
 
     private static BigDecimal nz(BigDecimal v) {

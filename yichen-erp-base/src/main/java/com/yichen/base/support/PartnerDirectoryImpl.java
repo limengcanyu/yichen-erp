@@ -6,6 +6,7 @@ import com.yichen.base.entity.BaseSupplier;
 import com.yichen.base.mapper.BaseCustomerMapper;
 import com.yichen.base.mapper.BaseSupplierMapper;
 import com.yichen.common.spi.PartnerDirectory;
+import com.yichen.common.spi.PartnerProfile;
 import com.yichen.common.spi.PartnerRef;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -43,6 +44,28 @@ public class PartnerDirectoryImpl implements PartnerDirectory {
             }
         }
         return map;
+    }
+
+    /**
+     * 抬头信息（M83）：客户/供应商主数据里联系人电话地址都齐备，一次 selectById 就够。
+     * <p>查不到（已软删 / 跨租户）返回 null，让对账单降级显示，不抛异常。
+     */
+    @Override
+    public PartnerProfile profile(String type, Long id) {
+        if (id == null) return null;
+        if (TYPE_CUSTOMER.equals(type)) {
+            BaseCustomer c = customerMapper.selectById(id);
+            if (c == null) return null;
+            return new PartnerProfile(c.getId(), c.getCode(), c.getName(), c.getContact(), c.getPhone(),
+                    c.getEmail(), c.getAddress(), c.getCreditDays());
+        }
+        if (TYPE_SUPPLIER.equals(type)) {
+            BaseSupplier s = supplierMapper.selectById(id);
+            if (s == null) return null;
+            return new PartnerProfile(s.getId(), s.getCode(), s.getName(), s.getContact(), s.getPhone(),
+                    s.getEmail(), s.getAddress(), s.getCreditDays());
+        }
+        return null;
     }
 
     @Override

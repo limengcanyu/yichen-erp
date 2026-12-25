@@ -14,6 +14,7 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.ApprovalBizType;
 import com.yichen.finance.dto.VoucherPostRequest;
+import com.yichen.finance.dto.ArapAdjustSource;
 import com.yichen.finance.service.ArapService;
 import com.yichen.finance.service.FinanceService;
 import com.yichen.inventory.dto.BatchOutflow;
@@ -405,7 +406,9 @@ public class SalesReturnService {
         if (totalAmount.signum() > 0) {
             arapService.reduceReceivable(SRC_BIZ_TYPE, delivery.getId(), totalAmount,
                     "销售退货 " + ret.getDocNo() + " 冲减 "
-                            + totalAmount.stripTrailingZeros().toPlainString());
+                            + totalAmount.stripTrailingZeros().toPlainString(),
+                    // M83：把退货单（id/单号/业务日期）一并带下去，财务侧才能记进 fin_arap_adjust
+                    new ArapAdjustSource("SALES_RETURN", ret.getId(), ret.getDocNo(), ret.getReturnDate()));
         }
 
         // 4) 凭证四行：两组借贷各自平衡。只出「借 1405 / 贷 1122」会让毛利永久虚增（设计 §5⑥）

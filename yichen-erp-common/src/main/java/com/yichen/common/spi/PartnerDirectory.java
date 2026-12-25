@@ -36,4 +36,20 @@ public interface PartnerDirectory {
      * @return 匹配的 id 列表，可能为空
      */
     java.util.List<Long> search(String type, String keyword, int limit);
+
+    /**
+     * 取往来单位的抬头信息（编码/名称/联系人/电话/邮箱/地址/账期），对账单（M83）用。
+     *
+     * <p><b>默认返回 {@code null} = 本实现不支持抬头</b>，调用方必须降级为「只显示编码与名称」而不是报错：
+     * 一份没有联系人电话的对账单依然能发出去，页面因此 500 才是事故（{@code docs/arap-statement-design.md} D9）。</p>
+     *
+     * <p>为什么不扩 {@link PartnerRef}：它是 record，加字段会动构造签名，牵连账龄/期初/信用三处。</p>
+     *
+     * @param type CUSTOMER / SUPPLIER
+     * @param id   往来单位 id
+     * @return 查不到（已软删或跨租户）时返回 {@code null}
+     */
+    default PartnerProfile profile(String type, Long id) {
+        return null;
+    }
 }
