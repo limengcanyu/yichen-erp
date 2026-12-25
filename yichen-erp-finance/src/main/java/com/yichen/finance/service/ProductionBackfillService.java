@@ -71,9 +71,12 @@ public class ProductionBackfillService {
                 // 金额必须取绝对值：方向由 inbound 决定，符号只用于「是否为 0」的判断。
                 // 直接把带符号净额（MES_OUT 为负）传下去，poster 的符号翻转会再翻一次，
                 // 领料出库的 1405 分录会写成借方（真机实测差 3254.07 的双倍，见交付记录 9.2）
+                // M86：完工也传材料分项，否则「补账路径」与「实时路径」口径分叉——
+                // 同一个业务在两个入口产出两种凭证（坑 156 同族）
                 voucherPoster.postProduction(new ProductionVoucherPort.ProductionVoucher(
                         bizType, row.getBizId(), "BACKFILL-" + row.getBizId(),
-                        null, row.getVoucherDate(), amount.abs(), inbound,
+                        null, row.getVoucherDate(), amount.abs(),
+                        inbound ? row.getMaterialCost() : null, inbound,
                         inbound ? "完工入库" : "领料出库"));
                 done.add(bizType + "#" + row.getBizId());
                 result.setPosted(result.getPosted() + 1);

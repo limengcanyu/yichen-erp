@@ -20,7 +20,15 @@ public class ProductionCostAccountView {
     private BigDecimal shouldAmount = BigDecimal.ZERO;
     /** 实记余额（总账，按科目方向的正数） */
     private BigDecimal actualAmount = BigDecimal.ZERO;
-    /** 差额 = 实记 − 应记 */
+    /**
+     * 已订正净额（M86）：{@code PROD_SPLIT_FIX} 凭证里本行的「借 − 贷」，带符号、与 {@code actualAmount} 同口径。
+     *
+     * <p>5001 行是正数（订正借记它）、5002 行是负数。它参与差额计算：
+     * {@code diff = actual − should − adjustAmount}，这样订正前后差额逐分不变——
+     * 订正只改 {@code actual}，不改诊断结论。
+     */
+    private BigDecimal adjustAmount = BigDecimal.ZERO;
+    /** 差额 = 实记 − 应记 − 已订正 */
     private BigDecimal diff = BigDecimal.ZERO;
     /** 归因（差额为 0 时为空） */
     private String cause;

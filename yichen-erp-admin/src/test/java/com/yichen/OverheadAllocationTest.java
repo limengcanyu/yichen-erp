@@ -230,7 +230,11 @@ class OverheadAllocationTest extends PostgresIntegrationTest {
         assertEquals(0, new BigDecimal("100").compareTo(lines.get("5002")), "借 5002 生产成本差异");
         assertEquals(0, new BigDecimal("-100").compareTo(lines.get("5101")), "贷 5101 制造费用");
         assertEquals(0, BigDecimal.ZERO.compareTo(overheadService.view(PERIOD).getGlBalance()), "5101 期末归零");
-        assertEquals(0, BigDecimal.ZERO.compareTo(subjectBalance("5002")), "5002 与重估贷方对冲后归零");
+        // M86 起工费不再进 5001、而是贷 5002：OH-4a（材料 10 / 工费 10）+ OH-4b（材料 30 / 工费 0）
+        // → 完工贷 5002 合计 10，与「借 5002 100（分配）」+「贷 5002 100（重估）」相抵后余额 −10。
+        // 5002 的期末差异结转留 M87，所以这里不再断言归零（原断言写于 M86 之前）。
+        assertEquals(0, new BigDecimal("-10").compareTo(subjectBalance("5002")),
+                "5002 = 完工工费 10（M86 起工费落在 5002，不再被重估对冲为 0）");
         assertEquals(collect.getTotalAmount().compareTo(applied.getTotalAmount()), 0);
     }
 

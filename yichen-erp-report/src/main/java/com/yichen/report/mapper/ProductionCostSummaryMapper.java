@@ -24,6 +24,10 @@ public interface ProductionCostSummaryMapper {
         private BigDecimal qty;
         private BigDecimal amount;
         private long unsplitCount;
+        /** 完工行的「材料部分」合计（M86）：无分项/偏斜数据按整额算材料，与 poster 的记账规则同构 */
+        private BigDecimal materialAmount;
+        /** 完工行里「带有效材料分项」的那部分金额（M86）：{@code splitAmountRatio} 的分子 */
+        private BigDecimal splitAmount;
 
         public String getKind() {
             return kind;
@@ -31,6 +35,22 @@ public interface ProductionCostSummaryMapper {
 
         public void setKind(String kind) {
             this.kind = kind;
+        }
+
+        public BigDecimal getMaterialAmount() {
+            return materialAmount;
+        }
+
+        public void setMaterialAmount(BigDecimal materialAmount) {
+            this.materialAmount = materialAmount;
+        }
+
+        public BigDecimal getSplitAmount() {
+            return splitAmount;
+        }
+
+        public void setSplitAmount(BigDecimal splitAmount) {
+            this.splitAmount = splitAmount;
         }
 
         public long getTxCount() {
@@ -112,7 +132,17 @@ public interface ProductionCostSummaryMapper {
                    COALESCE(SUM(cost_amount), 0)                           AS amount,
                    COUNT(*) FILTER (WHERE material_cost_amount IS NULL
                                       AND labor_cost_amount IS NULL
-                                      AND overhead_cost_amount IS NULL)    AS unsplit_count
+                                      AND overhead_cost_amount IS NULL)    AS unsplit_count,
+                   COALESCE(SUM(CASE WHEN trans_type = 'MES_IN' AND source_biz_no IS NULL
+                                     THEN CASE WHEN COALESCE(material_cost_amount, 0) > 0
+                                                AND ABS(material_cost_amount) <= ABS(COALESCE(cost_amount, 0))
+                                               THEN SIGN(COALESCE(cost_amount, 0)) * ABS(material_cost_amount)
+                                               ELSE COALESCE(cost_amount, 0) END
+                                     ELSE 0 END), 0)                       AS material_amount,
+                   COALESCE(SUM(CASE WHEN trans_type = 'MES_IN' AND source_biz_no IS NULL
+                                      AND COALESCE(material_cost_amount, 0) > 0
+                                      AND ABS(material_cost_amount) <= ABS(COALESCE(cost_amount, 0))
+                                     THEN cost_amount ELSE 0 END), 0)      AS split_amount
             FROM inv_transaction
             WHERE deleted = FALSE
               AND trans_time >= #{from} AND trans_time < #{to}
@@ -132,7 +162,17 @@ public interface ProductionCostSummaryMapper {
                    COALESCE(SUM(cost_amount), 0)                           AS amount,
                    COUNT(*) FILTER (WHERE material_cost_amount IS NULL
                                       AND labor_cost_amount IS NULL
-                                      AND overhead_cost_amount IS NULL)    AS unsplit_count
+                                      AND overhead_cost_amount IS NULL)    AS unsplit_count,
+                   COALESCE(SUM(CASE WHEN trans_type = 'MES_IN' AND source_biz_no IS NULL
+                                     THEN CASE WHEN COALESCE(material_cost_amount, 0) > 0
+                                                AND ABS(material_cost_amount) <= ABS(COALESCE(cost_amount, 0))
+                                               THEN SIGN(COALESCE(cost_amount, 0)) * ABS(material_cost_amount)
+                                               ELSE COALESCE(cost_amount, 0) END
+                                     ELSE 0 END), 0)                       AS material_amount,
+                   COALESCE(SUM(CASE WHEN trans_type = 'MES_IN' AND source_biz_no IS NULL
+                                      AND COALESCE(material_cost_amount, 0) > 0
+                                      AND ABS(material_cost_amount) <= ABS(COALESCE(cost_amount, 0))
+                                     THEN cost_amount ELSE 0 END), 0)      AS split_amount
             FROM inv_transaction
             WHERE deleted = FALSE
               AND trans_time < #{to}
@@ -234,6 +274,28 @@ public interface ProductionCostSummaryMapper {
               AND v.voucher_date <= #{toDate}
             """)
     DebitCreditRow selectDebitCredit(@Param("code") String code, @Param("toDate") LocalDate toDate);
+
+    /**
+     * 某成本科目「已订正净额」= Σ(借 − 贷)，只取 {@code PROD_SPLIT_FIX} 凭证（M86 D8）。
+     *
+     * <p>为什么要单独读出来：订正只动凭证侧、不动流水侧，所以「应记」不会跟着变。
+     * 若 {@code diff = actual − should} 直接算，订正后 5001 会突然多出 1,081.56 的差额而报红——
+     * 把「修账」变成「报错」。{@code diff = actual − should − adjustAmount} 让订正前后逐分不变，
+     * 同时用一列把这笔钱是怎么消失的写清楚。
+     *
+     * <p>符号与 {@code actual} 同口径（借 − 贷）：5001 行是正数（订正借记它），5002 行是负数。
+     * <b>不能取绝对值</b>，否则两个科目各差 1,081.56。
+     */
+    @Select("""
+            SELECT COALESCE(SUM(l.debit_amount - l.credit_amount), 0)
+            FROM fin_voucher_line l
+            JOIN fin_voucher v ON v.id = l.voucher_id
+            WHERE v.status = 'POSTED' AND v.deleted = FALSE
+              AND l.subject_code = #{code}
+              AND v.biz_type = 'PROD_SPLIT_FIX'
+              AND v.voucher_date <= #{toDate}
+            """)
+    BigDecimal selectAdjustAmount(@Param("code") String code, @Param("toDate") LocalDate toDate);
 
     /** 科目名（取不到由调用方用兜底名） */
     @Select("SELECT subject_name FROM fin_voucher_line WHERE subject_code = #{code} ORDER BY id DESC LIMIT 1")

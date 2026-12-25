@@ -29,6 +29,18 @@ public class ProductionCostFlowView {
     /** 其中材料/人工/制造费用三列全为 NULL 的笔数（MES 没推分项） */
     private long receiptUnsplitCount;
 
+    /**
+     * 完工里的「材料部分」（M86 D8）：无分项/偏斜数据按整额算材料，与 poster 的记账规则同构。
+     * 5001 的应记额从这个数算（材料投入 − 完工材料部分），不再用完工总额。
+     */
+    private BigDecimal receiptMaterialAmount = BigDecimal.ZERO;
+    /**
+     * 完工里的「工费部分」= 完工总额 − 材料部分（M86 D8）。这个数与 5002 的重估一起构成 5002 的贷方。
+     */
+    private BigDecimal receiptFeeAmount = BigDecimal.ZERO;
+    /** 完工里「带有效材料分项」的金额（M86）：与 {@link #receiptAmount} 相除就是拆行覆盖率 */
+    private BigDecimal receiptSplitAmount = BigDecimal.ZERO;
+
     /** 工费归集（归集单 POSTED 的明细合计） */
     private BigDecimal collectedAmount = BigDecimal.ZERO;
     private long collectedCount;

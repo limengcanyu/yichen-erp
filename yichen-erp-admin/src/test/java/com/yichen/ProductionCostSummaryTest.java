@@ -212,7 +212,11 @@ class ProductionCostSummaryTest extends PostgresIntegrationTest {
         assertEquals(1, view.getPeriodFlow().getReceiptUnsplitCount(), "只有全空那笔算缺分项");
         ProductionCostAnomalyView unsplit = view.getAnomalies().stream()
                 .filter(a -> "RECEIPT_UNSPLIT".equals(a.getCode())).findFirst().orElseThrow();
-        assertNull(unsplit.getAmount(), "缺分项说的是笔数，amount 必须留空——别把 65 笔当 65 元显示在「金额」列");
+        // M86：金额列改成「缺材料分项的完工额」（= 完工总额 − 已有分项的完工额），
+        // 因为缺陷现在只说材料分项，人工要知道该补多少钱，只报笔数没法核（60 全空、40 有分项 → 60）
+        assertEquals(0, new BigDecimal("60").compareTo(unsplit.getAmount()),
+                "缺分项金额 = 完工总额 100 − 已有分项的 40");
+        assertTrue(unsplit.getMessage().contains("材料"), "缺的是材料分项，不是「分项」笼统说法");
         assertTrue(anomaly(view, "RECEIPT_UNSPLIT").getLevel().equals("INFO"), "只是提示，不阻断");
     }
 

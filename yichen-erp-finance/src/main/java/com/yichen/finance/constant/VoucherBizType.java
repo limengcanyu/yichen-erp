@@ -55,6 +55,12 @@ public enum VoucherBizType {
     INVENTORY_IMPAIRMENT("存货跌价"),
     PROD_RECEIPT("生产完工"),
     PROD_ISSUE("生产领料"),
+    /**
+     * M86 生产成本口径订正：把历史完工积在 5001 的贷方余额一次性搬到 5002
+     * （{@code docs/receipt-cost-split-design.md} D6）。单独立码而不是复用 {@link #PROD_RECEIPT}——
+     * 它不是某张生产单据的记账，是财务对成本口径的人工调整，明细账上必须一眼能认出这笔是「订正」。
+     */
+    PROD_SPLIT_FIX("生产成本口径订正"),
     EXPENSE_CLAIM("费用报销"),
     EXPENSE_PAYMENT("报销付款"),
     EXPENSE_CLAIM_REVERSAL("费用报销红冲"),

@@ -34,11 +34,15 @@ public interface ProductionVoucherPort {
      * @param workOrderNo MES 工单号，写进摘要便于按工单追溯
      * @param voucherDate 记账日期
      * @param amount      出入库金额 = 库存流水的 cost_amount（跨批为合计），可正可负
+     * @param materialCost 完工入库的<b>材料部分</b>（M86）：来自 {@code inv_transaction.material_cost_amount}。
+     *                     null / ≤0 表示这笔流水没有材料分项（历史流水、或工单成本未归集按默认价暂估），
+     *                     poster 按「整额当材料」处理、不拆行。领料与退料恒为 null。
      * @param receipt     true = 库存增加（借 1405）；false = 库存减少（借 5001）。退料虽然是「入库接口」，
      *                    但它是领料的反向，方向与完工入库相同，靠 {@code label} 区分业务名
      * @param label       摘要前缀：完工入库 / 退料入库 / 领料出库
      */
     record ProductionVoucher(String bizType, Long bizId, String bizNo, String workOrderNo,
-                             LocalDate voucherDate, BigDecimal amount, boolean receipt, String label) {
+                             LocalDate voucherDate, BigDecimal amount, BigDecimal materialCost,
+                             boolean receipt, String label) {
     }
 }

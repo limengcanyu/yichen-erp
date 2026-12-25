@@ -241,8 +241,11 @@ public class OpenApiWriteService {
         boolean returned = inbound && StringUtils.hasText(req.getSourceBizNo());
         String bizType = inbound ? (returned ? "PROD_RETURN" : "PROD_RECEIPT") : "PROD_ISSUE";
         String label = inbound ? (returned ? "退料入库" : "完工入库") : "领料出库";
+        // M86：完工入库带上材料分项，poster 据此把贷方拆成 5001 材料 / 5002 工费。
+        // 退料与领料不拆（设计 D4），所以只有「完工入库」这一支传 materialCost
+        BigDecimal materialCost = "PROD_RECEIPT".equals(bizType) ? req.getMaterialCostAmount() : null;
         port.postProduction(new ProductionVoucherPort.ProductionVoucher(bizType, recordId, sourceNo,
-                req.getExternalNo(), LocalDate.now(), costAmount, inbound, label));
+                req.getExternalNo(), LocalDate.now(), costAmount, materialCost, inbound, label));
     }
 
     private void validate(String appKey, String api, StockWriteRequest req, String requestHash) {

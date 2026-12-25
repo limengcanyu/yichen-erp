@@ -32,7 +32,9 @@ public interface ProductionBackfillMapper {
             SELECT t.trans_type                             AS trans_type,
                    t.biz_id                                 AS biz_id,
                    MIN(COALESCE(t.trans_time, t.created_time))::date AS voucher_date,
-                   SUM(CASE WHEN t.quantity > 0 THEN t.cost_amount ELSE -t.cost_amount END) AS amount
+                   SUM(CASE WHEN t.quantity > 0 THEN t.cost_amount ELSE -t.cost_amount END) AS amount,
+                   SUM(CASE WHEN t.quantity > 0 THEN t.material_cost_amount
+                            ELSE -t.material_cost_amount END) AS material_cost
             FROM inv_transaction t
             WHERE t.deleted = FALSE
               AND t.biz_id IS NOT NULL
@@ -47,6 +49,7 @@ public interface ProductionBackfillMapper {
      * @param bizId       MES 业务记录 id（补账的幂等键）
      * @param voucherDate 最早流水日期（凭证日期，落在哪个期间就记哪个期间）
      * @param amount      带符号净额：入库为正、出库为负
+     * @param materialCost 材料分项净额（M86）：没有分项的历史流水为 null，poster 会按「整额当材料」处理
      */
     @Data
     class ProductionFlowRow {
@@ -54,5 +57,6 @@ public interface ProductionBackfillMapper {
         private Long bizId;
         private LocalDate voucherDate;
         private BigDecimal amount;
+        private BigDecimal materialCost;
     }
 }

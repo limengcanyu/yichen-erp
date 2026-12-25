@@ -98,11 +98,15 @@ public class ProductionCostSummaryService {
         view.setWipDiff(scale(wipGl.subtract(wipFlow)));
 
         List<ProductionCostAccountView> accounts = new ArrayList<>(3);
+        // M86 D8：5001 只承担材料（材料投入 − 完工材料部分），5002 承担工费（分配 − 重估 − 完工工费）。
+        // 不这么改，新的拆行凭证一上线，5001 的「应记」就会比「实记」多出整个工费段而报红。
         accounts.add(account(PRODUCTION, nameOf(PRODUCTION, FALLBACK_NAME_PRODUCTION),
-                scale(ytdFlow.getMaterialAmount().subtract(ytdFlow.getReceiptAmount())),
+                scale(ytdFlow.getMaterialAmount().subtract(ytdFlow.getReceiptMaterialAmount())),
                 balance5001, toDate, causeFor5001(ytdFlow)));
         accounts.add(account(PRODUCTION_VARIANCE, nameOf(PRODUCTION_VARIANCE, FALLBACK_NAME_VARIANCE),
-                scale(ytdFlow.getAllocatedAmount().subtract(ytdFlow.getRevaluationAmount())),
+                scale(ytdFlow.getAllocatedAmount()
+                        .subtract(ytdFlow.getRevaluationAmount())
+                        .subtract(ytdFlow.getReceiptFeeAmount())),
                 balance5002, toDate, causeFor5002(ytdFlow)));
         accounts.add(account(OVERHEAD, nameOf(OVERHEAD, FALLBACK_NAME_OVERHEAD),
                 scale(ytdFlow.getCollectedAmount().subtract(ytdFlow.getAllocatedAmount())),
@@ -144,6 +148,11 @@ public class ProductionCostSummaryService {
                     flow.setReceiptQty(scale(nvl(row.getQty())));
                     flow.setReceiptCount(row.getTxCount());
                     flow.setReceiptUnsplitCount(row.getUnsplitCount());
+                    // M86：完工按「材料 / 工费」两段看，与 poster 的拆行规则同构
+                    BigDecimal receiptMaterial = scale(nvl(row.getMaterialAmount()));
+                    flow.setReceiptMaterialAmount(receiptMaterial);
+                    flow.setReceiptFeeAmount(scale(flow.getReceiptAmount().subtract(receiptMaterial)));
+                    flow.setReceiptSplitAmount(scale(nvl(row.getSplitAmount())));
                 }
                 default -> {
                 }
@@ -170,8 +179,9 @@ public class ProductionCostSummaryService {
         List<ProductionCostAnomalyView> list = new ArrayList<>();
         if (view.getWipGl().compareTo(BigDecimal.ZERO) < 0) {
             list.add(new ProductionCostAnomalyView(ANOMALY_WIP_NEGATIVE, "WARN",
-                    "期末在制为负（" + money(view.getWipGl()) + "）：完工转出大于材料投入与工费归集之和，"
-                            + "常见原因是完工入库凭证按总额贷记 5001，而人工与制造费用没有借记 5001",
+                    "期末在制为负（" + money(view.getWipGl()) + "）：完工转出大于材料投入与工费归集之和。"
+                            + "M86 之后新的完工已按材料/工费拆行，若仍为负，多半是历史完工积下的贷方余额"
+                            + "（无材料分项的完工只能整额贷记 5001），可用本品类下方的「成本口径订正」搬到 5002",
                     view.getWipGl()));
         }
         if (view.getWipDiff().abs().compareTo(EPS) >= 0) {
@@ -181,12 +191,16 @@ public class ProductionCostSummaryService {
                     view.getWipDiff()));
         }
         if (periodFlow.getReceiptUnsplitCount() > 0) {
+            BigDecimal unsplitAmount = scale(periodFlow.getReceiptAmount()
+                    .subtract(periodFlow.getReceiptSplitAmount()));
             list.add(new ProductionCostAnomalyView(ANOMALY_RECEIPT_UNSPLIT, "INFO",
                     "本期 " + periodFlow.getReceiptCount() + " 笔完工入库里有 "
-                            + periodFlow.getReceiptUnsplitCount() + " 笔没带料/工/费分项（MES 未推送），"
-                            + "这些工单无法按分项核对成本构成",
-                    // 这一项说的是「几笔」，不是金额：amount 留 null，页面显示「-」（坑 136 衍生）
-                    null));
+                            + periodFlow.getReceiptUnsplitCount() + " 笔没带**材料**分项（MES 未推送），"
+                            + "涉及金额 " + money(unsplitAmount)
+                            + "：这些完工只能整额贷记 5001，不拆材料/工费",
+                    // M86：这一项原先 amount 恒为 null（只报笔数）。现在能算出「缺分项那部分金额」，
+                    // 页面既能看笔数也能看金额；口径与 D8 的「材料部分」重算逐字同构
+                    unsplitAmount));
         }
         if (periodFlow.getCollectedAmount().signum() == 0 && periodFlow.getReceiptCount() > 0) {
             list.add(new ProductionCostAnomalyView(ANOMALY_OVERHEAD_NOT_COLLECTED, "INFO",
@@ -219,7 +233,11 @@ public class ProductionCostSummaryService {
         row.setSubjectName(name);
         row.setShouldAmount(should);
         row.setActualAmount(scale(actual));
-        BigDecimal diff = scale(actual.subtract(should));
+        // M86 D8：订正只动凭证侧、不动流水侧，所以「应记」不会跟着变。
+        // 把已订正净额从差额里扣掉，订正前后 diff 逐分不变（否则一订正就报红，把「修账」变成「报错」）
+        BigDecimal adjust = scale(mapper.selectAdjustAmount(code, toDate));
+        row.setAdjustAmount(adjust);
+        BigDecimal diff = scale(actual.subtract(should).subtract(adjust));
         row.setDiff(diff);
         row.setCause(diff.abs().compareTo(EPS) >= 0 ? causeWhenDiff : null);
         ProductionCostSummaryMapper.DebitCreditRow dc = mapper.selectDebitCredit(code, toDate);
@@ -239,7 +257,8 @@ public class ProductionCostSummaryService {
     private String causeFor5001(ProductionCostFlowView ytd) {
         if (ytd.getReceiptCount() > 0) {
             return "有直接记进 5001 的凭证没有对应的领料/完工流水（如领料成本重估、手工调整凭证），"
-                    + "或有完工流水被重估改写而凭证仍按旧值记账";
+                    + "或有完工流水被重估改写而凭证仍按旧值记账；"
+                    + "若 5001 是贷方余额，还可能是无材料分项的历史完工（可用「成本口径订正」搬到 5002）";
         }
         return "期初余额或手工凭证：5 开头科目一般不应有期初，检查是否有手工记进 5001 的凭证";
     }
