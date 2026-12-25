@@ -64,6 +64,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'finance/bill-receivables', component: () => import('@/views/finance/BillReceivable.vue'), meta: { title: '应收票据', permission: 'fin:bill', desc: '收票即记账并核销应收（借 1121 / 贷 1122），之后托收、贴现、背书、拒付四种终态动作' } },
       { path: 'finance/bill-payables', component: () => import('@/views/finance/BillPayable.vue'), meta: { title: '应付票据', permission: 'fin:bill-payable', desc: '我方开票即记账并核销应付（借 2202 / 贷 2201），到期付款或退票两种终态动作' } },
       { path: 'finance/bank-recon', component: () => import('@/views/finance/BankRecon.vue'), meta: { title: '银行对账', permission: 'fin:bank-recon', desc: '一个账户一个月一张对账单，流水与凭证 1002 分录一对一勾对，确认后出四类未达的余额调节表' } },
+      { path: 'finance/bank-recon-board', component: () => import('@/views/finance/BankReconBoard.vue'), meta: { title: '银行对账看板', permission: 'fin:bank-recon:report', desc: '月结对账矩阵 + 未达账项账龄与归因 + 挂账期追踪，只读' } },
       { path: 'report/analysis', component: () => import('@/views/report/Analysis.vue'), meta: { title: '经营分析', permission: 'report:analysis', desc: '账龄、价格趋势与库存周转分析' } },
       { path: 'report/inventory-cost', component: () => import('@/views/report/InventoryCost.vue'), meta: { title: '存货成本', permission: 'report:analysis', desc: '成本明细账与结存估值，含与存货科目 1405 的对账' } },
       { path: 'report/work-order-cost', component: () => import('@/views/report/WorkOrderCost.vue'), meta: { title: '工单成本', permission: 'report:analysis', desc: '工单级材料 / 人工 / 制造费用分项与实际成本，含成本重估差额与分批明细' } },

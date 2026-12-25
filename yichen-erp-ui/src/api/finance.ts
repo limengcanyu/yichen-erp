@@ -1624,3 +1624,107 @@ export function reopenBankStatement(id: number, reason: string) {
   return request.post(`/v1/finance/bank-recon/statements/${id}/reopen`, null,
     { params: { reason } }) as unknown as Promise<BankStatement>
 }
+
+// ---------------- 银行对账看板（M82，全部只读） ----------------
+
+export interface BankMatrixCell {
+  period?: string
+  /** OK / MISMATCH / DRAFT / MISSING / CURRENT */
+  status?: string
+  statementNo?: string
+  lineCount?: number
+  begin?: number
+  end?: number
+  inTotal?: number
+  outTotal?: number
+  /** 期末 − (期初 + 收入 − 支出) */
+  selfDiff?: number
+}
+
+export interface BankMatrixRow {
+  accountCode?: string
+  accountName?: string
+  cells?: BankMatrixCell[]
+}
+
+export interface BankReconMatrix {
+  periods?: string[]
+  rows?: BankMatrixRow[]
+  truncated?: boolean
+  generatedAt?: string
+}
+
+export interface BankBoardOldest {
+  side?: string
+  docNo?: string
+  ageDays?: number
+  amount?: number
+}
+
+export interface BankReconBoardSummary {
+  accounts?: string[]
+  currentPeriod?: string
+  confirmedCurrent?: number
+  totalAccounts?: number
+  overdueCells?: number
+  mismatchCells?: number
+  openItemCount?: number
+  bookOpenAmount?: number
+  bankOpenAmount?: number
+  oldest?: BankBoardOldest
+  truncated?: boolean
+}
+
+export interface BankOpenItem {
+  side?: string
+  date?: string
+  docNo?: string
+  lineRef?: number
+  summary?: string
+  counterparty?: string
+  direction?: string
+  amount?: number
+  ageDays?: number
+  bucket?: string
+  flags?: string[]
+  pairWith?: string
+  duplicateGroup?: string[]
+  firstSeenPeriod?: string
+  periodsOutstanding?: number
+  lineId?: number
+}
+
+export interface BankReconOpenItems {
+  accountCode?: string
+  accountName?: string
+  period?: string
+  asOf?: string
+  periodFrom?: string
+  totals?: {
+    bookReceiptNotBank?: number
+    bookPaymentNotBank?: number
+    bankReceiptNotBook?: number
+    bankPaymentNotBook?: number
+  }
+  bookItems?: BankOpenItem[]
+  bankItems?: BankOpenItem[]
+  truncated?: boolean
+}
+
+/** 月结对账矩阵：行 = 银行科目，列 = 最近 N 个自然月（末列固定当月） */
+export function getBankReconMatrix(params: { accountCode?: string; months?: number }) {
+  return request.get('/v1/finance/bank-recon/board/matrix',
+    { params }) as unknown as Promise<BankReconMatrix>
+}
+
+/** 指标卡：合计跟账户筛选走（页面内自证，不与总账对账） */
+export function getBankReconBoardSummary(params: { accountCode?: string; months?: number }) {
+  return request.get('/v1/finance/bank-recon/board/summary',
+    { params }) as unknown as Promise<BankReconBoardSummary>
+}
+
+/** 某账户某已确认期间的未达账项明细 + 四类金额 */
+export function getBankReconOpenItems(params: { accountCode: string; period?: string }) {
+  return request.get('/v1/finance/bank-recon/board/open-items',
+    { params }) as unknown as Promise<BankReconOpenItems>
+}

@@ -221,4 +221,25 @@ M81 交付后，财务能录对账单、能勾对、能出余额调节表，但�
 3. 前端：`BankReconBoard.vue` + `api/finance.ts` + 路由 + 侧栏（三处同批，坑 49）
 4. 真机验收 + 浏览器回归（`e2e/m82-bank-recon-board.mjs`）+ 文档同步 + 提交推送 + 查 CI
 
-## 10. 交付记录（开发完成后补）
+## 10. 交付记录（2026-12-25 交付）
+
+- [x] `V78__bank_recon_board.sql`：只加一条只读权限 `fin:bank-recon:report`（MENU，parent `fin:manage`，path `/finance/bank-recon-board`，sort 66，动态取号 + `NOT EXISTS`）+ ADMIN 幂等授权（`MAX(id)+ROW_NUMBER`）。**零新增表**（D1）。
+- [x] 后端：`BankReconBoardController` 3 个 GET；`BankReconBoardService`（矩阵 / 指标卡 / 未达明细，含 `resolveAccounts`、`loadStatements`、`resolveTarget`、`markDuplicates/markPairs/greedyPair`、`fillFirstSeen`、`sortItems`）；`AgeBucket` 分档常量；4 个 DTO。
+- [x] 复用而非复制：`BankReconciliationService.requireAccount`（private → public）、`FinBankStatement.selfDiff()/isSelfBalanced()`（从 Service 提为实体方法，M81 改为委托，23 例断言未动）。
+- [x] 测试 `BankReconBoardTest` **21 例全绿**（T1~T20 + T12b），锁住 D4 三条归因、D3 分档边界、D6 状态词、D7 矩阵不出未达数、D8 合计跟筛选、D11 与 M81 四类金额一致（T9）、D12 上下限。
+- [x] 前端 `views/finance/BankReconBoard.vue`（账户筛选 + 近 N 月切换 + 5 张指标卡 + 动态期间列矩阵 + 未达抽屉含四类金额与两张明细表）；`api/finance.ts` +3 函数 +6 类型；路由 `finance/bank-recon-board`；手写侧栏 +1（坑 49 三处同批）。`vue-tsc` 与 `vite build` 通过。
+- [x] 真机验收（Flyway v77 → v78）：矩阵末列 2026-12 = 自平、`BS202612-001` 期末 2,059.00、2026-07~11 五格「缺」；指标卡当月已对账 1/1、逾期 5 格、自平不成立 0 格、未达 26 条（企业侧 25 + 银行侧 1）、企业侧 3,260.20 / 银行侧 0.50、最老 26 天。
+- [x] 交叉护栏真机复核（T9 的生产版）：未达四类金额 `2,117.40 / 1,142.80 / 0.50 / 0.00` 与 M81 调节表 `statementId` 查询结果逐项相等，调节表 `diff = 0.00 / balanced = true`。
+- [x] 浏览器回归 `e2e/m82-bank-recon-board.mjs` **42 OK / 0 FAIL**，4 张截图（侧栏、矩阵、未达抽屉、切近 3 个月）。
+- [x] 文档同步：`AGENTS.md` §7 标题改「M82 交付」+ M82 段 + 坑 148/149/150；`docs/progress-log.md` M82 章；`e2e/README.md` m82 行；本文 §10 / §10.1。
+
+### 10.1 实现偏差（3 处，均为「更省事 / 更单一来源」，行为与设计一致）
+
+1. **矩阵与指标卡的多账户多期间对账单没有新增 mapper 方法**：设计 §5 提到 `selectByAccountsAndPeriodRange`，实际用 MyBatis-Plus `LambdaQueryWrapper` 的 `in(accountCode) + between(period, ...)` 一次取回。理由：条件完全动态、无需 SQL 调优，多一个手写 SQL 就多一处要跟口径同步的地方。
+2. **`requireAccount` 直接复用而非另写一份**：把 `BankReconciliationService.requireAccount` 由 private 改 public 并在注释里写明「M82 复用」。理由：两份「只认 1002 前缀 + 账户必须存在」的校验必然在文案与判定上漂移。
+3. **`selfDiff/isSelfBalanced` 从 Service 提到实体**：M81 原来在 Service 里算「期末 ≠ 期初 + 收支」，M82 要用同一判据，于是提成 `FinBankStatement` 的方法、M81 改为委托。理由：同一个「自平」定义出现在矩阵格、指标卡、M81 列表三处，只能有一份实现；M81 的 23 例断言全部未改即证明行为不变。
+
+### 10.2 实现期新增的两条工程教训
+
+- `el-table` 带 `fixed` 列时，单元格内容在 DOM 里会出现**副本**，Playwright 严格模式下 `.cell` 命中 2 个元素；`el-drawer` 关闭后 DOM **保留**（只是隐藏），用 `count()===0` 判「已关闭」永远失败。两条都已写进 `AGENTS.md` 坑 148。
+- 对账单流水的 `trade_date` 受 M81「必须落在对账期间内」约束，所以「长账龄 + 可勾对」这种组合只能靠**企业侧凭证日期**造老账、银行侧流水留在本期；写成「银行侧流水也造 95 天前」会直接被 M81 的 10001 拦住（坑 150）。
