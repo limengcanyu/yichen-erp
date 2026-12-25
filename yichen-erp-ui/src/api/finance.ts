@@ -109,6 +109,18 @@ export interface ArapRecord {
   dueDate?: string
   status?: string
   remark?: string
+  /** M84 业务员：建单时快照，改客户归属不回溯 */
+  salesmanId?: number | string
+  salesmanName?: string
+  // ---- M85 催收概况（列表回填，不落库；promiseStatus 是算出来的，随时会变）----
+  collectCount?: number
+  lastCollectDate?: string
+  promiseDate?: string
+  promiseAmount?: number
+  /** NONE / PENDING / KEPT / BROKEN */
+  promiseStatus?: string
+  /** PENDING → 还剩几天；BROKEN → 已超几天；其余 null */
+  promiseDays?: number | null
 }
 
 export interface Settlement {
@@ -241,6 +253,98 @@ export function listSettlements(params: { settleType: string; targetId: number }
 /** 作废一笔核销：出红冲凭证 + 回退应收/应付已核销金额（M45） */
 export function reverseSettlement(id: number) {
   return request.post(`/v1/finance/settlements/${id}/reverse`)
+}
+
+// ---------------- 催收记录与承诺还款（M85） ----------------
+
+export interface CollectionLog {
+  id?: number
+  receivableId?: number
+  receivableDocNo?: string
+  customerId?: number
+  customerName?: string
+  collectDate?: string
+  method?: string
+  /** 方式中文名，后端已给，前端不再维护第二份字典 */
+  methodLabel?: string
+  contact?: string
+  content?: string
+  promiseDate?: string
+  promiseAmount?: number
+  /** NONE / PENDING / KEPT / BROKEN —— 算出来的，不落库 */
+  promiseStatus?: string
+  /** PENDING=还剩几天；BROKEN=已过期几天；KEPT/NONE=null */
+  promiseDays?: number | null
+  nextFollowDate?: string
+  collectorId?: number
+  collectorName?: string
+  remark?: string
+  createdTime?: string
+}
+
+export interface CollectionLogRequest {
+  receivableId: number | string
+  collectDate: string
+  method: string
+  contact?: string
+  content?: string
+  promiseDate?: string
+  promiseAmount?: number
+  nextFollowDate?: string
+  remark?: string
+}
+
+export interface CollectionFollowUpRow {
+  /** BROKEN / DUE_SOON / NEVER */
+  kind: string
+  receivableId: number
+  docNo?: string
+  customerId?: number
+  customerName?: string
+  amount?: number
+  outstanding?: number
+  dueDate?: string
+  overdueDays?: number
+  promiseDate?: string
+  promiseAmount?: number
+  promiseOverdueDays?: number | null
+  lastCollectDate?: string
+  collectCount?: number
+}
+
+export interface CollectionFollowUpResult {
+  rows: CollectionFollowUpRow[]
+  /** 三类合计真实条数（不是 rows.length，列表会截断） */
+  total: number
+  brokenCount: number
+  dueSoonCount: number
+  neverCount: number
+  truncated: boolean
+}
+
+/** 某张应收 / 某个客户的催收历史（二选一，都不传返回空） */
+export function listCollections(params: { receivableId?: number | string; customerId?: number | string }) {
+  return request.get('/v1/finance/collections', { params }) as unknown as Promise<CollectionLog[]>
+}
+
+export function createCollection(data: CollectionLogRequest) {
+  return request.post('/v1/finance/collections', data) as unknown as Promise<CollectionLog>
+}
+
+/** 只改描述性四个字段；日期/方式/承诺是事实，改不了 */
+export function updateCollection(id: number | string, data: {
+  contact?: string; content?: string; nextFollowDate?: string; remark?: string
+}) {
+  return request.put(`/v1/finance/collections/${id}`, data) as unknown as Promise<CollectionLog>
+}
+
+export function deleteCollection(id: number | string) {
+  return request.delete(`/v1/finance/collections/${id}`)
+}
+
+/** 待跟进清单：承诺违约 / 承诺即将到期 / 逾期从未催收 */
+export function collectionFollowUp(params?: { dueSoonDays?: number; keyword?: string; limit?: number }) {
+  return request.get('/v1/finance/collections/follow-up', { params }) as unknown as Promise<CollectionFollowUpResult>
 }
 
 /** 利润表（M51）：期间发生额口径，固定 21 行 + 本期/本年累计两列 */
