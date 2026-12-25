@@ -1,0 +1,95 @@
+package com.yichen.finance.constant;
+
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 凭证业务类型字典（M74）：**凭证 {@code fin_voucher.biz_type} 中文名的唯一来源**。
+ *
+ * <p>为什么要放在后端（{@code docs/general-ledger-design.md} D14）：</p>
+ * <ul>
+ *   <li>这份字典原先只存在于前端 {@code views/finance/VoucherList.vue} 的 {@code BIZ_LABELS}（22 项），
+ *       而真机凭证表实际有 24 项，其中 5 项（{@code INV_CHECK} / {@code MANUAL_ADJUST} /
+ *       {@code INV_SERIAL_DISPOSAL} / {@code PROD_RECEIPT} / {@code PROD_ISSUE}）一直以原始码显示——
+ *       AGENTS.md 坑 61 的第 N 次复现；</li>
+ *   <li>bizType 是后端产生的，字典放后端后新增类型只改这一处，前端（凭证列表 + 明细账）自动有中文名；</li>
+ *   <li>{@link #labelOf(String)} 对未知 code <b>回退原始码</b>，永不抛异常——字典漏项最多显示难看，不会 500。</li>
+ * </ul>
+ *
+ * <p><b>新增凭证 bizType 时，这里必须同步加一项</b>（{@code LedgerTest.bizTypesCoverDatabase} 会用测试库里
+ * 实际出现过的 bizType 反向校验，漏了会红）。</p>
+ *
+ * <p>注意 {@code MES_WORK_ORDER} <b>不在此表</b>：它是 {@code inv_transaction.biz_type}（库存流水），
+ * 不是凭证业务类型，见 {@code InvCostAdjustService:317}。</p>
+ */
+public enum VoucherBizType {
+
+    PURCHASE_RECEIVE("采购入库"),
+    PURCHASE_RETURN("采购退货"),
+    SALES_DELIVERY("销售出库"),
+    SALES_RETURN("销售退货"),
+    RECEIPT("收款核销"),
+    PAYMENT("付款核销"),
+    SETTLE_REVERSAL("核销冲销"),
+    PREPAYMENT("预付货款"),
+    PREPAYMENT_REVERSAL("预付作废"),
+    PURCHASE_SUBCONTRACT_ISSUE("委外发料"),
+    PURCHASE_SUBCONTRACT_RECEIPT("委外收货"),
+    PURCHASE_SUBCONTRACT_RETURN("委外退料"),
+    PERIOD_CLOSING("期末结转"),
+    YEAR_CLOSING("年度结转"),
+    OPENING("期初余额"),
+    ARAP_OPENING("期初往来"),
+    ASSET_ACQUISITION("资产购置"),
+    ASSET_DEPRECIATION("计提折旧"),
+    ASSET_DISPOSAL("资产处置"),
+    OVERHEAD_COLLECT("制造费用归集"),
+    OVERHEAD_ALLOC("制造费用分配"),
+    COST_ADJUST("成本重估"),
+    STOCK_OPENING("库存期初"),
+    INV_CHECK("盘点盈亏"),
+    MANUAL_ADJUST("库存修正"),
+    INV_SERIAL_DISPOSAL("序列号处置"),
+    INVENTORY_IMPAIRMENT("存货跌价"),
+    PROD_RECEIPT("生产完工"),
+    PROD_ISSUE("生产领料");
+
+    private final String label;
+
+    VoucherBizType(String label) {
+        this.label = label;
+    }
+
+    public String getCode() {
+        return name();
+    }
+
+    public String getLabel() {
+        return label;
+    }
+
+    private static final Map<String, String> LABELS;
+
+    static {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (VoucherBizType type : values()) {
+            map.put(type.name(), type.label);
+        }
+        LABELS = Map.copyOf(map);
+    }
+
+    /** 未知 code 回退原码（不抛异常）；null/blank 返回 null 由调用方决定兜底 */
+    public static String labelOf(String code) {
+        if (code == null || code.isBlank()) {
+            return null;
+        }
+        return LABELS.getOrDefault(code, code);
+    }
+
+    /** 按声明顺序输出字典，供 {@code GET /finance/voucher-biz-types} */
+    public static List<VoucherBizType> all() {
+        return Arrays.asList(values());
+    }
+}
