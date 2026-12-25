@@ -987,3 +987,113 @@ export function postImpairment(id: number) {
 export function closeImpairment(id: number, reason?: string) {
   return request.post(`/v1/finance/impairment/${id}/close`, null, { params: { reason } }) as unknown as Promise<ImpairmentDoc>
 }
+
+// ---------------- 科目明细账与总账（M74） ----------------
+
+/** 凭证业务类型字典项（后端 VoucherBizType 唯一来源，D14） */
+export interface VoucherBizTypeOption {
+  code: string
+  name: string
+}
+
+export function getVoucherBizTypes() {
+  return request.get('/v1/finance/voucher-biz-types')
+}
+
+/** 科目下拉项（含停用科目：历史账要能查） */
+export interface SubjectOption {
+  code: string
+  name: string
+  category?: string
+  status?: string
+}
+
+export function listSubjects() {
+  return request.get('/v1/finance/subjects')
+}
+
+export interface LedgerQuery {
+  subjectCode: string
+  from?: string
+  to?: string
+  includeChildren?: boolean
+}
+
+/** 明细账一行 */
+export interface LedgerRow {
+  voucherDate?: string
+  docNo?: string
+  bizType?: string
+  bizTypeName?: string
+  bizNo?: string
+  summary?: string
+  subjectCode?: string
+  subjectName?: string
+  debitAmount?: number
+  creditAmount?: number
+  direction?: string
+  balance?: number
+}
+
+/** 明细账视图：期初 + 逐笔 + 本期合计 + 本年累计 + 期末（+ 未来凭证提示） */
+export interface LedgerView {
+  subjectCode?: string
+  subjectName?: string
+  category?: string
+  includeChildren?: boolean
+  childCodes?: string[]
+  openingBalance?: number
+  openingDirection?: string
+  rows: LedgerRow[]
+  periodDebit?: number
+  periodCredit?: number
+  yearDebit?: number
+  yearCredit?: number
+  yearFrom?: string
+  yearTo?: string
+  closingBalance?: number
+  closingDirection?: string
+  futureCount?: number
+  futureDebit?: number
+  futureCredit?: number
+  totalRows?: number
+}
+
+export function getLedger(params: LedgerQuery) {
+  return request.get('/v1/finance/reports/ledger', { params }) as unknown as Promise<LedgerView>
+}
+
+/** 总账一行（一个自然月；无发生额的月份也要出，D8） */
+export interface GeneralLedgerMonth {
+  month?: string
+  openingBalance?: number
+  debit?: number
+  credit?: number
+  closingBalance?: number
+  closingDirection?: string
+  voucherCount?: number
+  partial?: boolean
+}
+
+export interface GeneralLedgerView {
+  subjectCode?: string
+  subjectName?: string
+  category?: string
+  includeChildren?: boolean
+  childCodes?: string[]
+  asOf?: string
+  from?: string
+  to?: string
+  months: GeneralLedgerMonth[]
+  totalDebit?: number
+  totalCredit?: number
+  closingBalance?: number
+  closingDirection?: string
+  futureCount?: number
+  futureDebit?: number
+  futureCredit?: number
+}
+
+export function getGeneralLedger(params: LedgerQuery) {
+  return request.get('/v1/finance/reports/general-ledger', { params }) as unknown as Promise<GeneralLedgerView>
+}

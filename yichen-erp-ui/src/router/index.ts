@@ -47,6 +47,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'sales/returns', component: () => import('@/views/sales/Return.vue'), meta: { title: '销售退货单', permission: 'sales:return', desc: '销售退货单：原价冲应收、原成本回冲' } },
       { path: 'finance/vouchers', component: () => import('@/views/finance/VoucherList.vue'), meta: { title: '财务凭证', permission: 'fin:voucher', desc: '自动记账凭证与冲销记录' } },
       { path: 'finance/balance', component: () => import('@/views/finance/SubjectBalance.vue'), meta: { title: '科目余额表', permission: 'fin:report', desc: '按科目汇总期初余额、本期发生额与期末余额' } },
+      { path: 'finance/ledger', component: () => import('@/views/finance/Ledger.vue'), meta: { title: '明细账与总账', permission: 'fin:report', desc: '单科目逐笔明细账（期初 + 滚动余额 + 本年累计）与按月汇总总账，只读' } },
       { path: 'finance/receivables', component: () => import('@/views/finance/Receivable.vue'), meta: { title: '应收账款', permission: 'fin:receivable', desc: '客户应收账务与核销管理' } },
       { path: 'finance/payables', component: () => import('@/views/finance/Payable.vue'), meta: { title: '应付账款', permission: 'fin:payable', desc: '供应商应付账务与核销管理' } },
       { path: 'finance/balance-sheet', component: () => import('@/views/finance/BalanceSheet.vue'), meta: { title: '资产负债表', permission: 'fin:report', desc: '期末与年初两列，资产 = 负债 + 所有者权益' } },

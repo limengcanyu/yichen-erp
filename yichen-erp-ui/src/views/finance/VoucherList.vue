@@ -28,7 +28,7 @@
       <el-table-column prop="docNo" label="凭证号" min-width="150" />
       <el-table-column prop="voucherDate" label="记账日期" width="120" />
       <el-table-column label="业务来源" width="130">
-        <template #default="{ row }">{{ BIZ_LABELS[row.bizType] || row.bizType }}</template>
+        <template #default="{ row }">{{ bizTypeLabel(row.bizType) }}</template>
       </el-table-column>
       <el-table-column prop="bizNo" label="来源单号" min-width="150" />
       <el-table-column label="借方合计" width="130" align="right">
@@ -106,22 +106,12 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/store/user'
 import { listVouchers, getVoucher, voidVoucher, type FinVoucher } from '@/api/finance'
 import { isBusy, rowLocked } from '@/utils/actionLock'
+import { ensureBizTypes, bizTypeLabel } from '@/utils/voucher'
 
 /**
- * 凭证业务类型中文名。
- * <p>M64 一次性补全（坑 61：这份字典早就只登记了 7 类，其余业务早已在记账，
- * 列表一直把 SUBCONTRACT_/ASSET_/OVERHEAD_ 显示成原始码）。新增 bizType 时这里必须同步加。
+ * 业务类型中文字典已收归后端（M74-D14）：这里只保留 `bizTypeLabel()` 调用，
+ * 不再维护第二份内联字典——上一份只有 22 项，真机 24 种类型里 5 种一直显示原始码。
  */
-const BIZ_LABELS: Record<string, string> = {
-  PURCHASE_RECEIVE: '采购入库', PURCHASE_RETURN: '采购退货', SALES_DELIVERY: '销售出库', SALES_RETURN: '销售退货',
-  RECEIPT: '收款核销', PAYMENT: '付款核销', SETTLE_REVERSAL: '核销冲销',
-  PREPAYMENT: '预付货款', PREPAYMENT_REVERSAL: '预付作废',
-  PURCHASE_SUBCONTRACT_ISSUE: '委外发料', PURCHASE_SUBCONTRACT_RECEIPT: '委外收货', PURCHASE_SUBCONTRACT_RETURN: '委外退料',
-  PERIOD_CLOSING: '期末结转', YEAR_CLOSING: '年度结转', OPENING: '期初余额',
-  ASSET_ACQUISITION: '资产购置', ASSET_DEPRECIATION: '计提折旧', ASSET_DISPOSAL: '资产处置',
-  OVERHEAD_COLLECT: '制造费用归集', OVERHEAD_ALLOC: '制造费用分配',
-  COST_ADJUST: '成本重估', STOCK_OPENING: '库存期初'
-}
 
 const userStore = useUserStore()
 function hasPerm(code?: string) { return userStore.hasPermission(code!) }
@@ -169,7 +159,10 @@ async function doVoidRaw(row: FinVoucher) {
 
 const doVoid = rowLocked<any>('voucher-void', doVoidRaw)
 
-onMounted(() => load())
+onMounted(async () => {
+  await ensureBizTypes()
+  load()
+})
 </script>
 
 <style scoped>
