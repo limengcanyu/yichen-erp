@@ -1,0 +1,264 @@
+package com.yichen.report.mapper;
+
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * 生产成本月结取数（M76）。全部只读，三条 {@code @Select} + 两条期间归属查询。
+ *
+ * <p>注意：注解里的 SQL 不能出现 XML 实体（{@code &gt;} / {@code &lt;}，坑 128），比较符号一律裸写。
+ */
+@Mapper
+public interface ProductionCostSummaryMapper {
+
+    /** 流水汇总行：kind = material / material_return / receipt */
+    class FlowRow {
+        private String kind;
+        private long txCount;
+        private BigDecimal qty;
+        private BigDecimal amount;
+        private long unsplitCount;
+
+        public String getKind() {
+            return kind;
+        }
+
+        public void setKind(String kind) {
+            this.kind = kind;
+        }
+
+        public long getTxCount() {
+            return txCount;
+        }
+
+        public void setTxCount(long txCount) {
+            this.txCount = txCount;
+        }
+
+        public BigDecimal getQty() {
+            return qty;
+        }
+
+        public void setQty(BigDecimal qty) {
+            this.qty = qty;
+        }
+
+        public BigDecimal getAmount() {
+            return amount;
+        }
+
+        public void setAmount(BigDecimal amount) {
+            this.amount = amount;
+        }
+
+        public long getUnsplitCount() {
+            return unsplitCount;
+        }
+
+        public void setUnsplitCount(long unsplitCount) {
+            this.unsplitCount = unsplitCount;
+        }
+    }
+
+    /** 简单合计行：笔数 + 金额（+ 排除数） */
+    class SumRow {
+        private long cnt;
+        private BigDecimal amount;
+        private long excludedCount;
+
+        public long getCnt() {
+            return cnt;
+        }
+
+        public void setCnt(long cnt) {
+            this.cnt = cnt;
+        }
+
+        public BigDecimal getAmount() {
+            return amount;
+        }
+
+        public void setAmount(BigDecimal amount) {
+            this.amount = amount;
+        }
+
+        public long getExcludedCount() {
+            return excludedCount;
+        }
+
+        public void setExcludedCount(long excludedCount) {
+            this.excludedCount = excludedCount;
+        }
+    }
+
+    /**
+     * 期间内的领料 / 完工 / 退料。
+     *
+     * <p>完工与退料的区分靠 {@code source_biz_no}（M59-A D3）：MES 退料带原领料单号，
+     * 完工入库为空。混在一起算会把退料当成完工。
+     */
+    @Select("""
+            SELECT CASE WHEN trans_type = 'MES_OUT' THEN 'material'
+                        WHEN source_biz_no IS NULL   THEN 'receipt'
+                        ELSE 'material_return' END                         AS kind,
+                   COUNT(*)                                                AS tx_count,
+                   COALESCE(SUM(quantity), 0)                              AS qty,
+                   COALESCE(SUM(cost_amount), 0)                           AS amount,
+                   COUNT(*) FILTER (WHERE material_cost_amount IS NULL
+                                      AND labor_cost_amount IS NULL
+                                      AND overhead_cost_amount IS NULL)    AS unsplit_count
+            FROM inv_transaction
+            WHERE deleted = FALSE
+              AND trans_time >= #{from} AND trans_time < #{to}
+              AND ((trans_type = 'MES_OUT' AND biz_type = 'MES_ISSUE')
+                OR (trans_type = 'MES_IN'  AND biz_type = 'MES_WORK_ORDER'))
+            GROUP BY kind
+            """)
+    List<FlowRow> selectFlow(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    /** 累计流动（不设起点，只截止到 {@code to}） */
+    @Select("""
+            SELECT CASE WHEN trans_type = 'MES_OUT' THEN 'material'
+                        WHEN source_biz_no IS NULL   THEN 'receipt'
+                        ELSE 'material_return' END                         AS kind,
+                   COUNT(*)                                                AS tx_count,
+                   COALESCE(SUM(quantity), 0)                              AS qty,
+                   COALESCE(SUM(cost_amount), 0)                           AS amount,
+                   COUNT(*) FILTER (WHERE material_cost_amount IS NULL
+                                      AND labor_cost_amount IS NULL
+                                      AND overhead_cost_amount IS NULL)    AS unsplit_count
+            FROM inv_transaction
+            WHERE deleted = FALSE
+              AND trans_time < #{to}
+              AND ((trans_type = 'MES_OUT' AND biz_type = 'MES_ISSUE')
+                OR (trans_type = 'MES_IN'  AND biz_type = 'MES_WORK_ORDER'))
+            GROUP BY kind
+            """)
+    List<FlowRow> selectFlowBefore(@Param("to") LocalDateTime to);
+
+    /**
+     * 完工成本重估差额（期间内）：只算**挂在完工入库流水上的** {@code COST_ADJ}。
+     *
+     * <p>这一条是 5002 口径的关键（M76-a 修正）：{@code COST_ADJ} 有两类，
+     * <ul>
+     *   <li>挂在 {@code MES_IN} 完工流水上的（{@code inv_cost_adjust} 按工单重估、{@code M59-B} 分配后重估）
+     *       —— 凭证是「借 1405 / 贷 5002」，属于 5002 的贷方，必须扣；</li>
+     *   <li>挂在别的流水上的（M22-B 存货单价重估）—— 只动存货计价，不碰 5002。</li>
+     * </ul>
+     * 两类混起来算，5002 的应记额会凭空多出领料重估那一截（真机差 902.14）。
+     */
+    @Select("""
+            SELECT COUNT(*)                              AS cnt,
+                   COALESCE(SUM(a.cost_amount), 0)       AS amount,
+                   0                                     AS excluded_count
+            FROM inv_transaction a
+            WHERE a.deleted = FALSE AND a.trans_type = 'COST_ADJ'
+              AND a.trans_time >= #{from} AND a.trans_time < #{to}
+              AND a.biz_id IN (SELECT i.id FROM inv_transaction i
+                               WHERE i.deleted = FALSE AND i.trans_type = 'MES_IN'
+                                 AND i.biz_type = 'MES_WORK_ORDER')
+            """)
+    SumRow selectReceiptRevaluation(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
+
+    /** 完工成本重估差额（累计） */
+    @Select("""
+            SELECT COUNT(*)                              AS cnt,
+                   COALESCE(SUM(a.cost_amount), 0)       AS amount,
+                   0                                     AS excluded_count
+            FROM inv_transaction a
+            WHERE a.deleted = FALSE AND a.trans_type = 'COST_ADJ'
+              AND a.trans_time < #{to}
+              AND a.biz_id IN (SELECT i.id FROM inv_transaction i
+                               WHERE i.deleted = FALSE AND i.trans_type = 'MES_IN'
+                                 AND i.biz_type = 'MES_WORK_ORDER')
+            """)
+    SumRow selectReceiptRevaluationBefore(@Param("to") LocalDateTime to);
+
+    /**
+     * 成本类科目的实记余额（借 − 贷），**排除期末结转凭证**。
+     *
+     * <p>为什么不用 {@code FinanceService.subjectBalance}：它算的是「科目总余额」，会把
+     * {@code PERIOD_CLOSING} 的分录算进来。M51 之前结转损益的范围写的是
+     * {@code category IN ('INCOME','EXPENSE')}，5 开头的成本类也被结转过（真机 5001 被搬走
+     * 2,330.16），于是「成本科目余额」里混进了「已经结到本年利润」的部分 —— 用它当在制，
+     * 数字是假的。成本科目本来就没有期末结转，这里按坑 67 的同款处理自己查凭证行。
+     */
+    @Select("""
+            SELECT COALESCE(SUM(l.debit_amount - l.credit_amount), 0)
+            FROM fin_voucher_line l
+            JOIN fin_voucher v ON v.id = l.voucher_id
+            WHERE v.status = 'POSTED' AND v.deleted = FALSE
+              AND l.subject_code = #{code}
+              AND v.biz_type <> 'PERIOD_CLOSING'
+              AND v.voucher_date <= #{toDate}
+            """)
+    BigDecimal selectCostBalance(@Param("code") String code, @Param("toDate") LocalDate toDate);
+
+    /** 凭证侧借/贷发生额（DTO：借、贷两列） */
+    class DebitCreditRow {
+        private BigDecimal debit;
+        private BigDecimal credit;
+
+        public BigDecimal getDebit() {
+            return debit;
+        }
+
+        public void setDebit(BigDecimal debit) {
+            this.debit = debit;
+        }
+
+        public BigDecimal getCredit() {
+            return credit;
+        }
+
+        public void setCredit(BigDecimal credit) {
+            this.credit = credit;
+        }
+    }
+
+    /** 某成本科目在凭证侧的借/贷发生额（同样排除期末结转） */
+    @Select("""
+            SELECT COALESCE(SUM(l.debit_amount), 0)  AS debit,
+                   COALESCE(SUM(l.credit_amount), 0) AS credit
+            FROM fin_voucher_line l
+            JOIN fin_voucher v ON v.id = l.voucher_id
+            WHERE v.status = 'POSTED' AND v.deleted = FALSE
+              AND l.subject_code = #{code}
+              AND v.biz_type <> 'PERIOD_CLOSING'
+              AND v.voucher_date <= #{toDate}
+            """)
+    DebitCreditRow selectDebitCredit(@Param("code") String code, @Param("toDate") LocalDate toDate);
+
+    /** 科目名（取不到由调用方用兜底名） */
+    @Select("SELECT subject_name FROM fin_voucher_line WHERE subject_code = #{code} ORDER BY id DESC LIMIT 1")
+    String selectSubjectName(@Param("code") String code);
+
+    /** 工费归集（during 期末为止，{@code toPeriod} 形如 2026-12，字典序可比） */
+    @Select("""
+            SELECT COUNT(i.id)                           AS cnt,
+                   COALESCE(SUM(i.amount), 0)            AS amount,
+                   0                                     AS excluded_count
+            FROM inv_overhead_period p
+            LEFT JOIN inv_overhead_item i ON i.period_id = p.id AND i.deleted = FALSE
+            WHERE p.deleted = FALSE AND p.status = 'POSTED'
+              AND p.period >= #{fromPeriod} AND p.period <= #{toPeriod}
+            """)
+    SumRow selectCollected(@Param("fromPeriod") String fromPeriod, @Param("toPeriod") String toPeriod);
+
+    /** 制造费用分配（期间段内，按 {@code period} 字符串比较） */
+    @Select("""
+            SELECT COUNT(*)                                   AS cnt,
+                   COALESCE(SUM(total_amount), 0)             AS amount,
+                   COALESCE(SUM(excluded_count), 0)           AS excluded_count
+            FROM inv_overhead_allocation
+            WHERE deleted = FALSE AND status = 'APPLIED'
+              AND period >= #{fromPeriod} AND period <= #{toPeriod}
+            """)
+    SumRow selectAllocated(@Param("fromPeriod") String fromPeriod, @Param("toPeriod") String toPeriod);
+}

@@ -1,0 +1,298 @@
+package com.yichen.report.service;
+
+import com.yichen.common.BusinessException;
+import com.yichen.common.ErrorCode;
+import com.yichen.report.dto.ProductionCostAccountView;
+import com.yichen.report.dto.ProductionCostAnomalyView;
+import com.yichen.report.dto.ProductionCostFlowView;
+import com.yichen.report.dto.ProductionCostSummaryView;
+import com.yichen.report.mapper.ProductionCostSummaryMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 生产成本月结与在制品对账（M76，见 {@code docs/production-cost-summary-design.md}）。
+ *
+ * <p><b>纯查询</b>：不新增表、不写任何东西、不改任何既有取数。流水从 {@code inv_transaction} /
+ * {@code inv_overhead_*} 取，成本科目余额自己查凭证行并排除期末结转凭证（成本科目没有期末结转，
+ * 历史上被结转过一次，见 mapper 的注释），报表永远等于流水之和（坑 62 / 坑 78：能查就别存第二份）。
+ *
+ * <p>口径要点：
+ * <ul>
+ *   <li>完工与退料靠 {@code source_biz_no} 区分（M59-A D3），退料冲减材料投入；</li>
+ *   <li>期末在制给两个数：总账口径（权威）与流水口径（{@code M − R + O − V}，D16），差额就是账实不符；</li>
+ *   <li>差额必须归因（D8），只给数字用户没法处理；</li>
+ *   <li><b>入口规则不进服务层</b>（坑 70）：期间合法性在这里校验，但「未来期间」不报错，
+ *       只把 {@code partial} 置真让页面提示。</li>
+ * </ul>
+ */
+@Service
+@RequiredArgsConstructor
+public class ProductionCostSummaryService {
+
+    /** 金额比较阈值：按界面显示精度取 0.01（坑 42） */
+    private static final BigDecimal EPS = new BigDecimal("0.01");
+
+    private static final String ANOMALY_WIP_NEGATIVE = "WIP_NEGATIVE";
+    private static final String ANOMALY_WIP_MISMATCH = "WIP_MISMATCH";
+    private static final String ANOMALY_RECEIPT_UNSPLIT = "RECEIPT_UNSPLIT";
+    private static final String ANOMALY_OVERHEAD_NOT_COLLECTED = "OVERHEAD_NOT_COLLECTED";
+    private static final String ANOMALY_ALLOC_NE_COLLECT = "ALLOC_NE_COLLECT";
+    private static final String ANOMALY_VARIANCE_UNSETTLED = "VARIANCE_UNSETTLED";
+
+    private static final String PRODUCTION = "5001";
+    private static final String PRODUCTION_VARIANCE = "5002";
+    private static final String OVERHEAD = "5101";
+    private static final String FALLBACK_NAME_PRODUCTION = "生产成本";
+    private static final String FALLBACK_NAME_VARIANCE = "生产成本差异";
+    private static final String FALLBACK_NAME_OVERHEAD = "制造费用";
+
+    private final ProductionCostSummaryMapper mapper;
+
+    public ProductionCostSummaryView summary(String period) {
+        YearMonth month = parsePeriod(period);
+        String normalized = month.toString();
+        LocalDate fromDate = month.atDay(1);
+        LocalDate toDate = month.atEndOfMonth();
+        LocalDateTime from = fromDate.atStartOfDay();
+        LocalDateTime to = month.plusMonths(1).atDay(1).atStartOfDay();
+
+        ProductionCostSummaryView view = new ProductionCostSummaryView();
+        view.setPeriod(normalized);
+        view.setFrom(fromDate);
+        view.setTo(toDate);
+        view.setPartial(toDate.isAfter(LocalDate.now()));
+
+        ProductionCostFlowView periodFlow = buildFlow(mapper.selectFlow(from, to),
+                mapper.selectReceiptRevaluation(from, to),
+                mapper.selectCollected(normalized, normalized),
+                mapper.selectAllocated(normalized, normalized));
+        ProductionCostFlowView ytdFlow = buildFlow(mapper.selectFlowBefore(to),
+                mapper.selectReceiptRevaluationBefore(to),
+                mapper.selectCollected("0000-00", normalized),
+                mapper.selectAllocated("0000-00", normalized));
+        view.setPeriodFlow(periodFlow);
+        view.setYtdFlow(ytdFlow);
+
+        BigDecimal balance5001 = balanceOf(PRODUCTION, toDate);
+        BigDecimal balance5002 = balanceOf(PRODUCTION_VARIANCE, toDate);
+        BigDecimal balance5101 = balanceOf(OVERHEAD, toDate);
+
+        // D16：流水口径在制 = 材料 − 完工 + 归集 − 重估（分配 A 在 5002 与 5101 里互抵）
+        BigDecimal wipFlow = scale(ytdFlow.getMaterialAmount()
+                .subtract(ytdFlow.getReceiptAmount())
+                .add(ytdFlow.getCollectedAmount())
+                .subtract(ytdFlow.getRevaluationAmount()));
+        BigDecimal wipGl = scale(balance5001.add(balance5002).add(balance5101));
+        view.setWipFlow(wipFlow);
+        view.setWipGl(wipGl);
+        view.setWipDiff(scale(wipGl.subtract(wipFlow)));
+
+        List<ProductionCostAccountView> accounts = new ArrayList<>(3);
+        accounts.add(account(PRODUCTION, nameOf(PRODUCTION, FALLBACK_NAME_PRODUCTION),
+                scale(ytdFlow.getMaterialAmount().subtract(ytdFlow.getReceiptAmount())),
+                balance5001, toDate, causeFor5001(ytdFlow)));
+        accounts.add(account(PRODUCTION_VARIANCE, nameOf(PRODUCTION_VARIANCE, FALLBACK_NAME_VARIANCE),
+                scale(ytdFlow.getAllocatedAmount().subtract(ytdFlow.getRevaluationAmount())),
+                balance5002, toDate, causeFor5002(ytdFlow)));
+        accounts.add(account(OVERHEAD, nameOf(OVERHEAD, FALLBACK_NAME_OVERHEAD),
+                scale(ytdFlow.getCollectedAmount().subtract(ytdFlow.getAllocatedAmount())),
+                balance5101, toDate, "本期归集与分配不等：要么还没分配，要么分配金额取自别的归集单"));
+        view.setAccounts(accounts);
+
+        view.setAnomalies(buildAnomalies(view, periodFlow, balance5002));
+        return view;
+    }
+
+    // ------------------------------------------------------------ 组装
+
+    private ProductionCostFlowView buildFlow(List<ProductionCostSummaryMapper.FlowRow> rows,
+                                             ProductionCostSummaryMapper.SumRow reval,
+                                             ProductionCostSummaryMapper.SumRow collected,
+                                             ProductionCostSummaryMapper.SumRow allocated) {
+        ProductionCostFlowView flow = new ProductionCostFlowView();
+        BigDecimal material = BigDecimal.ZERO;
+        BigDecimal materialQty = BigDecimal.ZERO;
+        BigDecimal materialReturn = BigDecimal.ZERO;
+        BigDecimal materialReturnQty = BigDecimal.ZERO;
+        for (ProductionCostSummaryMapper.FlowRow row : rows) {
+            if (row.getKind() == null) {
+                continue;
+            }
+            switch (row.getKind()) {
+                case "material" -> {
+                    material = material.add(nvl(row.getAmount()));
+                    materialQty = materialQty.add(nvl(row.getQty()));
+                    flow.setMaterialCount(flow.getMaterialCount() + row.getTxCount());
+                }
+                case "material_return" -> {
+                    materialReturn = materialReturn.add(nvl(row.getAmount()));
+                    materialReturnQty = materialReturnQty.add(nvl(row.getQty()));
+                    flow.setMaterialReturnCount(flow.getMaterialReturnCount() + row.getTxCount());
+                }
+                case "receipt" -> {
+                    flow.setReceiptAmount(scale(nvl(row.getAmount())));
+                    flow.setReceiptQty(scale(nvl(row.getQty())));
+                    flow.setReceiptCount(row.getTxCount());
+                    flow.setReceiptUnsplitCount(row.getUnsplitCount());
+                }
+                default -> {
+                }
+            }
+        }
+        // 退料单列给用户看，同时从材料投入里扣掉（退料是「材料回来了」，不是完工）
+        flow.setMaterialReturnAmount(scale(materialReturn));
+        flow.setMaterialReturnQty(scale(materialReturnQty));
+        flow.setMaterialAmount(scale(material.subtract(materialReturn)));
+        flow.setMaterialQty(scale(materialQty.subtract(materialReturnQty)));
+
+        flow.setCollectedAmount(scale(nvl(collected.getAmount())));
+        flow.setCollectedCount(collected.getCnt());
+        flow.setAllocatedAmount(scale(nvl(allocated.getAmount())));
+        flow.setAllocatedCount(allocated.getCnt());
+        flow.setRevaluationAmount(scale(nvl(reval.getAmount())));
+        flow.setRevaluationCount(reval.getCnt());
+        return flow;
+    }
+
+    private List<ProductionCostAnomalyView> buildAnomalies(ProductionCostSummaryView view,
+                                                           ProductionCostFlowView periodFlow,
+                                                           BigDecimal balance5002) {
+        List<ProductionCostAnomalyView> list = new ArrayList<>();
+        if (view.getWipGl().compareTo(BigDecimal.ZERO) < 0) {
+            list.add(new ProductionCostAnomalyView(ANOMALY_WIP_NEGATIVE, "WARN",
+                    "期末在制为负（" + money(view.getWipGl()) + "）：完工转出大于材料投入与工费归集之和，"
+                            + "常见原因是完工入库凭证按总额贷记 5001，而人工与制造费用没有借记 5001",
+                    view.getWipGl()));
+        }
+        if (view.getWipDiff().abs().compareTo(EPS) >= 0) {
+            list.add(new ProductionCostAnomalyView(ANOMALY_WIP_MISMATCH, "WARN",
+                    "总账在制与流水在制差 " + money(view.getWipDiff())
+                            + "：明细见下方三科目对账的「归因」列",
+                    view.getWipDiff()));
+        }
+        if (periodFlow.getReceiptUnsplitCount() > 0) {
+            list.add(new ProductionCostAnomalyView(ANOMALY_RECEIPT_UNSPLIT, "INFO",
+                    "本期 " + periodFlow.getReceiptCount() + " 笔完工入库里有 "
+                            + periodFlow.getReceiptUnsplitCount() + " 笔没带料/工/费分项（MES 未推送），"
+                            + "这些工单无法按分项核对成本构成",
+                    // 这一项说的是「几笔」，不是金额：amount 留 null，页面显示「-」（坑 136 衍生）
+                    null));
+        }
+        if (periodFlow.getCollectedAmount().signum() == 0 && periodFlow.getReceiptCount() > 0) {
+            list.add(new ProductionCostAnomalyView(ANOMALY_OVERHEAD_NOT_COLLECTED, "INFO",
+                    "本期有 " + periodFlow.getReceiptCount() + " 笔完工入库但没有制造费用归集单，"
+                            + "车间的折旧/水电/管理工资没有进入产品成本",
+                    BigDecimal.ZERO));
+        }
+        if (periodFlow.getAllocatedAmount().subtract(periodFlow.getCollectedAmount()).abs()
+                .compareTo(EPS) >= 0) {
+            list.add(new ProductionCostAnomalyView(ANOMALY_ALLOC_NE_COLLECT, "WARN",
+                    "本期制造费用分配 " + money(periodFlow.getAllocatedAmount())
+                            + " 与归集 " + money(periodFlow.getCollectedAmount()) + " 不等，差额 "
+                            + money(periodFlow.getAllocatedAmount().subtract(periodFlow.getCollectedAmount()))
+                            + " 会留在 5101",
+                    periodFlow.getAllocatedAmount().subtract(periodFlow.getCollectedAmount())));
+        }
+        if (balance5002.abs().compareTo(EPS) >= 0) {
+            list.add(new ProductionCostAnomalyView(ANOMALY_VARIANCE_UNSETTLED, "INFO",
+                    "5002 生产成本差异期末余额 " + money(balance5002)
+                            + "：目前没有期末分摊机制，这笔差异会一直挂在资产端存货里",
+                    balance5002));
+        }
+        return list;
+    }
+
+    private ProductionCostAccountView account(String code, String name, BigDecimal should,
+                                              BigDecimal actual, LocalDate toDate, String causeWhenDiff) {
+        ProductionCostAccountView row = new ProductionCostAccountView();
+        row.setSubjectCode(code);
+        row.setSubjectName(name);
+        row.setShouldAmount(should);
+        row.setActualAmount(scale(actual));
+        BigDecimal diff = scale(actual.subtract(should));
+        row.setDiff(diff);
+        row.setCause(diff.abs().compareTo(EPS) >= 0 ? causeWhenDiff : null);
+        ProductionCostSummaryMapper.DebitCreditRow dc = mapper.selectDebitCredit(code, toDate);
+        if (dc != null) {
+            row.setVoucherDebit(scale(nvl(dc.getDebit())));
+            row.setVoucherCredit(scale(nvl(dc.getCredit())));
+        }
+        return row;
+    }
+
+    /**
+     * 5001 的差额归因：有重估流水就指向「重估改写流水」，否则是期初/手工凭证。
+     *
+     * <p>真机就是前一类：66 笔 {@code COST_ADJ} 改写了领料与完工流水的 {@code cost_amount}，
+     * 而凭证在重估之前已经按旧金额记过账 —— 流水变了、账没变。
+     */
+    private String causeFor5001(ProductionCostFlowView ytd) {
+        if (ytd.getReceiptCount() > 0) {
+            return "有直接记进 5001 的凭证没有对应的领料/完工流水（如领料成本重估、手工调整凭证），"
+                    + "或有完工流水被重估改写而凭证仍按旧值记账";
+        }
+        return "期初余额或手工凭证：5 开头科目一般不应有期初，检查是否有手工记进 5001 的凭证";
+    }
+
+    /**
+     * 5002 的归因：分配进借方、完工重估进贷方，两边不等就是差额。
+     *
+     * <p>真机（2026-12）的形状：重估流水 66 笔合计 7,097.85，而凭证贷 5002 是 7,999.99 —— 差
+     * 902.14 不是口径错，是「重估流水与凭证不同步」。归因要能把这句话说出来，用户才知道去查什么。
+     */
+    private String causeFor5002(ProductionCostFlowView ytd) {
+        if (ytd.getAllocatedCount() > 0 && ytd.getRevaluationCount() == 0) {
+            return "已分配制造费用但没有任何完工成本重估：费用停在 5002，没有摊进完工成本（1405）";
+        }
+        return "重估流水合计 " + money(ytd.getRevaluationAmount()) + "（" + ytd.getRevaluationCount()
+                + " 笔）与凭证贷 5002 的金额不同步：有重估没生成凭证、或凭证金额与流水不一致，"
+                + "差额留在 5002";
+    }
+
+    // ------------------------------------------------------------ 工具
+
+    /** 成本科目实记余额：自己查凭证行并排除期末结转（理由见 mapper 注释） */
+    private BigDecimal balanceOf(String code, LocalDate toDate) {
+        BigDecimal value = mapper.selectCostBalance(code, toDate);
+        return scale(value == null ? BigDecimal.ZERO : value);
+    }
+
+    private String nameOf(String code, String fallback) {
+        String name = mapper.selectSubjectName(code);
+        return name == null || name.isBlank() ? fallback : name;
+    }
+
+    /** 期间不合法抛 10001；未来期间不报错（D11，纯查询） */
+    private YearMonth parsePeriod(String period) {
+        if (period == null || period.isBlank()) {
+            return YearMonth.now();
+        }
+        try {
+            return YearMonth.parse(period.trim());
+        } catch (DateTimeParseException e) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "期间格式应为 yyyy-MM，例如 2026-12");
+        }
+    }
+
+    private static BigDecimal nvl(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
+    private static BigDecimal scale(BigDecimal value) {
+        return value.setScale(4, RoundingMode.HALF_UP);
+    }
+
+    private static String money(BigDecimal value) {
+        return value.setScale(2, RoundingMode.HALF_UP).toPlainString();
+    }
+}
