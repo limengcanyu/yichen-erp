@@ -92,6 +92,7 @@ public class ArapService {
      */
     public static final String BIZ_TYPE_SETTLE_REVERSAL = "SETTLE_REVERSAL";
 
+    private final CollectionLogService collectionLogService;
     private final FinReceivableMapper receivableMapper;
     private final FinPayableMapper payableMapper;
     private final FinSettlementMapper settlementMapper;
@@ -384,6 +385,8 @@ public class ArapService {
         wrapper.orderByDesc(FinReceivable::getCreatedTime);
         IPage<FinReceivable> page = receivableMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         fillSalesmanNames(page.getRecords());
+        // M85：催收概况（次数/最近催收/当前承诺），列表要能一眼看出哪笔催过
+        collectionLogService.fillCollectionSummary(page.getRecords());
         return page;
     }
 

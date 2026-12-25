@@ -4,12 +4,17 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.yichen.common.Result;
 import com.yichen.finance.dto.AssignSalesmanRequest;
 import com.yichen.finance.dto.BackfillResult;
+import com.yichen.finance.dto.CollectionFollowUpResult;
+import com.yichen.finance.dto.CollectionLogRequest;
+import com.yichen.finance.dto.CollectionLogView;
+import com.yichen.finance.dto.CollectionUpdateRequest;
 import com.yichen.finance.dto.ProfitStatementView;
 import com.yichen.finance.dto.SettleRequest;
 import com.yichen.finance.entity.FinPayable;
 import com.yichen.finance.entity.FinReceivable;
 import com.yichen.finance.entity.FinSettlement;
 import com.yichen.finance.service.ArapService;
+import com.yichen.finance.service.CollectionLogService;
 import com.yichen.finance.service.ProfitStatementService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -29,6 +34,7 @@ public class ArapController {
 
     private final ArapService arapService;
     private final ProfitStatementService profitStatementService;
+    private final CollectionLogService collectionLogService;
 
     @GetMapping("/receivables")
     @PreAuthorize("hasAuthority('fin:receivable')")
@@ -118,5 +124,68 @@ public class ArapController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         return Result.ok(profitStatementService.build(from, to));
+    }
+
+    // ------------------------------------------------------------------ 催收记录（M85）
+
+    /**
+     * 催收历史。{@code receivableId}（单据抽屉）与 {@code customerId}（客户维度）二选一，
+     * 都不传返回空列表——这个接口没有「看所有催收」的用法。
+     *
+     * <p>返回里的 {@code promiseStatus}（NONE/PENDING/KEPT/BROKEN）是<b>算出来的</b>，不落库：
+     * 承诺日收到钱就变「已兑现」，那笔核销作废了又会退回「已违约」。
+     * 口径见 docs/collection-log-design.md D2/§6。
+     */
+    @GetMapping("/collections")
+    @PreAuthorize("hasAuthority('fin:receivable')")
+    public Result<List<CollectionLogView>> collections(@RequestParam(required = false) Long receivableId,
+                                                       @RequestParam(required = false) Long customerId) {
+        return Result.ok(collectionLogService.list(receivableId, customerId));
+    }
+
+    /**
+     * 新增一条催收记录（可带一次客户承诺）。
+     *
+     * <p>{@code collectDate} 允许早于今天（上周的电话今天才录）。承诺金额的上限与
+     * 「当时是否已结清」都按这个日期算，不按今天——否则结清后补录会被误拒。
+     */
+    @PostMapping("/collections")
+    @PreAuthorize("hasAuthority('fin:receivable')")
+    public Result<CollectionLogView> createCollection(@RequestBody CollectionLogRequest req) {
+        return Result.ok(collectionLogService.create(req));
+    }
+
+    /**
+     * 修改催收记录：只接受 contact / content / nextFollowDate / remark。
+     * 日期、方式、承诺内容传了也会被忽略——它们是事实，要调整请新增一条记录。
+     */
+    @PutMapping("/collections/{id}")
+    @PreAuthorize("hasAuthority('fin:receivable')")
+    public Result<CollectionLogView> updateCollection(@PathVariable Long id,
+                                                      @RequestBody CollectionUpdateRequest req) {
+        return Result.ok(collectionLogService.update(id, req));
+    }
+
+    /** 删除催收记录：含客户承诺的记录不能删（违约清单靠它工作），返回 30002。 */
+    @DeleteMapping("/collections/{id}")
+    @PreAuthorize("hasAuthority('fin:receivable')")
+    public Result<Void> deleteCollection(@PathVariable Long id) {
+        collectionLogService.delete(id);
+        return Result.ok();
+    }
+
+    /**
+     * 待跟进清单：承诺已违约 / 承诺 7 天内到期 / 已逾期但从未催收。
+     *
+     * <p>未结额用<b>今天的值</b>，不做时点重放——清单回答「现在该打给谁」，
+     * 与账龄表的 asOf 口径刻意相反（设计 §6.3），别「统一」掉。
+     */
+    @GetMapping("/collections/follow-up")
+    @PreAuthorize("hasAuthority('fin:receivable')")
+    public Result<CollectionFollowUpResult> collectionFollowUp(
+            @RequestParam(required = false) Integer dueSoonDays,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Integer limit) {
+        return Result.ok(collectionLogService.followUp(dueSoonDays, keyword, limit));
     }
 }

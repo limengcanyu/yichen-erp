@@ -42,4 +42,35 @@ public class FinReceivable extends BaseEntity {
     /** 展示字段：业务员姓名（M84，列表回填不落库） */
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private String salesmanName;
+
+    // ---------------- 展示字段：催收概况（M85，列表回填不落库，见 CollectionLogService#fillCollectionSummary）----------------
+
+    /** 催收次数（含无承诺的记录）；0 表示从未催过 */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private Integer collectCount;
+
+    /** 最近一次催收日期 */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private LocalDate lastCollectDate;
+
+    /** 当前承诺（最新一条带承诺的记录）的承诺日与金额 */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private LocalDate promiseDate;
+
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private BigDecimal promiseAmount;
+
+    /**
+     * 当前承诺状态 NONE / PENDING / KEPT / BROKEN —— <b>读的时候算出来的</b>，不是表里的列。
+     * <p>所以它随时会变：承诺日收到钱就是 KEPT，那笔核销作废又退回 BROKEN。
+     */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String promiseStatus;
+
+    /**
+     * 天数：PENDING 时 = 距承诺日还有几天（今天到期为 0）；BROKEN 时 = 已超承诺日几天；其余为 null。
+     * <p>台账的「催收」列要显示「剩 2 天 / 超 3 天」，没有它前端只能退回模糊文案。
+     */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private Integer promiseDays;
 }
