@@ -66,6 +66,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'report/subcontract', component: () => import('@/views/report/SubcontractLedger.vue'), meta: { title: '委外台账', permission: 'report:analysis', desc: '委外单台账与在外物资余额，按供应商汇总在外料并与 1408 委托加工物资对账' } },
       { path: 'report/serial-trace', component: () => import('@/views/report/SerialTrace.vue'), meta: { title: '序列号追溯', permission: 'report:analysis', desc: '按单据 / 物料 / 客户反查序列号全链履历，含在库位置与派生状态' } },
       { path: 'report/stock-aging', component: () => import('@/views/report/StockAging.vue'), meta: { title: '库龄分析', permission: 'report:analysis', desc: '按 FIFO 分层估算存货库龄与呆滞，含六档分布与台账对账差额' } },
+      { path: 'report/production-cost', component: () => import('@/views/report/ProductionCost.vue'), meta: { title: '生产成本月结', permission: 'report:analysis', desc: '生产成本流动与在制品对账：总账/流水两个口径 + 5001/5002/5101 三科目应记实记与归因' } },
     ]
   }
 ]

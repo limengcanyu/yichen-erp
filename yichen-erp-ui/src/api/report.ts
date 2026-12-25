@@ -483,3 +483,8 @@ export function stockAging(params: {
 }) {
   return request.get('/v1/reports/stock/aging', { params })
 }
+
+/** 生产成本月结与在制品对账（M76）：单接口，一次返回期间流动 + 累计流动 + 三科目对账 + 异常 */
+export function productionCostSummary(period?: string) {
+  return request.get('/v1/reports/production/cost-summary', { params: { period } })
+}
