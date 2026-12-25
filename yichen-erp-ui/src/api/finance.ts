@@ -1338,3 +1338,94 @@ export function endorseBill(id: number, data: BillActionRequest) {
 export function dishonorBill(id: number, data: BillActionRequest) {
   return request.post(`/v1/finance/bill-receivables/${id}/dishonor`, data) as unknown as Promise<BillReceivable>
 }
+
+// ---------------------------------------------------------------- M80 应付票据
+
+export interface BillPayable {
+  id?: number
+  docNo?: string
+  supplierId?: number
+  supplierName?: string
+  /** BANK_ACCEPT / COMMERCIAL_ACCEPT */
+  billType?: string
+  billNo?: string
+  payee?: string
+  acceptor?: string
+  issueDate?: string
+  dueDate?: string
+  amount?: number
+  /** ISSUED / PAID / DISHONORED */
+  status?: string
+  sourcePayableId?: number
+  sourcePayableNo?: string
+  settlementId?: number
+  settleVoucherId?: number
+  settleVoucherNo?: string
+  payDate?: string
+  payVoucherId?: number
+  payVoucherNo?: string
+  dishonorDate?: string
+  dishonorReason?: string
+  dishonorVoucherId?: number
+  dishonorVoucherNo?: string
+  dishonorPayableId?: number
+  dishonorPayableNo?: string
+  remark?: string
+}
+
+export interface BillPayableQuery {
+  pageNum?: number
+  pageSize?: number
+  status?: string
+  keyword?: string
+  supplierId?: number
+  dueFrom?: string
+  dueTo?: string
+  onlyOverdue?: boolean
+}
+
+export interface BillPayableSaveRequest {
+  supplierId?: number
+  supplierName?: string
+  billType?: string
+  billNo?: string
+  payee?: string
+  acceptor?: string
+  issueDate?: string
+  dueDate?: string
+  amount?: number
+  payableId?: number
+  remark?: string
+}
+
+/** 两个动作共用一个请求体：付款取 actionDate，退票取 actionDate + reason */
+export interface BillPayableActionRequest {
+  actionDate?: string
+  reason?: string
+}
+
+export function listBillPayables(params: BillPayableQuery) {
+  return request.get('/v1/finance/bill-payables', { params }) as unknown as Promise<any>
+}
+
+export function getBillPayable(id: number) {
+  return request.get(`/v1/finance/bill-payables/${id}`) as unknown as Promise<BillPayable>
+}
+
+/** 开票抽屉的「可核销应付」下拉（同供应商、未结 > 0） */
+export function listBillPayableSourceOptions(supplierId?: number) {
+  return request.get('/v1/finance/bill-payables/payable-options',
+    { params: { supplierId } }) as unknown as Promise<ArapRecord[]>
+}
+
+export function createBillPayable(data: BillPayableSaveRequest) {
+  return request.post('/v1/finance/bill-payables', data) as unknown as Promise<BillPayable>
+}
+
+export function payBill(id: number, data: BillPayableActionRequest) {
+  return request.post(`/v1/finance/bill-payables/${id}/pay`, data) as unknown as Promise<BillPayable>
+}
+
+export function dishonorPayableBill(id: number, data: BillPayableActionRequest) {
+  return request.post(`/v1/finance/bill-payables/${id}/dishonor`, data) as unknown as Promise<BillPayable>
+}

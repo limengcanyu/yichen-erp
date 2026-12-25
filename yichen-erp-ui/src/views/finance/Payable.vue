@@ -134,8 +134,8 @@ import {
 } from '@/api/finance'
 
 const STATUS: Record<string, string> = { OPEN: '未核销', PARTIAL: '部分核销', SETTLED: '已结清' }
-/** 结算方式：M79 起票据走 BILL（收票登记时写入），列表里要能认出来 */
-const METHOD: Record<string, string> = { CASH: '现金', BANK: '银行', OTHER: '其他', PREPAY: '预付', BILL: '票据' }
+/** 结算方式：M79 起票据走 BILL（收票）、M80 起走 BILL_PAYABLE（我方开票），列表里都要能认出来 */
+const METHOD: Record<string, string> = { CASH: '现金', BANK: '银行', OTHER: '其他', PREPAY: '预付', BILL: '票据', BILL_PAYABLE: '应付票据' }
 const userStore = useUserStore()
 function hasPerm(code?: string) { return userStore.hasPermission(code!) }
 

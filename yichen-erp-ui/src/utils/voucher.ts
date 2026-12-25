@@ -28,7 +28,8 @@ const FALLBACK: Record<string, string> = {
   INVENTORY_IMPAIRMENT: '存货跌价', PROD_RECEIPT: '生产完工', PROD_ISSUE: '生产领料',
   EXPENSE_CLAIM: '费用报销', EXPENSE_PAYMENT: '报销付款',
   EXPENSE_CLAIM_REVERSAL: '费用报销红冲', EXPENSE_PAYMENT_REVERSAL: '报销付款红冲',
-  BILL_COLLECT: '票据托收', BILL_DISCOUNT: '票据贴现', BILL_DISHONOR: '票据拒付'
+  BILL_COLLECT: '票据托收', BILL_DISCOUNT: '票据贴现', BILL_DISHONOR: '票据拒付',
+  BILL_ISSUE: '开立票据', BILL_PAY: '票据付款', BILL_PAYABLE_DISHONOR: '票据退票'
 }
 
 let labels: Record<string, string> = { ...FALLBACK }

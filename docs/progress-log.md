@@ -1862,3 +1862,21 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **浏览器回归** `e2e/m79-bill-receivable.mjs` **32 项全绿 / 0 页面错误**，7 张截图。首跑 30/32，两个 FAIL 全是断言写法：① 侧栏在 `/dashboard` 读折叠菜单（坑 133 复发）→ 先展开「财务管理」；② 贴现预览用 `money()` 字符串等值比，`49.775` 的 `toFixed` 与页面差 1 分 → 改正则取数 + ±0.01 容差（坑 142）。造数走 `page.request` 直调 18080，可重复执行，真机留 `BR20261225-005/006`（`RECEIVED`）作下次回归的对照。
 
 **明确不做**：应付票据开票侧（=M80）、票据池/质押、部分背书、部分贴现、贴现筹资归类、票据影像、票号 OCR、票据主数据表、收票接审批、DELETE 接口、无来源收票（贷 2203 预收）。设计见 `docs/bill-receivable-design.md`（§10.1 记 6 处实现偏差）。
+
+## M80 应付票据：开票 / 到期付款 / 退票（2026-12-25，V76）
+
+**问题**：`2201 应付票据` 与资负表那一行从 V2 起就存在，但贷方只有 M79 背书（借 2202 / 贷 1121）一条来源，**我方开票延期付款没有入口**——只能手工做凭证，于是到期日没人提醒、票号查不到、银行台账对不上、重复付款无拦截、供应商退票没有出口（手工冲应付会让账龄凭空少一笔）。
+
+**表 `fin_bill_payable`（V76）**：单号 `BP`+yyyyMMdd+3 位、`supplier_id/name`、`bill_type`（BANK_ACCEPT / COMMERCIAL_ACCEPT）、`bill_no`、`payee`、`acceptor`、`issue_date`/`due_date`/`amount`、`status`（`ISSUED/PAID/DISHONORED`）、来源应付 `source_payable_id/no`、开票核销 `settlement_id`/`settle_voucher_*`、付款 `pay_date`/`pay_voucher_*`、退票 `dishonor_date/reason/voucher_*/payable_*` + 标准审计列；唯一索引 `(tenant_id, doc_no)` 与 `(tenant_id, bill_no)`（`WHERE deleted=FALSE`），普通索引 status / supplier / due。权限 194–196（MENU `fin:bill-payable` parent `fin:manage` path `/finance/bill-payables`、`:create`、`:action`，逐条动态取号 + ADMIN 幂等授权，坑 48/56）。**不给 6603/1012 打补丁**（D5：缺银行合约主数据，且保证金要退回/抵扣，坑 141 的反面用法）。
+
+**口径**：开票 借 2202 / 贷 2201 并核销应付（`method=BILL_PAYABLE`、凭证 `BILL_ISSUE`）；到期付款 借 2201 / 贷 1002（`BILL_PAY`，**不经 `fin_settlement`**，D13——对方科目就是 2201 本身，没有 2202 可核销）；退票 借 2201 / 贷 2202 + 新开一张 `BILL_PAYABLE_DISHONOR` 应付（`BILL_PAYABLE_DISHONOR`，**不回滚原核销**，新应付 `due_date` 沿原应付、`biz_date` 取退票日，D11）。票面 ≤ 应付未结（部分核销可以、**票据不拆**），供应商归属必须自己校验（`doSettle` 从不校验），票号唯一，动作日不得早于开票日、不得晚于今天。两个动作都是终态，无 DELETE、无审批流、无任何反做。
+
+**测试 `BillPayableTest` 21 例**：开票核销+凭证、票面超额 10001、应付已结清 30002、供应商不符 10001、票号重复 10001、日期非法、关账 30004 同事务回滚、部分核销 PARTIAL、付款记账、重复付款 30002、退票新开应付、退票原因必填、已退票再付款 30002、动作日边界、现金流与间接法 diff 0、`reverseSettlement` 拦票据核销 30002、基础字段四项、`payableOptions` 过滤、列表 onlyOverdue/status/keyword、摘要可反查、D11 日期口径。相邻 10 类 128 例全绿。
+
+**前端** `views/finance/BillPayable.vue`（新建）：工具栏（关键字 / 状态 / 只看逾期 / 开票登记）+ 口径提示 + 9 列台账（到期日列含逾期红字与「逾期 N 天」tag、凭证列按状态取付款/退票号且 title 三段）+ 开票登记弹窗（供应商 → 核销应付下拉依赖供应商）+ 两动作共用弹窗 + 详情抽屉「处理记录」。`api/finance.ts` 加 6 个函数（下拉取名 `listBillPayableSourceOptions`，避开 M79 同名，坑 144），`utils/voucher.ts` FALLBACK +3（`BILL_ISSUE/BILL_PAY/BILL_PAYABLE_DISHONOR`），路由 +1、手写侧栏 +1（坑 49 三处），`Payable.vue`/`Receivable.vue` 字典补 `BILL_PAYABLE`。`vue-tsc` 与 `vite build` 通过。
+
+**真机验收**（Flyway v75 → v76；权限 194–196 已授权）：`BP20261225-001`（12.80 银承）开票 PZ-027 → 付款 PZ-030；`BP20261225-002`（60 商承）开票 PZ-028 → 退票 PZ-031 + 新应付 `YF20261225-001`；`BP20261225-003`（108 银承）开票 PZ-029 留在已开票作基线。凭证十行方向全部核对正确；`2201` 总账 借 72.80 / 贷 180.80 / 期末 **108 贷**，资负表「应付票据」= 108 且 `balanced=true`；现金流量表「购买商品、接受劳务支付的现金」含付款 12.80、`unmapped` 空、间接法 `diff=0`；超额开票 999999 对 160 被 `10001` 拦住且不留票据；账龄里退票新应付按退票日入 0–30 桶。首版把银行票号塞进凭证摘要导致 BP 单号出现两次（坑 143），回退为「开立票据 BP… → 应付…」，票号挂台账按 keyword 搜。
+
+**浏览器回归** `e2e/m80-bill-payable.mjs` **36 项全绿 / 0 页面错误**，8 张截图。首跑 35/36，唯一 FAIL 是现金流断言写错（`Math.abs(amount + 12.8)` 把「至少含这笔」写成等值，该行还有历史采购付款 −366.30）→ 改为「该行 ≤ −12.80 且间接法 diff=0」；同时把「资负表应付票据 = 108」改成与 2201 总账期末互校，脚本可重复执行（每次造数都会改余额）。
+
+**明确不做**：保证金 1012 / 手续费 6603 自动记账、带息票据、展期与换票、部分付款/部分退票、票据池/质押/影像/OCR、开票接审批流、MES 联动、银行票据池接口、`PeriodCloseCheck` 新检查项、任何反做、无来源开票、银行余额校验。设计见 `docs/bill-payable-design.md`（§10.1 记 5 处实现偏差）。
