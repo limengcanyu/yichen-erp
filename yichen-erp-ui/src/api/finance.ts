@@ -1116,6 +1116,14 @@ export interface ExpenseClaim {
   payVoucherId?: number
   payVoucherNo?: string
   paidDate?: string
+  /** M78 红冲留痕：费用红冲凭证 */
+  reverseVoucherId?: number
+  reverseVoucherNo?: string
+  /** M78 红冲留痕：付款红冲凭证（只有「挂账且已付款」的单才有） */
+  reversePayVoucherId?: number
+  reversePayVoucherNo?: string
+  reversedDate?: string
+  reverseReason?: string
   remark?: string
   createdTime?: string
 }
@@ -1205,6 +1213,11 @@ export function approveExpenseClaim(id: number) {
 
 export function rejectExpenseClaim(id: number, comment: string) {
   return request.post(`/v1/finance/expense-claims/${id}/reject`, { comment }) as unknown as Promise<void>
+}
+
+/** 红冲（M78）：另出反向凭证 + 单据置 REVERSED，原凭证与历史期间都不动 */
+export function reverseExpenseClaim(id: number, reason: string) {
+  return request.post(`/v1/finance/expense-claims/${id}/reverse`, { reason }) as unknown as Promise<ExpenseClaimDetail>
 }
 
 /** 付款（仅挂账单）：借 2241 / 贷 1001|1002 */

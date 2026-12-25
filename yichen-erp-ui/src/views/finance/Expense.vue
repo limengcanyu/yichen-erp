@@ -2,7 +2,7 @@
   <el-card>
     <el-alert
       type="info" :closable="false" show-icon style="margin-bottom: 12px"
-      title="费用报销只记 66 开头的期间费用科目（销售/管理/研发/财务费用，不含 6401 主营业务成本与 6403 税金及附加），不拆税额（不能抵进项税）；审核通过即记账，审核后不可撤销——凭证有错只能走财务侧凭证作废，单据仍显示已审核"
+      title="费用报销只记 66 开头的期间费用科目（销售/管理/研发/财务费用，不含 6401 主营业务成本与 6403 税金及附加），不拆税额（不能抵进项税）；审核通过即记账。已审核/已付款的单可以红冲：另出反向凭证、原凭证与历史期间都不动，跨月纠错请「本月红冲 + 本月重报」"
     />
 
     <div class="toolbar">
@@ -32,35 +32,38 @@
     </div>
 
     <el-table :data="records" v-loading="loading" border>
-      <el-table-column prop="docNo" label="单号" min-width="150" />
-      <el-table-column prop="claimDate" label="报销日期" width="110" />
-      <el-table-column prop="claimantName" label="报销人" width="100" />
-      <el-table-column label="部门" width="110">
+      <el-table-column prop="docNo" label="单号" min-width="145" />
+      <el-table-column prop="claimDate" label="报销日期" width="105" />
+      <el-table-column prop="claimantName" label="报销人" width="90" />
+      <el-table-column label="部门" width="90">
         <template #default="{ row }">{{ row.deptName || '-' }}</template>
       </el-table-column>
       <el-table-column label="类别" width="100">
         <template #default="{ row }">{{ typeLabel(row.expenseType) }}</template>
       </el-table-column>
-      <el-table-column label="支付方式" width="110">
+      <el-table-column label="支付方式" width="112">
         <template #default="{ row }">
           <el-tag size="small" :type="row.payMethod === 'UNPAID' ? 'warning' : 'success'">{{ payLabel(row.payMethod) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="金额" width="120" align="right">
+      <el-table-column label="金额" width="105" align="right">
         <template #default="{ row }">{{ money(row.totalAmount) }}</template>
       </el-table-column>
-      <el-table-column label="状态" width="100">
+      <el-table-column label="状态" width="88">
         <template #default="{ row }">
           <el-tag size="small" :type="STATUS_TAGS[row.status]?.type || 'info'">{{ statusLabel(row.status) }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="凭证号" min-width="160">
+      <el-table-column label="凭证号" min-width="175" show-overflow-tooltip>
         <template #default="{ row }">
           <span>{{ row.voucherNo || '-' }}</span>
           <span v-if="row.payVoucherNo" style="color: #909399"> / {{ row.payVoucherNo }}</span>
+          <span v-if="row.reverseVoucherNo" style="color: #f56c6c">
+            / 红冲 {{ row.reverseVoucherNo }}<template v-if="row.reversePayVoucherNo">、{{ row.reversePayVoucherNo }}</template>
+          </span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="300" fixed="right">
+      <el-table-column label="操作" width="320" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openDetail(row)">详情</el-button>
           <el-button
@@ -83,6 +86,10 @@
             v-if="row.status === 'APPROVED' && row.payMethod === 'UNPAID' && hasPerm('fin:expense:pay')"
             link type="success" @click="openPay(row)"
           >付款</el-button>
+          <el-button
+            v-if="(row.status === 'APPROVED' || row.status === 'PAID') && hasPerm('fin:expense:reverse')"
+            link type="danger" @click="openReverse(row)"
+          >红冲</el-button>
           <el-button
             v-if="(row.status === 'DRAFT' || row.status === 'REJECTED') && hasPerm('fin:expense')"
             link type="danger" :loading="isBusy('delete:' + row.id)" @click="handleDelete(row)"
@@ -226,11 +233,25 @@
           <el-table-column label="科目" min-width="200">
             <template #default="{ row }">{{ row.subjectCode }} {{ row.subjectName || '' }}</template>
           </el-table-column>
-          <el-table-column label="金额" width="120" align="right">
+          <el-table-column label="金额" width="105" align="right">
             <template #default="{ row }">{{ money(row.amount) }}</template>
           </el-table-column>
           <el-table-column prop="summary" label="摘要" min-width="180" show-overflow-tooltip />
         </el-table>
+
+        <template v-if="detail.claim.status === 'REVERSED'">
+          <div class="doc-section__title" style="margin-top: 14px; color: #f56c6c">红冲记录</div>
+          <el-descriptions :column="3" border size="small">
+            <el-descriptions-item label="红冲日期">{{ detail.claim.reversedDate || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="费用红冲凭证">{{ detail.claim.reverseVoucherNo || '-' }}</el-descriptions-item>
+            <el-descriptions-item label="付款红冲凭证">{{ detail.claim.reversePayVoucherNo || '无' }}</el-descriptions-item>
+            <el-descriptions-item label="红冲原因" :span="3">{{ detail.claim.reverseReason || '-' }}</el-descriptions-item>
+          </el-descriptions>
+          <el-alert
+            type="warning" :closable="false" show-icon style="margin-top: 8px"
+            title="红冲不是作废：原记账凭证仍有效、历史期间数字不变，红冲凭证记在红冲当天"
+          />
+        </template>
 
         <ApprovalTrace biz-type="EXPENSE_CLAIM" :biz-id="detail.claim.id!" />
       </template>
@@ -263,6 +284,28 @@
         <el-button type="primary" :loading="payingBusy" @click="confirmPay">确认付款</el-button>
       </div>
     </el-dialog>
+
+    <!-- 红冲 -->
+    <el-dialog v-model="reverseVisible" title="红冲报销单" width="480px">
+      <el-alert
+        type="error" :closable="false" show-icon style="margin-bottom: 12px"
+        title="红冲会另出反向凭证（原凭证仍有效、历史期间数字不变），单据到「已红冲」终态，不能撤回。跨月纠错请本月红冲后本月重新报销"
+      />
+      <el-form label-width="88px">
+        <el-form-item label="单号">{{ reversing?.docNo }}</el-form-item>
+        <el-form-item label="金额">{{ money(reversing?.totalAmount) }}</el-form-item>
+        <el-form-item label="红冲原因" required>
+          <el-input
+            v-model="reverseReason" type="textarea" :rows="3" maxlength="200" show-word-limit
+            placeholder="必填：谁批准、凭什么（会记进单据与两张红冲凭证的备注）"
+          />
+        </el-form-item>
+      </el-form>
+      <div style="text-align: right">
+        <el-button @click="reverseVisible = false">取消</el-button>
+        <el-button type="danger" :loading="reversingBusy" @click="confirmReverse">确认红冲</el-button>
+      </div>
+    </el-dialog>
   </el-card>
 </template>
 
@@ -273,6 +316,7 @@ import { useUserStore } from '@/store/user'
 import {
   listExpenseClaims, getExpenseClaimOptions, getExpenseClaim, createExpenseClaim, updateExpenseClaim,
   deleteExpenseClaim, submitExpenseClaim, approveExpenseClaim, rejectExpenseClaim, payExpenseClaim,
+  reverseExpenseClaim,
   type ExpenseClaim, type ExpenseClaimDetail, type ExpenseClaimOptions, type ExpenseClaimSaveRequest
 } from '@/api/finance'
 import { isBusy, rowLocked } from '@/utils/actionLock'
@@ -284,14 +328,16 @@ const STATUS_OPTIONS = [
   { value: 'SUBMITTED', label: '待审批' },
   { value: 'APPROVED', label: '已审核待付款' },
   { value: 'PAID', label: '已付款' },
-  { value: 'REJECTED', label: '已驳回' }
+  { value: 'REJECTED', label: '已驳回' },
+  { value: 'REVERSED', label: '已红冲' }
 ]
 const STATUS_TAGS: Record<string, { type: 'success' | 'warning' | 'danger' | 'info' }> = {
   DRAFT: { type: 'info' },
   SUBMITTED: { type: 'warning' },
   APPROVED: { type: 'warning' },
   PAID: { type: 'success' },
-  REJECTED: { type: 'danger' }
+  REJECTED: { type: 'danger' },
+  REVERSED: { type: 'danger' }
 }
 
 const userStore = useUserStore()
@@ -482,8 +528,8 @@ const doSubmit = rowLocked<ExpenseClaim>('submit', async (row) => {
 const doApprove = rowLocked<ExpenseClaim>('approve', async (row) => {
   await ElMessageBox.confirm(
     row.payMethod === 'UNPAID'
-      ? `确认审核报销单「${row.docNo}」吗？会立刻记账：借费用科目 / 贷 2241 其他应付款，之后还需付款；审核后不可撤销`
-      : `确认审核报销单「${row.docNo}」吗？会立刻记账并视为已付款：借费用科目 / 贷 ${row.cashSubjectCode || '现金科目'}；审核后不可撤销`,
+      ? `确认审核报销单「${row.docNo}」吗？会立刻记账：借费用科目 / 贷 2241 其他应付款，之后还需付款；审核后如需撤销请用「红冲」`
+      : `确认审核报销单「${row.docNo}」吗？会立刻记账并视为已付款：借费用科目 / 贷 ${row.cashSubjectCode || '现金科目'}；审核后如需撤销请用「红冲」`,
     '审核报销单', { type: 'warning' })
   await approveExpenseClaim(row.id!)
   ElMessage.success('已审核并记账')
@@ -547,6 +593,35 @@ async function confirmPay() {
     await load(pageNum.value)
   } finally {
     payingBusy.value = false
+  }
+}
+
+// ---------------------------------------------------------------- 红冲（M78）
+
+const reverseVisible = ref(false)
+const reversing = ref<ExpenseClaim | null>(null)
+const reversingBusy = ref(false)
+const reverseReason = ref('')
+
+function openReverse(row: ExpenseClaim) {
+  reversing.value = row
+  reverseReason.value = ''
+  reverseVisible.value = true
+}
+
+async function confirmReverse() {
+  if (!reversing.value) return
+  const reason = reverseReason.value.trim()
+  // 前端必填：后端也校验（10001），这里先拦是为了少一次往返、也避免误点
+  if (!reason) { ElMessage.warning('红冲原因必填：谁批准、凭什么'); return }
+  reversingBusy.value = true
+  try {
+    await reverseExpenseClaim(reversing.value.id!, reason)
+    ElMessage.success('已红冲，反向凭证已生成')
+    reverseVisible.value = false
+    await load(pageNum.value)
+  } finally {
+    reversingBusy.value = false
   }
 }
 
