@@ -1,0 +1,97 @@
+/*
+ * 打印样式（M83 建立）
+ *
+ * 用途：往来对账单等「要发给客户」的页面点「打印」时，只输出正文，
+ * 隐藏侧栏、顶栏、工具栏与分页。
+ *
+ * 为什么必须写在全局样式里（坑：设计文档 §9 已记）：侧栏与顶栏在
+ * views/layout/Index.vue 里，页面组件的 scoped 样式够不到它们——
+ * 写成页面内的 `.side-menu { display:none }` 打印预览里依然有侧栏。
+ *
+ * 引入顺序：element-plus/dist/index.css → tokens.css → theme.css → print.css
+ * （print.css 必须最后，才能覆盖上面三份的布局声明）。
+ */
+
+@media print {
+  /* 1. 外围框架：侧栏、顶栏、页头、工具栏、分页一律不打印 */
+  .aside,
+  .header,
+  .page-header,
+  .toolbar,
+  .no-print,
+  .el-pagination,
+  .el-drawer,
+  .el-message,
+  .el-alert__close-btn {
+    display: none !important;
+  }
+
+  /* 2. 正文：去卡片阴影与圆角，A4 纵向 */
+  html,
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  .layout,
+  .el-container,
+  .el-main {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+
+  .el-card {
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+  }
+
+  .el-card__body {
+    padding: 0 !important;
+  }
+
+  @page {
+    size: A4 portrait;
+    margin: 12mm 10mm;
+  }
+
+  /* 3. 表格：表头逐页重复、边框保留、行不被拆开 */
+  .print-table {
+    width: 100% !important;
+    border: 1px solid #999 !important;
+    font-size: 11px !important;
+  }
+
+  .print-table thead {
+    display: table-header-group;
+  }
+
+  .print-table tr {
+    page-break-inside: avoid;
+  }
+
+  .print-table th,
+  .print-table td {
+    border: 1px solid #999 !important;
+    padding: 3px 5px !important;
+    background: #fff !important;
+  }
+
+  .print-table th {
+    font-weight: 600 !important;
+  }
+
+  /* 4. 只打印某些元素时用 .print-only 反向显隐 */
+  .print-only {
+    display: block !important;
+  }
+
+  .screen-only {
+    display: none !important;
+  }
+}

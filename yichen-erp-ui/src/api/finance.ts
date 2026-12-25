@@ -1728,3 +1728,94 @@ export function getBankReconOpenItems(params: { accountCode: string; period?: st
   return request.get('/v1/finance/bank-recon/board/open-items',
     { params }) as unknown as Promise<BankReconOpenItems>
 }
+
+// ------------------------------------------------------------------ M83 往来对账单
+
+export interface ArapStatementPartner {
+  id?: number
+  code?: string
+  name?: string
+  contact?: string
+  phone?: string
+  email?: string
+  address?: string
+  creditDays?: number
+}
+
+export interface ArapStatementLine {
+  seq?: number
+  date?: string
+  /** BIZ 单据发生 / ADJUST 金额冲减 / SETTLE 核销 / REVERSE 核销作废 */
+  kind?: string
+  bizType?: string
+  bizTypeName?: string
+  docNo?: string
+  bizNo?: string
+  dueDate?: string
+  debit?: number
+  credit?: number
+  balance?: number
+  remark?: string
+  method?: string
+}
+
+export interface ArapStatementOpenItem {
+  docNo?: string
+  bizType?: string
+  bizTypeName?: string
+  bizNo?: string
+  bizDate?: string
+  dueDate?: string
+  amount?: number
+  settled?: number
+  outstanding?: number
+  overdueDays?: number
+  bucket?: string
+}
+
+export interface ArapStatement {
+  type?: string
+  partner?: ArapStatementPartner | null
+  from?: string
+  to?: string
+  generatedAt?: string
+  beginBalance?: number
+  /** 增加落在哪一侧：DEBIT（应收）/ CREDIT（应付） */
+  increaseSide?: string
+  periodIncrease?: number
+  periodIncreaseBiz?: number
+  periodIncreaseReverse?: number
+  periodDecrease?: number
+  periodDecreaseAdjust?: number
+  periodDecreaseSettle?: number
+  endBalance?: number
+  /** 期末 − 时点重放的期末，正常恒 0；不为 0 要显红提示 */
+  diff?: number
+  lines?: ArapStatementLine[]
+  openItems?: ArapStatementOpenItem[]
+  openTotal?: number
+  overdueAmount?: number
+  overdueCount?: number
+  oldestOverdueDays?: number
+  maxBucket?: string
+  truncated?: boolean
+  /** 存在「remark 写了冲减但没有 adjust 流水」的历史单据（净额口径提示） */
+  approximateAdjust?: boolean
+}
+
+/** 一份往来对账单：期初 → 本期四类事件 → 期末，附期末未结清单 */
+export function getArapStatement(params: {
+  type?: string
+  partnerId: number
+  from: string
+  to: string
+}) {
+  return request.get('/v1/finance/arap-statement',
+    { params }) as unknown as Promise<ArapStatement>
+}
+
+/** 往来单位远程搜索（≤50 条，关键字必填） */
+export function searchArapPartners(params: { type?: string; keyword: string }) {
+  return request.get('/v1/finance/arap-statement/partners',
+    { params }) as unknown as Promise<ArapStatementPartner[]>
+}

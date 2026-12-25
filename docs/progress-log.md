@@ -1918,3 +1918,25 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **浏览器回归** `e2e/m82-bank-recon-board.mjs` **42 OK / 0 FAIL**，4 张截图（侧栏入口、矩阵、未达抽屉、切近 3 个月）。首跑 18 OK / 1 FAIL + 脚本异常两处，全是脚本写法而非页面缺陷：`fixed` 列导致 `.cell` 命中 DOM 副本（strict mode violation，加 `.first()`）、`el-drawer` 关闭后 DOM 保留（`count()===0` 恒假，改判 `isVisible()`）。两条连同「BigDecimal 断言用 `compareTo`」「银行侧流水日期受期间约束」一起写进 `AGENTS.md` 坑 148/149/150。
 
 **明确不做**：任何写动作（勾对与调账仍在 M81 页）、自动调账凭证、Excel/CSV/PDF 导出、银企直连与流水导入、一对多匹配、多币种、`PeriodCloseChecklist` 新检查项、改现金流/总账/资负表取数、1001 库存现金对账。设计见 `docs/bank-recon-board-design.md`（§10.1 记 3 处实现偏差）。
+
+## M83 往来对账单：期初 / 本期发生 / 冲减 / 核销 / 期末三段式（2026-12-25，V79）
+
+**问题**：客户催款与对账的标准动作是「把某段时期内这个往来单位的账，从头到尾列清楚给人看」。此前只有账龄表（只管期末未结分档）和收付款核销（只记核销），**「期初是多少、这段时期发生了什么、期末怎么来的」讲不出来**，只能人工从应收应付台账一条条倒推。
+
+**只建一张极小表（D1）**：三类往来事件里，「发生」能从 `biz_date` + `amount` 重建、「核销」能从 `fin_settlement` 时点重放重建，只有「退货冲减」不可重建——`reduceReceivable/reducePayable` 是 `amount = total − amount` **原地改小**，只在 `remark` 里留一句自然语言。因此新建 `fin_arap_adjust` 只记冲减流水，**不建全量往来台账**（全量台账会与既有表双写、必然漂移）。`fin_receivable.amount` 语义不变，既有读取方（账龄、信用敞口、资负表、开票额度）**一行都不用改**。
+
+**四类明细事件**：`BIZ`（本期新开单，金额取 `originalAmount` = 当前额 + 该单全部冲减）、`ADJUST`（本期冲减）、`SETTLE`（本期核销）、`REVERSE`（本期作废的、上期已入账的核销）。同日顺序固定 `BIZ → ADJUST → SETTLE → REVERSE`。**中性汇总口径**（应付侧的「冲减」与「核销」都在借方，故不用 `periodDebit/Credit`）：`increaseSide`（应收 DEBIT / 应付 CREDIT，只决定列头文字）+ `periodIncrease(Biz/Reverse)` + `periodDecrease(Adjust/Settle)`。
+
+**三条护栏**：① `diff = endBalance − balanceAt(to)` 恒为 0，不为 0 说明有一类调整未留痕或在期外发生，页面红条点名；② `endBalance == openTotal`（余额就是未结之和）；③ `openTotal` 与账龄表 `Σ outstanding` 逐分相等。**时点值**：期初取 `from − 1`、期末取 `to` 的时点余额，**不拿今天的值冒充历史**（M50 教训）。
+
+**历史冲减不回填（D2）**：V79 之前的冲减无任何结构化痕迹，回填只能解析 `remark` 文本，猜错比不猜更坏。改为 `approximateAdjust`（两条件：`remark` 含「冲减」+ 该单无 adjust 行）如实黄条提示「本期发生额是净额口径」。
+
+**测试 `ArapStatementTest` 19 例（T1~T19）全绿** + 受影响 6 类 85 例全绿（`ArapAgingTest` 13 / `SalesReturnTest` 17 / `PurchaseReturnTest` 16 / `SettlementReversalTest` 10 / `CreditLimitTest` 15 / `OpeningArapTest` 14）。首跑 2 例失败都是测试写错：期初期望把「已付 300」漏算、以及用同一客户验证「有留痕不提示」而那张单本身无留痕（改为新造干净客户）。
+
+**前端** `views/finance/ArapStatement.vue`：类型切换 + 往来单位远程搜索 + 期间 + 打印；4 张汇总卡、明细表（6 列 + 类型 tag + 滚动余额）+ 小计行、未结清单 + 三类小计、签章位。打印样式走**全局** `styles/print.css`（侧栏 `.aside` 与顶栏在 layout 里，页面 scoped 样式够不到）。
+
+**真机验收**（Flyway v78 → v79）：客户 `CUST-001 华东贸易有限公司` 2026-12-01~12-25 账单——期初 0 / 本期增加 650（4 张出库单）/ 本期减少 500（冲减 0、核销 500）/ 期末 150 / `diff=0` / 未结 150（2 张单）、逾期 100（1 笔、最老 70 天）、`approximateAdjust=true`（`YS20261221-002` 正是 V79 前被冲减的单）。**时点证据**：查 12-01~12-24 得期末 650、减少 0、明细 4 行（12-25 的两笔收款还没发生）。**交叉核对**：`/reports/aging/detail?asOf=2026-12-25` 未结合计 150、2 行，与 `openTotal` 相等。应付侧「端到端供应商」12 月 22 行、未结 7 张、`diff=0`、`increaseSide=CREDIT`、列头镜像。
+
+**浏览器回归** `e2e/m83-arap-statement.mjs` **48 OK / 0 FAIL**，4 张截图。首跑 46 OK / 1 FAIL：客户地址在库里为空（页面显示 `-`），断言按真实数据改为只校验联系人与电话。另修两处视觉问题：日期/到期日列 100px 装 10 个字符折行、未结清单右侧空一大块（改 `min-width` 吸收）、类型列 96px 让「单据发生」tag 出省略号（改 112px）。**脚本侧发现**：`emulateMedia({media:'print'})` 下 `fullPage` 截图全白（与打印样式无关），且打印检查放在脚本末尾时页面停在查询失败态——两处已写进 AGENTS.md 坑 154。
+
+**明确不做**：邮件发送、服务端 PDF/Excel 导出、多币种、按合同/项目/销售员分组、催款函分级与话术模板、电子签章、批量出账单、改账龄表/明细账/资负表取数、生成任何凭证。设计见 `docs/arap-statement-design.md`（§10.1 记 3 处实现偏差）。

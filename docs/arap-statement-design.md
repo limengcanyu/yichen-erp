@@ -47,7 +47,9 @@ V79 之前发生的冲减没有任何记录，无法重建。真机实证：`fin
 
 因此定：历史单据的「本期发生额」显示为**当前金额（净额）**，即那次退货「没在本期明细里单列一行」。这与 M50 账龄表 §10 承认的近似同源，但影响面更小（只影响「发生额与冲减额的分解」，不影响任何余额）。页面在该往来单位存在「无留痕冲减」时给一条提示，不假装精确。**不做历史回填迁移**：回填只能靠解析 `remark` 文本，猜错比不猜更坏。
 
-**`approximateAdjust` 的判定口径**（写死，避免以后随意改）：该往来单位存在满足以下全部条件的单据 → `true`：① `remark` 含「冲减」（`reduceReceivable/reducePayable` 的固定文案）；② `amount` 小于「按该单的 adjust 流水倒推出的原始额」；③ 该单没有对应的 `fin_arap_adjust` 行。它只是**提示**，不影响任何数字，也不能据它反推金额。
+**`approximateAdjust` 的判定口径**（写死，避免以后随意改）：该往来单位存在满足以下两个条件的单据 → `true`：① `remark` 含「冲减」（`reduceReceivable/reducePayable` 的固定文案）；② 该单没有任何 `fin_arap_adjust` 行。它只是**提示**，不影响任何数字，也不能据它反推金额。
+
+> 实现期修正：终稿原本还写了第三条「`amount` < 按 adjust 流水倒推的原始额」。这条与 ② 自相矛盾——没有 adjust 行时「倒推的原始额」就是 `amount` 本身，永远不小于。按两条件实现（`ArapStatementService.hasUnrecordedAdjust`）。
 
 ### D3 三段式恒等式必须自平，且逐单成立
 
@@ -88,14 +90,16 @@ V79 之前发生的冲减没有任何记录，无法重建。真机实证：`fin
 
 | `kind` | 来源 | 应收侧 | 应付侧 |
 |---|---|---|---|
-| `BIZ` | 本期新增的应收/应付单 | 借方 `amountAt(biz_date)` | 贷方 |
+| `BIZ` | 本期新增的应收/应付单 | 借方 `originalAmount(id)`（原始开单额，见 D5 注） | 贷方 |
 | `ADJUST` | 本期 `fin_arap_adjust`（退货冲减） | 贷方 `amount` | 借方 |
 | `SETTLE` | 本期 `fin_settlement`（收款/付款核销） | 贷方 `amount` | 借方 |
 | `REVERSE` | 本期作废的、上期已入账的核销（D3） | 借方 `amount` | 贷方 |
 
 **期初未结的单据不在明细里重列**，只体现在「期初余额」一行——否则客户会以为那是本期的账。它们的逐笔构成放在「期末未结清单」里（D7）。
 
-同日事件的呈现顺序固定为 `BIZ → ADJUST → SETTLE → REVERSE`（同日退货落净额：`amountAt(biz_date)` 取**严格大于** biz_date 的冲减，同日冲减不重复计入，见 §6 注）。
+同日事件的呈现顺序固定为 `BIZ → ADJUST → SETTLE → REVERSE`。
+
+**BIZ 行金额取「原始开单金额」，不取「开单当天的时点余额」**（实现期修正，原稿写的是后者）：如果开单当天就退货，当天的净额已经扣掉那笔冲减，拿它当发生额会让「冲减那一行被净额吃掉」——6 月开单 200、当天退货 100，6 月账单会显示「发生 100」而看不到那笔冲减；取原始额后显示成「发生 200 + 冲减 100」。跨期退货则显示成「6 月发生 200、9 月冲减 100」。两种都自洽，且与「期初/期末是时点值」不冲突（时点值仍按 `amountAt` 算）。
 
 ### D6 期初/期末取「上一日 / 期末日」的时点值，不用今天的值
 
@@ -186,7 +190,9 @@ ALTER TABLE fin_arap_adjust ADD CONSTRAINT ck_fin_arap_adjust_amount CHECK (amou
 type, partner{id,code,name,contact,phone,email,address,creditDays},
 from, to, generatedAt,
 beginBalance,
-periodDebit, periodCreditAdjust, periodCreditSettle, periodCreditTotal,
+increaseSide,          // DEBIT（应收）/ CREDIT（应付）——页面列头文字由它决定
+periodIncrease, periodIncreaseBiz, periodIncreaseReverse,
+periodDecrease, periodDecreaseAdjust, periodDecreaseSettle,
 endBalance, diff,
 lines[]      // 明细，按日期升序
 openItems[]  // 期末未结清单
@@ -194,9 +200,13 @@ openTotal, overdueAmount, overdueCount, oldestOverdueDays, maxBucket,
 truncated, approximateAdjust   // 是否存在「无留痕冲减」（D2）
 ```
 
-字段口径：`periodDebit` / `periodCreditTotal` 是**本期两个方向各自的合计**（页面汇总条直接用）；
-`periodCreditAdjust` / `periodCreditSettle` 是贷方的两个子项，只用于页面分解展示，三者满足
-`periodCreditTotal = periodCreditAdjust + periodCreditSettle`（应收侧；应付侧对称）。
+字段口径（**实现期修正为中性口径**）：初稿用的是 `periodDebit / periodCreditTotal / periodCreditAdjust / periodCreditSettle`，在应付侧自相矛盾——应付的「冲减」和「核销」都在**借方**，两个「贷方子项」无处安放。改成不偏向任何一侧的成对口径：
+
+- `increaseSide`：应收是 `DEBIT`、应付是 `CREDIT`，只用于决定页面列头文字（「借方 增加 / 贷方 减少」或镜像）。
+- `periodIncrease = periodIncreaseBiz + periodIncreaseReverse`（本期让欠款**变大**的两类：新开单、核销作废）
+- `periodDecrease = periodDecreaseAdjust + periodDecreaseSettle`（本期让欠款**变小**的两类：退货冲减、收款核销）
+- 明细行仍用真实的 `debit` / `credit` 两列（凭证口径，不跟着方向走），列头文字由 `increaseSide` 决定。
+
 `endBalance` 必须等于 `openTotal`（余额就是未结之和，T12 锁）。
 
 ### 5.2 `StatementLineView`
@@ -220,8 +230,8 @@ docNo, bizType, bizDate, dueDate, amount, settled, outstanding, overdueDays, buc
 lines = []
 // 1) 本期发生（同日冲减不重复计：严格大于）
 for 单 in {biz_date ∈ [from,to]}:
-    amountAtBizDate = amount + Σ{adjust_date > biz_date} adjust.amount
-    应收 → 借 += amountAtBizDate ; 应付 → 贷 += amountAtBizDate ; lines += BIZ
+    originalAmount = amount + Σ{该单全部 adjust.amount}   // 原始开单额，不看日期（见 D5 注）
+    应收 → 借 += originalAmount ; 应付 → 贷 += originalAmount ; lines += BIZ
 // 2) 本期冲减
 for adj in {adjust_date ∈ [from,to]}:
     应收 → 贷 += adj.amount ; 应付 → 借 += adj.amount ; lines += ADJUST
@@ -266,11 +276,11 @@ diff = endBalance − balanceAt(to)
 
 | # | 用例 | 断言要点 |
 |---|---|---|
-| T1 | 单张单本期发生、无核销 | begin=0、periodDebit=A、end=A、diff=0、lines=1 |
+| T1 | 单张单本期发生、无核销 | begin=0、periodIncrease=A、end=A、diff=0、lines=1 |
 | T2 | 期初来自上期 | `from` 月初、上一月有未结单 → begin=A 且明细里**不出现**该单 |
 | T3 | 本期核销 | 贷方=S、end=A−S、`SETTLE` 行含 method |
 | T4 | 全额核销后余额 0，单据仍出现在「本期明细」里 | end=0、lines 含 BIZ+SETTLE 两行 |
-| T5 | **跨期冲减**（6 月单、9 月退货，查 6 月） | 6 月账单 begin+debit 用**原额**（`amountAt` 倒推），end 也是原额；`diff=0`（D1 + D3 的核心场景） |
+| T5 | **跨期冲减**（6 月单、9 月退货，查 6 月） | 6 月账单 BIZ 行 = 原额（`originalAmount`），begin / end 也是原额；查 9 月才出现 `ADJUST` 行；两次 `diff=0`（D1 + D3 的核心场景） |
 | T6 | 同期冲减 | 借方 A、贷方 X、end=A−X、两行 |
 | T7 | 无留痕冲减（直接改 amount 不写 adjust） | `diff=0` 但 `approximateAdjust=true`（D2 的诚实标注） |
 | T8 | **本期收、本期作废** | `SETTLE` 与 `REVERSE` 两行都不出（净 0），`end = begin`、`diff = 0` |
@@ -291,12 +301,74 @@ diff = endBalance − balanceAt(to)
 
 1. 工具栏：类型（应收/应付）+ 往来单位远程搜索下拉（`arap-statement/partners?keyword=`）+ 期间（`el-date-picker` 范围，默认本月）+ 「查询」+ 「打印」。
 2. 抬头区（打印时保留）：单位名称、编码、联系人、电话、地址、账期；期间、制单时间。
-3. 汇总条：期初余额 / 本期借方 / 本期贷方（冲减 + 核销分开显示）/ 期末余额；`diff ≠ 0` 时红色告警条并点名「有一类调整未留痕或在期外发生」；`approximateAdjust` 时黄色提示（D2）。
+3. 汇总条（4 张卡）：期初余额 / 本期增加 / 本期减少（子项「冲减 x / 核销 y」）/ 期末余额（子项「差异 x ｜ 逾期 y（n 笔）」）。卡名按 `increaseSide` 落成「增加/减少」而不是「借/贷」，两种业务共用一套模板。`diff ≠ 0` 时期末卡数字转红并出红色告警条点名「有一类调整未留痕或在期外发生」；`approximateAdjust` 时出黄色提示（D2）。
 4. 明细表：日期 / 类型（单据发生·金额冲减·核销·核销作废）/ 单据类型（用 `ensureBizTypes()` 字典，坑 61 单一来源）/ 单号 / 业务单号 / 到期日 / 借方 / 贷方 / 余额 / 摘要。
 5. 期末未结清单表：单号 / 业务日期 / 到期日 / 原金额 / 已核销 / 未结 / 逾期天数 / 分档。
-6. 打印样式：`@media print` 隐藏 `.side-menu` / `.toolbar` / 分页，`.el-table` 显示边框与 `thead` 重复。
-   **坑**：侧栏在 `views/layout/Index.vue` 里，页面 scoped 样式管不到它——打印规则要么写在全局样式（`styles/print.css` 并在 `main.ts` 引入），要么用 `:global(.side-menu){display:none}`。写成裸 `.side-menu` 会「预览里依然有侧栏」。
+6. 打印样式：`@media print` 隐藏 `.aside` / `.header` / `.page-header` / `.toolbar` / 分页，`.print-table` 显示边框、`thead` 逐页重复、行不拆开。
+   **坑**：侧栏在 `views/layout/Index.vue` 里，页面 scoped 样式管不到它——打印规则必须写在全局样式（`styles/print.css`，在 `main.ts` 里排在 `theme.css` 之后引入）。写进页面 scoped 样式会「预览里依然有侧栏」。另注意侧栏的真实类名是 `.aside` 不是 `.side-menu`（后者是侧栏内部的 `el-menu`）。
 
 ## 10. 交付记录（开发完成后补）
 
 （待补，含 §10.1 实现偏差）
+
+## 10. 交付记录
+
+**M83 已全部交付（2026-12-25）。**
+
+### 10.1 实现期偏差（设计稿 → 实现，三处，已回改上文）
+
+| # | 设计稿原写法 | 实现 | 为什么改 |
+|---|---|---|---|
+| 1 | `approximateAdjust` 三条件（含「`amount` < 按 adjust 倒推的原始额」） | 两条件（`remark` 含「冲减」+ 该单无 adjust 行） | 第三条与第二条自相矛盾：没有 adjust 行时「倒推的原始额」就是 `amount`，永远不小于。见 §D2 补注 |
+| 2 | `periodDebit / periodCreditTotal / periodCreditAdjust / periodCreditSettle` | `increaseSide` + `periodIncrease(Biz/Reverse)` + `periodDecrease(Adjust/Settle)` | 应付侧的「冲减」和「核销」都在借方，原字段的「贷方子项」在应付侧无处安放。见 §5.1 |
+| 3 | BIZ 行取 `amountAt(biz_date)`（开单当天时点余额） | `originalAmount(id)` = `amount` + 该单全部 adjust | 同日退货时当天余额已是净额，会把「冲减」那一行吃掉。见 §D5 注 |
+
+### 10.2 文件清单
+
+**新增（11 个源码 + 1 个迁移 + 1 个测试 + 2 个前端/样式）**
+
+- `yichen-erp-admin/src/main/resources/db/migration/V79__arap_statement.sql` — 建 `fin_arap_adjust` + 4 条注释 + CHECK + 3 索引 + 权限种子（动态取号，坑 48/56）
+- `yichen-erp-finance/.../entity/FinArapAdjust.java`、`mapper/FinArapAdjustMapper.java`
+- `yichen-erp-finance/.../dto/ArapAdjustSource.java`（record）、`ArapStatementView.java`、`StatementLineView.java`、`StatementOpenItemView.java`
+- `yichen-erp-finance/.../service/ArapStatementService.java`（约 540 行）、`controller/ArapStatementController.java`
+- `yichen-erp-common/.../spi/PartnerProfile.java`（record）
+- `yichen-erp-admin/src/test/java/com/yichen/ArapStatementTest.java`（19 例 T1–T19）
+- `yichen-erp-ui/src/views/finance/ArapStatement.vue`、`yichen-erp-ui/src/styles/print.css`
+- `e2e/m83-arap-statement.mjs`（48 项断言）
+
+**修改（10 个）**
+
+- `yichen-erp-common/.../spi/PartnerDirectory.java`（+`default PartnerProfile profile(type,id)`）
+- `yichen-erp-base/.../support/PartnerDirectoryImpl.java`（+ 覆盖 `profile`）
+- `yichen-erp-finance/.../service/ArapService.java`（+`FinArapAdjustMapper`、两个 reduce 方法各加 5 参重载、+`appendAdjust`）
+- `yichen-erp-sales/.../service/SalesReturnService.java`、`yichen-erp-purchase/.../service/PurchaseReturnService.java`（退货入口传 `ArapAdjustSource`）
+- `yichen-erp-ui/src/main.ts`（引入 `print.css`）、`src/api/finance.ts`、`src/router/index.ts`、`src/views/layout/Index.vue`（路由 + 侧栏菜单，坑 49 的三处齐全）
+- `AGENTS.md`、`docs/progress-log.md`、`e2e/README.md`
+
+### 10.3 验收证据
+
+**单测**：`ArapStatementTest` 19 例全绿；受影响的 6 个老测试类（`ArapAgingTest` 13 / `SalesReturnTest` 17 / `PurchaseReturnTest` 16 / `SettlementReversalTest` 10 / `CreditLimitTest` 15 / `OpeningArapTest` 14）共 85 例全绿。
+
+**真机（客户 `CUST-001 华东贸易有限公司`，12-01 ~ 12-25）**
+
+| 项 | 值 |
+|---|---|
+| 期初 / 本期增加 / 本期减少 / 期末 | 0 / 650（发生 650）/ 500（冲减 0、核销 500）/ 150 |
+| 恒等式 `diff` | 0 |
+| 未结 `openTotal` | 150（2 张单）、逾期 100（1 笔，最老 70 天） |
+| `approximateAdjust` | true（`YS20261221-002` 是 V79 前被冲减的净额单，页面黄条如实提示） |
+| 明细 | 6 行 = 4 张出库单 + 2 笔收款核销 |
+
+**时点验证**：查 12-01 ~ 12-24 得期末 650、减少 0、明细 4 行（12-25 的两笔收款还没发生）——证明期初/期末是时点值，不是今天的值。
+
+**交叉核对**：`/reports/aging/detail?asOf=2026-12-25` 未结合计 150、2 行，与 `openTotal` 相等（D15 护栏真机成立）。
+
+**应付侧**：供应商「端到端供应商」12 月账单明细 22 行、未结 7 张、`diff=0`、`increaseSide=CREDIT`、列头镜像为「借方 减少 / 贷方 增加」。
+
+**浏览器回归**：`e2e/m83-arap-statement.mjs` 48 OK / 0 FAIL，页面无 pageerror / console.error / 接口非 0 码；覆盖侧栏入口、空态、抬头、4 张汇总卡、净额提示、明细 6 行、小计一致、未结清单、时点切换、类型切换、期间校验、账龄交叉、打印样式（`@media print` 下侧栏与工具栏隐藏、正文容器仍有高度）。
+
+### 10.4 已知缺口（本次明确不修）
+
+1. **V79 之前的历史冲减不回填**：靠 `approximateAdjust` 如实提示（D2）。
+2. **`reduceReceivable/reducePayable` 的并发窗口**（坑 52）：先查 `amount` 再 `updateById`，并发下可能多冲一次。M83 只保证「每次实际发生的冲减都被记下来」，不改并发语义。
+3. **不生成任何凭证**：对账单是读模型（D10）。
