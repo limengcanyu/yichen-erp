@@ -1429,3 +1429,198 @@ export function payBill(id: number, data: BillPayableActionRequest) {
 export function dishonorPayableBill(id: number, data: BillPayableActionRequest) {
   return request.post(`/v1/finance/bill-payables/${id}/dishonor`, data) as unknown as Promise<BillPayable>
 }
+
+// ---------------------------------------------------------------- M81 银行存款对账
+
+export interface BankStatement {
+  id?: number
+  docNo?: string
+  accountCode?: string
+  accountName?: string
+  period?: string
+  beginBalance?: number
+  endBalance?: number
+  lineCount?: number
+  inTotal?: number
+  outTotal?: number
+  status?: string
+  confirmBy?: number
+  confirmTime?: string
+  reopenReason?: string
+  reopenTime?: string
+  reopenBy?: number
+  balanceMismatch?: boolean
+  remark?: string
+}
+
+export interface BankStatementLine {
+  id?: number
+  statementId?: number
+  seq?: number
+  tradeDate?: string
+  summary?: string
+  counterparty?: string
+  refNo?: string
+  inAmount?: number
+  outAmount?: number
+  balance?: number
+  matchStatus?: string
+  matchedVoucherId?: number
+  matchedVoucherNo?: string
+  matchedLineId?: number
+  matchedType?: string
+  matchedAt?: string
+  ignoreReason?: string
+}
+
+/** 候选/未达分录（企业侧）：一行凭证现金分录 */
+export interface BankVoucherLine {
+  voucherId?: number
+  voucherNo?: string
+  voucherDate?: string
+  bizType?: string
+  bizNo?: string
+  lineId?: number
+  lineNo?: number
+  summary?: string
+  subjectCode?: string
+  debitAmount?: number
+  creditAmount?: number
+}
+
+export interface BankStatementDetail {
+  statement: BankStatement
+  lines: BankStatementLine[]
+}
+
+export interface BankStatementLineRequest {
+  tradeDate?: string
+  summary?: string
+  counterparty?: string
+  refNo?: string
+  inAmount?: number
+  outAmount?: number
+  balance?: number
+}
+
+export interface BankStatementSaveRequest {
+  accountCode?: string
+  period?: string
+  beginBalance?: number
+  endBalance?: number
+  remark?: string
+  lines?: BankStatementLineRequest[]
+}
+
+/** 余额调节表：四类未达 + 调整后余额 + 差异 */
+export interface BankReconciliationView {
+  accountCode?: string
+  accountName?: string
+  statementNo?: string
+  period?: string
+  periodFrom?: string
+  periodTo?: string
+  bankEnd?: number
+  bookBalance?: number
+  openingDiff?: number
+  bookReceiptNotBank?: number
+  bookPaymentNotBank?: number
+  bankReceiptNotBook?: number
+  bankPaymentNotBook?: number
+  adjustedBank?: number
+  diff?: number
+  balanced?: boolean
+  balanceMismatch?: boolean
+  bookUnmatched?: BankVoucherLine[]
+  bankUnmatched?: BankStatementLine[]
+}
+
+export interface BankStatementQuery {
+  pageNum?: number
+  pageSize?: number
+  accountCode?: string
+  period?: string
+  status?: string
+  keyword?: string
+}
+
+export function listBankStatements(params: BankStatementQuery) {
+  return request.get('/v1/finance/bank-recon/statements', { params }) as unknown as Promise<any>
+}
+
+export function getBankStatement(id: number) {
+  return request.get(`/v1/finance/bank-recon/statements/${id}`) as unknown as Promise<BankStatementDetail>
+}
+
+/** 对账账户下拉：1002 前缀、资产类、启用的银行存款科目 */
+export function listBankAccounts() {
+  return request.get('/v1/finance/bank-recon/accounts') as unknown as Promise<any[]>
+}
+
+export function getBankReconciliation(params: { accountCode?: string; asOf?: string; statementId?: number }) {
+  return request.get('/v1/finance/bank-recon/reconciliation', { params }) as unknown as Promise<BankReconciliationView>
+}
+
+export function createBankStatement(data: BankStatementSaveRequest) {
+  return request.post('/v1/finance/bank-recon/statements', data) as unknown as Promise<BankStatementDetail>
+}
+
+export function updateBankStatement(id: number, data: BankStatementSaveRequest) {
+  return request.put(`/v1/finance/bank-recon/statements/${id}`, data) as unknown as Promise<BankStatement>
+}
+
+export function deleteBankStatement(id: number) {
+  return request.delete(`/v1/finance/bank-recon/statements/${id}`) as unknown as Promise<void>
+}
+
+export function addBankLine(id: number, data: BankStatementLineRequest) {
+  return request.post(`/v1/finance/bank-recon/statements/${id}/lines`, data) as unknown as Promise<BankStatementDetail>
+}
+
+export function updateBankLine(id: number, lineId: number, data: BankStatementLineRequest) {
+  return request.put(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}`, data) as unknown as Promise<BankStatementDetail>
+}
+
+export function deleteBankLine(id: number, lineId: number) {
+  return request.delete(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}`) as unknown as Promise<BankStatementDetail>
+}
+
+/** 自动匹配：逐行独立事务，返回 匹配/未匹配/冲突/同额多条 计数 */
+export function autoMatchBankLines(id: number, windowDays?: number) {
+  return request.post(`/v1/finance/bank-recon/statements/${id}/auto-match`, null,
+    { params: { windowDays } }) as unknown as Promise<any>
+}
+
+export function listBankCandidates(id: number, lineId: number, windowDays?: number) {
+  return request.get(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}/candidates`,
+    { params: { windowDays } }) as unknown as Promise<BankVoucherLine[]>
+}
+
+export function matchBankLine(id: number, lineId: number, voucherLineId: number) {
+  return request.post(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}/match`,
+    { voucherLineId }) as unknown as Promise<BankStatementLine>
+}
+
+export function unmatchBankLine(id: number, lineId: number) {
+  return request.post(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}/unmatch`,
+    null) as unknown as Promise<BankStatementLine>
+}
+
+export function ignoreBankLine(id: number, lineId: number, reason: string) {
+  return request.post(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}/ignore`,
+    { reason }) as unknown as Promise<BankStatementLine>
+}
+
+export function unignoreBankLine(id: number, lineId: number) {
+  return request.post(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}/unignore`,
+    null) as unknown as Promise<BankStatementLine>
+}
+
+export function confirmBankStatement(id: number) {
+  return request.post(`/v1/finance/bank-recon/statements/${id}/confirm`, null) as unknown as Promise<BankStatement>
+}
+
+export function reopenBankStatement(id: number, reason: string) {
+  return request.post(`/v1/finance/bank-recon/statements/${id}/reopen`, null,
+    { params: { reason } }) as unknown as Promise<BankStatement>
+}

@@ -411,7 +411,8 @@ const menus: MenuNode[] = [
       { path: '/finance/impairment', title: '存货跌价', permission: 'fin:impairment', keywords: 'chdj impairment 跌价 减值 可变现 nrv 存货' },
       { path: '/finance/expense', title: '费用报销', permission: 'fin:expense', keywords: 'fybx expense claim 报销 差旅 办公费 招待费 运费 付款' },
       { path: '/finance/bill-receivables', title: '应收票据', permission: 'fin:bill', keywords: 'yspj bill receivable 票据 承兑 托收 贴现 背书 拒付 退票' },
-      { path: '/finance/bill-payables', title: '应付票据', permission: 'fin:bill-payable', keywords: 'yfpj bill payable 票据 开票 承兑 付款 退票' }
+      { path: '/finance/bill-payables', title: '应付票据', permission: 'fin:bill-payable', keywords: 'yfpj bill payable 票据 开票 承兑 付款 退票' },
+      { path: '/finance/bank-recon', title: '银行对账', permission: 'fin:bank-recon', keywords: 'yhdzh bank reconciliation 对账单 流水 勾对 调节表 未达' }
     ]
   },
   { path: '/system/open-apps', title: '开放平台', icon: Connection, permission: 'openapi:app', keywords: 'kfpt open api', group: 'sys' },

@@ -1880,3 +1880,21 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **浏览器回归** `e2e/m80-bill-payable.mjs` **36 项全绿 / 0 页面错误**，8 张截图。首跑 35/36，唯一 FAIL 是现金流断言写错（`Math.abs(amount + 12.8)` 把「至少含这笔」写成等值，该行还有历史采购付款 −366.30）→ 改为「该行 ≤ −12.80 且间接法 diff=0」；同时把「资负表应付票据 = 108」改成与 2201 总账期末互校，脚本可重复执行（每次造数都会改余额）。
 
 **明确不做**：保证金 1012 / 手续费 6603 自动记账、带息票据、展期与换票、部分付款/部分退票、票据池/质押/影像/OCR、开票接审批流、MES 联动、银行票据池接口、`PeriodCloseCheck` 新检查项、任何反做、无来源开票、银行余额校验。设计见 `docs/bill-payable-design.md`（§10.1 记 5 处实现偏差）。
+
+## M81 银行存款对账：对账单 / 流水勾对 / 余额调节表（2026-12-25，V77）
+
+**问题**：财务侧此前只有「企业自己的账」。`1002 银行存款` 只在两个方向被用到——写（凭证的现金腿）、读（总账/现金流/资负表），**银行发来的对账单没有地方录**。三个后果：① 账面 1002 与银行 App 的差额说不清（真机 1002 下已 335 张 POSTED 凭证）；② 记账 ≠ 到账，收款/付款凭证没有银行侧交叉验证；③ 未达账项（企业已付银行未付、银行已扣企业未记）没有字段，月结只能手写 Excel。
+
+**表（V77）**：`fin_bank_statement`（`doc_no`=`BS`+yyyyMM+3 位、`account_code/name`、`period` `yyyy-MM`、`begin/end_balance`、派生冗余 `line_count/in_total/out_total`、`status` `DRAFT|CONFIRMED`、`confirm_by/time`、`reopen_reason/time/by` + 审计列；`uk_fin_bank_statement_period (tenant_id, account_code, period) WHERE deleted=FALSE`、`uk_fin_bank_statement_doc_no`）+ `fin_bank_statement_line`（`statement_id`、冗余 `account_code`、`seq`、`trade_date`、`summary/counterparty/ref_no`、`in/out_amount`、`balance`、`match_status` `UNMATCHED|MATCHED|IGNORED`、`matched_voucher_id/no`、`matched_line_id`、`matched_type` `AUTO|MANUAL`、`matched_at`、`ignore_reason` + 审计列；`ck_fin_bank_line_direction` 保证收入/支出有且仅有一个非零；`uk_fin_bank_line_seq`、**`uk_fin_bank_line_voucher (tenant_id, matched_line_id) WHERE matched_line_id IS NOT NULL AND deleted=FALSE`**）。权限 197–199（MENU `fin:bank-recon` parent `fin:manage` path `/finance/bank-recon`、`:create`、`:action`，逐条动态取号 + ADMIN 幂等授权）。**流水行多一列 `doc_no`（恒 NULL）**：行实体继承 `BaseEntity`，MyBatis-Plus 默认 SELECT 带 `doc_no`，缺列直接 500（坑 145）。
+
+**口径（D1–D16 见设计文档）**：对账主体是 `1002` 前缀科目，不建银行账户主数据；一期一账户一张、账户与期间建单后不可改；勾对对象是**凭证现金分录行**、**一对一**；`trade_date` 必须落在期间内；忽略必填原因、不进匹配与调节表；已确认可重开（原因必填 ≤500 并显式拦截超长）；**调节表 `diff = adjustedBank − bookBalance + openingDiff`（加号）**，`t0` = 该账户最早 CONFIRMED 期间首日、`t1` = 选中对账单期末日（锚点期末日，不取 today）；`A'`/`S'` 只统计 `[t0,t1]`；`balanceMismatch`（期末 ≠ 期初 + 收支）只提示不拦；**本模块不出任何凭证、不改任何既有取数、不接审批流**。
+
+**测试 `BankReconciliationTest` 23 例（T1~T23）**：建单派生冗余 / 同期重复 30002 / 期间规范化（`202612` → `2026-12`，`2026-13` 拒）/ 非 1002 科目拒 / `trade_date` 越界 / 收入支出互斥 / 自动匹配命中 / 金额差 0.02 不配 / 方向相反不配 / 窗口 0 与 1 天 / 同额多条取最近且 `ambiguous=1` / 一条分录被两条流水配 → 30002（库级唯一索引）/ 手工匹配 MANUAL 与候选只列同方向 / 非本账户分录 10001 / 已匹配再匹配 30002 / 取消匹配清五列且分录回候选池 / 忽略必填原因且忽略后企业侧未达仍在、调节表差 100 / 已确认后改行·删行·匹配·增行·删单全 30002 / 重开必填原因且留痕、空单不能确认 / 调节表全匹配 `diff=0` / **期初差 10 元 `openingDiff=+10` 且 `diff=0`（锁符号）** / **漏录流水 → `diff=50`、`balanced=false`，补录后 `bankReceiptNotBook=50` 且重新 `diff=0`** / DRAFT 凭证不进 `A'` 且单张 200 行上限。全绿。
+
+**前端** `views/finance/BankRecon.vue`（新建）：工具栏四筛（账户 / 期间月 / 状态 / 单号）+ 口径提示 + 9 列台账（期初·期末、收入·支出各合并两行单元格，`余额校验` 显示平/不平 tag）+ 新建弹窗 + 详情抽屉（草稿：录入流水 / 自动匹配（带窗口天数）/ 确认对账；已确认：重开）+ 流水行「更多」下拉（取消匹配 / 忽略 / 取消忽略 / 编辑 / 删除）+ 手工匹配候选弹窗（同方向、同额、窗口内、未被占用）+ 余额调节表抽屉（四类未达数字 + 调整后余额 + 差异结论 + 两张未达表）。`api/finance.ts` 加 16 个函数与 9 个类型，路由 +1、手写侧栏 +1（坑 49 三处）。`vue-tsc` 与 `vite build` 通过。
+
+**真机验收**（Flyway v76 → v77）：`BS202612-001`，1002 银行存款 2026-12，期初 2,000 / 期末 2,059（自平）、6 笔流水（5 收 100.50 + 支 41.50 与 12 月现金凭证勾对成功、`ambiguous=5`；1 笔「结息 0.50」银行已收企业未收）。链路：建单 → 自动匹配 5/6 → 忽略结息（企业不记账）→ 确认 → 调节表 `diff=0.50 / balanced=false`（**正确行为**：忽略让银行侧口径少了这 0.50，坑 147）→ 重开（原因）→ 取消忽略 → 再确认 → 调节表 `diff=0.00 / balanced=true`、企业账面 3,033.10 与 `1002` 总账 2026-12 期末一致、企业侧未达 25 条（12 月大量现金腿尚未勾对，属工作量）。已确认后自动匹配/改行均被 30002 拦住；重开空原因 10001、501 字 10001。
+
+**浏览器回归** `e2e/m81-bank-recon.mjs` **33 OK / 0 FAIL**，6 张截图。首跑 12 OK / 4 FAIL，两个 FAIL 是真问题：① `detail()` 没回填 `balanceMismatch`，对真正不平的单详情页也显示「平」（坑 58 同款，已改为在 `detail()` 统一回填）；② T1 造数本身不平（期初 500 + 100 − 40 ≠ 640），回填生效后立刻暴露。另两个是断言写法：已确认行「删除」是**禁用**不是隐藏；`test_approver` 带 ADMIN 角色不能当负向账号（改为断言 `/auth/me` 里三档权限码齐全）。
+
+**明确不做**：CSV/Excel/MT940/CAMT.053 导入与银企直连、一对多/多对一匹配、跨账户划转配对、多币种、自动生成手续费/利息凭证、差异自动调凭证、改 `PeriodCloseChecklist`、改现金流/总账/资负表取数、1001 库存现金对账（现金盘点）、删除已确认对账单。设计见 `docs/bank-reconciliation-design.md`（§10.1 记 5 处实现偏差）。
