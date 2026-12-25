@@ -45,8 +45,9 @@ class ChartOfAccountsTest extends PostgresIntegrationTest {
      *
      * <p>{@code fin_account} 在 {@code PostgresIntegrationTest.KEEP_TABLES} 里（容器只建一次、
      * 种子由 Flyway 灌），所以跨测试类不清表。{@code ProfitStatementTest} 为了验证「未映射损益科目」
-     * 会造一个 {@code 6999 测试未映射费用} 并留在库里——不排除的话本类的「48 个」几何断言
-     * 一跑批量就变成 49（坑 28 同源：KEEP 表上的固定数量断言必须能认出测试造的行）。
+     * 会造一个 {@code 6999 测试未映射费用} 并留在库里——不排除的话本类的几何断言一跑批量就多 1
+     * （坑 28 同源：KEEP 表上的固定数量断言必须能认出测试造的行）。{@code LedgerTest} 造的
+     * {@code 100201} 子科目在自己 {@code @AfterEach} 里物理删除，不进这里。
      */
     private static final Set<String> TEST_ONLY_CODES = Set.of("6999");
 
@@ -62,7 +63,7 @@ class ChartOfAccountsTest extends PostgresIntegrationTest {
     // ------------------------------------------------------------ 1 种子完整性
 
     @Test
-    @DisplayName("V65 后科目表 49 个：资产 18 / 负债 9 / 权益 5 / 收入 5 / 支出 12")
+    @DisplayName("V72 后科目表 51 个：资产 19 / 负债 9 / 权益 5 / 收入 5 / 支出 13")
     void seedAccountsComplete() {
         List<FinAccount> all = accountMapper.selectList(null).stream()
                 .filter(a -> !TEST_ONLY_CODES.contains(a.getCode()))
@@ -71,9 +72,9 @@ class ChartOfAccountsTest extends PostgresIntegrationTest {
         Map<String, Long> byCategory = all.stream()
                 .collect(Collectors.groupingBy(FinAccount::getCategory, Collectors.counting()));
 
-        assertEquals(49, all.size(), "总数变了要同步设计文档 §4 与 AGENTS.md 的科目清单；实际科目="
+        assertEquals(51, all.size(), "总数变了要同步设计文档 §4 与 AGENTS.md 的科目清单；实际科目="
                 + all.stream().map(FinAccount::getCode).sorted().collect(Collectors.joining(",")));
-        assertEquals(18L, byCategory.getOrDefault("ASSET", 0L), "V65 委外多了 1408 委外加工物资");
+        assertEquals(19L, byCategory.getOrDefault("ASSET", 0L), "V65 委外多了 1408；V72 存货跌价多了 1471（备抵）");
         assertEquals(9L, byCategory.getOrDefault("LIABILITY", 0L));
         assertEquals(5L, byCategory.getOrDefault("EQUITY", 0L));
         assertEquals(5L, byCategory.getOrDefault("INCOME", 0L));
@@ -84,7 +85,7 @@ class ChartOfAccountsTest extends PostgresIntegrationTest {
                 .filter(a -> a.getCode() != null && a.getCode().startsWith("5"))
                 .count();
         assertEquals(3L, costSubjects, "成本类：5001 生产成本 / 5002 生产成本差异 / 5101 制造费用");
-        assertEquals(12L, byCategory.getOrDefault("EXPENSE", 0L), "EXPENSE = 3 成本类 + 9 损益类");
+        assertEquals(13L, byCategory.getOrDefault("EXPENSE", 0L), "EXPENSE = 3 成本类 + 10 损益类（V72 多了 6702 资产减值损失）");
     }
 
     // ------------------------------------------------------------ 2 全覆盖（核心守卫）
