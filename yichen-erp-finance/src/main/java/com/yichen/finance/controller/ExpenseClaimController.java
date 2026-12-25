@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.yichen.common.Result;
 import com.yichen.finance.dto.ExpenseClaimOptionsView;
 import com.yichen.finance.dto.ExpenseClaimPayRequest;
+import com.yichen.finance.dto.ExpenseClaimReverseRequest;
 import com.yichen.finance.dto.ExpenseClaimSaveRequest;
 import com.yichen.finance.dto.ExpenseClaimView;
 import com.yichen.finance.entity.FinExpenseClaim;
@@ -104,5 +105,16 @@ public class ExpenseClaimController {
     public Result<ExpenseClaimView> pay(@PathVariable Long id,
                                         @RequestBody(required = false) ExpenseClaimPayRequest req) {
         return Result.ok(claimService.pay(id, req));
+    }
+
+    /**
+     * 红冲（M78）：另出反向凭证 + 单据置 REVERSED，不 void 原凭证。
+     * <p>已审核（挂账）/ 已付款才可红冲；付款红冲只对「UNPAID 且已付款」的单生成。</p>
+     */
+    @PostMapping("/{id}/reverse")
+    @PreAuthorize("hasAuthority('fin:expense:reverse')")
+    public Result<ExpenseClaimView> reverse(@PathVariable Long id,
+                                            @RequestBody(required = false) ExpenseClaimReverseRequest req) {
+        return Result.ok(claimService.reverse(id, req == null ? null : req.getReason()));
     }
 }

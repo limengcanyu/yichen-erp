@@ -16,9 +16,12 @@ import com.yichen.finance.entity.FinAccount;
 import com.yichen.finance.entity.FinExpenseClaim;
 import com.yichen.finance.entity.FinExpenseClaimItem;
 import com.yichen.finance.entity.FinVoucher;
+import com.yichen.finance.entity.FinVoucherLine;
 import com.yichen.finance.mapper.FinAccountMapper;
 import com.yichen.finance.mapper.FinExpenseClaimItemMapper;
 import com.yichen.finance.mapper.FinExpenseClaimMapper;
+import com.yichen.finance.mapper.FinVoucherLineMapper;
+import com.yichen.finance.mapper.FinVoucherMapper;
 import com.yichen.workflow.service.ApprovalEngine;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -60,6 +63,10 @@ public class ExpenseClaimService {
     public static final String BIZ_TYPE_CLAIM = "EXPENSE_CLAIM";
     /** UNPAID 单付款的凭证类型：单独一个 bizType，一单最多一张 */
     public static final String BIZ_TYPE_PAYMENT = "EXPENSE_PAYMENT";
+    /** 费用红冲凭证（M78）：一单最多一张，与 EXPENSE_CLAIM 同 bizId 不冲突 */
+    public static final String BIZ_TYPE_CLAIM_REVERSAL = "EXPENSE_CLAIM_REVERSAL";
+    /** 付款红冲凭证（M78）：只有「UNPAID 已付款」的单才有 */
+    public static final String BIZ_TYPE_PAYMENT_REVERSAL = "EXPENSE_PAYMENT_REVERSAL";
 
     /**
      * 可报销科目的编码前缀：只收 66xx（期间费用：销售/管理/研发/财务）。
@@ -105,6 +112,8 @@ public class ExpenseClaimService {
     private final FinExpenseClaimMapper claimMapper;
     private final FinExpenseClaimItemMapper itemMapper;
     private final FinAccountMapper accountMapper;
+    private final FinVoucherMapper voucherMapper;
+    private final FinVoucherLineMapper voucherLineMapper;
     private final FinanceService financeService;
     private final ApprovalEngine approvalEngine;
 
@@ -351,6 +360,129 @@ public class ExpenseClaimService {
         // 否则会静默把状态与凭证号覆盖掉（坑 52：本项目 updateById 更新 0 行不抛异常）
         requireUpdated(claimMapper.updateById(claim));
         return detail(id);
+    }
+
+    // ------------------------------------------------------------------ 红冲（M78）
+
+    /**
+     * 红冲一张已审核/已付款的报销单：另出反向凭证 + 单据置 REVERSED，同一事务。
+     *
+     * <p>三条硬约束见 {@code docs/expense-reversal-design.md} §5：
+     * ① <b>不 void 原凭证</b>，另出反向凭证——原凭证常落在已关账月份，void 要求原日期期间开放；
+     * ② <b>红冲日期取今天</b>，不重述历史期间（跨月纠错 = 本月红冲 + 本月重报）；
+     * ③ <b>张数由「原本有几张凭证」决定</b>：判据是 {@code pay_voucher_id} 是否为空，
+     * 不是 {@code status == PAID}——CASH/BANK 单审核即付现，按状态判断会给它凭空造一张付款红冲，
+     * 把 2241 打成借方余额。</p>
+     */
+    @Transactional
+    public ExpenseClaimView reverse(Long id, String reason) {
+        FinExpenseClaim claim = requireClaim(id);                                  // G1
+        if (!claim.isReversible()) {                                               // G2
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "单据状态为 " + claim.getStatus() + "，只有已审核或已付款的报销单可以红冲");
+        }
+        String text = reason == null ? null : reason.trim();
+        if (!StringUtils.hasText(text)) {                                          // G3
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "红冲原因必填：谁批准、凭什么");
+        }
+        if (text.length() > 200) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "红冲原因不能超过 200 个字符");
+        }
+
+        FinVoucher claimVoucher = requirePosted(claim.getVoucherId(), "原记账凭证");  // G4
+        boolean paidSeparately = claim.getPayVoucherId() != null;
+        FinVoucher payVoucher = paidSeparately
+                ? requirePosted(claim.getPayVoucherId(), "原付款凭证") : null;        // G5
+
+        // G6（今天所属期间必须开放）不在这里判：交给 financeService.post 抛 30004，避免两套口径
+        LocalDate today = LocalDate.now();
+        String claimant = claim.getClaimantName() == null ? "" : claim.getClaimantName();
+
+        // ① 先红冲付款（只有 UNPAID 已付款的单才有）：借 现金科目 / 贷 2241
+        if (paidSeparately) {
+            String paySummary = trimTo("报销付款红冲-" + claimant, 200);
+            FinVoucher payReversal = postReversal(BIZ_TYPE_PAYMENT_REVERSAL, claim, today, paySummary,
+                    reverseLinesOf(payVoucher, paySummary),
+                    "报销付款红冲 " + claim.getDocNo() + "，红冲原凭证 " + payVoucher.getDocNo()
+                            + "，原因：" + text);
+            claim.setReversePayVoucherId(payReversal.getId());
+            claim.setReversePayVoucherNo(payReversal.getDocNo());
+        }
+
+        // ② 再红冲费用：逐行反向，费用明细摘要原样带回（明细账按摘要追查才对得上）
+        String claimSummary = trimTo("报销红冲-" + claimant + "-"
+                + EXPENSE_TYPE_NAMES.getOrDefault(claim.getExpenseType(), claim.getExpenseType()), 200);
+        FinVoucher claimReversal = postReversal(BIZ_TYPE_CLAIM_REVERSAL, claim, today, claimSummary,
+                reverseLinesOf(claimVoucher, claimSummary),
+                "报销红冲 " + claim.getDocNo() + "，红冲原凭证 " + claimVoucher.getDocNo()
+                        + "，原因：" + text);
+        claim.setReverseVoucherId(claimReversal.getId());
+        claim.setReverseVoucherNo(claimReversal.getDocNo());
+
+        claim.setStatus(FinExpenseClaim.STATUS_REVERSED);
+        claim.setReversedDate(today);
+        claim.setReverseReason(text);
+        // 并发兜底：两个人同时点红冲时，后提交的一方 updateById 返回 0 行必须抛错（坑 52）
+        requireUpdated(claimMapper.updateById(claim));
+        return detail(id);
+    }
+
+    private FinVoucher postReversal(String bizType, FinExpenseClaim claim, LocalDate date, String summary,
+                                    List<VoucherPostRequest.Line> lines, String remark) {
+        VoucherPostRequest post = new VoucherPostRequest();
+        post.setBizType(bizType);
+        post.setBizId(claim.getId());
+        post.setBizNo(claim.getDocNo());
+        // 红冲日期取今天：与正向记账「取 claim_date」刻意相反（原期间可能已关账）
+        post.setVoucherDate(date);
+        post.setLines(lines);
+        post.setRemark(trimTo(remark, 500));
+        return financeService.post(post);
+    }
+
+    /**
+     * 按原凭证逐行反向：借贷互换 + 正数金额（{@code post} 拒收负金额，坑 35）。
+     * <p>行数与金额由原凭证决定，不在 Java 里按明细重算——「完全对称」由这段代码保证，
+     * 而不是由「明细没被改过」这个前提保证。</p>
+     */
+    private List<VoucherPostRequest.Line> reverseLinesOf(FinVoucher origin, String summary) {
+        List<FinVoucherLine> originLines = voucherLineMapper.selectList(
+                new LambdaQueryWrapper<FinVoucherLine>()
+                        .eq(FinVoucherLine::getVoucherId, origin.getId())
+                        .orderByAsc(FinVoucherLine::getLineNo));
+        if (originLines.isEmpty()) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "原凭证 " + origin.getDocNo() + " 没有分录，无法红冲");
+        }
+        List<VoucherPostRequest.Line> lines = new ArrayList<>(originLines.size());
+        // 先出「反向借方」（原贷方行），再出「反向贷方」（原借方行），与原凭证「先借后贷」的排版一致
+        List<VoucherPostRequest.Line> debits = new ArrayList<>(originLines.size());
+        List<VoucherPostRequest.Line> credits = new ArrayList<>(originLines.size());
+        for (FinVoucherLine originLine : originLines) {
+            BigDecimal debit = originLine.getDebitAmount() == null ? BigDecimal.ZERO : originLine.getDebitAmount();
+            BigDecimal credit = originLine.getCreditAmount() == null ? BigDecimal.ZERO : originLine.getCreditAmount();
+            // 原贷方行是合计行 → 换红冲摘要；原借方行是费用明细 → 摘要原样带回
+            boolean totalsLine = credit.signum() > 0;
+            String text = !totalsLine && StringUtils.hasText(originLine.getSummary())
+                    ? originLine.getSummary() : summary;
+            if (totalsLine) {
+                debits.add(line(text, originLine.getSubjectCode(), credit, null));
+            } else {
+                credits.add(line(text, originLine.getSubjectCode(), null, debit));
+            }
+        }
+        lines.addAll(debits);
+        lines.addAll(credits);
+        return lines;
+    }
+
+    /** 原凭证必须仍为 POSTED：已被财务侧手工作废的凭证在账上已经消失，再红冲就是双重否定（§5-⑤） */
+    private FinVoucher requirePosted(Long voucherId, String label) {
+        FinVoucher voucher = voucherId == null ? null : voucherMapper.selectById(voucherId);
+        if (voucher == null || !"POSTED".equals(voucher.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, label + "已作废或未记账，无法红冲");
+        }
+        return voucher;
     }
 
     // ------------------------------------------------------------------ 凭证

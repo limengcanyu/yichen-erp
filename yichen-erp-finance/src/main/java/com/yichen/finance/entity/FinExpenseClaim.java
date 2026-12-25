@@ -24,6 +24,8 @@ public class FinExpenseClaim extends BaseEntity {
     public static final String STATUS_APPROVED = "APPROVED";
     public static final String STATUS_PAID = "PAID";
     public static final String STATUS_REJECTED = "REJECTED";
+    /** 已红冲（M78 终态）：原凭证仍 POSTED，另出反向凭证；PAID 的钱已退回，paidDate 保留 */
+    public static final String STATUS_REVERSED = "REVERSED";
 
     public static final String PAY_UNPAID = "UNPAID";
     public static final String PAY_CASH = "CASH";
@@ -59,8 +61,26 @@ public class FinExpenseClaim extends BaseEntity {
     /** 付款日：CASH/BANK 直接等于 claimDate */
     private LocalDate paidDate;
 
+    // ---------------------------------------------------------------- 红冲留痕（M78）
+
+    /** 费用红冲凭证（借原贷方科目 / 贷各项费用明细科目） */
+    private Long reverseVoucherId;
+    private String reverseVoucherNo;
+    /** 付款红冲凭证：只有「UNPAID 已付款」的单才有；CASH/BANK 单审核即付现，本列为空（§5-④） */
+    private Long reversePayVoucherId;
+    private String reversePayVoucherNo;
+    /** 红冲日期 = 红冲当天，不取 claimDate（§5-②） */
+    private LocalDate reversedDate;
+    /** 红冲原因（必填 ≤200）：谁批准、凭什么 */
+    private String reverseReason;
+
     /** 待付款：UNPAID 审核通过后等付款的那一段 */
     public boolean isAwaitingPayment() {
         return STATUS_APPROVED.equals(getStatus()) && PAY_UNPAID.equals(payMethod);
+    }
+
+    /** 可红冲：已审核（挂账）/ 已付款；已红冲是终态，再红冲由状态守卫拦（§5-⑤ G2） */
+    public boolean isReversible() {
+        return STATUS_APPROVED.equals(getStatus()) || STATUS_PAID.equals(getStatus());
     }
 }
