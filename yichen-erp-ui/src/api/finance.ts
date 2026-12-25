@@ -1097,3 +1097,117 @@ export interface GeneralLedgerView {
 export function getGeneralLedger(params: LedgerQuery) {
   return request.get('/v1/finance/reports/general-ledger', { params }) as unknown as Promise<GeneralLedgerView>
 }
+
+/** 费用报销单（M77）：提交 → 审批 → 记账 → 付款 */
+export interface ExpenseClaim {
+  id?: number
+  docNo?: string
+  status?: string
+  claimDate?: string
+  claimantId?: number
+  claimantName?: string
+  deptName?: string
+  expenseType?: string
+  payMethod?: string
+  cashSubjectCode?: string
+  totalAmount?: number
+  voucherId?: number
+  voucherNo?: string
+  payVoucherId?: number
+  payVoucherNo?: string
+  paidDate?: string
+  remark?: string
+  createdTime?: string
+}
+
+export interface ExpenseClaimItem {
+  id?: number
+  lineNo?: number
+  subjectCode?: string
+  subjectName?: string
+  amount?: number
+  summary?: string
+}
+
+export interface ExpenseClaimDetail {
+  claim: ExpenseClaim
+  items: ExpenseClaimItem[]
+  payableAmount?: number
+}
+
+export interface ExpenseClaimItemRequest {
+  subjectCode: string
+  amount: number
+  summary?: string
+}
+
+export interface ExpenseClaimSaveRequest {
+  claimDate: string
+  claimantId?: number
+  claimantName: string
+  deptName?: string
+  expenseType: string
+  payMethod: string
+  cashSubjectCode?: string
+  remark?: string
+  items: ExpenseClaimItemRequest[]
+}
+
+export interface ExpenseClaimQuery {
+  pageNum?: number
+  pageSize?: number
+  status?: string
+  expenseType?: string
+  keyword?: string
+  from?: string
+  to?: string
+  onlySubmitted?: boolean
+}
+
+export function listExpenseClaims(params: ExpenseClaimQuery) {
+  return request.get('/v1/finance/expense-claims', { params }) as unknown as Promise<any>
+}
+
+/** 下拉字典：6 开头启用费用科目 + 类别（带默认科目）+ 支付方式 */
+export function getExpenseClaimOptions() {
+  return request.get('/v1/finance/expense-claims/options') as unknown as Promise<ExpenseClaimOptions>
+}
+
+export interface ExpenseClaimOptions {
+  subjects: { code: string; name: string; category?: string; status?: string }[]
+  expenseTypes: { value: string; label: string; defaultSubjectCode?: string }[]
+  payMethods: { value: string; label: string }[]
+}
+
+export function getExpenseClaim(id: number) {
+  return request.get(`/v1/finance/expense-claims/${id}`) as unknown as Promise<ExpenseClaimDetail>
+}
+
+export function createExpenseClaim(data: ExpenseClaimSaveRequest) {
+  return request.post('/v1/finance/expense-claims', data) as unknown as Promise<ExpenseClaim>
+}
+
+export function updateExpenseClaim(id: number, data: ExpenseClaimSaveRequest) {
+  return request.put(`/v1/finance/expense-claims/${id}`, data) as unknown as Promise<ExpenseClaimDetail>
+}
+
+export function deleteExpenseClaim(id: number) {
+  return request.delete(`/v1/finance/expense-claims/${id}`) as unknown as Promise<void>
+}
+
+export function submitExpenseClaim(id: number) {
+  return request.post(`/v1/finance/expense-claims/${id}/submit`) as unknown as Promise<void>
+}
+
+export function approveExpenseClaim(id: number) {
+  return request.post(`/v1/finance/expense-claims/${id}/approve`) as unknown as Promise<void>
+}
+
+export function rejectExpenseClaim(id: number, comment: string) {
+  return request.post(`/v1/finance/expense-claims/${id}/reject`, { comment }) as unknown as Promise<void>
+}
+
+/** 付款（仅挂账单）：借 2241 / 贷 1001|1002 */
+export function payExpenseClaim(id: number, data: { paidDate: string; cashSubjectCode: string; remark?: string }) {
+  return request.post(`/v1/finance/expense-claims/${id}/pay`, data) as unknown as Promise<ExpenseClaimDetail>
+}
