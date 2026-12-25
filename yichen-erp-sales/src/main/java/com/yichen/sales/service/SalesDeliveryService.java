@@ -358,9 +358,32 @@ public class SalesDeliveryService {
             arReq.setBizDate(delivery.getDeliveryDate());
             arReq.setDueDate(delivery.getDeliveryDate() == null ? null
                     : delivery.getDeliveryDate().plusDays(paymentTermDays(delivery.getOrderId(), delivery.getCustomerId())));
+            // 业务员快照：订单签单人 → 客户归属 → null（M84 D3）。
+            // 取不到不许抛异常：归属是记账的附加信息，不该把出库业务拦死（坑 65）
+            arReq.setSalesmanId(resolveSalesmanId(delivery.getOrderId(), delivery.getCustomerId()));
             arReq.setRemark("销售出库生成应收：" + delivery.getDocNo());
             arapService.ensureReceivable(arReq);
         }
+    }
+
+    /**
+     * 应收业务员快照（M84 D3）：订单签单人 → 客户归属 → {@code null}（未分派）。
+     *
+     * <p>订单优先于客户：客户归属是「这个客户现在归谁跟」，超过一单的签单人可能是另一个人的功劳，
+     * 订单上明确指定了就以订单为准。
+     * <p>订单/客户都查不到（直接出库、客户被软删）时返回 null，<b>不抛异常</b>——
+     * 这笔账只是归「未分派」，之后可以用补录接口挂到人头上，绝不让出库失败。
+     */
+    private Long resolveSalesmanId(Long orderId, Long customerId) {
+        if (orderId != null) {
+            com.yichen.sales.entity.SalesOrder order = orderMapper.selectById(orderId);
+            if (order != null && order.getSalesmanId() != null) return order.getSalesmanId();
+        }
+        if (customerId != null) {
+            BaseCustomer customer = customerMapper.selectById(customerId);
+            if (customer != null && customer.getSalesmanId() != null) return customer.getSalesmanId();
+        }
+        return null;
     }
 
     /**

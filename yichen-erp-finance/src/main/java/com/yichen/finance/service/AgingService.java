@@ -5,8 +5,12 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.PartnerDirectory;
 import com.yichen.common.spi.PartnerRef;
+import com.yichen.common.spi.UserDisplayPort;
 import com.yichen.finance.dto.AgingDetailRow;
 import com.yichen.finance.dto.AgingPartnerRow;
+import com.yichen.finance.dto.AgingSalesmanRow;
+import com.yichen.finance.dto.AgingSalesmanSummary;
+import com.yichen.finance.dto.AgingSalesmanTotal;
 import com.yichen.finance.dto.AgingSummary;
 import com.yichen.finance.dto.AgingTotal;
 import com.yichen.finance.entity.FinPayable;
@@ -32,6 +36,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 应收应付账龄表（M50）。
@@ -66,6 +71,12 @@ public class AgingService {
     private static final int KEYWORD_PARTNER_LIMIT = 500;
     /** IN 查询分片（与 M29/M40 一致） */
     private static final int IN_CHUNK = 500;
+    /** 按业务员分组最多返回的行数（超过截断，合计仍全量） */
+    private static final int SALESMAN_ROW_LIMIT = 200;
+    /** 业务员关键字搜索上限 */
+    private static final int KEYWORD_SALESMAN_LIMIT = 500;
+    /** 未分派那一行的展示名（历史单没责任人，不编假名字） */
+    public static final String UNSET_SALESMAN_NAME = "未分派（历史单）";
 
     private final FinReceivableMapper receivableMapper;
     private final FinPayableMapper payableMapper;
@@ -76,6 +87,11 @@ public class AgingService {
      * <p>多实现时不能 {@code getIfAvailable()}（坑 53），这里 {@code orderedStream()} 取第一个。
      */
     private final ObjectProvider<PartnerDirectory> directoryProvider;
+
+    /**
+     * 用户档案（姓名 + 状态）与按姓名搜 id，M84。多实现时同样不能 {@code getIfAvailable()}（坑 53）。
+     */
+    private final ObjectProvider<UserDisplayPort> userPortProvider;
 
     // ------------------------------------------------------------------ 汇总
 
@@ -165,6 +181,141 @@ public class AgingService {
         return out;
     }
 
+    // ------------------------------------------------------------------ 按业务员
+
+    /**
+     * 按业务员的应收账龄（M84）。
+     *
+     * <p><b>只按应收</b>：应付侧没有「采购员」主数据，强行分组会得到一列全是「未分派」。
+     *
+     * <p><b>归集口径是应收行上的快照</b>（{@code fin_receivable.salesman_id}），
+     * 不是客户当前归属——客户从张三转给李四，张三历史上卖出去、还没收回来的钱仍算张三的。
+     * 跟着客户当前归属走会让「历史欠款」随主数据变更漂移，财务上不能接受。
+     *
+     * <p>取数完全复用 {@link #loadOpenLines}：两套分组必须共用同一份「未结金额」算法
+     * （重放核销流水 + 缺业务日回退 created_time），否则会出现「按单位 100 / 按业务员 102」。
+     */
+    @Transactional(readOnly = true)
+    public AgingSalesmanSummary bySalesman(LocalDate asOf, String basis, String keyword,
+                                           BigDecimal minOutstanding, Boolean onlyOverdue) {
+        LocalDate day = normalizeAsOf(asOf);
+        String b = normalizeBasis(basis);
+
+        // 关键字走 sys_user（按业务员），不是往来单位目录——两者不能共用那一段代码
+        List<Long> keywordIds = null;
+        if (StringUtils.hasText(keyword)) {
+            keywordIds = requireUserPort().searchIds(keyword.trim(), KEYWORD_SALESMAN_LIMIT);
+            if (keywordIds.isEmpty()) return emptySalesmanSummary(day, b);
+        }
+
+        List<OpenLine> lines = loadOpenLines(TYPE_RECEIVABLE, day, null, null);
+
+        Map<Long, AgingSalesmanRow> agg = new LinkedHashMap<>();
+        for (OpenLine l : lines) {
+            // 关键字命中集不包含 null：未分派行不是某个人，不该被「搜张三」搜出来
+            if (keywordIds != null && (l.salesmanId() == null || !keywordIds.contains(l.salesmanId()))) {
+                continue;
+            }
+            int age = ageDays(b, l, day);
+            int overdue = overdueDays(l.dueDate(), day);
+            AgingSalesmanRow row = agg.computeIfAbsent(l.salesmanId(), k -> {
+                AgingSalesmanRow r = new AgingSalesmanRow();
+                r.setSalesmanId(k);
+                return r;
+            });
+            bucket(row, age, overdue, l.outstanding());
+        }
+
+        List<AgingSalesmanRow> rows = new ArrayList<>(agg.values());
+        fillSalesmanNames(rows);
+
+        // 结果过滤：被过滤掉的行不进合计（M50 口径⑧）
+        if (minOutstanding != null) {
+            rows.removeIf(r -> r.getOutstanding().compareTo(minOutstanding) < 0);
+        }
+        if (Boolean.TRUE.equals(onlyOverdue)) {
+            rows.removeIf(r -> r.getOverdueAmount().signum() <= 0);
+        }
+
+        // 未分派永远排最后：它不是一个人，混在业务员中间会让人以为系统里有个叫「未分派」的员工
+        rows.sort(Comparator
+                .comparing((AgingSalesmanRow r) -> r.getSalesmanId() == null)
+                .thenComparing(AgingSalesmanRow::getOutstanding, Comparator.reverseOrder())
+                .thenComparing(Comparator.comparingInt(AgingSalesmanRow::getMaxOverdueDays).reversed())
+                .thenComparing(r -> r.getSalesmanName() == null ? "" : r.getSalesmanName()));
+
+        AgingSalesmanSummary resp = new AgingSalesmanSummary();
+        resp.setAsOf(day);
+        resp.setBasis(b);
+        resp.setType(TYPE_RECEIVABLE);
+        // 合计在截断前算：合计回答「一共还有多少没收」，不该因展示截断而变小
+        resp.setTotal(sumSalesman(rows));
+        if (rows.size() > SALESMAN_ROW_LIMIT) {
+            resp.setRows(new ArrayList<>(rows.subList(0, SALESMAN_ROW_LIMIT)));
+            resp.setTruncated(true);
+        } else {
+            resp.setRows(rows);
+        }
+        return resp;
+    }
+
+    /** 合计行（按业务员版）。口径同 {@link AgingTotal}：只算传进来的行。 */
+    private static AgingSalesmanTotal sumSalesman(List<AgingSalesmanRow> rows) {
+        AgingSalesmanTotal t = new AgingSalesmanTotal();
+        int salesmanCount = 0;
+        for (AgingSalesmanRow r : rows) {
+            t.setBucket0To30(t.getBucket0To30().add(r.getBucket0To30()));
+            t.setBucket31To60(t.getBucket31To60().add(r.getBucket31To60()));
+            t.setBucket61To90(t.getBucket61To90().add(r.getBucket61To90()));
+            t.setBucketOver90(t.getBucketOver90().add(r.getBucketOver90()));
+            t.setOutstanding(t.getOutstanding().add(r.getOutstanding()));
+            t.setOverdueAmount(t.getOverdueAmount().add(r.getOverdueAmount()));
+            t.setOpenCount(t.getOpenCount() + r.getOpenCount());
+            if (r.getSalesmanId() != null) salesmanCount++;
+        }
+        t.setSalesmanCount(salesmanCount);
+        return t;
+    }
+
+    /**
+     * 回填业务员姓名与状态。
+     * <p>三种兜底都不许让行消失：未分派 → 固定文案；已停用 → 姓名照显 + 状态 DISABLED；
+     * 已逻辑删除（查不到档案）→ 回退 {@code 业务员#id}，金额照算。
+     */
+    private void fillSalesmanNames(List<AgingSalesmanRow> rows) {
+        if (rows.isEmpty()) return;
+        List<Long> ids = rows.stream().map(AgingSalesmanRow::getSalesmanId).filter(Objects::nonNull).toList();
+        Map<Long, UserDisplayPort.UserRef> refs = ids.isEmpty()
+                ? Map.of()
+                : requireUserPort().load(ids);
+        for (AgingSalesmanRow r : rows) {
+            if (r.getSalesmanId() == null) {
+                r.setSalesmanName(UNSET_SALESMAN_NAME);
+                continue;
+            }
+            UserDisplayPort.UserRef ref = refs.get(r.getSalesmanId());
+            if (ref == null) {
+                r.setSalesmanName("业务员#" + r.getSalesmanId());
+                continue;
+            }
+            r.setSalesmanName(ref.displayName());
+            r.setSalesmanStatus(ref.status());
+        }
+    }
+
+    private UserDisplayPort requireUserPort() {
+        return userPortProvider.orderedStream().findFirst()
+                .orElseThrow(() -> new BusinessException(ErrorCode.SYSTEM_ERROR, "用户档案组件不可用，无法按业务员生成账龄表"));
+    }
+
+    private static AgingSalesmanSummary emptySalesmanSummary(LocalDate asOf, String basis) {
+        AgingSalesmanSummary s = new AgingSalesmanSummary();
+        s.setAsOf(asOf);
+        s.setBasis(basis);
+        s.setType(TYPE_RECEIVABLE);
+        return s;
+    }
+
     // ------------------------------------------------------------------ 取数
 
     /**
@@ -187,7 +338,7 @@ public class AgingService {
                 if (outstanding.signum() > 0) {
                     out.add(new OpenLine(ar.getId(), ar.getCustomerId(), ar.getDocNo(), ar.getBizType(), ar.getBizNo(),
                             fallbackDate(ar.getBizDate(), ar.getCreatedTime()), ar.getDueDate(),
-                            amount, outstanding));
+                            amount, outstanding, ar.getSalesmanId()));
                 }
             }
         } else {
@@ -201,7 +352,7 @@ public class AgingService {
                 if (outstanding.signum() > 0) {
                     out.add(new OpenLine(ap.getId(), ap.getSupplierId(), ap.getDocNo(), ap.getBizType(), ap.getBizNo(),
                             fallbackDate(ap.getBizDate(), ap.getCreatedTime()), ap.getDueDate(),
-                            amount, outstanding));
+                            amount, outstanding, null));
                 }
             }
         }
@@ -253,16 +404,41 @@ public class AgingService {
         return days < 0 ? 0 : (int) days;
     }
 
-    /** 落档 + 累加。边界含上界（30 / 60 / 90 分别落前三档）。 */
+    /**
+     * 档位：0=0~30 / 1=31~60 / 2=61~90 / 3=90+。
+     * <p>按往来单位与按业务员<b>必须共用这一个判断</b>，否则两套分组会给出不同的四档数字。
+     * 边界含上界（30 / 60 / 90 分别落前三档）。
+     */
+    private static int bucketIndex(int ageDays) {
+        if (ageDays <= 30) return 0;
+        if (ageDays <= 60) return 1;
+        if (ageDays <= 90) return 2;
+        return 3;
+    }
+
+    /** 落档 + 累加。 */
     private static void bucket(AgingPartnerRow r, int ageDays, int overdueDays, BigDecimal amount) {
-        if (ageDays <= 30) {
-            r.setBucket0To30(r.getBucket0To30().add(amount));
-        } else if (ageDays <= 60) {
-            r.setBucket31To60(r.getBucket31To60().add(amount));
-        } else if (ageDays <= 90) {
-            r.setBucket61To90(r.getBucket61To90().add(amount));
-        } else {
-            r.setBucketOver90(r.getBucketOver90().add(amount));
+        switch (bucketIndex(ageDays)) {
+            case 0 -> r.setBucket0To30(r.getBucket0To30().add(amount));
+            case 1 -> r.setBucket31To60(r.getBucket31To60().add(amount));
+            case 2 -> r.setBucket61To90(r.getBucket61To90().add(amount));
+            default -> r.setBucketOver90(r.getBucketOver90().add(amount));
+        }
+        r.setOutstanding(r.getOutstanding().add(amount));
+        r.setOpenCount(r.getOpenCount() + 1);
+        if (overdueDays > 0) {
+            r.setOverdueAmount(r.getOverdueAmount().add(amount));
+            if (overdueDays > r.getMaxOverdueDays()) r.setMaxOverdueDays(overdueDays);
+        }
+    }
+
+    /** 落档 + 累加（按业务员那一版）。 */
+    private static void bucket(AgingSalesmanRow r, int ageDays, int overdueDays, BigDecimal amount) {
+        switch (bucketIndex(ageDays)) {
+            case 0 -> r.setBucket0To30(r.getBucket0To30().add(amount));
+            case 1 -> r.setBucket31To60(r.getBucket31To60().add(amount));
+            case 2 -> r.setBucket61To90(r.getBucket61To90().add(amount));
+            default -> r.setBucketOver90(r.getBucketOver90().add(amount));
         }
         r.setOutstanding(r.getOutstanding().add(amount));
         r.setOpenCount(r.getOpenCount() + 1);
@@ -366,6 +542,7 @@ public class AgingService {
 
     /** 一张未结单据在 asOf 时点的样子（内部结构，不对外） */
     private record OpenLine(Long id, Long partnerId, String docNo, String bizType, String bizNo,
-                            LocalDate bizDate, LocalDate dueDate, BigDecimal amount, BigDecimal outstanding) {
+                            LocalDate bizDate, LocalDate dueDate, BigDecimal amount, BigDecimal outstanding,
+                            Long salesmanId) {
     }
 }

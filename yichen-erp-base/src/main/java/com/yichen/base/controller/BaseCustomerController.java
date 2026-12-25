@@ -10,6 +10,7 @@ import com.yichen.base.mapper.BaseCustomerMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.Result;
+import com.yichen.common.spi.UserDisplayPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -29,6 +30,9 @@ public class BaseCustomerController {
 
     private final BaseCustomerMapper customerMapper;
 
+    /** 用户档案（M84 归属业务员姓名回填 + 校验）。多实现保护见坑 53。 */
+    private final org.springframework.beans.factory.ObjectProvider<UserDisplayPort> userPortProvider;
+
     @GetMapping
     public Result<IPage<BaseCustomer>> list(@RequestParam(defaultValue = "1") long pageNum,
                                             @RequestParam(defaultValue = "20") long pageSize,
@@ -46,12 +50,32 @@ public class BaseCustomerController {
         } else {
             wrapper.orderByDesc(BaseCustomer::getCreatedTime);
         }
-        return Result.ok(customerMapper.selectPage(new Page<>(pageNum, pageSize), wrapper));
+        IPage<BaseCustomer> page = customerMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        fillSalesmanNames(page.getRecords());
+        return Result.ok(page);
+    }
+
+    /**
+     * 回填归属业务员姓名（M84）。取不到组件就跳过——列表少一列名字，不该整个接口失败。
+     * <p>「归属不落库、只回填」是硬规矩：姓名会变（改人社、离职），冗余列必然过期（坑 58 / design D14）。
+     */
+    private void fillSalesmanNames(java.util.List<BaseCustomer> rows) {
+        if (rows == null || rows.isEmpty()) return;
+        java.util.List<Long> ids = rows.stream().map(BaseCustomer::getSalesmanId)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return;
+        UserDisplayPort port = userPortProvider.orderedStream().findFirst().orElse(null);
+        if (port == null) return;
+        java.util.Map<Long, String> names = port.displayNames(ids);
+        for (BaseCustomer c : rows) {
+            if (c.getSalesmanId() != null) c.setSalesmanName(names.get(c.getSalesmanId()));
+        }
     }
 
     @PostMapping
     public Result<BaseCustomer> create(@RequestBody BaseCustomer customer) {
         validate(customer);
+        validateSalesman(customer.getSalesmanId());
         customer.setId(null);
         customer.setStatus("ENABLED");
         customerMapper.insert(customer);
@@ -63,6 +87,7 @@ public class BaseCustomerController {
         customer.setId(id);
         customer.setCode(null);
         validateCreditDays(customer.getCreditDays());
+        validateSalesman(customer.getSalesmanId());
         customerMapper.updateById(customer);
         return Result.ok();
     }
@@ -105,6 +130,23 @@ public class BaseCustomerController {
     public Result<Void> delete(@PathVariable Long id) {
         customerMapper.deleteById(id);
         return Result.ok();
+    }
+
+    /**
+     * 归属业务员必须是存在的用户（M84）。
+     *
+     * <p>{@code null} 合法（未指定），表示「不改」而不是「清空」——与 {@code code} 的处理一致。
+     * 客户归属<b>不支持清空</b>：清空后这个客户的新单就没有默认签单人，
+     * 而历史应收还挂在人头上，会出现「客户无归属、账还归某人」的怪状态（design §11 偏差）。
+     * <p>取不到用户组件时跳过校验，不拦客户维护（坑 65）。
+     */
+    private void validateSalesman(Long salesmanId) {
+        if (salesmanId == null) return;
+        UserDisplayPort port = userPortProvider.orderedStream().findFirst().orElse(null);
+        if (port == null) return;
+        if (port.load(java.util.List.of(salesmanId)).isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "指定的业务员不存在");
+        }
     }
 
     /** 账期天数 0..365；0 = 现结。null 合法（DB 侧 NOT NULL DEFAULT 30 兜底） */

@@ -1,7 +1,10 @@
 package com.yichen.report.controller;
 
+import com.yichen.common.BusinessException;
+import com.yichen.common.ErrorCode;
 import com.yichen.common.Result;
 import com.yichen.finance.dto.AgingDetailRow;
+import com.yichen.finance.dto.AgingSalesmanSummary;
 import com.yichen.finance.dto.AgingSummary;
 import com.yichen.report.dto.PriceTrendResponse;
 import com.yichen.report.dto.TurnoverResponse;
@@ -48,6 +51,33 @@ public class AnalysisController {
             @RequestParam(required = false) BigDecimal minOutstanding,
             @RequestParam(required = false) Boolean onlyOverdue) {
         return Result.ok(analysisService.aging(type, asOf, basis, partnerId, keyword, minOutstanding, onlyOverdue));
+    }
+
+    /**
+     * 按业务员的应收账龄（M84）。
+     *
+     * <p>{@code type} 故意**不接收**：应付侧没有「采购员」主数据，传 {@code PAYABLE}
+     * 只会得到一列全「未分派」，不如直接拒绝（前端按业务员分组时也把应付按钮置灰）。
+     *
+     * <p>与 {@code /aging} 的关系：同一份未结金额算法、不同的聚合键。
+     * {@code Σ(按业务员 rows.outstanding)} 必须与同 asOf/basis 下 {@code /aging?type=RECEIVABLE}
+     * 的合计逐分相等——两边对不上说明取数口分叉了。
+     */
+    @GetMapping("/aging/by-salesman")
+    @PreAuthorize("hasAuthority('report:analysis')")
+    public Result<AgingSalesmanSummary> agingBySalesman(
+            @RequestParam(required = false) String type,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf,
+            @RequestParam(required = false) String basis,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) BigDecimal minOutstanding,
+            @RequestParam(required = false) Boolean onlyOverdue) {
+        // 显式收 type 再校验，而不是干脆不接：调用方把 PAYABLE 传进来时，
+        // 静默返回一遍应收数据是最糟的结果——用户会把它当成应付账龄看
+        if (type != null && !type.isBlank() && !"RECEIVABLE".equalsIgnoreCase(type.trim())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "应付账龄暂不支持按业务员分组");
+        }
+        return Result.ok(analysisService.agingBySalesman(asOf, basis, keyword, minOutstanding, onlyOverdue));
     }
 
     /** 账龄明细：某个往来单位在截止日的未结单据（点汇总行展开）。 */

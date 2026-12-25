@@ -122,6 +122,56 @@ export function agingReport(params: {
   return request.get('/v1/reports/aging', { params })
 }
 
+export interface AgingSalesmanRow {
+  salesmanId?: number | string | null
+  salesmanName?: string
+  salesmanStatus?: string | null
+  bucket0To30?: number
+  bucket31To60?: number
+  bucket61To90?: number
+  bucketOver90?: number
+  outstanding?: number
+  overdueAmount?: number
+  maxOverdueDays?: number
+  openCount?: number
+}
+
+export interface AgingSalesmanTotal {
+  bucket0To30?: number
+  bucket31To60?: number
+  bucket61To90?: number
+  bucketOver90?: number
+  outstanding?: number
+  overdueAmount?: number
+  openCount?: number
+  salesmanCount?: number
+}
+
+export interface AgingSalesmanSummary {
+  asOf?: string
+  basis?: string
+  type?: string
+  rows?: AgingSalesmanRow[]
+  total?: AgingSalesmanTotal
+  truncated?: boolean
+}
+
+/**
+ * 按业务员的应收账龄（M84）。
+ *
+ * <p>与 {@link agingReport} 是同一份未结金额算法、不同的聚合键：两边的合计必须逐分相等，
+ * 对不上就说明取数口分叉了。只支持应收——应付没有「采购员」主数据。
+ */
+export function agingBySalesmanReport(params: {
+  asOf?: string
+  basis?: AgingBasis
+  keyword?: string
+  minOutstanding?: number
+  onlyOverdue?: boolean
+}) {
+  return request.get('/v1/reports/aging/by-salesman', { params })
+}
+
 export function agingDetailReport(params: {
   type?: AgingType
   partnerId: number

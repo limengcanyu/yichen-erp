@@ -42,6 +42,21 @@ export interface UserUpdatePayload {
   roleIds?: string[]
 }
 
+export interface UserOption {
+  id: string
+  username: string
+  realName?: string
+  status: string
+}
+
+/**
+ * 业务员下拉选项（M84）：轻量接口，只回 id/账号/姓名/状态，不需要 sys:user 权限。
+ * 上限 200，超出由调用方引导用户输入关键字搜索。
+ */
+export function userOptions(keyword?: string) {
+  return request.get('/v1/system/users/options', { params: { keyword, limit: 200 } })
+}
+
 export function listUsers(params: UserQuery) {
   return request.get('/v1/system/users', { params })
 }

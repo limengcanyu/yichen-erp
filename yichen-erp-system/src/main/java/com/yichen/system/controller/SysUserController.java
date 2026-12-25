@@ -38,6 +38,20 @@ public class SysUserController {
         return Result.ok(userService.pageUsers(pageNum, pageSize, keyword, status));
     }
 
+    /**
+     * 轻量用户选项（M84 业务员下拉）。
+     *
+     * <p><b>不要求 {@code sys:user}</b>：销售员要能选签单人、财务要能看账龄归属，
+     * 但没有用户管理权限。返回体只有 id/账号/姓名/状态，不含手机号邮箱。
+     * <p>路径字面量优先于 {@code /{id}}，不会被后者抢走。
+     */
+    @GetMapping("/options")
+    public Result<java.util.List<com.yichen.system.dto.UserOptionView>> options(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(defaultValue = "200") int limit) {
+        return Result.ok(userService.userOptions(keyword, Math.min(Math.max(limit, 1), 200)));
+    }
+
     @GetMapping("/{id}")
     @PreAuthorize("hasAuthority('sys:user')")
     public Result<UserView> get(@PathVariable Long id) {

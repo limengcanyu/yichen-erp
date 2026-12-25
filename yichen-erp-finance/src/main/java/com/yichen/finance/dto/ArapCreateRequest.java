@@ -24,5 +24,12 @@ public class ArapCreateRequest {
      */
     private LocalDate bizDate;
 
+    /**
+     * 业务员快照（M84）。
+     * <p>可选：调用方取「订单签单人 → 客户归属」兜底后传进来；都没有就留 {@code null} = 未分派。
+     * 取不到不许抛异常——归属是记账的附加信息，不该把出库业务拦死（坑 65）。
+     */
+    private Long salesmanId;
+
     private String remark;
 }

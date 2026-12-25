@@ -11,6 +11,7 @@ import com.yichen.common.ErrorCode;
 import com.yichen.framework.config.TenantContext;
 import com.yichen.system.dto.UserCreateRequest;
 import com.yichen.system.dto.UserUpdateRequest;
+import com.yichen.system.dto.UserOptionView;
 import com.yichen.system.dto.UserView;
 import com.yichen.system.entity.SysRole;
 import com.yichen.system.entity.SysUser;
@@ -87,6 +88,21 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         }
         result.setRecords(views);
         return result;
+    }
+
+    @Override
+    public List<UserOptionView> userOptions(String keyword, int limit) {
+        var query = Wrappers.<SysUser>lambdaQuery()
+                .select(SysUser::getId, SysUser::getUsername, SysUser::getRealName, SysUser::getStatus);
+        if (StringUtils.hasText(keyword)) {
+            String kw = keyword.trim();
+            query.and(w -> w.like(SysUser::getUsername, kw).or().like(SysUser::getRealName, kw));
+        }
+        // 停用的也返回：历史账期里停用业务员的单还要能显示归谁（账龄侧另有状态标记）
+        query.orderByAsc(SysUser::getId).last("LIMIT " + Math.max(1, limit));
+        return list(query).stream()
+                .map(u -> new UserOptionView(u.getId(), u.getUsername(), u.getRealName(), u.getStatus()))
+                .toList();
     }
 
     @Override

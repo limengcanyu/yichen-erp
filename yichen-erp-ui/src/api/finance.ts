@@ -202,6 +202,15 @@ export function listReceivables(params: {
   return request.get('/v1/finance/receivables', { params })
 }
 
+/**
+ * 补录未分派应收的业务员（M84）。
+ * <p>只允许「没人认领 → 某人」，已归属的会被 30002 拒绝；本轮页面上不放入口，
+ * 留给数据治理脚本 / 后续迭代。保留在这里是为了契约完整。
+ */
+export function updateReceivableSalesman(id: number | string, salesmanId: number | string) {
+  return request.put(`/v1/finance/receivables/${id}/salesman`, { salesmanId })
+}
+
 export function listPayables(params: {
   pageNum: number; pageSize: number; supplierId?: number; status?: string; keyword?: string
 }) {

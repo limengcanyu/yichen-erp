@@ -2,6 +2,7 @@ package com.yichen.finance.controller;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.yichen.common.Result;
+import com.yichen.finance.dto.AssignSalesmanRequest;
 import com.yichen.finance.dto.BackfillResult;
 import com.yichen.finance.dto.ProfitStatementView;
 import com.yichen.finance.dto.SettleRequest;
@@ -37,6 +38,22 @@ public class ArapController {
                                                     @RequestParam(required = false) String status,
                                                     @RequestParam(required = false) String keyword) {
         return Result.ok(arapService.receivables(pageNum, pageSize, customerId, status, keyword));
+    }
+
+    /**
+     * 补录未分派应收的业务员（M84 D15）。
+     *
+     * <p><b>只给接口，不给页面入口</b>：V80 之前的历史应收全是未分派，需要一次性归位，
+     * 但这是数据治理动作、不是日常业务，页面入口留到有真实需求再加。
+     * 权限复用应收台账的 {@code fin:receivable}，不新增权限码 / 菜单（坑 49）。
+     *
+     * <p>语义是「把没人认领的账挂到人头上」，不是「换人」——已归属的会以 30002 拒绝。
+     */
+    @PutMapping("/receivables/{id}/salesman")
+    @PreAuthorize("hasAuthority('fin:receivable')")
+    public Result<Void> assignSalesman(@PathVariable Long id, @RequestBody AssignSalesmanRequest req) {
+        arapService.assignSalesman(id, req.getSalesmanId());
+        return Result.ok();
     }
 
     @GetMapping("/payables")

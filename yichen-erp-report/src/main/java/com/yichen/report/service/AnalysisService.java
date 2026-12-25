@@ -6,6 +6,7 @@ import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.finance.dto.AgingDetailRow;
+import com.yichen.finance.dto.AgingSalesmanSummary;
 import com.yichen.finance.dto.AgingSummary;
 import com.yichen.finance.service.AgingService;
 import com.yichen.inventory.entity.InvStock;
@@ -60,6 +61,12 @@ public class AnalysisService {
 
     public List<AgingDetailRow> agingDetail(String type, Long partnerId, LocalDate asOf, String basis) {
         return agingService.detail(type, partnerId, asOf, basis);
+    }
+
+    /** 按业务员的应收账龄（M84）。只支持应收——应付没有「采购员」主数据。 */
+    public AgingSalesmanSummary agingBySalesman(LocalDate asOf, String basis, String keyword,
+                                                BigDecimal minOutstanding, Boolean onlyOverdue) {
+        return agingService.bySalesman(asOf, basis, keyword, minOutstanding, onlyOverdue);
     }
 
     // ---------------- 采购价格趋势 ----------------

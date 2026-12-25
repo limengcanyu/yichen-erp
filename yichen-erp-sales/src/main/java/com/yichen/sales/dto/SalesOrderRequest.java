@@ -16,6 +16,11 @@ public class SalesOrderRequest {
     private LocalDate orderDate;
     /** 账期天数，留空用客户账期（M38） */
     private Integer paymentDays;
+    /**
+     * 签单人（sys_user.id，M84）。
+     * <p>建单留空 → 取客户归属；改单留空 → <b>不修改</b>（不是清空，签单人不允许被清空）。
+     */
+    private Long salesmanId;
     private String remark;
     private List<Item> items;
 

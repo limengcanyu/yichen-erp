@@ -48,7 +48,14 @@
       <el-table-column label="客户" min-width="140">
         <template #default="{ row }">{{ customerMap[row.customerId] || row.customerId }}</template>
       </el-table-column>
-      <el-table-column label="来源报价" width="132">
+      <!-- M84 签单人：列表展示后端回填的姓名；历史单没有快照，显示「未指定」 -->
+      <el-table-column label="签单人" width="104">
+        <template #default="{ row }">
+          <span v-if="row.salesmanName">{{ row.salesmanName }}</span>
+          <span v-else class="date-fallback">未指定</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="来源报价" width="120">
         <template #default="{ row }">
           <span v-if="row.sourceQuotationNo">{{ row.sourceQuotationNo }}</span>
           <span v-else class="date-fallback">—</span>
@@ -134,7 +141,8 @@
           <el-row :gutter="18">
             <el-col :span="12">
               <el-form-item label="客户" required>
-                <el-select v-model="form.customerId" placeholder="选择客户" filterable style="width: 100%">
+                <el-select v-model="form.customerId" placeholder="选择客户" filterable style="width: 100%"
+                           @change="onCustomerChange">
                   <el-option v-for="c in customers" :key="c.id" :label="`${c.code} - ${c.name}`" :value="c.id!" />
                 </el-select>
               </el-form-item>
@@ -147,12 +155,22 @@
           </el-row>
           <el-row :gutter="18">
             <el-col :span="12">
+              <el-form-item label="签单人">
+                <el-select v-model="form.salesmanId" clearable placeholder="留空 = 跟随客户归属"
+                           filterable style="width: 100%">
+                  <el-option v-for="u in salesmanOptions" :key="u.value" :label="u.label" :value="u.value" />
+                </el-select>
+              </el-form-item>
+            </el-col>
+            <el-col :span="12">
               <el-form-item label="账期(天)">
                 <el-input-number v-model="form.paymentDays" :min="0" :max="365" :precision="0" :controls="false"
                                  placeholder="留空用客户账期，0=现结" style="width: 100%" />
               </el-form-item>
             </el-col>
-            <el-col :span="12">
+          </el-row>
+          <el-row :gutter="18">
+            <el-col :span="24">
               <el-form-item label="到期日">
                 <span class="hint">出库日 + {{ form.paymentDays ?? '客户账期' }} 天，出库审核时写入应收</span>
               </el-form-item>
@@ -247,6 +265,7 @@
 
       <el-descriptions :column="2" border>
         <el-descriptions-item label="客户">{{ customerMap[detail?.customerId!] || detail?.customerId }}</el-descriptions-item>
+        <el-descriptions-item label="签单人">{{ detail?.salesmanName || '未指定' }}</el-descriptions-item>
         <el-descriptions-item label="订单日期">{{ detail?.orderDate }}</el-descriptions-item>
         <el-descriptions-item label="审核时间">{{ detail?.auditTime || '-' }}</el-descriptions-item>
         <el-descriptions-item label="总金额">¥ {{ $money(detail?.totalAmount || 0) }}</el-descriptions-item>
@@ -309,6 +328,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
 import { materialApi, customerApi, type BaseData } from '@/api/base'
+import { userOptions, type UserOption } from '@/api/user'
 import {
   listSalesOrders, getSalesOrder, createSalesOrder, updateSalesOrder, deleteSalesOrder,
   submitSalesOrder, approveSalesOrder, rejectSalesOrder, closeSalesOrder, reopenSalesOrder,
@@ -341,6 +361,13 @@ const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = u
 })
 
 const customers = ref<BaseData[]>([])
+const salesmen = ref<UserOption[]>([])
+// value 保持字符串：雪花 id 超过 JS 安全整数，转 Number 会丢精度（选张三存成别人）
+const salesmanOptions = computed(() =>
+  salesmen.value.map(u => ({
+    value: u.id,
+    label: u.status === 'DISABLED' ? `${u.realName || u.username}（已停用）` : u.realName || u.username
+  })))
 const materials = ref<BaseData[]>([])
 const customerMap = computed(() =>
   Object.fromEntries(customers.value.map(c => [c.id!, c.name as string])))
@@ -444,6 +471,7 @@ async function exportCsv() {
       { title: '承诺日', value: row => row.latestPromiseDate },
       { title: '承诺逾期天数', value: row => row.promiseOverdueDays ?? 0 },
       { title: '客户', value: row => customerMap.value[row.customerId!] || row.customerId },
+      { title: '签单人', value: row => row.salesmanName || '未指定' },
       { title: '来源报价', value: row => row.sourceQuotationNo || '' },
       { title: '总金额', value: row => row.totalAmount ?? 0, digits: 2 },
       { title: '状态', value: row => STATUS_LABELS[row.status as string] || row.status },
@@ -460,12 +488,25 @@ async function exportCsv() {
 }
 
 async function loadOptions() {
-  const [cRes, mRes] = await Promise.all([
+  const [cRes, mRes, uRes] = await Promise.all([
     customerApi.list({ pageNum: 1, pageSize: 200 }),
-    materialApi.list({ pageNum: 1, pageSize: 200 })
+    materialApi.list({ pageNum: 1, pageSize: 200 }),
+    // 拿不到用户列表不能让整个页面起不来：业务员是可选字段
+    userOptions().catch(() => [] as UserOption[])
   ]) as any[]
   customers.value = cRes.records
   materials.value = mRes.records
+  salesmen.value = uRes || []
+}
+
+/**
+ * 换客户时带出该客户的归属业务员（M84）。
+ * <p>只在「签单人还空着」时填，不动用户已经手改过的值。
+ */
+function onCustomerChange(customerId: any) {
+  if (form.value.salesmanId) return
+  const c = customers.value.find(x => x.id === customerId)
+  if (c?.salesmanId) form.value.salesmanId = c.salesmanId
 }
 
 /** 行交期默认跟随订单日期：MRP 每行都要有需求日，留空后端也会兜底，但界面上得看得见 */
@@ -474,7 +515,7 @@ function addItem() {
 }
 
 function openCreate() {
-  form.value = { customerId: undefined, orderDate: today(), paymentDays: undefined, remark: '',
+  form.value = { customerId: undefined, salesmanId: undefined, orderDate: today(), paymentDays: undefined, remark: '',
     items: [{ materialId: undefined, quantity: 1, price: 0, deliveryDate: today() }] }
   formVisible.value = true
 }

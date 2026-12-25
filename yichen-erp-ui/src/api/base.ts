@@ -14,6 +14,13 @@ export interface BaseData {
   email?: string
   address?: string
   creditLimit?: number
+  creditDays?: number
+  creditCheck?: string
+  creditOverdueDays?: number
+  /** 归属业务员（M84，客户专用；其它主数据不填） */
+  salesmanId?: number | string
+  /** 只读展示：业务员姓名（后端回填，不落库） */
+  salesmanName?: string
   status?: string
   remark?: string
 }

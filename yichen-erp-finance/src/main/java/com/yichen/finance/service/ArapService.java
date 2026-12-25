@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.spi.UserDisplayPort;
 import com.yichen.finance.constant.VoucherBizType;
 import com.yichen.finance.dto.InvoiceNetRow;
 import com.yichen.finance.dto.ArapAdjustSource;
@@ -28,6 +29,7 @@ import com.yichen.finance.mapper.FinSettlementMapper;
 import com.yichen.finance.mapper.FinVoucherLineMapper;
 import com.yichen.finance.mapper.FinVoucherMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -101,6 +103,9 @@ public class ArapService {
     private final FinArapAdjustMapper arapAdjustMapper;
     private final FinanceService financeService;
 
+    /** 用户档案（M84 应收业务员姓名回填 / 补录校验）。多实现保护见坑 53。 */
+    private final org.springframework.beans.factory.ObjectProvider<UserDisplayPort> userPortProvider;
+
     /** 销售出库审核后生成应收（幂等） */
     @Transactional
     public FinReceivable ensureReceivable(ArapCreateRequest req) {
@@ -123,6 +128,8 @@ public class ArapService {
         ar.setDueDate(req.getDueDate());
         // 账龄基准日：优先业务单据日期，缺省用当天（M50）
         ar.setBizDate(req.getBizDate() != null ? req.getBizDate() : LocalDate.now());
+        // 业务员快照：调用方取「订单签单人 → 客户归属」兜底后传进来；null = 未分派（M84）
+        ar.setSalesmanId(req.getSalesmanId());
         ar.setStatus("OPEN");
         ar.setRemark(req.getRemark());
         ar.setDocNo(nextDocNo("YS", receivableMapper.selectList(null)));
@@ -375,7 +382,62 @@ public class ArapService {
             wrapper.and(w -> w.like(FinReceivable::getDocNo, keyword).or().like(FinReceivable::getBizNo, keyword));
         }
         wrapper.orderByDesc(FinReceivable::getCreatedTime);
-        return receivableMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        IPage<FinReceivable> page = receivableMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
+        fillSalesmanNames(page.getRecords());
+        return page;
+    }
+
+    /**
+     * 回填业务员姓名（M84）。取不到用户组件就跳过——列表只是少一列名字，不该整个接口 500。
+     */
+    private void fillSalesmanNames(List<FinReceivable> rows) {
+        if (rows == null || rows.isEmpty()) return;
+        List<Long> ids = rows.stream().map(FinReceivable::getSalesmanId).filter(java.util.Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return;
+        UserDisplayPort port = userPortProvider.orderedStream().findFirst().orElse(null);
+        if (port == null) return;
+        Map<Long, String> names = port.displayNames(ids);
+        for (FinReceivable ar : rows) {
+            if (ar.getSalesmanId() != null) ar.setSalesmanName(names.get(ar.getSalesmanId()));
+        }
+    }
+
+    /**
+     * 补录未分派应收的业务员（M84 D15）。
+     *
+     * <p>只允许 {@code null → 某人}，不允许 {@code A → B}：已归属的应收再改人，
+     * 等于改写「这笔钱当时是谁的责任」，没有业务凭据可依（要转移责任得走核销后重新开单/内部结算）。
+     * 已结清的应收也允许补录——它不进账龄，补录只是把历史档案补完整。
+     *
+     * <p>并发用<b>条件更新</b>（{@code WHERE salesman_id IS NULL}）+ 检查影响行数（坑 52）：
+     * 两个请求同时补录，后到的那一方必须报错，不能静默覆盖。
+     */
+    @Transactional
+    public void assignSalesman(Long id, Long salesmanId) {
+        if (salesmanId == null) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "请指定业务员");
+        }
+        FinReceivable ar = receivableMapper.selectById(id);
+        if (ar == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "应收单不存在");
+        }
+        if (ar.getSalesmanId() != null) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "该应收已归属业务员，不能改（只允许补录未分派的历史单）");
+        }
+        UserDisplayPort port = userPortProvider.orderedStream().findFirst()
+                .orElseThrow(() -> new BusinessException(ErrorCode.SYSTEM_ERROR, "用户档案组件不可用，无法补录业务员"));
+        if (port.load(List.of(salesmanId)).isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "指定的业务员不存在");
+        }
+        int rows = receivableMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<FinReceivable>()
+                .eq(FinReceivable::getId, id)
+                .isNull(FinReceivable::getSalesmanId)
+                .set(FinReceivable::getSalesmanId, salesmanId));
+        if (rows == 0) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "该应收的业务员已被他人补录，请刷新后重试");
+        }
     }
 
     public IPage<FinPayable> payables(long pageNum, long pageSize, Long supplierId, String status, String keyword) {

@@ -8,6 +8,7 @@ import com.yichen.base.entity.BaseCustomer;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.mapper.BaseCustomerMapper;
 import com.yichen.base.mapper.BaseMaterialMapper;
+import com.yichen.common.spi.UserDisplayPort;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.ApprovalBizType;
@@ -20,6 +21,7 @@ import com.yichen.sales.mapper.SalesOrderItemMapper;
 import com.yichen.sales.mapper.SalesOrderMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -48,9 +50,13 @@ public class SalesOrderService {
     private final SalesOrderItemMapper itemMapper;
     private final BaseMaterialMapper materialMapper;
     private final BaseCustomerMapper customerMapper;
+    private final com.yichen.sales.mapper.SalesDeliveryMapper deliveryMapper;
     private final SalesPromiseReportService promiseReportService;
     private final ApprovalEngine approvalEngine;
     private final SalesCreditService creditService;
+
+    /** 用户档案（M84 回填签单人姓名 + 校验签单人存在）。多实现保护见坑 53。 */
+    private final ObjectProvider<UserDisplayPort> userPortProvider;
 
     private static final String BIZ = ApprovalBizType.SALES_ORDER;
 
@@ -84,6 +90,7 @@ public class SalesOrderService {
         wrapper.orderByDesc(SalesOrder::getCreatedTime);
         IPage<SalesOrder> page = orderMapper.selectPage(new Page<>(pageNum, pageSize), wrapper);
         fillPromises(page.getRecords());
+        fillSalesmanNames(page.getRecords());
         return page;
     }
 
@@ -143,7 +150,43 @@ public class SalesOrderService {
 
     public SalesOrderResponse detail(Long id) {
         SalesOrder order = requireOrder(id);
+        fillSalesmanNames(List.of(order));
         return SalesOrderResponse.of(order, listItems(id));
+    }
+
+    /**
+     * 回填签单人姓名（M84，展示字段不落库）。
+     * <p>列表与详情两个出口都要走——只回填一个会出现「列表有名字、抽屉里是 id」（坑 58）。
+     */
+    private void fillSalesmanNames(List<SalesOrder> orders) {
+        if (orders == null || orders.isEmpty()) return;
+        List<Long> ids = orders.stream().map(SalesOrder::getSalesmanId).filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return;
+        UserDisplayPort port = userPortProvider.orderedStream().findFirst().orElse(null);
+        if (port == null) return;
+        Map<Long, String> names = port.displayNames(ids);
+        for (SalesOrder o : orders) {
+            if (o.getSalesmanId() != null) {
+                o.setSalesmanName(names.get(o.getSalesmanId()));
+            }
+        }
+    }
+
+    /**
+     * 校验并解析签单人（M84）：显式传了就校验存在，没传就回退客户归属。
+     * <p>取不到用户组件时<b>跳过校验</b>而不是抛错——归属是记账附加信息，不该让建单失败（坑 65）。
+     */
+    private Long resolveSalesmanId(Long requested, Long customerId) {
+        UserDisplayPort port = userPortProvider.orderedStream().findFirst().orElse(null);
+        if (requested != null) {
+            if (port != null && port.load(List.of(requested)).isEmpty()) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "指定的业务员不存在");
+            }
+            return requested;
+        }
+        if (customerId == null) return null;
+        BaseCustomer customer = customerMapper.selectById(customerId);
+        return customer == null ? null : customer.getSalesmanId();
     }
 
     @Transactional
@@ -153,6 +196,8 @@ public class SalesOrderService {
         order.setCustomerId(req.getCustomerId());
         order.setOrderDate(req.getOrderDate() != null ? req.getOrderDate() : LocalDate.now());
         order.setPaymentDays(req.getPaymentDays());
+        // 签单人：显式传了用传的，没传回退客户归属（M84 D3）
+        order.setSalesmanId(resolveSalesmanId(req.getSalesmanId(), req.getCustomerId()));
         order.setRemark(req.getRemark());
         order.setStatus("DRAFT");
         order.setDocNo(generateDocNo());
@@ -172,6 +217,11 @@ public class SalesOrderService {
         SalesOrder order = requireOrder(id);
         if (!"DRAFT".equals(order.getStatus()) && !"REJECTED".equals(order.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有草稿/被驳回状态的订单才能修改");
+        }
+        // 改签单人：已有未删出库就拒绝——出库那一刻应收已按原签单人定格，改订单会让两张表对不上（M84 D9）
+        if (req.getSalesmanId() != null && !req.getSalesmanId().equals(order.getSalesmanId())) {
+            assertNoDelivery(id);
+            order.setSalesmanId(resolveSalesmanId(req.getSalesmanId(), req.getCustomerId()));
         }
         order.setCustomerId(req.getCustomerId());
         order.setOrderDate(req.getOrderDate() != null ? req.getOrderDate() : order.getOrderDate());
@@ -262,6 +312,22 @@ public class SalesOrderService {
         order.setAuditorId(currentUserId());
         order.setAuditTime(LocalDateTime.now());
         orderMapper.updateById(order);
+    }
+
+    /**
+     * 有未删出库单时不允许改签单人（M84 D9）。
+     *
+     * <p>为什么不是「只拦已审核出库」：草稿出库单也说明有人已经按这个人开单了，
+     * 允许此时改签单人，等那张草稿审核时就会取到<b>新的</b>签单人，
+     * 而用户以为「这单是原来那个人签的」——责任就此错位，事后追不出来。
+     */
+    private void assertNoDelivery(Long orderId) {
+        Long count = deliveryMapper.selectCount(new LambdaQueryWrapper<com.yichen.sales.entity.SalesDelivery>()
+                .eq(com.yichen.sales.entity.SalesDelivery::getOrderId, orderId));
+        if (count != null && count > 0) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "该订单已出库，应收已按原签单人记档，不能再改");
+        }
     }
 
     /** 驳回回草稿：仅 REJECTED 可回退，清空审核痕迹，便于重新编辑或删除 */

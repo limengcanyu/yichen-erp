@@ -18,6 +18,13 @@
       <el-table-column label="客户" min-width="140">
         <template #default="{ row }">{{ customerMap[row.customerId] || row.customerId }}</template>
       </el-table-column>
+      <!-- M84 业务员：建单时的快照，改客户归属或换签单人都不会改这里 -->
+      <el-table-column label="业务员" width="100">
+        <template #default="{ row }">
+          <span v-if="row.salesmanName">{{ row.salesmanName }}</span>
+          <span v-else class="muted">未分派</span>
+        </template>
+      </el-table-column>
       <el-table-column label="应收金额" width="130" align="right">
         <template #default="{ row }">¥ {{ $money(row.amount || 0) }}</template>
       </el-table-column>
@@ -245,4 +252,6 @@ onMounted(async () => {
 .due { color: #f56c6c; font-weight: 600; }
 .hint { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.6; margin-top: 8px; }
 .muted { color: var(--el-text-color-placeholder); }
+/* 「未分派 / 未指定」这类占位文案统一用弱色，与真实值区分 */
+.date-fallback { color: var(--el-text-color-placeholder); font-size: 12px; }
 </style>

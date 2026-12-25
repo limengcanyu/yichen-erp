@@ -15,6 +15,13 @@ public interface SysUserService extends IService<SysUser> {
     /** 用户管理分页：keyword 匹配用户名/姓名/手机号，status 精确筛选 */
     IPage<UserView> pageUsers(long pageNum, long pageSize, String keyword, String status);
 
+    /**
+     * 轻量用户选项（M84 业务员下拉）：上限 200，无分页。
+     * <p>只返回 id / 账号 / 姓名 / 状态；{@code keyword} 匹配账号与真实姓名（不匹配手机号——
+     * 这是给业务员选项用的，不是通讯录检索）。
+     */
+    java.util.List<com.yichen.system.dto.UserOptionView> userOptions(String keyword, int limit);
+
     /** 用户详情（含角色），不存在抛 NOT_FOUND */
     UserView getUserView(Long id);
 

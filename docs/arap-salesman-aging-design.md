@@ -389,4 +389,66 @@ total = sum(rows)                 // 全量，截断前算
 8. **补录守卫**：未分派应收补录成功；已归属应收补录 → `30002`。
 9. **对账单不受影响**（M83 回归）：抬头不出现业务员姓名；`diff=0`、`openTotal` 与账龄仍相等。
 
-## 11. 交付记录（开发完成后补）
+## 11. 交付记录
+
+### 11.1 实现与设计的偏差（4 处，均已落地）
+
+| # | 设计原稿 | 实际实现 | 原因 |
+|---|---------|---------|------|
+| 1 | `sales_order` 索引 `(salesman_id) WHERE deleted=FALSE` | `(tenant_id, salesman_id) WHERE deleted=FALSE` | 多租户表按业务员查必须带租户，与 `idx_fin_receivable_salesman` 对齐 |
+| 2 | 客户归属业务员「可清空」 | **不支持清空**（null = 不改） | 清空后客户没有默认签单人，但历史应收仍挂在人头上，语义上「没有归属」与「我不改」无法区分；`BaseList` 下拉为此加了 `clearable: false` 能力 |
+| 3 | `by-salesman` 接口 `type` 参数透传 | 显式校验，非 `RECEIVABLE` 抛 `10001 应付账龄暂不支持按业务员分组` | 静默返回应收数据是最糟结果——用户以为在看应付 |
+| 4 | `assertNoDelivery` 作为「已出库不许改签单人」的主守卫 | 保留为**防御性冗余**：当前不可达 | 改单守卫要求 `DRAFT/REJECTED`，而订单有出库单必先 `APPROVED`、`reopen` 只接受 `REJECTED`，两者不可能同时成立。真机锚点 7 实际由状态守卫拦下（同样是 `30002`）。将来若放开「已审批可改单」，这条守卫才生效 |
+
+### 11.2 文件清单
+
+**迁移**：`V80__salesman_aging.sql`（三表加 `salesman_id` + 三个部分索引，零新增表/权限/菜单）
+
+**common**：`spi/UserDisplayPort.java`（`+load(Collection)`、`+searchIds(keyword, limit)`、`+record UserRef`）
+
+**system**：`UserDisplayPortImpl`、`SysUserService(+Impl).userOptions`、`SysUserController#options`、`dto/UserOptionView`
+
+**finance**：`AgingService`（`OpenLine.salesmanId` / `bucketIndex` / `bySalesman` / `fillSalesmanNames` / `UNSET_SALESMAN_NAME`）、`ArapService`（`fillSalesmanNames`、`assignSalesman`）、`FinReceivable`、`ArapCreateRequest`、`ArapController`、`dto/{AgingSalesmanRow,AgingSalesmanTotal,AgingSalesmanSummary,AssignSalesmanRequest}`
+
+**base**：`BaseCustomer`（`salesmanId` + `@TableField(exist=false) salesmanName`）、`BaseCustomerController`
+
+**sales**：`SalesOrder`、`SalesOrderRequest`、`SalesOrderService`（`resolveSalesmanId` / `assertNoDelivery` / `fillSalesmanNames`）、`SalesDeliveryService`
+
+**report**：`AnalysisService.agingBySalesman`、`AnalysisController#/aging/by-salesman`
+
+**前端**：`api/{base,sales,finance,report,user}.ts`、`views/base/BaseList.vue`（`formFields.clearable`）、`views/base/Customer.vue`、`views/sales/SalesOrder.vue`、`views/finance/Receivable.vue`、`views/report/Analysis.vue`
+
+**测试与回归**：`SalesmanAgingTest`（18 例）、`e2e/m84-salesman-aging.mjs`（20 项断言）
+
+### 11.3 验收证据
+
+**单元/集成测试**：`SalesmanAgingTest` 18/18 绿；必跑回归 10 类 98 例全绿（`ArapAgingTest` 13 / `ArapStatementTest` 19 / `CreditLimitTest` 15 / `PaymentTermTest` 9 / `ZeroPriceDeliveryTest` 2 / `SalesReturnTest` 17 / `ReopenOrderIntegrationTest` 4 / `SalesOrderDeliveryDateTest` 3 / `SalesPromiseAttainmentTest` 14 / `UserManagementIntegrationTest` 2）。
+
+**真机验收（22 项全 PASS，Flyway v79 → v80）**
+
+| 锚点 | 结果 |
+|------|------|
+| 1 三表 `salesman_id` + 三索引 | 通过；造数前 `salesman_id IS NOT NULL` 为 0 笔（历史全未分派） |
+| 2 快照链路 | 客户归属张三 → 出库 → `YS20261225-002` = 张三；订单指定李四 → `YS20261225-003` = 李四 |
+| 3 归属不回溯 | 客户改归属李四后，两笔应收各自不变 |
+| 4 交叉护栏 | `/reports/aging` = `/reports/aging/by-salesman` = **2450.00**（逐分相等）；行合计 = 总计 |
+| 5 未分派桶 | API 2318.00 = SQL `SUM(amount − settled)` 2318.00 |
+| 6 停用用户 | 李四置 DISABLED 后仍显示姓名 + `salesmanStatus=DISABLED`，金额照算 |
+| 7 订单守卫 | 已出库订单改签单人 → `30002`（状态守卫）；草稿单改签单人 → 成功且落库 |
+| 8 补录守卫 | 未分派补录成功；已归属再补录 → `30002` |
+| 9 对账单不受影响 | 客户 A 12-01~12-25 `diff=0`，`openTotal` 282 = 账龄行合计；抬头无业务员字段 |
+
+**浏览器回归** `e2e/m84-salesman-aging.mjs` **20 OK / 0 FAIL**，5 张截图。关键读数：账龄按业务员 → 李四 86 / 张三 66 / 未分派 2,298，合计 2,450 与按往来单位一致；第三张卡从「4 家」变「2 人」；按业务员时「应付账龄」按钮禁用。
+
+### 11.4 真机验收抓到的一个真 bug（已修）
+
+前端最初把业务员下拉的 `value` 写成 `Number(u.id)`。雪花 id 是 19 位（`2128696275250446337`），超过 JS 安全整数 `2^53`，`Number()` 之后变成 `2128696275250446300` —— **界面上选的是张三，传给后端的是一个不存在的用户 id**。修复：下拉 `value` 全程保持字符串（后端 Long 字段能直接吃 JSON 字符串），`BaseData.salesmanId` / `SalesOrder.salesmanId` / `AgingSalesmanRow.salesmanId` 类型改为 `number | string`。已记入 `AGENTS.md` 坑 155。
+
+同批修的两处视觉问题：未分派行姓名已是「未分派（历史单）」却还多挂一个「未分派」tag（去掉）；`Analysis.vue` 的 `.toolbar` 在三个 tab 下各有一份，回归脚本需 `.first()` 定位。
+
+### 11.5 已知缺口
+
+- 应付侧没有「采购员」维度，`by-salesman` 只服务应收（`type` 显式校验）。
+- 历史应收（M84 之前）全归「未分派」，只能靠 `PUT /finance/receivables/{id}/salesman` 逐条补录，无批量工具。
+- 客户换归属不会移动历史应收（有意为之，D4）；「把已归属应收从 A 改到 B」不支持。
+- 无业务员业绩考核/提成/目标，无催收记录（留给 M85）。

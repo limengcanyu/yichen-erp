@@ -30,4 +30,16 @@ public class FinReceivable extends BaseEntity {
      * 历史行为 NULL 时查询侧回退 created_time::date。
      */
     private LocalDate bizDate;
+
+    /**
+     * 业务员快照（{@code sys_user.id}，M84/V80）：<b>生成应收那一刻定格</b>。
+     *
+     * <p>账龄表按业务员分组的唯一口径。客户之后改归属业务员不会回溯它——
+     * 这笔账当时是谁的责任就是谁的，改主数据不能改写历史。历史行为 {@code NULL} = 未分派。
+     */
+    private Long salesmanId;
+
+    /** 展示字段：业务员姓名（M84，列表回填不落库） */
+    @com.baomidou.mybatisplus.annotation.TableField(exist = false)
+    private String salesmanName;
 }

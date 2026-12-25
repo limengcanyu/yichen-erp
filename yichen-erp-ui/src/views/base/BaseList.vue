@@ -73,7 +73,7 @@
           <el-select
             v-else-if="f.type === 'select'"
             v-model="form[f.prop]"
-            clearable
+            :clearable="f.clearable !== false"
             filterable
             style="width: 100%"
             :placeholder="f.placeholder || '请选择'"
@@ -100,7 +100,17 @@ import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/u
 import { useListQuery } from '@/composables/useListQuery'
 
 interface Column { prop: string; label: string; width?: number; minWidth?: number; price?: boolean; formatter?: (value: any, row: any) => string }
-interface FormField { prop: string; label: string; required?: boolean; type?: string; placeholder?: string; precision?: number; options?: { label: string; value: any }[] }
+interface FormField {
+  prop: string
+  label: string
+  required?: boolean
+  type?: string
+  placeholder?: string
+  precision?: number
+  options?: { label: string; value: any }[]
+  /** 下拉是否允许清空，默认 true；「归属业务员」这类字段传 false */
+  clearable?: boolean
+}
 
 const props = defineProps<{
   api: { list: any; create: any; update: any; remove: any }

@@ -27,6 +27,16 @@ public class SalesOrder extends BaseEntity {
     private Long auditorId;
     private LocalDateTime auditTime;
 
+    /**
+     * 签单人（{@code sys_user.id}，M84/V80）：这单谁签的。
+     * <p>生成应收时优先取它做快照；为空才回退客户归属。已出库的订单不允许改（应收已按原签单人定格）。
+     */
+    private Long salesmanId;
+
+    /** 展示字段：签单人姓名（M84，回填不落库） */
+    @TableField(exist = false)
+    private String salesmanName;
+
     /** 来源销售报价单（M48，转单生成时写入） */
     private Long sourceQuotationId;
     /** 来源报价单号快照：报价单被删后仍可审计 */

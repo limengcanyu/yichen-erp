@@ -6,7 +6,13 @@
         <div class="toolbar">
           <el-radio-group v-model="agingType" @change="loadAging">
             <el-radio-button value="RECEIVABLE">应收账龄</el-radio-button>
-            <el-radio-button value="PAYABLE">应付账龄</el-radio-button>
+            <!-- 应付没有「采购员」主数据，按业务员分组只对开（M84） -->
+            <el-radio-button value="PAYABLE" :disabled="agingGroup === 'SALESMAN'">应付账龄</el-radio-button>
+          </el-radio-group>
+          <span class="field-label">分组</span>
+          <el-radio-group v-model="agingGroup" size="small" @change="onGroupChange">
+            <el-radio-button value="PARTNER">按往来单位</el-radio-button>
+            <el-radio-button value="SALESMAN">按业务员</el-radio-button>
           </el-radio-group>
           <span class="field-label">截止日</span>
           <el-date-picker v-model="agingAsOf" type="date" value-format="YYYY-MM-DD"
@@ -28,11 +34,11 @@
         <el-row :gutter="16" class="metrics">
           <el-col :span="6"><el-card shadow="never"><div class="label">未结合计</div><div class="value">¥ {{ money(aging.total?.outstanding) }}</div></el-card></el-col>
           <el-col :span="6"><el-card shadow="never"><div class="label">其中逾期</div><div class="value danger">¥ {{ money(aging.total?.overdueAmount) }}</div></el-card></el-col>
-          <el-col :span="6"><el-card shadow="never"><div class="label">未结单据</div><div class="value">{{ aging.total?.openCount || 0 }} 张 / {{ aging.total?.partnerCount || 0 }} 家</div></el-card></el-col>
+          <el-col :span="6"><el-card shadow="never"><div class="label">未结单据</div><div class="value">{{ currentTotal.openCount || 0 }} 张 / {{ groupCount }} {{ groupUnit }}</div></el-card></el-col>
           <el-col :span="6"><el-card shadow="never"><div class="label">数据口径</div><div class="value sm">{{ basisLabel }}</div></el-card></el-col>
         </el-row>
 
-        <el-table :data="aging.rows" v-loading="agingLoading" border class="report-table">
+        <el-table v-if="agingGroup === 'PARTNER'" :data="aging.rows" v-loading="agingLoading" border class="report-table">
           <el-table-column label="往来单位" min-width="200" fixed>
             <template #default="{ row }">
               <div class="partner">
@@ -76,11 +82,61 @@
             <span v-else>暂无未结清的往来款项</span>
           </template>
         </el-table>
+        <!-- 按业务员（M84）：同一份未结算法，只是聚合键换成「应收上的签单人快照」 -->
+        <el-table v-if="agingGroup === 'SALESMAN'" :data="salesmanAging.rows" v-loading="agingLoading" border class="report-table">
+          <el-table-column label="业务员" min-width="180" fixed>
+            <template #default="{ row }">
+              <div class="salesman-cell">
+                <span class="name" :title="row.salesmanName">{{ row.salesmanName }}</span>
+                <el-tag v-if="row.salesmanStatus === 'DISABLED'" size="small" type="info" effect="plain">已停用</el-tag>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="0-30 天" width="118" align="right">
+            <template #default="{ row }">{{ cellMoney(row.bucket0To30) }}</template>
+          </el-table-column>
+          <el-table-column label="31-60 天" width="118" align="right">
+            <template #default="{ row }">{{ cellMoney(row.bucket31To60) }}</template>
+          </el-table-column>
+          <el-table-column label="61-90 天" width="118" align="right">
+            <template #default="{ row }">{{ cellMoney(row.bucket61To90) }}</template>
+          </el-table-column>
+          <el-table-column label="90 天以上" width="118" align="right">
+            <template #default="{ row }"><span :class="{ danger: Number(row.bucketOver90) > 0 }">{{ cellMoney(row.bucketOver90) }}</span></template>
+          </el-table-column>
+          <el-table-column label="未结合计" width="122" align="right">
+            <template #default="{ row }"><b>{{ cellMoney(row.outstanding) }}</b></template>
+          </el-table-column>
+          <el-table-column label="其中逾期" width="118" align="right">
+            <template #default="{ row }"><span :class="{ danger: Number(row.overdueAmount) > 0 }">{{ cellMoney(row.overdueAmount) }}</span></template>
+          </el-table-column>
+          <el-table-column label="最长逾期" width="96" align="center">
+            <template #default="{ row }">
+              <span v-if="row.maxOverdueDays > 0" class="danger">{{ row.maxOverdueDays }} 天</span>
+              <span v-else>—</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="openCount" label="单据数" width="80" align="center" />
+          <template #empty>
+            <TableSkeleton v-if="agingLoading" />
+            <span v-else>暂无未结清的应收款项</span>
+          </template>
+        </el-table>
+
+        <div v-if="agingGroup === 'SALESMAN' && salesmanAging.truncated" class="truncate-tip">
+          业务员过多，仅显示未结合计最高的 {{ salesmanAging.rows?.length || 0 }} 人（合计含全部）。
+        </div>
+
         <div class="note">
           账龄 = 截止日 − 业务日期（出库/入库日），分档用它；逾期 = 截止日 − 到期日，只进「其中逾期」与「最长逾期」。
           两者不是同一个数：账龄 20 天、逾期 5 天是正常的（出库 20 天前、账期 15 天）。
           已核销按<b>截止日时点</b>重放（当天之后收的款、当天之后才作废的核销都不计入），所以能查任意历史日期；
           金额取当前口径（退货冲减后无历史可还原）。四档之和恒等于未结合计。
+          <span v-if="agingGroup === 'SALESMAN'">
+            <br />按业务员是<b>应收单上的签单人快照</b>归集，不是客户当前归属业务员：换个业务员跟这个客户，
+            历史欠款仍算在原来签单的人头上。历史单据没有签单人快照，统一计入「未分派（历史单）」，
+            与「按往来单位」的合计逐分相等。
+          </span>
         </div>
       </el-tab-pane>
 
@@ -234,9 +290,10 @@ import { ElMessage } from 'element-plus'
 import { materialApi, type BaseData } from '@/api/base'
 import { money, price } from '@/utils/format'
 import {
-  agingReport, agingDetailReport, purchasePriceReport, turnoverReport,
+  agingReport, agingDetailReport, agingBySalesmanReport, purchasePriceReport, turnoverReport,
   type AgingSummary, type AgingType, type AgingBasis,
-  type AgingDetailRow, type AgingPartnerRow, type PriceTrendResponse, type TurnoverResponse
+  type AgingDetailRow, type AgingPartnerRow, type AgingSalesmanSummary,
+  type PriceTrendResponse, type TurnoverResponse
 } from '@/api/report'
 
 const activeTab = ref('aging')
@@ -249,8 +306,21 @@ const agingBasis = ref<AgingBasis>('BIZ_DATE')
 const agingKeyword = ref('')
 const agingMinOutstanding = ref('')
 const agingOnlyOverdue = ref(false)
+/** 分组维度（M84）：按往来单位 / 按业务员。同一份未结算法，只换聚合键 */
+type AgingGroup = 'PARTNER' | 'SALESMAN'
+const agingGroup = ref<AgingGroup>('PARTNER')
 const aging = ref<AgingSummary>({})
+const salesmanAging = ref<AgingSalesmanSummary>({})
 const basisLabel = computed(() => agingBasis.value === 'DUE_DATE' ? '按到期日算账龄' : '按业务日期算账龄')
+
+/** 指标卡要跟着分组换数据源：两边的 total 结构不同（家数 vs 人数） */
+const currentTotal = computed<any>(() =>
+  (agingGroup.value === 'SALESMAN' ? salesmanAging.value.total : aging.value.total) || {})
+const groupCount = computed(() =>
+  agingGroup.value === 'SALESMAN'
+    ? Number(currentTotal.value.salesmanCount || 0)
+    : Number(currentTotal.value.partnerCount || 0))
+const groupUnit = computed(() => (agingGroup.value === 'SALESMAN' ? '人' : '家'))
 
 // 明细抽屉
 const detailVisible = ref(false)
@@ -281,18 +351,35 @@ function monthsRange(months: number) {
   return [fmt(start), fmt(end)]
 }
 
+/**
+ * 切换分组（M84）。
+ * <p>「按业务员」只有应收——应付侧没有采购员主数据。当前停在应付时先拉回应收，
+ * 否则用户会看到一个空表还以为「这个月没人欠钱」。
+ */
+function onGroupChange() {
+  if (agingGroup.value === 'SALESMAN' && agingType.value === 'PAYABLE') {
+    agingType.value = 'RECEIVABLE'
+    ElMessage.info('应付账龄暂不支持按业务员分组，已切回应收')
+  }
+  loadAging()
+}
+
 async function loadAging() {
   agingLoading.value = true
   try {
     const min = agingMinOutstanding.value ? Number(agingMinOutstanding.value) : undefined
-    aging.value = await agingReport({
-      type: agingType.value,
+    const params = {
       asOf: agingAsOf.value || undefined,
       basis: agingBasis.value,
       keyword: agingKeyword.value || undefined,
       minOutstanding: Number.isFinite(min as number) ? min : undefined,
       onlyOverdue: agingOnlyOverdue.value || undefined
-    }) as any as AgingSummary
+    }
+    if (agingGroup.value === 'SALESMAN') {
+      salesmanAging.value = await agingBySalesmanReport(params) as any as AgingSalesmanSummary
+    } else {
+      aging.value = await agingReport({ ...params, type: agingType.value }) as any as AgingSummary
+    }
   } finally { agingLoading.value = false }
 }
 
@@ -416,6 +503,11 @@ onMounted(async () => {
 .sum-bar .sum-item b { margin-left: 4px; font-family: var(--font-mono, monospace); color: #303133; }
 .sum-bar .sum-item.total { margin-left: auto; }
 .partner { display: flex; flex-direction: column; line-height: 1.4; }
+/* 业务员列：姓名 + 状态标横排，一行放下，避免撑高行 */
+.salesman-cell { display: flex; align-items: center; gap: 6px; line-height: 1.4; }
+.salesman-cell .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.truncate-tip { margin-top: 8px; padding: 6px 12px; background: #fdf6ec; border: 1px solid #faecd8;
+  border-radius: 4px; color: #b88230; font-size: 12px; }
 .partner .code { font-size: 11px; color: #909399; }
 .partner .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .value.sm { font-size: 14px; font-weight: 500; }

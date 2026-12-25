@@ -1,5 +1,6 @@
 package com.yichen.base.entity;
 
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.yichen.common.BaseEntity;
 import lombok.Data;
@@ -30,4 +31,16 @@ public class BaseCustomer extends BaseEntity {
     private String creditCheck;
     /** 逾期阻断阈值（天，M47）：客户最长逾期天数 ≥ 该值即拒；0 = 不按逾期阻断 */
     private Integer creditOverdueDays;
+
+    /**
+     * 归属业务员（{@code sys_user.id}，M84/V80）。
+     *
+     * <p><b>只是新单的默认带出值</b>，不代表历史应收归谁——改这一列不会动任何已生成的应收
+     * （应收有自己的一份快照）。{@code NULL} = 未指定。
+     */
+    private Long salesmanId;
+
+    /** 展示字段：归属业务员姓名（M84，列表/详情回填，不落库——改人会过期） */
+    @TableField(exist = false)
+    private String salesmanName;
 }
