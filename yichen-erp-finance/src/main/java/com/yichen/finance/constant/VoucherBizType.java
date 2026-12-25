@@ -58,7 +58,16 @@ public enum VoucherBizType {
     EXPENSE_CLAIM("费用报销"),
     EXPENSE_PAYMENT("报销付款"),
     EXPENSE_CLAIM_REVERSAL("费用报销红冲"),
-    EXPENSE_PAYMENT_REVERSAL("报销付款红冲");
+    EXPENSE_PAYMENT_REVERSAL("报销付款红冲"),
+    /**
+     * M79 应收票据三个动作。收票本身复用 {@link #RECEIPT}（它是「收款核销」这个大类，
+     * 具体方式是票据还是现金由 {@code fin_settlement.method} 区分），背书复用 {@link #PAYMENT}；
+     * 只有托收 / 贴现 / 拒付是「票据独有」的凭证类型，单独立码——
+     * 否则报表上「票据托收」会被读成「收款核销」，与现金收款混在一起。
+     */
+    BILL_COLLECT("票据托收"),
+    BILL_DISCOUNT("票据贴现"),
+    BILL_DISHONOR("票据拒付");
 
     private final String label;
 

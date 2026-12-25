@@ -1842,3 +1842,23 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **浏览器回归** `e2e/m78-expense-reversal.mjs` **27 项全绿 / 0 页面错误**，5 张截图。首轮 25 通过 / 2 失败，两处都是**断言写法问题而非功能问题**：① 「已红冲行没有红冲按钮」用「行文本里不含『红冲PZ』」判断，而凭证列本来就要显示红冲号 → 改为数按钮（只剩「详情」）；② 现金流量表负数渲染成 `(¥ 230.00)`（括号表负），正则找 `-230.00` 永远不中 → 改为在该行文本里找 `230`。回归造数：`EX20261225-007/008`（test_approver 建单 → admin 审批 → UI 红冲），终态 REVERSED 留作验收数据。
 
 **明确不做**：部分红冲、红冲后重开/恢复、红冲走审批流、重述历史期间、批量红冲、原因代码表、MES 联动、报销单以外单据红冲。设计见 `docs/expense-reversal-design.md`。
+
+## M79 应收票据：收票 / 托收 / 贴现 / 背书 / 拒付（2026-12-25，V75）
+
+**目标**：`1121 应收票据` / `2201 应付票据` 与资负表两行自 V2 就在种子里，但**业务侧没有任何入口**——客户给承兑汇票时财务只能选结算方式「其他」，`settleSubject` 把 OTHER 当 1002，凭证成了「借 1002 / 贷 1122」，银行账凭空多钱、1121 永远是 0。M79 把票据做成第三种核销方式（`METHOD_BILL`），收票即记账并核销应收，其后四种处理都是终态。
+
+**迁移 `V75__bill_receivable.sql`**：`fin_bill_receivable`（`doc_no`、5 状态 `RECEIVED/COLLECTED/DISCOUNTED/ENDORSED/DISHONORED`、收票三列、动作三列、贴现四列、背书三列、拒付三列）+ 全列 COMMENT + 2 唯一索引（`uk_fin_bill_receivable_doc`、`uk_fin_bill_receivable_bill_no`，均 `WHERE deleted=FALSE`，票号全局唯一防「同一张票登记两次」）+ 3 普通索引（status / customer / due_date）+ 给 `1121`（销售商品收到）、`2201`（购买商品支付）补现金流 item + 3 条权限（动态取号，真机落 191/192/193，ADMIN 幂等授权）。**`6604` 刻意不配 item**（M53 双向科目口径，见 AGENTS 坑 141）。
+
+**后端**：`FinBillReceivable`（5 状态 + 2 类型 + `isActionable()`，`docNo/status/remark` 由 `BaseEntity` 提供）；`FinBillReceivableMapper.selectMaxDocNoIncludeDeleted`（坑 17）；`BillReceivableService` 五动作 + `page/detail/receivableOptions/payableOptions`；`BillReceivableController` 六端点（`fin:bill` / `fin:bill:create` / `fin:bill:action`）；`ArapService` 六处改动（`SUBJECT_BILL`/`METHOD_BILL`、`settleWithBill` 返回 `BillSettleResult`、`doSettle` 加 `billNo` 第 5 参、`postVoucherForSettlement` 摘要分流、`settleSubject` BILL 分支、`reverseSettlement` 前置 BILL 守卫 `30002` 拦在删任何行之前）；`VoucherBizType` 加 `BILL_COLLECT/BILL_DISCOUNT/BILL_DISHONOR`（背书复用 `PAYMENT`、收票复用 `RECEIPT`）；`CashFlowIndirectService.AR_CODES` 加 `1121`。
+
+**口径**：票面 ≤ 未结应收/应付（小于 = 部分核销可以，大于 = 拒，**票据不拆**）；贴现息 `票面 × 年利率 × 剩余天数 / 360`（scale 4 HALF_UP），已到期拒、息为 0 不加 6604 行（坑 35）；动作日不得早于收票日、不得晚于今天；拒付**不回滚原核销**，另开一张 `BILL_DISHONOR` 应收（`due_date` 沿原应收、`biz_date` 取动作日，D11）；四动作共用 `fin:bill:action`；不提供 DELETE（登记错误用拒付重开）；收票不接审批流。
+
+**测试 `BillReceivableTest` 19 例**（一次全绿）：收票→凭证与核销、票面超额 10001、部分核销、托收、重复托收 30002、贴现息与实收、已到期贴现 10001、息 0 不加行、背书抵付、背书缺应付 10001、拒付新开应收、拒付原因必填、四动作互斥、手工 BILL 核销 10001、`reverseSettlement` 拦票据核销、动作日越界、逾期筛选、现金流归集、间接法 diff 0。相邻 10 类 122 例回归中唯一红项 `ChartOfAccountsTest.legacyExpenseAccountsItemBackfilled` 由 V75 的 6604 补丁引起，撤掉后 29 例全绿。
+
+**前端** `views/finance/BillReceivable.vue`（新建）：工具栏（关键字 / 状态 / 只看逾期 / 收票登记）+ 口径提示 + 9 列台账（到期日列含逾期红字与「逾期 N 天」tag、凭证列 `actionVoucherNo || settleVoucherNo` 且 title 同时显示两号）+ 收票登记弹窗（核销应收下拉依赖客户）+ 四动作共用弹窗（贴现含剩余天数 / 贴现息 / 实收实时预览）+ 详情抽屉「处理记录」。`api/finance.ts` 加 9 个函数，`utils/voucher.ts` FALLBACK +3，路由 +1，手写侧栏 +1（坑 49 三处），`Receivable.vue`/`Payable.vue` 核销方式字典补 `BILL`。`vue-tsc` 与 `vite build` 均通过。
+
+**真机验收**（Flyway 至 v75；表 40 列 / 6 索引 / 权限 191-193 已授权）：4 张票走完四动作——`BR20261225-001` 托收（PZ-021）、`-002` 拒付（PZ-022 + 新应收 `YS20261225-001`）、`-003` 背书抵付 `YF20261224-002`（PZ-023）、`-004` 贴现（PZ-024，20 天 / 3.6% / 息 0.60 / 实收 299.40）。凭证分录五类全部核对正确，`1121` 余额归 **0**（收 1600 − 出 1600）；现金流「销售商品收到」1,549.40、`unmapped` 空、直接法=间接法 `diff 0`；守卫真机实证：重复托收 `30002`、`reverseSettlement` 打票据核销 `30002`。
+
+**浏览器回归** `e2e/m79-bill-receivable.mjs` **32 项全绿 / 0 页面错误**，7 张截图。首跑 30/32，两个 FAIL 全是断言写法：① 侧栏在 `/dashboard` 读折叠菜单（坑 133 复发）→ 先展开「财务管理」；② 贴现预览用 `money()` 字符串等值比，`49.775` 的 `toFixed` 与页面差 1 分 → 改正则取数 + ±0.01 容差（坑 142）。造数走 `page.request` 直调 18080，可重复执行，真机留 `BR20261225-005/006`（`RECEIVED`）作下次回归的对照。
+
+**明确不做**：应付票据开票侧（=M80）、票据池/质押、部分背书、部分贴现、贴现筹资归类、票据影像、票号 OCR、票据主数据表、收票接审批、DELETE 接口、无来源收票（贷 2203 预收）。设计见 `docs/bill-receivable-design.md`（§10.1 记 6 处实现偏差）。

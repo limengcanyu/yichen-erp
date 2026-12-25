@@ -58,6 +58,14 @@ public class ArapService {
     private static final String SUBJECT_AP = "2202";
     /** M64：预付账款（M53 已有科目）。只由预付冲抵使用，手工核销页不开放 PREPAY（见 prepayment-design §3 D3） */
     private static final String SUBJECT_PREPAY = "1123";
+    /**
+     * M79：应收票据（收票时借方科目；背书抵付时贷方科目）。
+     * <p>它是<b>票据结算</b>的唯一科目出口——托收/贴现再怎么走也都是从 1121 出发，
+     * 项目没有 1012 等「其他货币资金」科目，不要在这里补第二份映射（坑 61）。
+     */
+    private static final String SUBJECT_BILL = "1121";
+    /** 结算方式：票据。只能由 {@link #settleWithBill} 内部传入，手工核销传它直接拒（M79 §5-①） */
+    public static final String METHOD_BILL = "BILL";
 
     /** 收款 / 付款凭证类型：方向是报表与审计的第一分类位，特意分成两个值 */
     public static final String BIZ_TYPE_RECEIPT = "RECEIPT";
@@ -320,7 +328,11 @@ public class ArapService {
         if (FinPrepayment.METHOD_PREPAY.equalsIgnoreCase(req.getMethod() == null ? "" : req.getMethod().trim())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "预付冲抵请在「预付款」页面操作，核销方式请选现金或银行");
         }
-        doSettle(type, id, req, null);
+        // M79：票据核销只能由 BillReceivableService 走 settleWithBill，手工传 BILL 会造出「有凭证没票据」的核销
+        if (METHOD_BILL.equalsIgnoreCase(req.getMethod() == null ? "" : req.getMethod().trim())) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "票据结算请在「应收票据」页面登记");
+        }
+        doSettle(type, id, req, null, null);
     }
 
     /**
@@ -333,10 +345,30 @@ public class ArapService {
         if (prepaymentId == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "缺少预付单");
         }
-        doSettle(type, id, req, prepaymentId);
+        doSettle(type, id, req, prepaymentId, null);
     }
 
-    private void doSettle(String type, Long id, SettleRequest req, Long prepaymentId) {
+    /**
+     * M79：用票据核销往来（内部入口，只由 {@code BillReceivableService} 调用）。
+     * <p>与普通核销的唯一差别：结算方式固定 {@code BILL}（科目 1121），凭证摘要把「收票据/票据背书」
+     * 写清楚而不是「收款核销」——否则明细账上这笔会被读成现金收款，财务查 1002 时找不到对应流水。
+     *
+     * @param billNo 票据单号，进摘要与 {@code fin_settlement.remark}
+     * @return 核销单与记账凭证（调用方要回填票据的 {@code settlement_id / settle_voucher_*}）
+     */
+    @Transactional
+    public BillSettleResult settleWithBill(String type, Long id, SettleRequest req, String billNo) {
+        if (!StringUtils.hasText(billNo)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "缺少票据单号");
+        }
+        return doSettle(type, id, req, null, billNo);
+    }
+
+    /** 票据核销的回执：核销单 + 记账凭证（M79） */
+    public record BillSettleResult(FinSettlement settlement, FinVoucher voucher) {
+    }
+
+    private BillSettleResult doSettle(String type, Long id, SettleRequest req, Long prepaymentId, String billNo) {
         if (!"RECEIVE".equalsIgnoreCase(type) && !"PAY".equalsIgnoreCase(type)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "核销类型只能是 RECEIVE 或 PAY");
         }
@@ -391,11 +423,13 @@ public class ArapService {
         record.setMethod(StringUtils.hasText(req.getMethod()) ? req.getMethod() : "OTHER");
         record.setStatus("NORMAL");
         record.setPrepaymentId(prepaymentId);
-        record.setRemark((StringUtils.hasText(req.getRemark()) ? req.getRemark() + " / " : "") + docNo);
+        record.setRemark((StringUtils.hasText(req.getRemark()) ? req.getRemark() + " / " : "")
+                + (StringUtils.hasText(billNo) ? "票据 " + billNo + " / " : "") + docNo);
         record.setDocNo(nextSettlementDocNo());
         settlementMapper.insert(record);
         // 记账与核销同事务：记账失败（含期间已关账）整笔回滚，绝不允许「核销了但没记账」
-        postVoucherForSettlement(record, docNo, cashSubject);
+        FinVoucher voucher = postVoucherForSettlement(record, docNo, cashSubject, billNo);
+        return new BillSettleResult(record, voucher);
     }
 
     /**
@@ -414,6 +448,12 @@ public class ArapService {
         }
         if (!FinSettlement.STATUS_NORMAL.equals(s.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "该核销已作废，请勿重复操作");
+        }
+        // M79：票据核销一旦被作废，票据台账还显示 RECEIVED、应收却已恢复，两套账各说一套。
+        // 票据的纠错语义是「拒付 / 退票」，不是撤销核销。
+        if (METHOD_BILL.equalsIgnoreCase(s.getMethod())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "票据核销不能在此作废，请用「应收票据」的拒付 / 退票处理");
         }
         BigDecimal amount = s.getAmount() == null ? BigDecimal.ZERO : s.getAmount();
         if (amount.signum() <= 0) {
@@ -566,7 +606,7 @@ public class ArapService {
                 continue;
             }
             try {
-                postVoucherForSettlement(s, targetDocNos.get(s.getTargetId()), settleSubject(s.getMethod()));
+                postVoucherForSettlement(s, targetDocNos.get(s.getTargetId()), settleSubject(s.getMethod()), null);
                 result.setPosted(result.getPosted() + 1);
             } catch (BusinessException e) {
                 if (e.getCode() == ErrorCode.PERIOD_CLOSED.getCode()) {
@@ -580,29 +620,37 @@ public class ArapService {
         return result;
     }
 
-    /** 一张核销单一张凭证：bizType 区分收/付，bizId = 核销单 id（靠 uk_fin_voucher_biz 与 post 的幂等兜重复） */
-    private void postVoucherForSettlement(FinSettlement s, String targetDocNo, String cashSubject) {
+    /**
+     * 一张核销单一张凭证：bizType 区分收/付，bizId = 核销单 id（靠 uk_fin_voucher_biz 与 post 的幂等兜重复）。
+     *
+     * <p>M79：{@code billNo} 非空表示这是票据核销——摘要写「收票据 / 票据背书」而不是「收款核销 / 付款核销」，
+     * 否则明细账上这笔会被读成现金收款，财务查 1002 时找不到对应流水。</p>
+     */
+    private FinVoucher postVoucherForSettlement(FinSettlement s, String targetDocNo, String cashSubject,
+                                                String billNo) {
         boolean receive = "RECEIVE".equals(s.getSettleType());
-        String summary = (receive ? "收款核销 " : "付款核销 ")
+        boolean byBill = StringUtils.hasText(billNo);
+        String summary = (byBill ? (receive ? "收票据 " + billNo + " → " : "票据背书 " + billNo + " → ")
+                : (receive ? "收款核销 " : "付款核销 "))
                 + (StringUtils.hasText(targetDocNo) ? targetDocNo : s.getDocNo());
         VoucherPostRequest req = new VoucherPostRequest();
         req.setBizType(receive ? BIZ_TYPE_RECEIPT : BIZ_TYPE_PAYMENT);
         req.setBizId(s.getId());
         req.setBizNo(s.getDocNo());
         req.setVoucherDate(s.getSettleDate() != null ? s.getSettleDate() : LocalDate.now());
-        req.setRemark((receive ? "收款 " : "付款 ") + s.getDocNo()
-                + (StringUtils.hasText(targetDocNo) ? " → " + targetDocNo : "")
+        req.setRemark((byBill ? (receive ? "收票据 " : "票据背书 ") + billNo + " → " : (receive ? "收款 " : "付款 "))
+                + (StringUtils.hasText(targetDocNo) ? targetDocNo : s.getDocNo())
                 + "，结算方式 " + s.getMethod());
         req.setLines(receive
-                // 借 库存现金/银行存款
+                // 借 库存现金/银行存款/应收票据
                 ? List.of(voucherLine(summary, cashSubject, s.getAmount(), null),
                           // 贷 应收账款
                           voucherLine(summary, SUBJECT_AR, null, s.getAmount()))
                 // 借 应付账款
                 : List.of(voucherLine(summary, SUBJECT_AP, s.getAmount(), null),
-                          // 贷 库存现金/银行存款
+                          // 贷 库存现金/银行存款/应收票据
                           voucherLine(summary, cashSubject, null, s.getAmount())));
-        financeService.post(req);
+        return financeService.post(req);
     }
 
     private VoucherPostRequest.Line voucherLine(String summary, String subjectCode,
@@ -629,6 +677,7 @@ public class ArapService {
             case "CASH" -> SUBJECT_CASH;
             case "BANK", "OTHER" -> SUBJECT_BANK;
             case FinPrepayment.METHOD_PREPAY -> SUBJECT_PREPAY;
+            case METHOD_BILL -> SUBJECT_BILL;
             default -> throw new BusinessException(ErrorCode.PARAM_ERROR,
                     "结算方式只能是 CASH / BANK / OTHER，当前：" + method);
         };
