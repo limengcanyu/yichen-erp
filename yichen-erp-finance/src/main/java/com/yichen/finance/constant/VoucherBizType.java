@@ -67,7 +67,15 @@ public enum VoucherBizType {
      */
     BILL_COLLECT("票据托收"),
     BILL_DISCOUNT("票据贴现"),
-    BILL_DISHONOR("票据拒付");
+    BILL_DISHONOR("票据拒付"),
+    /**
+     * M80 应付票据三项。与 M79 的镜像关系：开票对应「收票」（都是票进来/出去那一步），
+     * 但开票<b>不能</b>复用 {@link #PAYMENT}——PAYMENT 的中文是「付款核销」，
+     * 而开票那一刻没有任何现金动，明细账上读成付款核销会让财务去银行流水里找一笔不存在的付款。
+     */
+    BILL_ISSUE("票据开立"),
+    BILL_PAY("票据付款"),
+    BILL_PAYABLE_DISHONOR("票据退票");
 
     private final String label;
 

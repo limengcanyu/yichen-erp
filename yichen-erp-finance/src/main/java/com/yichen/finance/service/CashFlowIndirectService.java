@@ -66,7 +66,7 @@ public class CashFlowIndirectService {
      */
     private static final List<String> INVENTORY_CODES = List.of("1403", "1405", "1406", "5001", "5002", "1471");
     private static final List<String> AR_CODES = List.of("1122", "1123", "1221", "1121");
-    private static final List<String> AP_CODES = List.of("2202", "2203", "2211", "2221", "2241");
+    private static final List<String> AP_CODES = List.of("2202", "2203", "2211", "2221", "2241", "2201");
 
     // ---- 长期资产：无现金凭证
     /** 计提折旧/摊销记贷方（1602 累计折旧、1702 累计摊销、1801 长期待摊费用） */
