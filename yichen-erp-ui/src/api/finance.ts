@@ -1932,3 +1932,28 @@ export function searchArapPartners(params: { type?: string; keyword: string }) {
   return request.get('/v1/finance/arap-statement/partners',
     { params }) as unknown as Promise<ArapStatementPartner[]>
 }
+
+/** 生产成本口径订正（M86）：把 5001 的贷方余额重分类到 5002，一期一张、可反做 */
+export interface ProductionSplitFixView {
+  period: string
+  balance5001: number
+  fixAmount: number
+  periodIssueAmount: number
+  periodReceiptAmount: number
+  periodReceiptSplitAmount: number
+  splitAmountRatio: number
+  voucherId?: number
+  voucherNo?: string
+  voucherDate?: string
+  alreadyFixed: boolean
+}
+
+export function fixProductionReceiptSplit(period: string) {
+  return request.post('/v1/finance/production/receipt-split-fix',
+    { period }) as unknown as Promise<ProductionSplitFixView>
+}
+
+export function rollbackProductionReceiptSplit(period: string) {
+  return request.post('/v1/finance/production/receipt-split-fix/rollback',
+    { period }) as unknown as Promise<ProductionSplitFixView>
+}

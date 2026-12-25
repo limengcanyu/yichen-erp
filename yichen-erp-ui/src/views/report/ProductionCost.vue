@@ -65,7 +65,16 @@
         <el-table-column prop="desc" label="口径" min-width="320" show-overflow-tooltip />
       </el-table>
 
-      <h3 class="section">三科目对账</h3>
+      <h3 class="section">
+        三科目对账
+        <span v-if="canFix" class="section-actions">
+          <el-button v-if="fixedAmount" size="small" :loading="fixing" @click="doRollback">撤销订正</el-button>
+          <el-button v-else type="primary" size="small" :loading="fixing" @click="doFix">口径订正</el-button>
+        </span>
+      </h3>
+      <el-alert v-if="splitHint" type="warning" show-icon :closable="false" style="margin-bottom: 12px"
+        title="5001 出现贷方余额：完工凭证一直按全额贷 5001，而领料只把材料借记 5001"
+        :description="splitHint" />
       <el-table :data="view.accounts" border size="small" class="report-table">
         <el-table-column label="科目" width="160">
           <template #default="{ row }">
@@ -78,12 +87,18 @@
         <el-table-column label="实记（总账）" width="128" align="right">
           <template #default="{ row }">{{ money(row.actualAmount) }}</template>
         </el-table-column>
+        <el-table-column label="已订正" width="112" align="right">
+          <template #default="{ row }">
+            <span v-if="Number(row.adjustAmount)">{{ money(row.adjustAmount) }}</span>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
         <el-table-column label="差额" width="120" align="right">
           <template #default="{ row }">
             <span :class="diffClass(row.diff)">{{ money(row.diff) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="凭证 借 / 贷" width="180" align="right">
+        <el-table-column label="凭证 借 / 贷" width="168" align="right">
           <template #default="{ row }">
             {{ money(row.voucherDebit) }} / {{ money(row.voucherCredit) }}
           </template>
@@ -115,12 +130,30 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { money } from '@/utils/format'
 import { productionCostSummary } from '@/api/report'
+import { fixProductionReceiptSplit, rollbackProductionReceiptSplit } from '@/api/finance'
+import { useUserStore } from '@/store/user'
 
 const period = ref<string>(thisMonth())
 const loading = ref(false)
+const fixing = ref(false)
 const view = ref<any>(null)
+const userStore = useUserStore()
+
+/** 与后端同权限码：订正属期末调整，不新增权限（坑 48/49 三处都要改） */
+const canFix = computed(() => userStore.permissionCodes.includes('fin:period:closing'))
+const account5001 = computed(() => (view.value?.accounts || []).find((a: any) => a.subjectCode === '5001'))
+const fixedAmount = computed(() => Number(account5001.value?.adjustAmount || 0))
+const splitHint = computed(() => {
+  const acc = account5001.value
+  // actualAmount 是「借 − 贷」，贷方余额为负数
+  if (!acc || Number(acc.actualAmount) >= 0) return ''
+  return `本期 5001 实记 ${money(acc.actualAmount)}（贷方余额），应记 ${money(acc.shouldAmount)}。`
+    + '若确认这是历史完工的暂估工费而不是材料在制，可点「口径订正」把它重分类到 5002；'
+    + '订正不改存货合计，可随时撤销。'
+})
 
 function thisMonth() {
   const now = new Date()
@@ -177,6 +210,60 @@ function reset() {
   load()
 }
 
+// ---------------- 口径订正（M86）
+
+async function doFix() {
+  const acc = account5001.value
+  const balance = Number(acc?.actualAmount || 0)
+  if (balance >= 0) {
+    ElMessage.warning('5001 生产成本当前不是贷方余额，无需订正')
+    return
+  }
+  const p = view.value?.periodFlow || {}
+  const splitRatio = Number(p.receiptAmount)
+    ? (Number(p.receiptSplitAmount || 0) / Number(p.receiptAmount))
+    : 0
+  try {
+    await ElMessageBox.confirm(
+      `把 ${period.value} 期间 5001 的贷方余额 ${money(Math.abs(balance))} 重分类到 5002（生产成本差异）。`
+      + `本期领料 ${money(p.materialAmount)}、本期完工 ${money(p.receiptAmount)}，`
+      + `其中带材料分项的只占 ${(splitRatio * 100).toFixed(1)}%。`
+      + '若本期还有未完工的领料，那部分真实在制也会被当成差异一起搬走——请先确认没有在制工单。'
+      + '订正不改存货合计，一期一张，可随时撤销；之后再发生完工需重新订正（按余额倒推）。',
+      `确认订正 ${period.value}`,
+      { type: 'warning', confirmButtonText: '确认订正', cancelButtonText: '取消' })
+  } catch {
+    return
+  }
+  fixing.value = true
+  try {
+    const res = await fixProductionReceiptSplit(period.value)
+    ElMessage.success(`已订正 ${money(res.fixAmount)}，凭证 ${res.voucherNo || ''}`)
+    await load()
+  } finally {
+    fixing.value = false
+  }
+}
+
+async function doRollback() {
+  try {
+    await ElMessageBox.confirm(
+      `撤销 ${period.value} 期间的订正凭证（逻辑删除，5001 / 5002 恢复订正前余额）。`,
+      `确认撤销订正 ${period.value}`,
+      { type: 'warning', confirmButtonText: '撤销订正', cancelButtonText: '取消' })
+  } catch {
+    return
+  }
+  fixing.value = true
+  try {
+    await rollbackProductionReceiptSplit(period.value)
+    ElMessage.success('订正已撤销')
+    await load()
+  } finally {
+    fixing.value = false
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -228,6 +315,16 @@ onMounted(load)
 .section {
   font-size: 14px;
   margin: 16px 0 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.section-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+.muted {
+  color: var(--el-text-color-placeholder);
 }
 .report-table {
   margin-bottom: 8px;
