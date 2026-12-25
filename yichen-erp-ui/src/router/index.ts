@@ -61,6 +61,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'finance/prepayments', component: () => import('@/views/finance/Prepayment.vue'), meta: { title: '预付款', permission: 'fin:prepayment:view', desc: '付给供应商但还没有应付可挂的钱：登记借 1123 / 贷现金银行，冲抵应付时借 2202 / 贷 1123' } },
       { path: 'finance/impairment', component: () => import('@/views/finance/Impairment.vue'), meta: { title: '存货跌价', permission: 'fin:impairment', desc: '期末按成本与可变现净值孰低逐物料计提：差额正数补提借 6702 / 贷 1471，负数转回反向' } },
       { path: 'finance/expense', component: () => import('@/views/finance/Expense.vue'), meta: { title: '费用报销', permission: 'fin:expense', desc: '期间费用报销单：提交审批 → 审核通过记账（挂 2241 或直接付现）→ 付款' } },
+      { path: 'finance/bill-receivables', component: () => import('@/views/finance/BillReceivable.vue'), meta: { title: '应收票据', permission: 'fin:bill', desc: '收票即记账并核销应收（借 1121 / 贷 1122），之后托收、贴现、背书、拒付四种终态动作' } },
       { path: 'report/analysis', component: () => import('@/views/report/Analysis.vue'), meta: { title: '经营分析', permission: 'report:analysis', desc: '账龄、价格趋势与库存周转分析' } },
       { path: 'report/inventory-cost', component: () => import('@/views/report/InventoryCost.vue'), meta: { title: '存货成本', permission: 'report:analysis', desc: '成本明细账与结存估值，含与存货科目 1405 的对账' } },
       { path: 'report/work-order-cost', component: () => import('@/views/report/WorkOrderCost.vue'), meta: { title: '工单成本', permission: 'report:analysis', desc: '工单级材料 / 人工 / 制造费用分项与实际成本，含成本重估差额与分批明细' } },

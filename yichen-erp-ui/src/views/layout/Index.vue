@@ -409,7 +409,8 @@ const menus: MenuNode[] = [
       { path: '/finance/overhead', title: '制造费用', permission: 'fin:period', keywords: 'zzfy overhead 归集 分配 分摊' },
       { path: '/finance/prepayments', title: '预付款', permission: 'fin:prepayment:view', keywords: 'yfk prepayment 预付 定金 冲抵' },
       { path: '/finance/impairment', title: '存货跌价', permission: 'fin:impairment', keywords: 'chdj impairment 跌价 减值 可变现 nrv 存货' },
-      { path: '/finance/expense', title: '费用报销', permission: 'fin:expense', keywords: 'fybx expense claim 报销 差旅 办公费 招待费 运费 付款' }
+      { path: '/finance/expense', title: '费用报销', permission: 'fin:expense', keywords: 'fybx expense claim 报销 差旅 办公费 招待费 运费 付款' },
+      { path: '/finance/bill-receivables', title: '应收票据', permission: 'fin:bill', keywords: 'yspj bill receivable 票据 承兑 托收 贴现 背书 拒付 退票' }
     ]
   },
   { path: '/system/open-apps', title: '开放平台', icon: Connection, permission: 'openapi:app', keywords: 'kfpt open api', group: 'sys' },

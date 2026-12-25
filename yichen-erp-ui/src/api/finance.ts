@@ -1224,3 +1224,117 @@ export function reverseExpenseClaim(id: number, reason: string) {
 export function payExpenseClaim(id: number, data: { paidDate: string; cashSubjectCode: string; remark?: string }) {
   return request.post(`/v1/finance/expense-claims/${id}/pay`, data) as unknown as Promise<ExpenseClaimDetail>
 }
+
+// ---------------------------------------------------------------- M79 应收票据
+
+export interface BillReceivable {
+  id?: number
+  docNo?: string
+  customerId?: number
+  customerName?: string
+  /** BANK_ACCEPT 银行承兑 / COMMERCIAL_ACCEPT 商业承兑 */
+  billType?: string
+  billNo?: string
+  drawer?: string
+  acceptor?: string
+  issueDate?: string
+  dueDate?: string
+  amount?: number
+  /** RECEIVED / COLLECTED / DISCOUNTED / ENDORSED / DISHONORED */
+  status?: string
+  receivedDate?: string
+  sourceReceivableId?: number
+  sourceReceivableNo?: string
+  settlementId?: number
+  settleVoucherId?: number
+  settleVoucherNo?: string
+  actionDate?: string
+  actionVoucherId?: number
+  actionVoucherNo?: string
+  discountRate?: number
+  discountDays?: number
+  discountInterest?: number
+  netAmount?: number
+  endorseSupplierId?: number
+  endorsePayableId?: number
+  endorsePayableNo?: string
+  dishonorReason?: string
+  dishonorReceivableId?: number
+  dishonorReceivableNo?: string
+  remark?: string
+}
+
+export interface BillReceivableQuery {
+  pageNum?: number
+  pageSize?: number
+  status?: string
+  keyword?: string
+  customerId?: number
+  dueFrom?: string
+  dueTo?: string
+  onlyOverdue?: boolean
+}
+
+export interface BillReceivableSaveRequest {
+  customerId?: number
+  customerName?: string
+  billType?: string
+  billNo?: string
+  drawer?: string
+  acceptor?: string
+  issueDate?: string
+  dueDate?: string
+  amount?: number
+  receivedDate?: string
+  receivableId?: number
+  remark?: string
+}
+
+/** 四个动作共用一个请求体，按动作取用字段 */
+export interface BillActionRequest {
+  actionDate?: string
+  rate?: number
+  supplierId?: number
+  payableId?: number
+  reason?: string
+}
+
+export function listBillReceivables(params: BillReceivableQuery) {
+  return request.get('/v1/finance/bill-receivables', { params }) as unknown as Promise<any>
+}
+
+export function getBillReceivable(id: number) {
+  return request.get(`/v1/finance/bill-receivables/${id}`) as unknown as Promise<BillReceivable>
+}
+
+/** 收票抽屉的「可核销应收」下拉（同客户、未结 > 0） */
+export function listBillReceivableOptions(customerId?: number) {
+  return request.get('/v1/finance/bill-receivables/receivable-options',
+    { params: { customerId } }) as unknown as Promise<ArapRecord[]>
+}
+
+/** 背书弹窗的「可抵付应付」下拉（同供应商、未结 > 0） */
+export function listBillPayableOptions(supplierId?: number) {
+  return request.get('/v1/finance/bill-receivables/payable-options',
+    { params: { supplierId } }) as unknown as Promise<ArapRecord[]>
+}
+
+export function createBillReceivable(data: BillReceivableSaveRequest) {
+  return request.post('/v1/finance/bill-receivables', data) as unknown as Promise<BillReceivable>
+}
+
+export function collectBill(id: number, data: BillActionRequest) {
+  return request.post(`/v1/finance/bill-receivables/${id}/collect`, data) as unknown as Promise<BillReceivable>
+}
+
+export function discountBill(id: number, data: BillActionRequest) {
+  return request.post(`/v1/finance/bill-receivables/${id}/discount`, data) as unknown as Promise<BillReceivable>
+}
+
+export function endorseBill(id: number, data: BillActionRequest) {
+  return request.post(`/v1/finance/bill-receivables/${id}/endorse`, data) as unknown as Promise<BillReceivable>
+}
+
+export function dishonorBill(id: number, data: BillActionRequest) {
+  return request.post(`/v1/finance/bill-receivables/${id}/dishonor`, data) as unknown as Promise<BillReceivable>
+}

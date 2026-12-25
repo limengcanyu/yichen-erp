@@ -88,7 +88,9 @@
         <el-table-column label="金额" width="100" align="right">
           <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
         </el-table-column>
-        <el-table-column prop="method" label="方式" width="65" />
+        <el-table-column label="方式" width="70">
+          <template #default="{ row }">{{ METHOD[row.method] || row.method }}</template>
+        </el-table-column>
         <el-table-column label="状态" width="85">
           <template #default="{ row }">
             <el-tag v-if="row.status === 'REVERSED'" type="info" size="small">已作废</el-tag>
@@ -132,6 +134,8 @@ import {
 } from '@/api/finance'
 
 const STATUS: Record<string, string> = { OPEN: '未核销', PARTIAL: '部分核销', SETTLED: '已结清' }
+/** 结算方式：M79 起票据走 BILL（收票登记时写入），列表里要能认出来 */
+const METHOD: Record<string, string> = { CASH: '现金', BANK: '银行', OTHER: '其他', PREPAY: '预付', BILL: '票据' }
 const userStore = useUserStore()
 function hasPerm(code?: string) { return userStore.hasPermission(code!) }
 
