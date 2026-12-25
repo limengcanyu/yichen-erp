@@ -647,7 +647,8 @@ public class BankReconciliationService {
         return line;
     }
 
-    private FinAccount requireAccount(String accountCode) {
+    /** 校验并取银行科目（M82 看板也复用它，保证两处文案与「只认 1002 前缀」的口径只有一份） */
+    public FinAccount requireAccount(String accountCode) {
         List<FinAccount> accounts = accountMapper.selectList(new LambdaQueryWrapper<FinAccount>()
                 .eq(FinAccount::getCode, accountCode)
                 .eq(FinAccount::getStatus, "ENABLED"));
@@ -719,10 +720,8 @@ public class BankReconciliationService {
     }
 
     private boolean isBalanceMismatch(FinBankStatement statement) {
-        BigDecimal expected = nvl(statement.getBeginBalance())
-                .add(nvl(statement.getInTotal()))
-                .subtract(nvl(statement.getOutTotal()));
-        return expected.subtract(nvl(statement.getEndBalance())).abs().compareTo(EPS) >= 0;
+        // 判定只有一份：实体上的 selfDiff / isSelfBalanced，M82 看板矩阵也用它
+        return !statement.isSelfBalanced();
     }
 
     /** yyyy-MM 规范化：接受 2026-12 / 2026-1 / 202612 */

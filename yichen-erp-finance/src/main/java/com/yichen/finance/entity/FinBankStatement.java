@@ -75,4 +75,27 @@ public class FinBankStatement extends BaseEntity {
         LocalDate from = periodFrom();
         return from == null ? null : from.withDayOfMonth(from.lengthOfMonth());
     }
+
+    /**
+     * 自平差额：{@code 期末 − (期初 + 收入 − 支出)}。
+     *
+     * <p><b>「自平」不等于「相符」</b>：这里只能判这张对账单自己的三个数是否自洽，
+     * 真正的「相符」要算四类未达项（调节表的 {@code diff}，M81 §5.4）。
+     * M82 矩阵与 M81 的 {@code balanceMismatch} 共用这一份判定（坑 61：判定不复制第二份）。</p>
+     */
+    public BigDecimal selfDiff() {
+        BigDecimal expected = nvl(getBeginBalance())
+                .add(nvl(getInTotal()))
+                .subtract(nvl(getOutTotal()));
+        return expected.subtract(nvl(getEndBalance()));
+    }
+
+    /** {@code |selfDiff| < 0.01} 视为自平（阈值按界面两位小数精度取，坑 42） */
+    public boolean isSelfBalanced() {
+        return selfDiff().abs().compareTo(new BigDecimal("0.01")) < 0;
+    }
+
+    private static BigDecimal nvl(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
+    }
 }
