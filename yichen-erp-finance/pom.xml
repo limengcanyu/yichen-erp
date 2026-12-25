@@ -21,6 +21,11 @@
             <groupId>com.yichen</groupId>
             <artifactId>yichen-erp-framework</artifactId>
         </dependency>
+        <!-- M77 费用报销单接入审批链：只用到 ApprovalEngine 接口（workflow 只依赖 common+framework，不成环） -->
+        <dependency>
+            <groupId>com.yichen</groupId>
+            <artifactId>yichen-erp-workflow</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot3-starter</artifactId>

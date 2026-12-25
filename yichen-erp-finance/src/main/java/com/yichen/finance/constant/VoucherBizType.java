@@ -54,7 +54,9 @@ public enum VoucherBizType {
     INV_SERIAL_DISPOSAL("序列号处置"),
     INVENTORY_IMPAIRMENT("存货跌价"),
     PROD_RECEIPT("生产完工"),
-    PROD_ISSUE("生产领料");
+    PROD_ISSUE("生产领料"),
+    EXPENSE_CLAIM("费用报销"),
+    EXPENSE_PAYMENT("报销付款");
 
     private final String label;
 

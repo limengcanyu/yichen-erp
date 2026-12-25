@@ -48,8 +48,10 @@ class ChartOfAccountsTest extends PostgresIntegrationTest {
      * 会造一个 {@code 6999 测试未映射费用} 并留在库里——不排除的话本类的几何断言一跑批量就多 1
      * （坑 28 同源：KEEP 表上的固定数量断言必须能认出测试造的行）。{@code LedgerTest} 造的
      * {@code 100201} 子科目在自己 {@code @AfterEach} 里物理删除，不进这里。
+     * M77 的 {@code ExpenseClaimTest} 造的 {@code 6699 测试停用费用} 虽在 {@code @AfterEach} 删掉，
+     * 但用例中途失败会残留，同样进清单兜住。
      */
-    private static final Set<String> TEST_ONLY_CODES = Set.of("6999");
+    private static final Set<String> TEST_ONLY_CODES = Set.of("6999", "6699");
 
     @Autowired private BalanceSheetService balanceSheetService;
     @Autowired private FinanceService financeService;
