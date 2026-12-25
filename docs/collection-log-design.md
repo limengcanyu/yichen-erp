@@ -308,7 +308,7 @@ record CollectionFollowUpRow(
 paid(d)   = Σ fin_settlement.amount  where target_id = 应收id
                                     and settle_type = 'RECEIVE'
                                     and settle_date <= d
-                                    and (status <> 'REVERSED' OR COALESCE(reversed_date, updated_time::date) > d)
+                                    and status <> 'REVERSED'          // 不看作废日期，见下方细节 2
 paidAtCollect = paid(collect_date)      // 催收那一刻已收多少（基线）
 paidAtPromise = paid(promise_date)      // 承诺日那天已收多少
 
@@ -328,7 +328,15 @@ promise_days = PENDING ? (promise_date − today)
 四个细节：
 
 1. **基线必须减掉催收前的已收**。客户承诺的是「剩下这些我哪天付」，`paidAtPromise` 里本来就含着催收前已收的部分；不减基线会把「催收前已收 40、承诺 60、之后只收 30」错判成 KEPT（40+30=70 ≥ 60）。T12 锁这一条。
-2. `settle_date <= d` 与 `status <> 'REVERSED'` 的写法直接复用 `AgingService.loadSettledMap` 的口径（M50 定的，AGENTS.md 坑 63）。**核销作废后状态自动退回 PENDING/BROKEN** —— 这正是 D2 要的效果，落库方案做不到。T13 锁这一条。
+2. **「已收」的口径与账龄表刻意不同，别「统一」掉**（这一条是开发期实测改出来的，见 §11 偏差表）：
+
+   | 用在 | 条件 | 为什么 |
+   |------|------|--------|
+   | 账龄表（`AgingService.loadSettledMap`） | `status <> 'REVERSED' OR COALESCE(reversed_date, updated_time::date) > asOf` | 问「6 月 30 日那天欠多少」：那天的收款即使 12 月才发现记错，6 月 30 日的账面上它就是收到了（坑 63） |
+   | 本模块 `paid(d)` | `status <> 'REVERSED'`（**不看作废日期**） | 问「客户答应了，兑现了没有」：一笔被作废的收款**从来没算兑现过**——作废的语义就是「这笔钱当时记错了」 |
+
+   第一版照抄了账龄的写法，T13 当场挂：承诺日（-3）收到 100、今天作废这笔核销，问 -3 时点仍算「已收」→ 状态永远停在 KEPT，钱其实没收到、客户还欠着，但违约清单再也不提它。**这正是 D2 要防的漂移，只是它从另一条缝里钻回来了。**
+   改成 `status <> 'REVERSED'` 后，作废立刻让承诺退回 PENDING/BROKEN，T13 通过。落库方案两种写法都做不到。
 3. **先判 `fulfilled` 再判日期**：承诺日当天付清，状态必须是 KEPT 而不是「还剩 0 天」；反之承诺日当天还没付，也不该在早上就判违约。顺序错了这两个边界都会错。
 4. `BROKEN` 之后客户真付了，状态会自己变成 KEPT（`paidAtPromise` 变了）。**「曾经逾期但后来补上」在数据上是 KEPT**——这是有意的：清单要的是「现在还没兑现的」，历史逾期由催收记录本身留痕，不需要在状态里再表达一次。
 
@@ -372,7 +380,7 @@ promise_days = PENDING ? (promise_date − today)
 
 `10001` = `ErrorCode.PARAM_ERROR`，`30002` = `ErrorCode.BIZ_STATE`（与 M84 的 `30002` 一致）。
 
-## 8. 测试（`CollectionLogTest`，18 例：T1–T17 含 T6b）
+## 8. 测试（`CollectionLogTest`，22 例：T1–T20 含 T6b/T14b；T19/T20 为真机暴露后补）
 
 | # | 用例 | 断言要点 |
 |---|------|---------|
@@ -389,7 +397,7 @@ promise_days = PENDING ? (promise_date − today)
 | T10 | 承诺日已过未收 → BROKEN | `promiseDays` = 过期天数 |
 | T11 | 部分履行仍 BROKEN | 承诺 100、只收 60 |
 | T12 | **基线必须减掉催收前已收** | 应收 100，催收前已收 40（未结 60）；承诺 60；承诺日前再收 30。正确判 **BROKEN**（差值 30 < 60）；若错用「到承诺日累计 ≥ 承诺额」（40+30=70 ≥ 60）会误判 KEPT |
-| T13 | **核销作废后状态回退** | 承诺日收款 → KEPT；作废该核销 → BROKEN |
+| T13 | **核销作废后状态回退** | 承诺日（-3）收款 100 → KEPT；今天作废该核销 → BROKEN（作废日 > 承诺日，账龄口径会算「当时已收」而退不回去） |
 | T14 | 有承诺不能删；无承诺可删 | 前者 30002 |
 | T15 | 待跟进清单三类齐全且有序 | BROKEN 在前、DUE_SOON 次之、NEVER 殿后 |
 | T16 | 已结清应收不出现在清单 | 收满后查不到 |
@@ -448,13 +456,41 @@ N 取 `follow-up` 返回的 `total`（不是 `rows.length`，列表会截断；�
 | 实体/枚举 | `yichen-erp-finance/.../entity/FinCollectionLog.java`、`entity/CollectionMethod.java`（PHONE/VISIT/WECHAT/EMAIL/LETTER/OTHER，带 `label()`） |
 | Mapper | `yichen-erp-finance/.../mapper/FinCollectionLogMapper.java`（两个 `@Select`：按应收/客户查、按承诺日扫） |
 | DTO | `dto/{CollectionLogView,CollectionLogRequest,CollectionUpdateRequest,CollectionFollowUpRow,CollectionFollowUpResult}.java` |
-| Service | `service/CollectionLogService.java` + `impl/CollectionLogServiceImpl.java`（含 `PromiseStatus` 计算、`currentPromise()`、`followUp()`） |
+| Service | `service/CollectionLogService.java`（单类，含 `promiseStatus()` / `promiseDays()` / `currentPromise()` / `followUp()` / `fillCollectionSummary()`） |
 | Controller | `controller/ArapController.java` 追加 5 个方法（复用 `fin:receivable`） |
 | 前端 | `yichen-erp-ui/src/api/finance.ts`（5 个封装 + interface）、`views/finance/Receivable.vue`（催收抽屉 + 待跟进弹窗） |
-| 测试 | `yichen-erp-admin/src/test/java/com/yichen/CollectionLogTest.java`（18 例） |
+| 测试 | `yichen-erp-admin/src/test/java/com/yichen/CollectionLogTest.java`（22 例） |
 | 回归 | `e2e/m85-collection-log.mjs` + 截图 |
 | 文档 | 本文件 §11、`docs/progress-log.md`、`AGENTS.md`、`e2e/README.md` |
 
 不新建 Service 接口之外的抽象：催收只服务应收台账一页，没必要抽 SPI。
 
-## 12. 交付记录（开发完成后补）
+## 12. 交付记录（2026-12-25 交付）
+
+| 阶段 | 结果 |
+|------|------|
+| 设计文档 | 自审两轮，改掉 5 处（D5 时点判定、§5.3 与错误码矛盾、T12 自我否定、「当前承诺取哪一条」、§5.1 缺 `customerId`），推送 `b3b7c77` |
+| 迁移 | `V81__collection_log.sql`：1 表 + 3 CHECK + 3 部分索引；真机 Flyway v80 → v81 一次成功 |
+| 后端 | 5 接口；`paid()` 只看 `status <> 'REVERSED'`（不看作废日期，与坑 63 刻意相反） |
+| 测试 | `CollectionLogTest` **22 例全绿**（20 + 真机暴露后补 T19/T20） |
+| 真机验收 | **27 项全 PASS**（`/tmp/m85-verify.py` 21 项 + `/tmp/m85-verify2.py` 19 项，含重复覆盖） |
+| 浏览器回归 | `e2e/m85-collection-log.mjs` **30 OK / 0 FAIL**，5 张截图 |
+| 文档 | 本文件 §12、`docs/progress-log.md`、`AGENTS.md` 坑 156–158、`e2e/README.md` |
+
+### 12.1 实现偏差与订正（4 处）
+
+1. **`promiseDays` 少了第二个出口**（真机抓到，最重要）：只有 `CollectionLogView` 算，`FinReceivable` 列表回填漏了 → 台账「催收」列全退化成「今天到期」/「超 0 天」。补字段 + 抽 `promiseDays(status, promiseDate, today)` 单一算法给两处共用，加 T19（两出口值必须相等）/ T20（NONE 必须是 null 不是 0）。
+2. **`paid()` 口径改一次**：原照抄 `AgingService` 的 `status <> 'REVERSED' OR reversed_date > asOf`，T13 挂后才明确「被作废的收款从来没算兑现过」，改为只看 `status`。
+3. **T6b 断言写错**：原以为「承诺日 -4 早于收款日 -3」应 KEPT，实际承诺日早于收款日必然 BROKEN——改成 `promiseDate = TODAY-2` 再断言 KEPT。
+4. **前端四处列宽 + 一处未捕获 rejection**：台账 12 列 1640 > 容器 1510 导致新增的「催收」列被 `fixed="right"` 挤出可视区；历史表/待跟进表的日期、单号、客户、操作列按最长值重排；`saveCollection` 补 `catch` 收住 `Promise.reject(body)`。
+
+### 12.2 已知缺口（留给后续，不属本里程碑）
+
+| 缺口 | 现状 | 补的时候注意 |
+|------|------|--------------|
+| 催收提醒（到期未跟进的推送/待办） | 只有「待跟进」清单，要人主动点 | 接待办/消息中心时，`next_follow_date` 是现成的触发点 |
+| 客户级承诺 | 不支持，承诺必须挂到具体单据 | 若要做，先回答「客户级承诺兑现了、单据级承诺算什么」 |
+| 诉讼时效 / 坏账计提联动 | 不做 | 时效要从「最后一次有效催收日」倒推——本表的 `collect_date` 正好是依据 |
+| 催收 KPI / 提成 | 不做 | 按 `created_by` + `collect_date` 聚合即可，不需要新表 |
+| 承诺分期 | 不支持，用多条记录表达（D7） | 真要做分期就得把「承诺」独立成实体，不能挂在 log 上 |
+

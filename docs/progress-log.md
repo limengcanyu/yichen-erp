@@ -1962,3 +1962,27 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **浏览器回归** `e2e/m84-salesman-aging.mjs` **20 OK / 0 FAIL**，5 张截图。首跑 2 FAIL 是 selector 问题：订单表单是 `el-dialog` 不是 `el-drawer`；`Analysis.vue` 三个 tab 各有一份 `.toolbar` 要 `.first()`。
 
 **明确不做**：经典业务员主数据表、应付侧采购员维度、催收记录/承诺还款/跟进提醒（留给 M85）、业绩考核/提成/目标、对账单抬头显示我方业务员、客户换归属时历史应收一起转移、解析 `remark` 回填、按业务员做行级数据权限、订单签单人走审批、把已归属应收 A→B 改人、把业务员清空成未分派、客户归属清空。设计见 `docs/arap-salesman-aging-design.md`（§11 记 4 处实现偏差与 5 条已知缺口）。
+
+## M85 催收记录与承诺还款（V81）
+
+**问题**：M84 之后系统能答「张三手上还有 2450 没收」，但答不出「这笔钱催过几次、客户答应什么时候付、答应了没做到」。催收在 SME 里是**每周都要做一遍的动作**，没有记录就只能靠销售的记忆和微信聊天记录。
+
+**核心决策：承诺状态不落库（D2）**。表里只存 `promise_date` + `promise_amount` 两个事实，`PENDING / KEPT / BROKEN` 每次读取时按核销流水重放算。落库方案的三条死路：① 要有个定时任务每晚翻状态，任务挂掉就静默错一周；② 客户提前付了钱，状态得等任务跑完才变；③ **核销作废后状态退不回去**——钱其实没收到、客户还欠着，但单据永远显示「已兑现」，违约清单再也不提它。最后这条是 T13 用例锁死的。
+
+**与坑 63 刻意相反的第二个时点口径**：账龄表问「6 月 30 日那天欠多少」（历史账面，要看作废日期）；本模块问「客户答应了，兑现了没有」（**一笔被作废的收款从来没算兑现过**，不看作废日期）。第一版照抄了 `AgingService.loadSettledMap` 的 `status <> 'REVERSED' OR reversed_date > asOf`，T13 当场挂——承诺日 -3 收到 100、今天作废，问 -3 时点仍算「已收」。改成只看 `status <> 'REVERSED'` 后通过。
+
+**「能不能催」也按 `collect_date` 时点判（D5），不按今天**：上周电话催过、这周收清了、今天补录是**刚上线时最常见的操作**，按今天判会把这类补录全部误杀。承诺金额上限同理取催收日当天的未结额（D3）。承诺日约束：≥ 催收日、≤ 今天 + 365 天。
+
+**一张表、零新增权限/菜单/路由（D1/D9）**：`fin_collection_log` 单据级（`receivable_id` 必填），客户维度靠 `customer_id` 查询聚合，不建第二张表——否则「客户级承诺兑现了、单据级承诺还算不算」永远说不清。前端只动应收台账一页，复用 `fin:receivable` 权限（避开坑 48/56/49 的权限/菜单/路由三处连环坑）。`doc_no` 恒 NULL 不发号（同 `fin_arap_adjust` 先例）。
+
+**五个接口**：`GET /collections`（按单据或客户）、`POST /collections`、`PUT /collections/{id}`（只改描述性四字段：联系人/沟通内容/下次跟进/备注）、`DELETE /collections/{id}`（**含承诺的不能删**，违约清单靠它工作）、`GET /collections/follow-up`（违约 → 7 天内到期 → 逾期从未催收，三类计数 + 截断标记）。
+
+**测试 `CollectionLogTest` 22 例全绿**（原 20 例 + 真机暴露后补的 T19/T20）。首跑因 Docker 虚拟磁盘满（`initdb: No space left on device`）22 例全 error，`docker system df` 见 Build Cache 25.39G 全可回收，`docker builder prune -af` 后一次通过——已记 AGENTS.md 坑 158。
+
+**真机验收 27 项全 PASS**（Flyway v80 → v81，两次脚本 `m85-verify.py` / `m85-verify2.py`）。关键读数：`YS20261225-002`（66 未结）两条催收记录、最新承诺 12-27 付 30 → `PENDING` + `promiseDays=2`；`YS20261225-004`（20）收款 20 后承诺变 `KEPT`、**作废那笔核销后立刻退回 `BROKEN`** 且应收回 `OPEN` / `settledAmount=0`；待跟进 `违约1 / 到期1 / 从未催收3 / 合计5` 与三类之和相等、首行 BROKEN 且 `promiseOverdueDays=3`。
+
+**真机抓到一个真 bug（已修）**：`promiseDays` 只在 `CollectionLogView` 算了，台账列表回填漏了 → 整列「催收」退化成「今天到期」/「超 0 天」。22 例单测全绿也发现不了（只测了 view 出口）。补 `FinReceivable.promiseDays` + 抽 `promiseDays(status, date, today)` 单一算法给两个出口共用，加 T19「两个出口的值必须相等」/ T20「BROKEN 是超几天、NONE 是 null 不是 0」。记 AGENTS.md 坑 156。
+
+**浏览器回归** `e2e/m85-collection-log.mjs` **30 OK / 0 FAIL**，5 张截图。首跑 8 FAIL 全是脚本侧：路由是 `/finance/receivables`（不是 `receivable`）、`.el-drawer.first()` 取到了「核销记录」抽屉（坑 157）。**另修 4 处真实视觉问题**（全部是坑 59 的第 N 次复现）：① 台账 12 列定宽合计 1640 > 容器 1510，新加的「催收」列被 `fixed="right"` 的操作列挤出可视区（截图里根本看不见这列），压到 1452 后可见；② 日期/承诺日列 96px 装 10 个字符折行 → 110px；③ 操作列 84px 放不下「改 删」两个按钮竖排 → 110px；④ 待跟进弹窗单号 132px 截成 `YS20261225-0…`、客户 120px 截断、最近催收 96px 折行 → 150/130/106 + 弹窗 900→940px。**另收住一处未捕获 rejection**：`saveCollection` 只写了 `try/finally`，后端 10001 时 `Promise.reject(body)` 逃逸成 `Uncaught (in promise)`（控制台报 `pageerror: Object`），补 `catch` 并说明「提示已由拦截器给出」。
+
+**明确不做**：催收函/短信/微信发送、自动催收策略与话术模板、客户级承诺、催收 KPI/提成、诉讼时效与坏账计提联动、承诺分期、新增权限码/菜单/路由、改账龄 DTO、催收记录走审批流、附件/录音上传、应付侧。设计见 `docs/collection-log-design.md`。
