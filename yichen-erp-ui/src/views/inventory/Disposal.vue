@@ -295,17 +295,17 @@ const materialMap = computed(() => Object.fromEntries(materials.value.map(m => [
 
 const formVisible = ref(false)
 const saving = ref(false)
-const editingId = ref<number | null>(null)
+const editingId = ref<string | null>(null)
 interface DraftItem {
-  serialId: number
+  serialId: string
   serialNo: string
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   onHandQty?: number
   inspectionNote?: string
 }
-const form = ref<{ disposalType: string; warehouseId?: number; reason: string; remark?: string; items: DraftItem[] }>({
+const form = ref<{ disposalType: string; warehouseId?: string; reason: string; remark?: string; items: DraftItem[] }>({
   disposalType: 'SCRAP', reason: '', items: []
 })
 

@@ -83,7 +83,7 @@ export function listOrders(params: OrderPageParams) {
   return request.get('/v1/purchase/orders', { params })
 }
 
-export function getOrder(id: number) {
+export function getOrder(id: string | number) {
   return request.get(`/v1/purchase/orders/${id}`)
 }
 

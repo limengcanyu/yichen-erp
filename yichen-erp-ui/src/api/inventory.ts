@@ -58,7 +58,7 @@ export interface InvTransaction {
 }
 
 export function listStocks(params: {
-  pageNum: number; pageSize: number; materialId?: number; warehouseId?: number; stockStatus?: string
+  pageNum: number; pageSize: number; materialId?: string; warehouseId?: string; stockStatus?: string
   batchNo?: string
 }) {
   return request.get('/v1/inventory/stocks', { params })
@@ -146,8 +146,8 @@ export function getTransfer(id: number) {
 }
 
 export function createTransfer(data: {
-  fromWarehouseId: number; toWarehouseId: number; transferDate?: string; remark?: string;
-  items: { materialId: number; quantity: number }[]
+  fromWarehouseId: string; toWarehouseId: string; transferDate?: string; remark?: string;
+  items: { materialId: string; quantity: number }[]
 }) {
   return request.post('/v1/inventory/transfers', data)
 }
@@ -200,7 +200,7 @@ export function getStockTransfer(id: number) {
 
 export function createStockTransfer(data: {
   fromStatus: string; toStatus: string; remark?: string;
-  items: { materialId: number; warehouseId: number; quantity: number }[]
+  items: { materialId: string; warehouseId: string; quantity: number }[]
 }) {
   return request.post('/v1/inventory/stock-transfers', data)
 }
@@ -275,7 +275,7 @@ export function saveStockOpening(data: {
 // ---------------- 序列号处置单（M70） ----------------
 
 export interface InvSerialDisposal {
-  id?: number
+  id?: string
   docNo?: string
   /** SCRAP 报废 / CONCEDE 让步接收 */
   disposalType?: string
@@ -300,8 +300,8 @@ export interface InvSerialDisposalItem {
 }
 
 export interface SerialDisposalCandidate {
-  serialId?: number
-  materialId?: number
+  serialId?: string
+  materialId?: string
   materialCode?: string
   materialName?: string
   serialNo?: string
@@ -309,7 +309,7 @@ export interface SerialDisposalCandidate {
   statusReason?: string
   inspectionNote?: string
   inspectionAt?: string
-  warehouseId?: number
+  warehouseId?: string
   warehouseName?: string
   onHandQty?: number
 }
@@ -320,43 +320,43 @@ export function listSerialDisposals(params: {
   return request.get('/v1/inventory/serial-disposals', { params })
 }
 
-export function getSerialDisposal(id: number) {
+export function getSerialDisposal(id: string | number) {
   return request.get(`/v1/inventory/serial-disposals/${id}`)
 }
 
 /** 可处置的不合格件：检验结论 FAILED、在库、未被在途处置单占用 */
-export function listDisposalCandidates(params: { materialId?: number; warehouseId?: number; keyword?: string }) {
+export function listDisposalCandidates(params: { materialId?: string; warehouseId?: string; keyword?: string }) {
   return request.get('/v1/inventory/serial-disposals/failed-serials', { params })
 }
 
 export function createSerialDisposal(data: {
   disposalType: string
-  warehouseId: number
+  warehouseId: string
   reason: string
   remark?: string
-  items: { serialId: number; remark?: string }[]
+  items: { serialId: string; remark?: string }[]
 }) {
   return request.post('/v1/inventory/serial-disposals', data)
 }
 
-export function updateSerialDisposal(id: number, data: {
+export function updateSerialDisposal(id: string | number, data: {
   disposalType: string
-  warehouseId: number
+  warehouseId: string
   reason: string
   remark?: string
-  items: { serialId: number; remark?: string }[]
+  items: { serialId: string; remark?: string }[]
 }) {
   return request.put(`/v1/inventory/serial-disposals/${id}`, data)
 }
 
-export function approveSerialDisposal(id: number) {
+export function approveSerialDisposal(id: string | number) {
   return request.post(`/v1/inventory/serial-disposals/${id}/approve`)
 }
 
-export function rejectSerialDisposal(id: number, comment?: string) {
+export function rejectSerialDisposal(id: string | number, comment?: string) {
   return request.post(`/v1/inventory/serial-disposals/${id}/reject`, { comment })
 }
 
-export function deleteSerialDisposal(id: number) {
+export function deleteSerialDisposal(id: string | number) {
   return request.delete(`/v1/inventory/serial-disposals/${id}`)
 }

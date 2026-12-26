@@ -182,7 +182,7 @@ export function agingDetailReport(params: {
 }
 
 export function purchasePriceReport(params: {
-  materialId: number; from?: string; to?: string
+  materialId: string; from?: string; to?: string
 }) {
   return request.get('/v1/reports/purchase-price', { params })
 }

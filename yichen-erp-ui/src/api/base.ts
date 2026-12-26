@@ -3,14 +3,12 @@ import { downloadExcel } from '@/utils/download'
 
 export interface BaseData {
   /**
-   * 主键。**声明成 number 只是历史包袱，运行时拿到的是字符串**：雪花 id 19 位
-   * 超过 JS 安全整数（2^53），后端把 Long 统一序列化成字符串下发。
-   * 任何地方 `Number(row.id)` 都会变成一个不存在的 id（M94 批量变更踩过），
-   * 传后端/拼 URL 一律 `String(row.id)` 或直接用。
-   *
-   * <p>统一改成 `string` 会连带 7 个页面的 8 处赋值报错，留作独立改造，不在 M94 里扩散。
+   * 主键。**后端把 Long 统一序列化成字符串下发**（雪花 id 19 位超过 JS 安全整数 2^53），
+   * 所以类型就是 `string`，不是 number（M96 收口，此前是历史包袱 `number`）。
+   * 任何 `Number(row.id)` 都会变成一个不存在的 id（M94 批量变更踩过），
+   * 传后端/拼 URL 直接用。
    */
-  id?: number
+  id?: string
   code: string
   name: string
   category?: string

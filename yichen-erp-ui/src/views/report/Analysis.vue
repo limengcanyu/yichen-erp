@@ -349,7 +349,7 @@ const detailRows = ref<AgingDetailRow[]>([])
 const detailTitle = ref('')
 
 const materials = ref<BaseData[]>([])
-const materialId = ref<number>()
+const materialId = ref<string>()
 const priceRange = ref<string[]>([])
 const priceData = ref<PriceTrendResponse>({})
 

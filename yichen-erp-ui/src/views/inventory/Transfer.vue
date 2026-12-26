@@ -193,7 +193,7 @@ import {
 import { isBusy, rowLocked } from '@/utils/actionLock'
 import ApprovalTrace from '@/components/ApprovalTrace.vue'
 
-interface DraftItem { materialId?: number; quantity?: number; batchNo?: string | null }
+interface DraftItem { materialId?: string; quantity?: number; batchNo?: string | null }
 
 const userStore = useUserStore()
 function hasPerm(code?: string) { return userStore.hasPermission(code!) }
@@ -216,7 +216,7 @@ const batchOptions = ref<Record<string, string[]>>({})
 
 const formVisible = ref(false)
 const saving = ref(false)
-const form = ref<{ fromWarehouseId?: number; toWarehouseId?: number; transferDate?: string; remark?: string; items: DraftItem[] }>({ items: [] })
+const form = ref<{ fromWarehouseId?: string; toWarehouseId?: string; transferDate?: string; remark?: string; items: DraftItem[] }>({ items: [] })
 
 const detailVisible = ref(false)
 const detail = ref<any>(null)

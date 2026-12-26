@@ -217,7 +217,7 @@ import ApprovalTrace from '@/components/ApprovalTrace.vue'
 
 interface OrderRow { id?: number; docNo?: string; totalAmount?: number; status?: string }
 interface DraftItem {
-  orderItemId?: number; materialId?: number; orderQty: number; receivedQty?: number; quantity?: number
+  orderItemId?: string; materialId?: string; orderQty: number; receivedQty?: number; quantity?: number
   /** 批次号（M16，可空）：空 = 落 DEFAULT 桶，与历史行为一致 */
   batchNo?: string
   /** 序列号清单（M65）：物料 tracking=SERIAL 时必填，个数必须等于本次入库数量 */
@@ -259,7 +259,7 @@ const materialMap = computed(() => Object.fromEntries(materials.value.map(m => [
 
 const formVisible = ref(false)
 const saving = ref(false)
-const form = ref<{ orderId?: number; warehouseId?: number; remark?: string; items: DraftItem[] }>({ items: [] })
+const form = ref<{ orderId?: string; warehouseId?: string; remark?: string; items: DraftItem[] }>({ items: [] })
 const formTotal = computed(() => form.value.items.reduce((s, it) => s + (it.quantity || 0), 0))
 
 const detailVisible = ref(false)
@@ -303,7 +303,7 @@ async function openCreate() {
   formVisible.value = true
 }
 
-async function loadOrderItems(orderId: number) {
+async function loadOrderItems(orderId: string) {
   const resp = await getOrder(orderId) as any
   form.value.items = (resp.items || []).map((it: any) => ({
     orderItemId: it.id,

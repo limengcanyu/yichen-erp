@@ -232,7 +232,7 @@ import {
 import { isBusy, rowLocked } from '@/utils/actionLock'
 import ApprovalTrace from '@/components/ApprovalTrace.vue'
 
-interface DraftItem { materialId?: number; realQty?: number; batchNo?: string | null }
+interface DraftItem { materialId?: string; realQty?: number; batchNo?: string | null }
 
 const userStore = useUserStore()
 function hasPerm(code?: string) { return userStore.hasPermission(code!) }
@@ -251,11 +251,11 @@ const warehouseMap = computed(() => Object.fromEntries(warehouses.value.map(w =>
 const materialMap = computed(() => Object.fromEntries(materials.value.map(m => [m.id!, `${m.code} - ${m.name}`])))
 const bookMap = ref<Record<string, number>>({})
 /** 批次下拉：键「物料」，值该物料在本仓的批次（M16-B） */
-const batchOptions = ref<Record<number, string[]>>({})
+const batchOptions = ref<Record<string, string[]>>({})
 
 const formVisible = ref(false)
 const saving = ref(false)
-const form = ref<{ warehouseId?: number; checkDate?: string; remark?: string; items: DraftItem[] }>({ items: [] })
+const form = ref<{ warehouseId?: string; checkDate?: string; remark?: string; items: DraftItem[] }>({ items: [] })
 
 const detailVisible = ref(false)
 const detail = ref<any>(null)
@@ -290,7 +290,7 @@ async function loadStockMap() {
   const data = await listStocks({ pageNum: 1, pageSize: 1000, warehouseId: form.value.warehouseId }) as any
   bookMap.value = Object.fromEntries(data.records.map((s: any) =>
     [`${s.materialId}-${s.batchNo}`, Number(s.quantity || 0)]))
-  const grouped: Record<number, string[]> = {}
+  const grouped: Record<string, string[]> = {}
   for (const s of data.records) {
     grouped[s.materialId] = grouped[s.materialId] || []
     if (!grouped[s.materialId].includes(s.batchNo)) grouped[s.materialId].push(s.batchNo)
@@ -304,7 +304,7 @@ function bookOf(row: DraftItem) {
 }
 
 /** 该物料有真实批次时，不指定批次后端会拒绝（默认桶读成 0 会算成盘盈），提前提示 */
-function hasRealBatch(materialId?: number) {
+function hasRealBatch(materialId?: string) {
   return (batchOptions.value[materialId!] || []).some(b => b !== 'DEFAULT')
 }
 
@@ -323,7 +323,7 @@ function onBatchChange(row: DraftItem) {
 function addRow() { form.value.items.push({}) }
 
 const serialBatchVisible = ref(false)
-const serialBatch = ref<{ materialId?: number; text: string }>({ materialId: undefined, text: '' })
+const serialBatch = ref<{ materialId?: string; text: string }>({ materialId: undefined, text: '' })
 const serialMaterials = computed(() => materials.value.filter(m => (m as any).tracking === 'SERIAL'))
 const serialBatchCount = computed(() =>
   serialBatch.value.text.split(/[\s,;，；、]+/).map(t => t.trim()).filter(Boolean).length)

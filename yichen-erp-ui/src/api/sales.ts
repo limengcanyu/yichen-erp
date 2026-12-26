@@ -115,7 +115,7 @@ export function promiseLines(params: {
   return request.get('/v1/sales/promises/lines', { params })
 }
 
-export function getSalesOrder(id: number) {
+export function getSalesOrder(id: string | number) {
   return request.get(`/v1/sales/orders/${id}`)
 }
 

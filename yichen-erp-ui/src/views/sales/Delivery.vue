@@ -208,7 +208,7 @@ import SerialNosEditor from '@/components/SerialNosEditor.vue'
 
 interface OrderRow { id?: number; docNo?: string; totalAmount?: number; status?: string }
 interface DraftItem {
-  orderItemId?: number; materialId?: number; orderQty: number; deliveredQty?: number; quantity?: number
+  orderItemId?: string; materialId?: string; orderQty: number; deliveredQty?: number; quantity?: number
   /** M16-B：出库批次，空 = 按 DEFAULT 优先 → 建账最早自动分配（FIFO） */
   batchNo?: string | null
   /** 序列号清单（M65）：物料 tracking=SERIAL 时必填，个数必须等于本次出库数量 */
@@ -246,14 +246,14 @@ const materialMap = computed(() => Object.fromEntries(materials.value.map(m => [
 
 const formVisible = ref(false)
 const saving = ref(false)
-const form = ref<{ orderId?: number; warehouseId?: number; remark?: string; items: DraftItem[] }>({ items: [] })
+const form = ref<{ orderId?: string; warehouseId?: string; remark?: string; items: DraftItem[] }>({ items: [] })
 const formTotal = computed(() => form.value.items.reduce((s, it) => s + (it.quantity || 0), 0))
 
 const detailVisible = ref(false)
 const detail = ref<SalesDelivery | null>(null)
 
 /** 批次下拉：按「物料 + 仓库」拉台账，未填批次 = 审核时 FIFO 自动分配 */
-const batchOptions = ref<Record<number, Array<{ batchNo: string; quantity: number }>>>({})
+const batchOptions = ref<Record<string, Array<{ batchNo: string; quantity: number }>>>({})
 async function refreshBatches(row: DraftItem) {
   if (!row.materialId || !form.value.warehouseId) return
   const data = await listStocks({
@@ -302,7 +302,7 @@ async function openCreate() {
   formVisible.value = true
 }
 
-async function loadOrderItems(orderId: number) {
+async function loadOrderItems(orderId: string) {
   const resp = await getSalesOrder(orderId) as any
   form.value.items = (resp.items || []).map((it: any) => ({
     orderItemId: it.id,

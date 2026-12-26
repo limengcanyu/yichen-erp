@@ -254,7 +254,7 @@ const stockMap = ref<Record<string, InvStock>>({})
 const formVisible = ref(false)
 const saving = ref(false)
 interface DraftItem {
-  materialId?: number; warehouseId?: number; quantity?: number
+  materialId?: string; warehouseId?: string; quantity?: number
   /** 批次（M16，可空）：空 = DEFAULT 桶；同一物料仓库不同批次要分两行 */
   batchNo?: string
 }
@@ -293,7 +293,7 @@ async function loadOptions() {
 }
 
 /** 取某物料在某仓的指定状态数量（台账未建行则为 0） */
-function stockQtyOf(materialId?: number, warehouseId?: number, statusCode?: string, batchNo?: string) {
+function stockQtyOf(materialId?: string, warehouseId?: string, statusCode?: string, batchNo?: string) {
   if (!materialId || !warehouseId) return 0
   const batch = (batchNo || '').trim() || 'DEFAULT'
   const stock = stockMap.value[`${warehouseId}-${materialId}-${batch}`]
