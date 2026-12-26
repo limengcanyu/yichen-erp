@@ -387,6 +387,7 @@ const menus: MenuNode[] = [
       { path: '/sales/orders', title: '销售订单', permission: 'sales:order', keywords: 'xsdd order' },
       { path: '/sales/promises', title: '承诺履约', permission: 'sales:order', keywords: 'cnly promise attainment 达成率 逾期' },
       { path: '/sales/credit', title: '客户信用', permission: 'sales:credit', keywords: 'khxy credit 额度 敞口 逾期' },
+      { path: '/sales/credit-release', title: '信用放行', permission: 'sales:credit-release', keywords: 'xyfx credit release 放行 特批 超额' },
       { path: '/sales/deliveries', title: '销售出库单', permission: 'sales:delivery', keywords: 'xsckd delivery' },
       { path: '/sales/returns', title: '销售退货单', permission: 'sales:return', keywords: 'xsth return tuihuo' }
     ]

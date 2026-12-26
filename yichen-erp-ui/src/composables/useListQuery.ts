@@ -65,6 +65,9 @@ export function useListQuery(spec: ListQuerySpec = {}) {
   const defaultSize = spec.defaultSize ?? 20
   const sizes = spec.sizes ?? [10, 20, 50, 100]
   const kindOf = spec.filters ?? {}
+  // 这个同步器只属于当前这个列表页：切走以后不能再碰别人地址栏里的参数
+  // （M103 踩到：订单页「申请放行」跳到放行页带 orderId，被订单页的 watch 一次 push 清空）
+  const ownerPath = route.path
 
   const pageNum = ref(1)
   const pageSize = ref(defaultSize)
@@ -96,9 +99,10 @@ export function useListQuery(spec: ListQuerySpec = {}) {
 
   /** 把当前状态写回 URL；与 URL 一致时什么都不做（避免每次 load 都产生一条重复历史） */
   function syncQuery() {
+    if (route.path !== ownerPath) return
     const target = currentQuery()
     if (fingerprint(target) === fingerprint(normalize(route.query))) return
-    router.push({ query: target })
+    router.push({ path: ownerPath, query: target })
   }
 
   /** 浏览器前进/后退：URL 变了且与当前状态不一致时回填并通知调用方重新加载 */
@@ -106,6 +110,8 @@ export function useListQuery(spec: ListQuerySpec = {}) {
     watch(
       () => route.query,
       query => {
+        // 已经离开本页（或正跳到别的路由）时不要再回填/推送，否则会覆盖目标页的 query
+        if (route.path !== ownerPath) return
         if (fingerprint(normalize(query)) === fingerprint(currentQuery())) return
         applyFromQuery(query)
         onRestored()

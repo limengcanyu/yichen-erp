@@ -410,3 +410,93 @@ export function updateCustomerCredit(
 ) {
   return request.put(`/v1/base/customers/${id}/credit`, data)
 }
+
+// ---------------- 客户信用放行（M103） ----------------
+
+export interface CreditRelease {
+  id?: string
+  docNo?: string
+  /** DRAFT / SUBMITTED / APPROVED / REJECTED / CLOSED */
+  status?: string
+  customerId?: string
+  customerCode?: string
+  customerName?: string
+  orderId?: string
+  orderDocNo?: string
+  /** 放行金额 = 敞口 + 本单 − 额度（审批时冻结，之后额度/应收再变也不改这一行） */
+  releaseAmount?: number
+  orderAmount?: number
+  exposureAmount?: number
+  limitAmount?: number
+  reason?: string
+  validUntil?: string
+  approvedAt?: string
+  closedAt?: string
+  closeReason?: string
+  remark?: string
+  /** 派生：APPROVED 且未过期 */
+  effective?: boolean
+  /** 派生：APPROVED + 已过期（页面显示「已过期」，库里状态仍是 APPROVED） */
+  expired?: boolean
+  createdTime?: string
+  createdBy?: string
+  updatedTime?: string
+}
+
+export function listCreditReleases(params: {
+  pageNum: number
+  pageSize: number
+  status?: string
+  keyword?: string
+}) {
+  return (request.get('/v1/sales/credit-releases', { params }) as unknown) as Promise<{
+    records: CreditRelease[]
+    total: number
+  }>
+}
+
+export function getCreditRelease(id: string) {
+  return (request.get(`/v1/sales/credit-releases/${id}`) as unknown) as Promise<CreditRelease>
+}
+
+/** 订单页信用条用：该订单当前是否有生效放行单（放宽给 sales:order / sales:delivery） */
+export function getActiveRelease(orderId: string) {
+  return (request.get('/v1/sales/credit-releases/active', { params: { orderId } }) as unknown) as Promise<{
+    active: boolean
+    id?: string
+    docNo?: string
+    validUntil?: string
+    releaseAmount?: number
+  }>
+}
+
+export function createCreditRelease(data: { orderId: string; validUntil?: string; reason: string; remark?: string }) {
+  return request.post('/v1/sales/credit-releases', data)
+}
+
+export function updateCreditRelease(
+  id: string,
+  data: { orderId: string; validUntil?: string; reason: string; remark?: string }
+) {
+  return request.put(`/v1/sales/credit-releases/${id}`, data)
+}
+
+export function submitCreditRelease(id: string) {
+  return request.post(`/v1/sales/credit-releases/${id}/submit`)
+}
+
+export function approveCreditRelease(id: string) {
+  return request.post(`/v1/sales/credit-releases/${id}/approve`)
+}
+
+export function rejectCreditRelease(id: string, comment: string) {
+  return request.post(`/v1/sales/credit-releases/${id}/reject`, null, { params: { comment } })
+}
+
+export function closeCreditRelease(id: string, reason: string) {
+  return request.post(`/v1/sales/credit-releases/${id}/close`, null, { params: { reason } })
+}
+
+export function deleteCreditRelease(id: string) {
+  return request.delete(`/v1/sales/credit-releases/${id}`)
+}

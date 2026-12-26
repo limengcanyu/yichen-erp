@@ -188,6 +188,24 @@
           <span class="credit-bar__nums">{{ creditText }}</span>
         </div>
         <div v-if="creditTip.message" class="credit-bar__msg">{{ creditTip.message }}</div>
+        <!-- M103 信用放行：额度不足时给审批入口；已有生效放行单则直接告知，免得重复申请 -->
+        <div v-if="activeRelease?.active" class="credit-bar__release credit-bar__release--ok">
+          已有生效放行单 {{ activeRelease.docNo }}（至 {{ activeRelease.validUntil }}，放行 ¥{{
+            money(activeRelease.releaseAmount)
+          }}），本单的下单与出库可越过额度
+        </div>
+        <div v-else-if="creditTip.level === 'BLOCK' && form.id" class="credit-bar__release">
+          <span>额度不足可申请单张放行：</span>
+          <el-button
+            v-if="userStore.hasPermission('sales:credit-release:manage')"
+            link
+            type="primary"
+            @click="applyRelease"
+          >
+            申请放行
+          </el-button>
+          <span v-else class="muted">联系有「信用放行」权限的同事在放行单页面申请</span>
+        </div>
       </div>
 
       <div class="doc-section">
@@ -324,6 +342,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
@@ -332,7 +351,7 @@ import { userOptions, type UserOption } from '@/api/user'
 import {
   listSalesOrders, getSalesOrder, createSalesOrder, updateSalesOrder, deleteSalesOrder,
   submitSalesOrder, approveSalesOrder, rejectSalesOrder, closeSalesOrder, reopenSalesOrder,
-  type SalesOrder, type SalesItem, checkCredit, type CreditCheckResult
+  type SalesOrder, type SalesItem, checkCredit, type CreditCheckResult, getActiveRelease
 } from '@/api/sales'
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
@@ -348,6 +367,7 @@ const STATUS_TAGS: Record<string, string> = {
 }
 
 const userStore = useUserStore()
+const router = useRouter()
 function hasPerm(code?: string) {
   return userStore.hasPermission(code!)
 }
@@ -388,6 +408,8 @@ const formTotal = computed(() =>
 
 // ---------------- 客户信用条（M47） ----------------
 const creditTip = ref<CreditCheckResult | null>(null)
+/** M103：本单是否已有生效放行单（未保存的草稿还没有 id，无从查） */
+const activeRelease = ref<{ active: boolean; docNo?: string; validUntil?: string; releaseAmount?: number } | null>(null)
 let creditSeq = 0
 
 const CREDIT_LABELS: Record<string, string> = {
@@ -414,6 +436,7 @@ async function refreshCredit() {
   const customerId = form.value.customerId
   if (!formVisible.value || !customerId) {
     creditTip.value = null
+    activeRelease.value = null
     return
   }
   const seq = ++creditSeq
@@ -424,6 +447,29 @@ async function refreshCredit() {
     // 预检失败不阻断开单（后端提交时还会再校验一次），静默隐藏即可
     if (seq === creditSeq) creditTip.value = null
   }
+  // 已保存的订单顺带查一下生效放行单；查询失败同样静默（不影响开单）
+  if (form.value.id) {
+    try {
+      const a = await getActiveRelease(form.value.id)
+      if (seq === creditSeq) activeRelease.value = a
+    } catch {
+      if (seq === creditSeq) activeRelease.value = null
+    }
+  } else {
+    activeRelease.value = null
+  }
+}
+
+/** 额度不足时把订单带到放行单页面建单（订单必须先保存，放行单挂的是订单 id） */
+function applyRelease() {
+  router.push({
+    path: '/sales/credit-release',
+    query: {
+      orderId: form.value.id,
+      orderNo: form.value.docNo,
+      amount: formTotal.value ? String(formTotal.value) : undefined
+    }
+  })
 }
 
 watch([() => form.value.customerId, formTotal, formVisible], refreshCredit)
@@ -668,5 +714,19 @@ function onSizeChange(size: number) {
 .credit-bar--overdue {
   border-color: var(--el-color-danger-light-5);
   background: var(--el-color-danger-light-9);
+}
+.credit-bar__release {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  color: var(--el-text-color-regular);
+}
+.credit-bar__release--ok {
+  color: var(--el-color-success-dark-2);
+}
+.muted {
+  color: var(--el-text-color-secondary);
 }
 </style>
