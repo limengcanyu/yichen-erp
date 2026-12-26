@@ -109,7 +109,9 @@ public final class ExcelExporter {
 
 ### 5.1 `GET /api/v1/finance/reports/balance-sheet/export?date=`
 
-sheet「资产负债表」。列：`项目 | 行次 | 期末余额 | 年初余额`（`section` 变化时插一行「一、流动资产」这类分组标题行、整行加粗）。表头前说明写 `{date} / 年初 {beginDate}`；末行校验 `资产合计 X = 负债与权益合计 Y（diff Z）`。
+sheet「资产负债表」。列：`项目 | 期末余额 | 年初余额`（`section` 变化时插一行「一、资产 / 二、负债 / 三、所有者权益」，整行加粗；二级行缩进 4 空格；`total/summary` 行加粗）。表头前说明写 `截止日 {date}，年初 {beginDate}`，`unmapped` 非空时多一行「有 N 个科目未映射…」；末行校验 `资产合计 X = 负债与所有者权益合计 Y（差额 Z）`，不平则整行红字并写「不平衡，请先核对」。
+
+> 实施偏差（M92）：**没有「行次」列**。我们没有准则行次号，硬编 1/2/3 会让财务误以为能对上准则报表；分组标题按 `section` 三段（不是按 `subSection`），因为 `rows` 里已经带了「流动资产合计」这类小计行，再插小节标题会重复。
 
 ### 5.2 `GET /api/v1/finance/reports/profit/export?from=&to=`
 
@@ -124,15 +126,22 @@ sheet「利润表」。列：`项目 | 本期金额 | 本年累计`。`subtotal=
 
 ### 5.4 `GET /api/v1/finance/reports/ledger/export?subjectCode=&from=&to=&includeChildren=`
 
-sheet「明细账」。列：`日期 | 凭证号 | 摘要 | 借方 | 贷方 | 方向 | 余额`。首行数据前插「期初余额」行（`openingBalance` + `openingDirection`），末尾插「本期合计」「本年累计」「期末余额」三行；`futureCount > 0` 时在说明行提示「截止日后还有 N 张凭证未计入」。
+sheet「明细账」。列：`日期 | 凭证号 | 业务类型 | 业务单号 | 摘要 | 科目 | 借方 | 贷方 | 方向 | 余额`（与 `Ledger.vue` 表头同词同序）。首行数据前插「期初余额」行（日期/凭证号留空，`openingBalance` + `openingDirection`），末尾插「本期合计」「本年累计」「期末余额」三行；`futureCount > 0` 时在说明行提示「截止日之后还有 N 张凭证未计入本表」。
+
+> 实施偏差（M92）：首版把「业务类型 / 业务单号」拼进摘要括号里（省两列），真机导出后对账时没法按单号排序/筛选，改成单列；另加一列「科目」——`includeChildren=true` 时每行科目可能不同，合并单元格反而不好筛选。
 
 ### 5.5 `GET /api/v1/finance/reports/general-ledger/export?subjectCode=&from=&to=&includeChildren=`
 
-sheet「总账」。列：`月份 | 摘要 | 借方 | 贷方 | 方向 | 余额`。**区间内每个自然月都出行**（无发生额也出，摘要写「本月无发生额」），`partial=true` 的月份摘要加「（未结）」。末行合计借方/贷方 + 期末余额。
+sheet「总账」。列：`月份 | 月初余额 | 本期借方 | 本期贷方 | 月末余额 | 方向 | 凭证张数`（与 `Ledger.vue` 表头同词）。**区间内每个自然月都出行**（无发生额也出），`partial=true` 的月份写成 `2026-12（未结）`。末行合计借方/贷方 + 期末余额。
+
+> 实施偏差（M92）：首版按设计写成「摘要 | 借方 | 贷方 | 方向 | 余额」，与页面「月初余额 / 月末余额 / 凭证张数」不一致，已按页面改齐（坑 178）。
 
 ### 5.6 `GET /api/v1/reports/aging/export?type=&asOf=&basis=&keyword=&minOutstanding=&onlyOverdue=`
 
-sheet「账龄」。列：`往来单位编码 | 往来单位 | 未结金额 | 未逾期 | 1-30 天 | 31-60 天 | 61-90 天 | 90 天以上 | 逾期金额 | 最长逾期 | 单据数`。末行 `total`（**随筛选变化**，坑 64，导出照抄）。说明行写 `{type} / 截止 {asOf} / 口径 {basis}`，并把当前的筛选条件原文列出来（keyword / 最小未结 / 只看逾期），**这样导出的文件自己说得清它是哪一批数据的合计**。
+sheet「账龄」。列：`往来单位编码 | 往来单位 | 0-30 天 | 31-60 天 | 61-90 天 | 90 天以上 | 未结合计 | 其中逾期 | 最长逾期 | 单据数`（与 `Analysis.vue` 账龄表同词同序）。末行 `total`（**随筛选变化**，坑 64，导出照抄），标签写「合计（N 个往来单位）」。说明行写 `{type} / 截止 {asOf} / 口径 {basis}`，并注明「合计是当前筛选结果的合计，与页面一致」。
+
+> 实施偏差（M92）：设计稿里写的「未结金额 / 未逾期」两列没有——`AgingPartnerRow` 只有四个账龄桶 + `outstanding`（未结合计）+ `overdueAmount`（其中逾期），页面也是这么排的；「未逾期」是算出来的概念，页面没有就不该在导出里凭空多一列。
+> 另：导出只覆盖「按往来单位」分组（`agingGroup === 'PARTNER'`），「按业务员」分组时前端按钮置灰——业务员维度另有 `AgingSalesmanSummary`，字段形状不同，不在本批。
 
 ## 6. 前端
 
@@ -214,3 +223,29 @@ downloadFile(url, params) → 独立 axios GET(responseType:'blob')
 - 导出现金流 → 两个 sheet，「补充资料」末行「间接法经营净额 953.10 = 直接法 953.10」；
 - 导出账龄 → 末行合计与接口 `total.outstanding` 相等；再加 `onlyOverdue=true` 再导一次，合计变小；
 - 导出明细账选 `1405` → 期初 + 本期借 − 本期贷 = 期末，与页面一致。
+
+## 11. 真机实测（2026-12-26，M92 收口）
+
+**测试**：`ReportExportTest` 15 例全绿（3.1s，纯 POI 读回断言，不起 Spring 上下文）。两处反向验证均按预期变红并已恢复：
+
+| 反向改动 | 变红的用例 |
+|---|---|
+| `writeValue` 里 `BigDecimal` 改写成 `toPlainString()`（金额变字符串） | T1 / T8 / T9 报 `Cannot get a NUMERIC value from a STRING cell` |
+| `writeValue` 里金额改写成 `setCellFormula("SUM(1,1)")`（合计写公式） | T1 / T8 / T9 报 `expected: <1100.0> but was: <0.0>` |
+
+**回归**：`ReportExportTest,ExportKernelTest,BalanceSheetTest,ProfitStatementTest,CashFlowTest,CashFlowIndirectTest,LedgerTest,ArapAgingTest,SalesmanAgingTest` 共 **115 例 0 失败**。
+
+**真机六个端点全部 200**，`Content-Disposition` 两段齐全（ASCII 兜底 + RFC5987），例如 `资产负债表_2026-12-26.xlsx`、`应收账龄_2026-12-26.xlsx`。文件大小：资负表 5,035 / 利润表 4,807 / 现金流 5,925（2 sheet）/ 明细账 25,552（468 笔）/ 总账 4,626 / 账龄 4,608 字节。
+
+**数字与接口逐项核对**（解包 xlsx 读单元格，再与同时刻接口 JSON 比）：
+
+| 报表 | 接口 | xlsx |
+|---|---|---|
+| 资负表 | `totalAssets = 91998.4157`、`diff 0`、`balanced true` | 「资产合计」= 91998.4157，末行「资产合计 91998.42 = 负债与所有者权益合计 91998.42（差额 0.00）—— 校验通过」 |
+| 利润表 | `metrics.netProfit = 2133.4157`、`revenue 4000`、`grossProfit 1079.4583` | 「四、净利润」2133.4157、「营业收入（管理口径）」4000.0、「毛利」1079.4583 |
+| 现金流 | `netIncrease -17046.9`、`opening 20000`、`closing 2953.1`、`balanced true`、`indirect.reconciled true` | 净增加额 -17046.9、期末 2953.1；「补充资料」末行「间接法经营净额 953.10 = 直接法 953.10 —— 校验通过」 |
+| 账龄 | `total.outstanding 2450`、`overdue 682`、`partnerCount 4` | 末行「合计（4 个往来单位）」：未结合计 2450、其中逾期 682；四档 2318 + 132 = 2450 自洽 |
+| 明细账 1405 | `closingBalance 73948.2841 借`、`totalRows 468`、`periodDebit 81260.3777` | 数据行 468（总行 476 = 标题 + 2 说明 + 表头 + 期初 + 468 + 3 合计），末行「期末余额 73948.2841 借」 |
+| 总账 1405 | `totalDebit 81260.3777`、`totalCredit 7312.0936`、`closing 73948.2841`、12 个月 | 「合计」行 81260.3777 / 7312.0936 / 73948.2841 借，月末余额与明细账期末一致 |
+
+**浏览器回归** `e2e/m92-report-export.mjs`：**43 OK / 0 FAIL / 0 页面错误**。逐页点到「导出 Excel」并真的收下下载事件，断言文件名前缀（资产负债表 / 利润表 / 现金流量表 / 明细账 / 总账 / 应收账龄）、文件大小 > 1500 字节、无 `el-message--error`；两个负向：数量上「按业务员」分组时导出按钮置灰、明细账默认自动选首个科目即可导出。5 张截图 `e2e/m92-0{1..5}-*.png`。

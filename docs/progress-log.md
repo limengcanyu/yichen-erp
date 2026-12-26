@@ -2128,3 +2128,19 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **验收造数已清理**（`WO-M91-E2E-1` 的 10 件库存与 120 元成本、`MES_IN` + `COST_ADJ` 两条流水、`CA20261226-257/258` 两张重估单、`PROD_RECEIPT` 与 `COST_ADJUST` 两张凭证、物料在 WH01 的 `inv_stock` 与今日快照、两个临时开放应用已 `DISABLED` 且幂等表清空）。清理后核对：该工单流水 0 / 重估单 0 / 仓 1 库存 0 / 两笔凭证 0，有分项的有效 `MES_IN` 仍为原来那 4 行。
 
 **明确不做**：报表 join `inv_cost_adjust` 补分项（一条流水对多条重估单会重复计数）、给 `inv_transaction` 加「分项来源版本」列、完工强制必填分项、动 `adjustCost` 语义、改 MES 侧。设计见 `docs/receipt-breakdown-backfill-design.md`。
+
+## M92 财务报表 Excel 导出（统一内核 + 首批六张报表）
+
+**为什么做**：对真机做财务体检，四项硬指标全绿（试算平衡借贷差 0、资负表 `91998.4157` 平衡、现金流 `balanced true` 且间接法与直接法 `953.10` 相抵、利润表平衡），唯一缺口是**全仓没有任何 Excel 导出能力**——六张报表只能看不能带走。
+
+**方案**：POI 5.4.1 `SXSSF`（窗口 200、压缩临时文件）+ 前端独立 axios 下载 blob。否决了 DOM→CSV、前端 SheetJS 拼表、base64 塞 `Result`、纯 CSV、EasyExcel、POI 6.x，以及**用 fastexcel 替换 POI**（用户连问两轮后明确维持 POI：SXSSF 速度与 fastexcel 接近，而 fastexcel reader 丢弃样式、会把 15 例测试的读回断言废掉一半）。12 条决策里最关键的四条：导出调**同一个 Service**（不给导出第二份口径）、金额写**数值单元格 + `#,##0.00`**（财务要续算）、合计写**算好的值不写 `SUM()` 公式**、行数上限 **50,000** 超了抛 10001。
+
+**改动清单**：`docs/report-export-design.md`（216 行设计 + §11 实测）、`yichen-erp-finance/.../export/{ExportColumn,ExportRow,ExportSheet,ExcelExporter,ExcelResponse,ReportExportAssembler}.java`、六个端点（`FinanceController` 资负表/现金流、`ArapController` 利润表、`LedgerController` 明细账/总账、`report/AnalysisController` 账龄）、父 `pom.xml` + `finance/pom.xml`（POI）、`yichen-erp-admin/src/test/java/com/yichen/{ExportKernelTest,ReportExportTest}.java`、`yichen-erp-ui/src/utils/download.ts` + 五个页面按钮、`e2e/m92-report-export.mjs` + 5 张截图、`AGENTS.md` 坑 176~180。
+
+**测试**：内核 6 例 + 报表 15 例，共 21 例；两处反向验证（金额写成字符串 → 3 例红；合计写成公式 → 3 例红）均先红后恢复。回归 9 类 **115 例 0 失败**。
+
+**真机验收**：六个端点全 200，文件名 `资产负债表_2026-12-26.xlsx` / `应收账龄_2026-12-26.xlsx` …；解包 xlsx 与接口逐项比对——资负表「资产合计 91998.4157 + 校验通过」、利润表「净利润 2133.4157 / 毛利 1079.4583」、现金流「净增加 -17046.9 / 期末 2953.1 / 间接法 953.10 校验通过」、账龄「合计 4 家 · 未结 2450 · 逾期 682」、明细账 468 笔末行「期末余额 73948.2841 借」、总账「合计 81260.3777 / 7312.0936 / 73948.2841」。
+
+**浏览器回归**：`e2e/m92-report-export.mjs` **43 OK / 0 FAIL**，六页各点一次导出并真的收下下载（文件名前缀 + 体积 + 无错误提示条），负向两条（按业务员分组置灰、明细账默认选科目即可导）。
+
+**本轮踩到并写进 AGENTS 的坑**：176 不带 `clean` 的 `package` 可能打出时间新内容旧的 fat jar（判据：`ps -o lstart` 比对进程与 jar mtime）；177 下载文件名以后端 `filename*=UTF-8''` 为准，前端兜底名看不到；178 导出列名必须与页面表头同词同序（总账「月初/月末余额/凭证张数」、账龄「最长逾期」）；179 Playwright 点 `el-radio-button` 要 `getByText` 不能 `getByRole('radio')`；180 `ExportSheet` 是普通类（`getColumns()`）且 `CellStyle` 无 `getFont()`（要强转 `XSSFCellStyle`）。
