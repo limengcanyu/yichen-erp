@@ -2162,3 +2162,21 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **浏览器回归**：`e2e/m93-master-import.mjs` **34 OK / 0 FAIL / 0 页面错误**，连跑两遍结果一致（脚本自带开跑前清理 + 收尾删 7 行，`deleted=false` 复核为 0）。
 
 **本轮踩到并写进 AGENTS 的坑**：181 把 POI 类下沉到 common 后 `commons-compress` 被 testcontainers 抢成 1.24.0（`NoSuchMethodError: ZipArchiveOutputStream.putArchiveEntry`，12 例 error）；182 MP 3.5.5 `orderByAsc` 没有 String 重载且不认 `BaseEntity::getId`（7 个调用点各传本实体 getter）；183 `el-upload` 重开弹窗再选同一文件不触发 `on-change`（必须 `:key` 重建组件）；184 行级错误必须 `Result.data` + `failed>0`，且 record 的 `display()` 不会被序列化。
+
+## M94 客户档案批量变更（选中多行改一个字段）
+
+**为什么做**：M93 解决「主数据进得来」，M94 解决「一批客户批量调属性」——调整账期、改信用额度、换归属业务员时，此前只能一条条点编辑；客户上百条时「全员把账期从 30 天改成 45 天」要改上百次。对标 SAP 的批量维护（MASS）、金蝶的批量修改，只做「选中 N 行 → 改一个字段 → 改成同一个值」，不做条件批量、不做 Excel 驱动。
+
+**方案**：`CustomerBatchField` 白名单 5 个字段（`salesmanId` / `creditDays` / `creditLimit` / `creditCheck` / `creditOverdueDays`），服务端按 `field` 解析并复用单条语义的校验；查全字段实体比较，**值没变的行不写库**（`unchanged` 单独计数），一条 `LambdaUpdateWrapper` 批量写；一次上限 200 行；`status` 刻意不进白名单（客户状态在销售侧零校验，批量「停用」只会误导）。
+
+**改动清单**：`docs/customer-batch-update-design.md`（§0~§12，含实测）、`V87__customer_batch_update.sql`、`base/dto/{CustomerBatchField,CustomerBatchUpdateRequest,CustomerBatchUpdateResult}.java`、`base/service/CustomerBatchUpdateService.java`、`BaseCustomerController`（+`POST /batch-update`）、`CustomerBatchUpdateTest`（15 例）、`MasterDataImportTest`（补租户上下文）、前端 `api/base.ts` + `BaseList.vue` + `Customer.vue`、`e2e/m94-customer-batch-update.mjs` + 6 张截图、`AGENTS.md` 坑 185~190。
+
+**测试**：15 例全绿（43s）。反向验证三条有效：去掉「同值跳过」→ T7/T8 红；缺失 id 改静默过滤 → T6/T12 error；上限 200→2000 → T9 红。**第四条不成立**：`creditLimit` 换 `Objects.equals` 后 T8b 仍绿——`parse()` 已 `setScale(4)`，与库里 `DECIMAL(18,4)` 等价，`compareTo` 只是防御性，已按事实改写用例 `@DisplayName` 与设计 §8。
+
+**回归踩到 M93 遗留缺陷**：`MasterDataImportTest` 与 M94 同跑时 M93 有 1 failure + 5 error，全是 `null value in column "tenant_id"`——M93 测试类从不设 `TenantContext`，单独跑靠别的类残留 ThreadLocal 才绿。补 `@BeforeEach/@AfterEach` 后两类同跑 29 例全绿；另三类（`CreditLimitTest` 15 / `SalesmanAgingTest` 18 / `PaymentTermTest` 9）全绿。
+
+**真机验收（全项通过，数据已清理）**：V87 落库（权限 `id=205`，已授 ADMIN）；用 M93 导入造 10 条 → 改业务员 `updated 10`；同值再提交 `updated 0 / unchanged 10` 且 10 条 `updated_time` 同一时刻；改账期 45 通过、366 → `10001 账期天数必须在 0~365 之间`、额度 -1 → `10001`、`field=status` → `10001 不支持批量修改`、混入不存在 id → `10004` 且其余行未动；摘 admin 该权限后 `10003`，插回复验 `updated 1`；`sys_oper_log` 三条留痕（含失败两条）；验收客户逻辑删除 10 行、复核为 0。
+
+**浏览器回归抓出两个真实前端缺陷（后端全对）**：① `customerApi` 没挂 `batchUpdate`，`canBatch` 为假 → 客户页**静默不渲染**多选列与按钮（控制台零报错）；② `submitBatch` 用 `Number(r.id)` 把雪花 id 精度抹掉 → 每次 `10004 客户不存在或已删除`。修 `customerApi = { ...makeApi(...), batchUpdate }` + `String(r.id)` 后 **22 OK / 0 FAIL**（6 张截图）。第 ② 条正是「真机 curl 过、浏览器必错」的典型：curl 手写精确 id 永远发现不了。
+
+**本轮踩到并写进 AGENTS 的坑**：185 测试类不自己设 `TenantContext` 会「单独跑绿、批量跑红」；186 `hasAnyAuthority` 引用库里不存在的权限码静默降级 + ADMIN 无通配；187 Docker VM 磁盘满表现为整类 testcontainers error（先 `docker builder prune -f`）；188 前端 `Number(row.id)` 把后端 Long→String 的防精度设计又丢回去（e2e 的 `JSON.parse` 同犯）；189 `api` 对象没挂方法 → 页面静默不渲染功能；190 TS 箭头函数体换行接 `as` 报 `')' expected`。

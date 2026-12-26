@@ -741,3 +741,15 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 184. **导入的行级错误必须走 HTTP 200 + `failed > 0`，不能抛 10001；同时 record 的辅助方法不会被序列化**：M93 设计初稿把「有行级错误」也当 10001 抛，实现时改成 `Result<ImportResult>` + HTTP 200 + `failed > 0`——因为**错误明细（行号/列/原因）必须走 `Result.data` 才拿得到**，抛异常只剩一句 message。连带一条：前端 `ImportErrorRow` 里不能写 `display` 字段，`ImportError` 那个 `display()` 是普通方法，Jackson 对 record 只序列化组件（`rowNum/column/message`），首版前端按 `display` 取值全是 undefined。**判据：凡是「批量操作要回传逐条明细」的接口，成功/失败都走 `Result.data`，只有「整份无法处理」（不是 xlsx、缺必需列、超行数）才抛业务异常。**
 
+185. **测试类必须自己设 `TenantContext`，否则「单独跑绿、批量跑红」**：M94 把 M93 的 `MasterDataImportTest`（14 例）与 `CustomerBatchUpdateTest` 放在一起跑，M93 直接 1 failure + 5 error，报错清一色 `null value in column "tenant_id" of relation "base_customer" violates not-null constraint`。根因：M93 那个测试类**从不设 `TenantContext`**，单独跑时同 JVM 里别的类残留的 ThreadLocal 还在，看着是绿的。修法：测试类补 `@BeforeEach TenantContext.setTenantId(1L)` + `@AfterEach TenantContext.clearTenant()`。**判据：批量跑红、单独跑绿、报错里带 `tenant_id` 或「查不到刚插的数据」，先怀疑测试没设租户上下文（或 MockMvc 走完 Filter 链把测试线程的上下文改了），别先改业务代码。**
+
+186. **`hasAnyAuthority('a','b')` 里写一个库里不存在的权限码，会静默降级成「只认另一个」**：M94 核查客户端点时发现 `PUT /{id}/credit` 写的是 `hasAnyAuthority('base:customer','sales:credit:edit')`，而 `base:customer` 在 `sys_permission` 里**根本不存在**（真机 `base:%` 只有 9 条），实际只靠 `sales:credit:edit` 放行——读代码会以为「有客户权限就能改额度」。连带一条：**ADMIN 没有通配**（`SysPermissionServiceImpl.getUserPermissionCodes` 严格按 `sys_role_permission` 取码），新加的权限码必须显式授 ADMIN，否则连 admin 都被 10003 挡。**判据：给端点写权限码前先 `select code from sys_permission where code='...'` 核实在库里，别照别的模块的命名习惯手写。**
+
+187. **Docker VM 磁盘满的表现是「整类 testcontainers 用例集体 error」，不是代码问题**：M94 中途 `CustomerBatchUpdateTest` 整类 ERROR，报 `FATAL: could not write init file: No space left on device`，而宿主机还有 487G（满的是 Docker.raw）。处理：`docker builder prune -f`（本次释放 16.48GB）→ `docker run --rm alpine df -h` 复核 VM 内可用空间。**判据：错误里出现 `No space left on device` / `could not write init file` 就不要改代码；`docker system df` 里的 build cache 常被忽略，先 prune 它。**
+
+188. **后端把 Long 序列化成字符串是为了防精度丢失，前端 `Number(row.id)` 会把它丢回去**：M94 批量变更真机 curl 全过，浏览器里每次都 `10004 客户不存在或已删除：2136702203731202000`——`BaseList.submitBatch` 写的是 `map(r => Number(r.id))`，雪花 19 位超 2^53，末几位被抹成 0。同一族还有两个出口：① e2e 脚本在 Node/浏览器里 `JSON.parse` 接口响应，`id` 一样被截断（要 `text()` 回来用 `replace(/([:\[,]\s*)(\d{16,})/g, '$1"$2"')` 再 parse）；② `api/base.ts` 的 `BaseData.id?: number` 声明本身是谎话（运行时是 string），谁看见 number 类型谁就想 `Number()`。**判据：19 位 id 进出前端一律按字符串走（`String(row.id)` 或直接用），不做任何算术/转换；「curl 全过、浏览器全错且 id 末几位变 0」就是这个坑。**
+
+189. **`api` 对象没挂某个方法，页面是「静默不渲染功能」，控制台零报错**：M94 把 `customerBatchUpdate` 导出成独立函数却忘了挂到 `customerApi`，而 `BaseList` 的 `canBatch` 要求 `!!props.api.batchUpdate` → 客户页连多选列和「批量变更」按钮都不出现，看起来像「前端没做」。修法：`customerApi = { ...makeApi('customers','客户'), batchUpdate: customerBatchUpdate }`。**判据：`v-if` / `computed` 靠「对象上有这个方法」做能力开关时，页面缺功能先查 API 对象是否真挂上，别先怀疑权限、路由或后端。**
+
+190. **TS 里 `export const f = async (...) => ...` 换行接 `as` 类型断言会报 `')' expected`**：M94 在 `api/base.ts` 写箭头函数返回 `Promise<BatchUpdateResult>` 时把断言甩到下一行，`vue-tsc` 直接语法错。正解：要类型断言就用 `export async function f(...): Promise<T>`（函数声明 + 返回值注解），箭头函数只在简单内联时用。**判据：`')' expected` 这类「括号没配平」的报错，先看上一行是不是 `as` / `satisfies` 断行断在表达式中间。**
+
