@@ -104,7 +104,19 @@ public enum VoucherBizType {
      * 幂等会把它原样返回 → 必须用 {@link #INVOICE_PRICE_DIFF_REVERSAL} 才能发出反向凭证。
      */
     INVOICE_PRICE_DIFF("采购发票价差"),
-    INVOICE_PRICE_DIFF_REVERSAL("采购发票价差红冲");
+    INVOICE_PRICE_DIFF_REVERSAL("采购发票价差红冲"),
+    /**
+     * M105 材料成本差异期末分摊：把 1404 余额按本期存货消耗比例转 6401
+     * （{@code docs/price-diff-alloc-design.md}）。它既不是某张单据的记账，也不是 5002 的批次级重估，
+     * 明细账上必须一眼认得出「这是期末分摊」，所以单独立码。
+     */
+    PRICE_DIFF_ALLOC("材料成本差异分摊"),
+    /**
+     * M105 分摊反做。<b>不能复用 {@link #PRICE_DIFF_ALLOC}</b>：bizId 是同一张分摊单，
+     * {@code FinanceService.post} 的幂等键 {@code bizType + bizId} 会把结转那张凭证原样返回，
+     * 反向凭证发不出去（AGENTS 坑 206，M104 作废时刚踩过）。
+     */
+    PRICE_DIFF_ALLOC_REVERSAL("材料成本差异分摊反做");
 
     private final String label;
 

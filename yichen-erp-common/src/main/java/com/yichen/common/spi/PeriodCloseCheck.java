@@ -51,6 +51,13 @@ public interface PeriodCloseCheck {
      */
     String PROD_VARIANCE_UNCLOSED = "PROD_VARIANCE_UNCLOSED";
 
+    /**
+     * 截至期末 1404 材料成本差异有余额、且本期没有分摊单（M105）：已销那部分价差本该进 6401，
+     * 留着会让「存货」虚高（超支）或虚低（节约）、毛利同时偏离。与 {@link #PROD_VARIANCE_UNCLOSED}
+     * 分工不同——5002 走批次级重估、1404 走科目级比例分摊，两种处理不能合并成一项。
+     */
+    String PRICE_DIFF_UNALLOCATED = "PRICE_DIFF_UNALLOCATED";
+
     /** 系统应有的检查项全集：缺了要显性告诉用户（「全绿」不能是假的） */
     List<String> ALL_CODES = List.of(
             VOUCHER_UNBALANCED,
@@ -63,7 +70,8 @@ public interface PeriodCloseCheck {
             UNREVIEWED_DOC,
             OVERHEAD_UNALLOCATED,
             IMPAIRMENT_NOT_PROVISIONED,
-            PROD_VARIANCE_UNCLOSED);
+            PROD_VARIANCE_UNCLOSED,
+            PRICE_DIFF_UNALLOCATED);
 
     /** 严重级：BLOCK 硬拦（必须修好才能关账）/ WARN 可放行（必须填原因） */
     enum Severity {

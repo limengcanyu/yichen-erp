@@ -63,4 +63,35 @@ public interface FinVoucherMapper extends BaseMapper<FinVoucher> {
             + "AND l.subject_code = #{code} AND v.voucher_date <= #{toDate}")
     java.math.BigDecimal selectDebitBalanceUntil(@org.apache.ibatis.annotations.Param("code") String code,
                                                  @org.apache.ibatis.annotations.Param("toDate") java.time.LocalDate toDate);
+
+    // ---------------------------------------------------------------- M105 材料成本差异分摊的三个取数
+
+    /** 一组科目「截至某日」的累计净额（借 − 贷，只算 POSTED）。M105 用它取期初存货净额。 */
+    @Select("<script>SELECT COALESCE(SUM(COALESCE(l.debit_amount, 0) - COALESCE(l.credit_amount, 0)), 0) "
+            + "FROM fin_voucher_line l JOIN fin_voucher v ON v.id = l.voucher_id "
+            + "WHERE v.status = 'POSTED' AND v.deleted = FALSE AND l.deleted = FALSE "
+            + "AND v.voucher_date &lt;= #{toDate} AND l.subject_code IN "
+            + "<foreach collection='codes' item='c' open='(' separator=',' close=')'>#{c}</foreach></script>")
+    java.math.BigDecimal selectNetUntil(@org.apache.ibatis.annotations.Param("codes") java.util.List<String> codes,
+                                        @org.apache.ibatis.annotations.Param("toDate") java.time.LocalDate toDate);
+
+    /** 一组科目在 {@code [from, to]} 区间的借方发生额合计（只算 POSTED）。M105 用它取本期入库。 */
+    @Select("<script>SELECT COALESCE(SUM(COALESCE(l.debit_amount, 0)), 0) "
+            + "FROM fin_voucher_line l JOIN fin_voucher v ON v.id = l.voucher_id "
+            + "WHERE v.status = 'POSTED' AND v.deleted = FALSE AND l.deleted = FALSE "
+            + "AND v.voucher_date &gt;= #{from} AND v.voucher_date &lt;= #{to} AND l.subject_code IN "
+            + "<foreach collection='codes' item='c' open='(' separator=',' close=')'>#{c}</foreach></script>")
+    java.math.BigDecimal selectDebitBetween(@org.apache.ibatis.annotations.Param("codes") java.util.List<String> codes,
+                                            @org.apache.ibatis.annotations.Param("from") java.time.LocalDate from,
+                                            @org.apache.ibatis.annotations.Param("to") java.time.LocalDate to);
+
+    /** 一组科目在 {@code [from, to]} 区间的贷方发生额合计（只算 POSTED）。M105 用它取本期出库。 */
+    @Select("<script>SELECT COALESCE(SUM(COALESCE(l.credit_amount, 0)), 0) "
+            + "FROM fin_voucher_line l JOIN fin_voucher v ON v.id = l.voucher_id "
+            + "WHERE v.status = 'POSTED' AND v.deleted = FALSE AND l.deleted = FALSE "
+            + "AND v.voucher_date &gt;= #{from} AND v.voucher_date &lt;= #{to} AND l.subject_code IN "
+            + "<foreach collection='codes' item='c' open='(' separator=',' close=')'>#{c}</foreach></script>")
+    java.math.BigDecimal selectCreditBetween(@org.apache.ibatis.annotations.Param("codes") java.util.List<String> codes,
+                                             @org.apache.ibatis.annotations.Param("from") java.time.LocalDate from,
+                                             @org.apache.ibatis.annotations.Param("to") java.time.LocalDate to);
 }
