@@ -197,30 +197,94 @@ public class OpenApiWriteService {
             touched = true;
         }
         if (inbound) {
-            if (req.getMaterialCostAmount() != null) {
-                wrapper.set(InvTransaction::getMaterialCostAmount, req.getMaterialCostAmount());
-                touched = true;
-            }
-            if (req.getLaborCostAmount() != null) {
-                wrapper.set(InvTransaction::getLaborCostAmount, req.getLaborCostAmount());
-                touched = true;
-            }
-            if (req.getOverheadCostAmount() != null) {
-                wrapper.set(InvTransaction::getOverheadCostAmount, req.getOverheadCostAmount());
-                touched = true;
-            }
+            // 三项分项不在这里整额刷：同一工单分批完工会有多条 MES_IN，每行只该扛自己那份（M91）
             if (req.getLaborMinutes() != null) {
                 wrapper.set(InvTransaction::getLaborMinutes, req.getLaborMinutes());
                 touched = true;
             }
         }
-        if (!touched) {
+        boolean hasBreakdown = inbound && (req.getMaterialCostAmount() != null
+                || req.getLaborCostAmount() != null || req.getOverheadCostAmount() != null);
+        if (!touched && !hasBreakdown) {
             // 一项都没有就不发这条 UPDATE：MES 领料从来不传这些字段，白写一次库
             return;
         }
         // update(entity, wrapper) 不触发 MetaObjectHandler（坑 37），显式补审计时间
         wrapper.set(InvTransaction::getUpdatedTime, java.time.LocalDateTime.now());
         transactionMapper.update(null, wrapper);
+        if (hasBreakdown) {
+            stampBreakdownByQuantity(recordId, req);
+        }
+    }
+
+    /**
+     * M91：分批完工入库时，材料 / 人工 / 制造费用按各行数量比例分摊，最后一行吞尾差。
+     *
+     * <p>原来的写法是「按 {@code biz_id} 一次刷全部行」，对<b>出库</b>是对的（跨批 FIFO 出库的多行
+     * 属于同一张单据、分项本来没有），对<b>入库</b>是错的：同一工单分两批完工时有两行，
+     * 各自有独立的 {@code cost_amount}，整额刷会让每行都扛工单总额（真机 {@code WO202612240004}：
+     * 两行 cost 各 100、material 各 200，合计放大一倍）。V85 已把这类历史数据按比例改回。
+     */
+    private void stampBreakdownByQuantity(Long recordId, StockWriteRequest req) {
+        List<InvTransaction> rows = transactionMapper.selectList(Wrappers.<InvTransaction>lambdaQuery()
+                .eq(InvTransaction::getBizType, "MES_WORK_ORDER")
+                .eq(InvTransaction::getBizId, recordId)
+                .eq(InvTransaction::getTransType, "MES_IN")
+                .orderByAsc(InvTransaction::getId));
+        if (rows.isEmpty()) {
+            return;
+        }
+        BigDecimal totalQty = BigDecimal.ZERO;
+        for (InvTransaction t : rows) {
+            totalQty = totalQty.add(t.getQuantity() == null ? BigDecimal.ZERO : t.getQuantity());
+        }
+        BigDecimal allocatedM = BigDecimal.ZERO;
+        BigDecimal allocatedL = BigDecimal.ZERO;
+        BigDecimal allocatedO = BigDecimal.ZERO;
+        for (int i = 0; i < rows.size(); i++) {
+            InvTransaction t = rows.get(i);
+            boolean last = i == rows.size() - 1;
+            // 数量异常（合计 <= 0）时整额落在第一行：宁可集中也不能把总额放大成 N 倍
+            boolean lump = totalQty.signum() <= 0 && i == 0;
+            InvTransaction upd = new InvTransaction();
+            upd.setId(t.getId());
+            BigDecimal m = shareOf(req.getMaterialCostAmount(), t.getQuantity(), totalQty, allocatedM, last, lump);
+            BigDecimal l = shareOf(req.getLaborCostAmount(), t.getQuantity(), totalQty, allocatedL, last, lump);
+            BigDecimal o = shareOf(req.getOverheadCostAmount(), t.getQuantity(), totalQty, allocatedO, last, lump);
+            if (m == null && l == null && o == null) {
+                continue;
+            }
+            upd.setMaterialCostAmount(m);
+            upd.setLaborCostAmount(l);
+            upd.setOverheadCostAmount(o);
+            upd.setUpdatedTime(java.time.LocalDateTime.now());
+            transactionMapper.updateById(upd);
+            if (m != null) {
+                allocatedM = allocatedM.add(m);
+            }
+            if (l != null) {
+                allocatedL = allocatedL.add(l);
+            }
+            if (o != null) {
+                allocatedO = allocatedO.add(o);
+            }
+        }
+    }
+
+    /** 单列分摊：末行取「总额 − 已分摊」，保证 Σ 精确等于请求值 */
+    private BigDecimal shareOf(BigDecimal total, BigDecimal qty, BigDecimal totalQty,
+                               BigDecimal allocated, boolean last, boolean lump) {
+        if (total == null) {
+            return null;
+        }
+        if (lump) {
+            return total;
+        }
+        if (last) {
+            return total.subtract(allocated);
+        }
+        return total.multiply(qty == null ? BigDecimal.ZERO : qty)
+                .divide(totalQty, 4, java.math.RoundingMode.HALF_UP);
     }
 
     /**

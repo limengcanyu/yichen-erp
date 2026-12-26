@@ -195,9 +195,11 @@ public class ProductionCostSummaryService {
                     .subtract(periodFlow.getReceiptSplitAmount()));
             list.add(new ProductionCostAnomalyView(ANOMALY_RECEIPT_UNSPLIT, "INFO",
                     "本期 " + periodFlow.getReceiptCount() + " 笔完工入库里有 "
-                            + periodFlow.getReceiptUnsplitCount() + " 笔没带**材料**分项（MES 未推送），"
+                            + periodFlow.getReceiptUnsplitCount() + " 笔没带**材料**分项，"
                             + "涉及金额 " + money(unsplitAmount)
-                            + "：这些完工只能整额贷记 5001，不拆材料/工费",
+                            + "：这些完工只能整额贷记 5001，不拆材料/工费"
+                            + "（M91 起重估会把分项回填到入库流水，此后新完工不再出现；"
+                            + "仍有的属 M91 之前的历史数据，或完工后从未重估过）",
                     // M86：这一项原先 amount 恒为 null（只报笔数）。现在能算出「缺分项那部分金额」，
                     // 页面既能看笔数也能看金额；口径与 D8 的「材料部分」重算逐字同构
                     unsplitAmount));

@@ -13,6 +13,7 @@ import com.yichen.inventory.entity.InvTransaction;
 import com.yichen.inventory.mapper.InvCostAdjustMapper;
 import com.yichen.inventory.mapper.InvTransactionMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,6 +46,7 @@ import java.util.Map;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class InvCostAdjustService {
 
     private static final DateTimeFormatter DOC_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
@@ -136,6 +138,10 @@ public class InvCostAdjustService {
                     currentTotal, currentTotal, BigDecimal.ZERO, null, "SKIPPED",
                     targetAmount, materialCostAmount, laborCostAmount, overheadCostAmount);
             adjustMapper.insert(skipped);
+            // 金额一致不代表分项齐全：完工按默认价暂估、回读后目标恰好等于暂估价时走的就是这条分支，
+            // 此时分项仍可能是 NULL。不回填就等于「这笔完工永远拆不出材料/工费」（设计 D4 补充）
+            stampBreakdownOnReceipts(batches, materialCostAmount, laborCostAmount, overheadCostAmount,
+                    targetAmount);
             return outcome(skipped, last, onHand, "目标金额与已入账金额一致（差额 < 0.01）");
         }
 
@@ -197,6 +203,10 @@ public class InvCostAdjustService {
         // 调整后的总额 = 目标额（Σ 各批 delta = diff）。不能写成「currentTotal + 在库差额」：
         // 已发完批次的差额不进台账（走 6401），那样算出的总额会小于目标额（M89 混合场景）
         BigDecimal newTotal = currentTotal.add(diff);
+        // M91：三个分项回填到完工入库流水行本身。必须放在写库成功之后、返回之前——
+        // 重估失败时流水一分不动，回填跟着一起回滚（同事务）
+        stampBreakdownOnReceipts(batches, materialCostAmount, laborCostAmount, overheadCostAmount,
+                targetAmount);
         return CostAdjustOutcome.builder()
                 .status("ADJUSTED")
                 .docNo(head.getDocNo())
@@ -220,6 +230,106 @@ public class InvCostAdjustService {
                 .diffAmount(bookedDiffTotal)
                 .balanceQty(balanceTotal)
                 .build();
+    }
+
+    /**
+     * M91：把「材料 / 人工 / 制造费用」三个分项写回<b>完工入库流水行</b>本身（{@code inv_transaction}）。
+     *
+     * <p>为什么必须有这一步：MES 完工时材料成本常常还没回读出来，先按默认价<b>暂估</b>入库（无分项）；
+     * 拿到材料成本后再调重估把总额改对。分项此前只落在 {@code inv_cost_adjust}（重估单），
+     * 流水行的三列一直是 NULL —— 报表 ({@code ProductionCostSummaryMapper}) 的 {@code unsplit_count}
+     * 按「三列全 NULL」统计，于是完工永远显示「未拆」，M86 的拆行一分钱也落不下去（真机 65 笔）。
+     *
+     * <p>分摊规则与差额分摊一致：按数量比例分到每批，最后一批吞掉四舍五入的尾差。分批入库时
+     * 每行只拿到自己那份，不会像 {@code OpenApiWriteService.stampCostBreakdown} 那样每行都扛工单总额。
+     *
+     * <p>跳过条件：该行分项已经等于本次应分摊的值（差 &lt; 0.0001）。这样反复重估同一目标不会
+     * 反复写库；也<b>不会</b>把「差异结转改了金额、分项没改」的行当成脏数据抹掉——这里比的是
+     * 分摊值，不是「三项和 = cost_amount」那个等式（它会被 M87 差异结转合法打破，见设计 D7）。
+     *
+     * @param batches 已过滤掉「数量 &lt;= 0」的入库批次，与差额分摊用同一份列表，保证基数一致
+     */
+    private void stampBreakdownOnReceipts(List<InvTransaction> batches, BigDecimal material,
+                                          BigDecimal labor, BigDecimal overhead,
+                                          BigDecimal targetAmount) {
+        if (batches == null || batches.isEmpty()) {
+            return;
+        }
+        // 调用方没给分项（M22-B 老调用、M87 差异结转、M59-B 费用分摊）就不动流水：
+        // 保持 M91 之前的行为，只改金额不改成本构成
+        if (material == null && labor == null && overhead == null) {
+            return;
+        }
+        BigDecimal totalQty = BigDecimal.ZERO;
+        for (InvTransaction t : batches) {
+            totalQty = totalQty.add(nz(t.getQuantity()));
+        }
+        if (totalQty.signum() <= 0) {
+            return;
+        }
+        BigDecimal allocatedM = BigDecimal.ZERO;
+        BigDecimal allocatedL = BigDecimal.ZERO;
+        BigDecimal allocatedO = BigDecimal.ZERO;
+        for (int i = 0; i < batches.size(); i++) {
+            InvTransaction t = batches.get(i);
+            boolean last = i == batches.size() - 1;
+            BigDecimal q = nz(t.getQuantity());
+            BigDecimal m = shareOf(material, q, totalQty, allocatedM, last);
+            BigDecimal l = shareOf(labor, q, totalQty, allocatedL, last);
+            BigDecimal o = shareOf(overhead, q, totalQty, allocatedO, last);
+            if (m != null) {
+                allocatedM = allocatedM.add(m);
+            }
+            if (l != null) {
+                allocatedL = allocatedL.add(l);
+            }
+            if (o != null) {
+                allocatedO = allocatedO.add(o);
+            }
+            if (sameAmount(t.getMaterialCostAmount(), m) && sameAmount(t.getLaborCostAmount(), l)
+                    && sameAmount(t.getOverheadCostAmount(), o)) {
+                continue;
+            }
+            // updateById 默认跳过 null，只写本次算出来的列；分项为空的列保持原样（区别于「0」= 真的没有）
+            InvTransaction upd = new InvTransaction();
+            upd.setId(t.getId());
+            upd.setMaterialCostAmount(m);
+            upd.setLaborCostAmount(l);
+            upd.setOverheadCostAmount(o);
+            transactionMapper.updateById(upd);
+        }
+        // 只告警不抛错：回填是重估的收尾动作，分项合计对不上目标额说明 MES 侧算错了，
+        // 但货已经入库、金额已经改对，不能因为分项不一致把整次重估打回（同「自动重估失败只 WARN」）
+        BigDecimal splitTotal = nz(material).add(nz(labor)).add(nz(overhead));
+        if (targetAmount != null && splitTotal.subtract(targetAmount).abs().compareTo(MIN_DIFF) >= 0) {
+            log.warn("工单 {} 的成本分项合计 {} 与目标成本 {} 不一致（差 {}），报表工费段会吸收差额",
+                    batches.get(0).getBizNo(), splitTotal.stripTrailingZeros().toPlainString(),
+                    targetAmount.stripTrailingZeros().toPlainString(),
+                    splitTotal.subtract(targetAmount).stripTrailingZeros().toPlainString());
+        }
+    }
+
+    /** 单列按数量分摊：最后一个批次取「总额 − 已分摊」，保证 Σ 精确等于入参总额 */
+    private BigDecimal shareOf(BigDecimal total, BigDecimal qty, BigDecimal totalQty,
+                               BigDecimal allocated, boolean last) {
+        if (total == null) {
+            return null;
+        }
+        if (last) {
+            return total.subtract(allocated);
+        }
+        return total.multiply(qty).divide(totalQty, 4, RoundingMode.HALF_UP);
+    }
+
+    /** 分项是否已经等于期望值：都为 null 视为相同；有值按 0.0001 容差（分项是四位小数） */
+    private boolean sameAmount(BigDecimal actual, BigDecimal expected) {
+        if (actual == null && expected == null) {
+            return true;
+        }
+        if (actual == null || expected == null) {
+            return false;
+        }
+        return actual.subtract(expected).abs().compareTo(new BigDecimal("0.0001")) < 0;
     }
 
     /**
@@ -269,20 +379,28 @@ public class InvCostAdjustService {
                     targetAmount, materialCostAmount, laborCostAmount, overheadCostAmount);
             skipped.setRemark("目标金额与已入账金额一致（差额 < 0.01），未动账");
             adjustMapper.insert(skipped);
+            stampBreakdownOnReceipts(List.of(inbound), materialCostAmount, laborCostAmount,
+                    overheadCostAmount, targetAmount);
             return skipped;
         }
         BigDecimal onHand = onHandOf(inbound);
+        List<InvTransaction> single = List.of(inbound);
         if (onHand.signum() <= 0) {
             // 这批货已经发完：台账金额动不了（M22-B 口径），差额全部是「已实现」，
             // 直接进销售成本（借 6401 / 贷 5002），不因为「在手里 0 件」就把这笔成本丢掉
-            return adjustFullyRealized(inbound, delta, current, workOrder, targetAmount,
+            InvCostAdjust realized = adjustFullyRealized(inbound, delta, current, workOrder, targetAmount,
                     materialCostAmount, laborCostAmount, overheadCostAmount, voucherDate);
+            // M91：这条流水本身也要带分项——货发完了，材料/工费构成一样要能被报表拆出来
+            stampBreakdownOnReceipts(single, materialCostAmount, laborCostAmount, overheadCostAmount,
+                    targetAmount);
+            return realized;
         }
         InvCostAdjust one = adjustOne(inbound, delta, current, workOrder, targetAmount, materialCostAmount,
                 laborCostAmount, overheadCostAmount, false, voucherDate);
         if (one == null) {
             throw new BusinessException(ErrorCode.SYSTEM_ERROR, "按批重估未生成调整单");
         }
+        stampBreakdownOnReceipts(single, materialCostAmount, laborCostAmount, overheadCostAmount, targetAmount);
         return one;
     }
 
