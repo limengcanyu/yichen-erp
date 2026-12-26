@@ -27,12 +27,29 @@ import java.util.List;
 public interface InventoryCostMapper {
 
     /**
-     * 带符号金额表达式：入 +、出 −、调金额按原符号。
-     * 注意 {@code >} / {@code <} 必须写成 XML 实体——本常量会被拼进 {@code <script>} 里当作 XML 解析。
+     * 「未归零」的带符号金额：入 +、出 −、调金额按原符号。
+     *
+     * <p>只有「记账范围自检」用它——自检要回答「这一类流水本期实际发生了多少钱」，
+     * 若也用归零后的表达式，{@code COST_REALIZED} 会显示 0，自检页对它就失去可观测性。
      */
-    String SIGNED_AMOUNT = "CASE WHEN t.quantity &gt; 0 THEN COALESCE(t.cost_amount, 0) "
+    String SCOPE_AMOUNT = "CASE WHEN t.quantity &gt; 0 THEN COALESCE(t.cost_amount, 0) "
             + "WHEN t.quantity &lt; 0 THEN -COALESCE(t.cost_amount, 0) "
             + "ELSE COALESCE(t.cost_amount, 0) END";
+
+    /**
+     * 影响<b>结存</b>的带符号金额（估值表 / 明细账 / 期初 / 单据级聚合都用它）。
+     *
+     * <p>注意 {@code >} / {@code <} 必须写成 XML 实体——本常量会被拼进 {@code <script>} 里当作 XML 解析。
+     *
+     * <p><b>只进损益的类型（{@code COST_REALIZED}）一律记 0</b>（M89）：它的凭证是
+     * 「借 6401 / 贷 5002」，没有 1405 分录，台账侧也没有金额载体。把它算成存货会让
+     * 估值表、明细账、台账核对三处同时多出这笔钱（真机 752.1369）。
+     *
+     * <p><b>本表达式在仓库里有三份副本</b>（本处、{@code InvLedgerReconcileMapper}、
+     * {@code ImpairmentMapper.selectMaterialStock}）。模块依赖方向决定不能直接复用，
+     * 改一处必须三处同改，{@code CostRealizedFlowTest} 有用例守着。
+     */
+    String SIGNED_AMOUNT = "CASE WHEN t.trans_type = 'COST_REALIZED' THEN 0 ELSE (" + SCOPE_AMOUNT + ") END";
 
     /**
      * 当前会进总账（1405）的库存流水类型。
@@ -156,11 +173,14 @@ public interface InventoryCostMapper {
     /**
      * 记账范围自检（M56 D5）：按 {@code trans_type} 聚合区间内的笔数/数量/带符号金额。
      * 口径是<b>流量</b>（[from, to)），与估值表的时点口径刻意不同参数（避免一个字段两个口径）。
+     *
+     * <p>金额用 {@link #SCOPE_AMOUNT} 而<b>不是</b> {@link #SIGNED_AMOUNT}：自检要看见
+     * 「只进损益」那类流水实际发生了多少钱（M89），归零后它会显示 0，自检对它失去意义。
      */
     @Select("<script>"
             + "SELECT t.trans_type AS trans_type, COUNT(*) AS line_count, "
             + "COALESCE(SUM(t.quantity), 0) AS qty, "
-            + "COALESCE(SUM(" + SIGNED_AMOUNT + "), 0) AS amount "
+            + "COALESCE(SUM(" + SCOPE_AMOUNT + "), 0) AS amount "
             + "FROM inv_transaction t "
             + "WHERE t.deleted = FALSE "
             + "AND COALESCE(t.trans_time, t.created_time) &gt;= #{fromTime} "

@@ -583,7 +583,12 @@ public class OverheadService {
         };
     }
 
-    /** 每条入库流水已生效的重估差额累计（key = 入库流水 id），取数走 COST_ADJ 流水的 biz_id */
+    /**
+     * 每条入库流水已生效的重估差额累计（key = 入库流水 id），取数走重估流水的 biz_id。
+     *
+     * <p>M89：{@code COST_ADJ}（在库差额）与 {@code COST_REALIZED}（已实现差额）都要认。
+     * 本方法在仓库里有三份副本（另两处：{@code InvCostAdjustService} / {@code CostVarianceCloseService}），必须同改。
+     */
     private Map<Long, BigDecimal> effectiveAdjustments(List<InvTransaction> inbounds) {
         Map<Long, BigDecimal> map = new HashMap<>();
         if (inbounds.isEmpty()) {
@@ -591,7 +596,7 @@ public class OverheadService {
         }
         List<Long> ids = inbounds.stream().map(InvTransaction::getId).toList();
         List<InvTransaction> adjs = transactionMapper.selectList(new LambdaQueryWrapper<InvTransaction>()
-                .eq(InvTransaction::getTransType, "COST_ADJ")
+                .in(InvTransaction::getTransType, "COST_ADJ", "COST_REALIZED")
                 .in(InvTransaction::getBizId, ids));
         for (InvTransaction adj : adjs) {
             if (adj.getBizId() != null) {

@@ -159,8 +159,15 @@ public class InvCostAdjustService {
             }
             BigDecimal current = nz(t.getCostAmount())
                     .add(adjustedByTrans.getOrDefault(t.getId(), BigDecimal.ZERO));
-            InvCostAdjust one = adjustOne(t, delta, current, workOrder, targetAmount, materialCostAmount,
-                    laborCostAmount, overheadCostAmount, batches.size() > 1, LocalDate.now());
+            // 分批分流（M89 补）：这批货已经发完时，台账没有金额载体，差额只能进销售成本
+            // （借 6401 / 贷 5002）。此前只有单批入口 adjustByInbound 有这个分支，工单级重估
+            // 遇到「月初就发完」的批次会直接抛「在手量 0，无法重估成本」把整次重估打回。
+            BigDecimal onHand = onHandOf(t);
+            InvCostAdjust one = onHand.signum() <= 0
+                    ? adjustFullyRealized(t, delta, current, workOrder, targetAmount, materialCostAmount,
+                            laborCostAmount, overheadCostAmount, LocalDate.now())
+                    : adjustOne(t, delta, current, workOrder, targetAmount, materialCostAmount,
+                            laborCostAmount, overheadCostAmount, batches.size() > 1, LocalDate.now());
             if (one == null) {
                 continue;
             }
@@ -187,7 +194,9 @@ public class InvCostAdjustService {
         for (InvCostAdjust one : created) {
             docNos.add(one.getDocNo());
         }
-        BigDecimal newTotal = currentTotal.add(bookedDiffTotal);
+        // 调整后的总额 = 目标额（Σ 各批 delta = diff）。不能写成「currentTotal + 在库差额」：
+        // 已发完批次的差额不进台账（走 6401），那样算出的总额会小于目标额（M89 混合场景）
+        BigDecimal newTotal = currentTotal.add(diff);
         return CostAdjustOutcome.builder()
                 .status("ADJUSTED")
                 .docNo(head.getDocNo())
@@ -262,10 +271,7 @@ public class InvCostAdjustService {
             adjustMapper.insert(skipped);
             return skipped;
         }
-        InvStock stock = inventoryService.getStock(inbound.getMaterialId(), inbound.getWarehouseId(),
-                InventoryService.normalizeBatch(inbound.getBatchNo()));
-        BigDecimal onHand = stock == null ? BigDecimal.ZERO
-                : nz(stock.getQuantity()).add(nz(stock.getQcQty())).add(nz(stock.getBlockedQty()));
+        BigDecimal onHand = onHandOf(inbound);
         if (onHand.signum() <= 0) {
             // 这批货已经发完：台账金额动不了（M22-B 口径），差额全部是「已实现」，
             // 直接进销售成本（借 6401 / 贷 5002），不因为「在手里 0 件」就把这笔成本丢掉
@@ -308,12 +314,18 @@ public class InvCostAdjustService {
                 + " 全部进销售成本）" + breakdown(materialCostAmount, laborCostAmount, overheadCostAmount));
         adjustMapper.insert(entity);
         // 与 M22-B 的流水形状保持一致（数量 0、金额为差额）：effectiveAdjustments 靠它认「这条入库
-        // 已经调过多少」，不写这一行，重复分配就会把上一轮的分摊额漏掉（坑 90 同源）
+        // 已经调过多少」，不写这一行，重复分配就会把上一轮的分摊额漏掉（坑 90 同源）。
+        //
+        // M89：类型必须是 COST_REALIZED 而不是 COST_ADJ——本方法的凭证是「借 6401 / 贷 5002」，
+        // 1405 一分没动，台账侧也没有金额载体。写成 COST_ADJ 会让回放把它当成「存货增加」，
+        // 台账/回放/总账三本账永远差这一截（真机 33 条 752.1369）。
+        // 单据的 trans_id 保持 null：effectiveAdjustments 对「trans_id 非空 + realized_diff_amount ≠ 0」
+        // 会额外补加一次，而本方法的流水金额已是全额，补了就是双算（设计 D5）。
         InvTransaction flow = new InvTransaction();
         flow.setMaterialId(inbound.getMaterialId());
         flow.setWarehouseId(inbound.getWarehouseId());
         flow.setBatchNo(batch);
-        flow.setTransType("COST_ADJ");
+        flow.setTransType("COST_REALIZED");
         flow.setBizType("MES_WORK_ORDER");
         flow.setBizId(inbound.getId());
         flow.setBizNo(workOrderNo);
@@ -344,9 +356,7 @@ public class InvCostAdjustService {
                                     BigDecimal laborCostAmount, BigDecimal overheadCostAmount,
                                     boolean sharedTarget, LocalDate voucherDate) {
         String batch = InventoryService.normalizeBatch(inbound.getBatchNo());
-        InvStock stock = inventoryService.getStock(inbound.getMaterialId(), inbound.getWarehouseId(), batch);
-        BigDecimal onHand = stock == null ? BigDecimal.ZERO
-                : nz(stock.getQuantity()).add(nz(stock.getQcQty())).add(nz(stock.getBlockedQty()));
+        BigDecimal onHand = onHandOf(inbound);
 
         BigDecimal quantity = nz(inbound.getQuantity());
         // 原金额必须是「当前生效金额」= cost_amount + 该流水已生效的重估差额。用裸 cost_amount 会让
@@ -404,9 +414,14 @@ public class InvCostAdjustService {
     /**
      * 该工单每条入库流水上已生效的重估差额累计，key = 入库流水 id。
      *
-     * <p>取数走 {@code COST_ADJ} 流水按 {@code biz_id} 分组，不走 {@code inv_cost_adjust.trans_id}——
-     * 那一列存的是「调整流水自己的 id」（见实体注释），拿它去匹配入库流水 id 永远匹配不上，
-     * 于是「重估过一次的工单再重估」会把上一轮差额漏掉（真机 CA-001 就是这样被漏的）。
+     * <p>取数走重估流水（{@code COST_ADJ} / {@code COST_REALIZED}）按 {@code biz_id} 分组，不走
+     * {@code inv_cost_adjust.trans_id}——那一列存的是「调整流水自己的 id」（见实体注释），
+     * 拿它去匹配入库流水 id 永远匹配不上，于是「重估过一次的工单再重估」会把上一轮差额漏掉
+     * （真机 CA-001 就是这样被漏的）。
+     *
+     * <p><b>两类流水都要认（M89）</b>：{@code COST_ADJ} 记「在库差额」、{@code COST_REALIZED}
+     * 记「已实现差额」，两者相加才是这条入库流水金额的完整变动。只认前者会让「批次已发完」
+     * 的重估在下一轮被整笔漏掉。
      *
      * <p><b>还要补「已销部分」（M87）</b>：流水 {@code cost_amount} 在两条写路径上口径不同——
      * {@link #adjustFullyRealized}（批次已发完）写的是<b>净额</b>，{@link #adjustOne}（还有在手）
@@ -424,7 +439,7 @@ public class InvCostAdjustService {
         List<InvTransaction> adjs = transactionMapper.selectList(new LambdaQueryWrapper<InvTransaction>()
                 .eq(InvTransaction::getBizType, "MES_WORK_ORDER")
                 .eq(InvTransaction::getBizNo, workOrderNo)
-                .eq(InvTransaction::getTransType, "COST_ADJ"));
+                .in(InvTransaction::getTransType, "COST_ADJ", "COST_REALIZED"));
         Map<Long, Long> flowToInbound = new HashMap<>();
         for (InvTransaction adj : adjs) {
             if (adj.getBizId() == null) {
@@ -542,6 +557,19 @@ public class InvCostAdjustService {
             sb.append(sb.length() == 0 ? "" : " + ").append("费用 ").append(overhead.stripTrailingZeros().toPlainString());
         }
         return sb.length() == 0 ? "" : "（" + sb + "）";
+    }
+
+    /**
+     * 该入库流水所在批次的在手量（非限制 + 质检 + 冻结）；台账行不存在时为 0。
+     *
+     * <p>三条重估入口（按工单分摊 / 按批 / 重估单笔）共用它判「这批货还在不在手里」——
+     * 在手 0 与在手的处理是两条完全不同的账务路径（已实现 vs 在库），判断口径必须一处。
+     */
+    private BigDecimal onHandOf(InvTransaction inbound) {
+        InvStock stock = inventoryService.getStock(inbound.getMaterialId(), inbound.getWarehouseId(),
+                InventoryService.normalizeBatch(inbound.getBatchNo()));
+        return stock == null ? BigDecimal.ZERO
+                : nz(stock.getQuantity()).add(nz(stock.getQcQty())).add(nz(stock.getBlockedQty()));
     }
 
     private static BigDecimal nz(BigDecimal v) {

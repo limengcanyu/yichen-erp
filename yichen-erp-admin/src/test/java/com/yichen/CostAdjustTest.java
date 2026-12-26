@@ -201,12 +201,16 @@ class CostAdjustTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("工单无入库流水 → 40004；在手量为 0 → 30002")
-    void notFoundAndNoStock() {
+    @DisplayName("工单无入库流水 → 10004（不能凭空造账）")
+    void notFoundWhenNoInbound() {
         BusinessException noFlow = assertThrows(BusinessException.class,
                 () -> adjust("CA:WO-CA-NONE:1", "WO-CA-NONE", BigDecimal.ONE));
         assertEquals(ErrorCode.NOT_FOUND.getCode(), noFlow.getCode(), "10004：查不到入库流水不能凭空造账");
+    }
 
+    @Test
+    @DisplayName("M89：工单内批次已全部出库时不再抛 30002，差额改走「已实现」（借 6401 / 贷 5002）")
+    void fullyShippedGoesToRealizedInsteadOfRejected() {
         inbound("CA-IN-5", "1", new BigDecimal("10"), "WO-CA-0005");
         StockWriteRequest out = new StockWriteRequest();
         out.setIdempotencyKey("CA-OUT-5");
@@ -215,9 +219,22 @@ class CostAdjustTest extends PostgresIntegrationTest {
         out.setQuantity(BigDecimal.ONE);
         writeService.write(APP_KEY, OpenApiWriteService.API_OUTBOUND, out, "h-ca-out-5");
 
-        BusinessException noStock = assertThrows(BusinessException.class,
-                () -> adjust("CA:WO-CA-0005:99", "WO-CA-0005", new BigDecimal("99")));
-        assertEquals(ErrorCode.INVALID_DOC_STATUS.getCode(), noStock.getCode(), "30002：全部出库后没有可重估的量");
+        // 此前工单级重估遇到「在手 0」直接抛 30002 把整次重估打回（只有单批入口有已实现分支）。
+        // M89 把两条入口统一：货已卖完，差额必须能进当期销售成本，而不是让重估失败。
+        CostAdjustResponse resp = adjust("CA:WO-CA-0005:99", "WO-CA-0005", new BigDecimal("99"));
+        assertEquals("ADJUSTED", resp.getStatus());
+        assertEquals(0, new BigDecimal("1").compareTo(resp.getRealizedQty()), "全部数量算已实现");
+        assertEquals(0, new BigDecimal("89").compareTo(resp.getRealizedDiffAmount()), "99 − 10");
+        assertEquals(0, BigDecimal.ZERO.compareTo(stockAmount()), "台账没有金额载体，一分不动");
+        Integer realizedRows = jdbc.queryForObject(
+                "SELECT count(*) FROM inv_transaction WHERE material_id = ? AND trans_type = 'COST_REALIZED'",
+                Integer.class, MATERIAL);
+        assertEquals(1, realizedRows, "落 COST_REALIZED，不是 COST_ADJ");
+        BigDecimal cogs = jdbc.queryForObject(
+                "SELECT COALESCE(SUM(l.debit_amount - l.credit_amount), 0) FROM fin_voucher_line l"
+                        + " JOIN fin_voucher v ON v.id = l.voucher_id"
+                        + " WHERE v.biz_type = 'COST_ADJUST' AND l.subject_code = '6401'", BigDecimal.class);
+        assertEquals(0, new BigDecimal("89").compareTo(cogs), "借 6401 89");
     }
 
     // ---------------------------------------------------------------- 辅助

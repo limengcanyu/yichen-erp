@@ -29,8 +29,16 @@ import java.util.List;
 @Mapper
 public interface InvLedgerReconcileMapper extends BaseMapper<InvLedgerReconcile> {
 
-    /** 带符号金额：入 +、出 −、调金额按原符号（与 M40 {@code SIGNED_AMOUNT} 同口径） */
-    String SIGNED_AMOUNT = "CASE WHEN t.quantity > 0 THEN COALESCE(t.cost_amount, 0) "
+    /**
+     * 带符号金额：入 +、出 −、调金额按原符号（与 M40 {@code SIGNED_AMOUNT} 同口径）。
+     *
+     * <p><b>只进损益的类型（{@code COST_REALIZED}）记 0</b>（M89）：它的凭证没有 1405 分录，
+     * 台账侧也没有金额载体。不归零会让本核对工具把「钱其实早就进了损益」的那部分当成台账差额，
+     * 反复报 `AMOUNT_ONLY` 且永远修不平（真机 752.1369）。本表达式与 {@code InventoryCostMapper}、
+     * {@code ImpairmentMapper} 是同一份口径的三份副本，必须同改。
+     */
+    String SIGNED_AMOUNT = "CASE WHEN t.trans_type = 'COST_REALIZED' THEN 0 "
+            + "WHEN t.quantity > 0 THEN COALESCE(t.cost_amount, 0) "
             + "WHEN t.quantity < 0 THEN -COALESCE(t.cost_amount, 0) "
             + "ELSE COALESCE(t.cost_amount, 0) END";
 

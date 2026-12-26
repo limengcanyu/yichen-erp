@@ -318,6 +318,33 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("M89：批次已全部出库时结转落 COST_REALIZED，反做靠 effectiveAdjustments 认回它")
+    void rollbackRestoresFullyShippedRealizedFlow() {
+        inbound("WO-VC-11c", "2", "100");   // 200，随后全部出库
+        outbound("SO-VC-11c", "2");
+        debitVariance("100");
+
+        CostVarianceCloseView closed = closeService.close(PERIOD);
+        assertEquals(0, new BigDecimal("0").compareTo(closed.getStockAmount()), "在手 0 → 不进存货");
+        assertEquals(0, new BigDecimal("100").compareTo(closed.getRealizedAmount()));
+        // 类型必须是 COST_REALIZED：写成 COST_ADJ 会让「流水回放」把它当成存货增加（M89）
+        assertEquals(1, count("SELECT count(*) FROM inv_transaction WHERE biz_no = 'WO-VC-11c'"
+                + " AND trans_type = 'COST_REALIZED'"), "已发完批次的重估落 COST_REALIZED");
+        assertEquals(0, count("SELECT count(*) FROM inv_transaction WHERE biz_no = 'WO-VC-11c'"
+                + " AND trans_type = 'COST_ADJ'"), "不能再有 COST_ADJ");
+        assertEquals(0, new BigDecimal("100").compareTo(subjectBalance("6401")));
+
+        closeService.rollback(PERIOD);
+        // 反做靠 effectiveAdjustments 认「这条入库已调过多少」，漏认 COST_REALIZED 会让 5002 只回 0、
+        // 差 100 永久挂在账上
+        assertEquals(0, new BigDecimal("100").compareTo(subjectBalance("5002")),
+                "5002 借方 100 完整复原，实际 " + subjectBalance("5002"));
+        assertEquals(0, BigDecimal.ZERO.compareTo(subjectBalance("6401")), "6401 冲回 0");
+        assertEquals(2, count("SELECT count(*) FROM inv_transaction WHERE biz_no = 'WO-VC-11c'"
+                + " AND trans_type = 'COST_REALIZED'"), "结转 + 反做各一条，都留痕");
+    }
+
+    @Test
     @DisplayName("反做后再结：金额与批次数一致，不叠账")
     void recloseAfterRollbackIsIdempotent() {
         inbound("WO-VC-12a", "1", "1000");

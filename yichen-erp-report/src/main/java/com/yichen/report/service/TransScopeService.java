@@ -46,6 +46,7 @@ public class TransScopeService {
         Set<String> unknown = new LinkedHashSet<>();
         BigDecimal booked = BigDecimal.ZERO;
         BigDecimal neutral = BigDecimal.ZERO;
+        BigDecimal finOnly = BigDecimal.ZERO;
         BigDecimal unbooked = BigDecimal.ZERO;
 
         for (InventoryCostMapper.TransScopeAggRow agg : aggs) {
@@ -70,6 +71,9 @@ public class TransScopeService {
             switch (scope) {
                 case TransTypeScope.BOOKED -> booked = booked.add(amount);
                 case TransTypeScope.NEUTRAL -> neutral = neutral.add(amount);
+                // M89 第四桶：只进损益、不动存货。必须显式成一支——用 default 兜底会把它静默算成
+                // 「应记未记」，报表于是天天说「有 752 没记账」，而它明明有凭证（设计 §9 局限 5）
+                case TransTypeScope.FIN_ONLY -> finOnly = finOnly.add(amount);
                 default -> unbooked = unbooked.add(amount);
             }
         }
@@ -81,6 +85,7 @@ public class TransScopeService {
         resp.setRows(rows);
         resp.setBookedAmount(booked);
         resp.setNeutralAmount(neutral);
+        resp.setFinOnlyAmount(finOnly);
         resp.setUnbookedAmount(unbooked);
         resp.setUnknownTypes(new ArrayList<>(unknown));
         // 带仓库过滤时中性一对必然被拆到两行，这里不给数字（设计 D6）
@@ -91,7 +96,8 @@ public class TransScopeService {
 
     private String note(Long warehouseId, boolean allRegistered) {
         StringBuilder sb = new StringBuilder();
-        sb.append("口径三分：已记账（总账有凭证）/ 不记账（调拨与库存状态转移，成对 ±、净额恒 0）/ 应记未记。");
+        sb.append("口径四分：已记账（1405 有对应分录）/ 不记账（调拨与库存状态转移，成对 ±、净额恒 0）"
+                + "/ 只进损益（有凭证但不动存货，如已发完批次的成本差异结转）/ 应记未记。");
         sb.append("未登记记账口径的新类型一律按「应记未记」处理，宁可见红不可静默隐藏。");
         if (warehouseId != null) {
             sb.append("当前按仓库过滤：调拨的一对腿分属两个仓库，本页中性净额不参与判定，请在全仓口径下核对。");

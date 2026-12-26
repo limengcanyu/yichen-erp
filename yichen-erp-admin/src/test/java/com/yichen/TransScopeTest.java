@@ -68,12 +68,17 @@ class TransScopeTest extends PostgresIntegrationTest {
     // ---------------------------------------------------------------- 分类单一出处
 
     @Test
-    @DisplayName("分类：采购入库=已记账、调拨/状态转移=不记账、没登记过=应记未记（不是中性）")
+    @DisplayName("分类：采购入库=已记账、调拨/状态转移=不记账、只进损益单列、没登记过=应记未记（不是中性）")
     void scopeGrouping() {
         assertEquals(TransTypeScope.BOOKED, TransTypeScope.scopeOf("PUR_IN"));
         assertEquals(TransTypeScope.BOOKED, TransTypeScope.scopeOf("COST_ADJ"));
         assertEquals(TransTypeScope.NEUTRAL, TransTypeScope.scopeOf("TRANSFER_OUT"));
         assertEquals(TransTypeScope.NEUTRAL, TransTypeScope.scopeOf("UN_TO_QC"));
+        // M89 第四桶：只出 FI 凭证、不动存货
+        assertEquals(TransTypeScope.FIN_ONLY, TransTypeScope.scopeOf("COST_REALIZED"));
+        assertTrue(TransTypeScope.registered("COST_REALIZED"));
+        assertFalse(TransTypeScope.affectsStock("COST_REALIZED"), "只进损益的类型不能影响结存");
+        assertTrue(TransTypeScope.affectsStock("COST_ADJ"));
         // 关键：未登记绝不默认中性——默认中性会把真漏账静默藏起来
         assertEquals(TransTypeScope.UNBOOKED, TransTypeScope.scopeOf("FOO_BAR"));
         assertEquals(TransTypeScope.UNBOOKED, TransTypeScope.scopeOf(null));
@@ -90,8 +95,13 @@ class TransScopeTest extends PostgresIntegrationTest {
         for (String type : TransTypeScope.NEUTRAL_TYPES) {
             assertNotNull(TransTypeScope.labelOf(type), "不记账类型缺中文名：" + type);
         }
+        // M89：新增第四桶后必须一起遍历，否则新类型漏登记中文名只会让某个页面显示原码
+        for (String type : TransTypeScope.FIN_ONLY_TYPES) {
+            assertNotNull(TransTypeScope.labelOf(type), "只进损益类型缺中文名：" + type);
+        }
         assertEquals("非限制转质检", TransTypeScope.labelOf("UN_TO_QC"));
         assertEquals("成本重估", TransTypeScope.labelOf("COST_ADJ"));
+        assertEquals("成本差异结转", TransTypeScope.labelOf("COST_REALIZED"));
     }
 
     // ---------------------------------------------------------------- 三分口径
@@ -169,6 +179,22 @@ class TransScopeTest extends PostgresIntegrationTest {
         assertAmount("0", resp.getUnbookedAmount());
         assertEquals(TransTypeScope.NEUTRAL, rowOf(resp, "UN_TO_QC").getScope());
         assertEquals(2L, rowOf(resp, "UN_TO_QC").getLineCount(), "源出 + 目标入两条镜像流水");
+    }
+
+    @Test
+    @DisplayName("M89：只进损益的流水单列一桶，显示真实金额，既不进已记账也不算未记账")
+    void finOnlyIsSeparatedAndShowsRealAmount() {
+        purchaseIn("10", "10");
+        insertFinOnlyFlow("-40");
+
+        TransScopeResponse resp = transScope(null, null, null);
+        assertAmount("100", resp.getBookedAmount(), "1405 没有分录，不能算成已记账");
+        assertAmount("0", resp.getUnbookedAmount(), "它明明有凭证，不能报成漏账");
+        assertAmount("-40", resp.getFinOnlyAmount(), "自检页显示的是真实金额，不是归零后的 0");
+        assertEquals(TransTypeScope.FIN_ONLY, rowOf(resp, "COST_REALIZED").getScope());
+        assertAmount("-40", rowOf(resp, "COST_REALIZED").getAmount());
+        assertTrue(resp.getUnknownTypes().isEmpty(), "已登记的类型不该出现在未登记清单");
+        assertTrue(resp.getNote().contains("只进损益"), resp.getNote());
     }
 
     @Test
@@ -255,6 +281,15 @@ class TransScopeTest extends PostgresIntegrationTest {
     private void transferIn(String qty, String price) {
         inventoryService.increase(MATERIAL, WH2, new BigDecimal(qty), new BigDecimal(price),
                 "TRANSFER_IN", "TEST", null, "TS-TR-1");
+    }
+
+    /** 直接落一条「只进损益」流水：走 service 会连带动台账，这里只验证自检口径 */
+    private void insertFinOnlyFlow(String amount) {
+        jdbc.update("INSERT INTO inv_transaction (id, tenant_id, material_id, warehouse_id, batch_no, trans_type,"
+                        + " biz_type, biz_no, quantity, cost_amount, balance_qty, trans_time, stock_status, deleted)"
+                        + " VALUES (?, 1, ?, ?, 'DEFAULT', 'COST_REALIZED', 'MES_WORK_ORDER', 'WO-TS-FIN',"
+                        + " 0, ?, 0, now(), 'UNRESTRICTED', false)",
+                880605L, MATERIAL, WH1, new BigDecimal(amount));
     }
 
     private TransScopeRow rowOf(TransScopeResponse resp, String type) {

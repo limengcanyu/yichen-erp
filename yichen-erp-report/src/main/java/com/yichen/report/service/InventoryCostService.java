@@ -135,8 +135,11 @@ public class InventoryCostService {
         for (InventoryCostMapper.TxRow row : rows) {
             BigDecimal qty = nz(row.getQuantity());
             BigDecimal rawAmount = nz(row.getCostAmount());
-            // 方向：正入负出；数量为 0（成本重估）按差额原符号累加
-            BigDecimal signedAmount = qty.signum() > 0 ? rawAmount
+            // 方向：正入负出；数量为 0（成本重估）按差额原符号累加。
+            // 只进损益的类型（COST_REALIZED）不影响结存，行照常列出但金额记 0（M89）——
+            // 少了这一句，明细账的「结存金额」会与估值表分叉（同一个物料两个页面两个数）
+            BigDecimal signedAmount = !TransTypeScope.affectsStock(row.getTransType()) ? BigDecimal.ZERO
+                    : qty.signum() > 0 ? rawAmount
                     : qty.signum() < 0 ? rawAmount.negate()
                     : rawAmount;
             balanceQty = balanceQty.add(qty);
@@ -307,7 +310,8 @@ public class InventoryCostService {
         resp.setVariance(variance);
         resp.setBookedVariance(bookedVariance);
         resp.setBalanced(bookedVariance.signum() == 0);
-        resp.setNote("口径三分：本期业务金额 = 已记账 + 不记账（净额0）+ 应记未记。"
+        resp.setNote("口径四分：本期业务金额 = 已记账 + 不记账（净额0）+ 应记未记；"
+                + "另有「只进损益」（有凭证但不动存货，如已发完批次的成本差异结转）不进结存，故不入等式。"
                 + "调拨与库存状态转移本来就不产生凭证（同一物料成对 ±、合计恒 0，SAP 的 311/312、321/322 同样如此），"
                 + "所以单列「不记账」而不算漏账；按仓库过滤时调拨的一侧会落在这里，全仓口径才为 0。"
                 + "「应记未记」只可能是尚未登记记账口径的新类型（见「记账范围自检」）。"

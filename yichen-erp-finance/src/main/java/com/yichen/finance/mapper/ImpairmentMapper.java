@@ -51,7 +51,8 @@ public interface ImpairmentMapper {
             + "       COALESCE(SUM(t.quantity), 0) AS qty, "
             + "       COALESCE(SUM(CASE WHEN t.stock_status IS NULL OR t.stock_status = 'UNRESTRICTED' "
             + "                         THEN t.quantity ELSE 0 END), 0) AS unrestricted_qty, "
-            + "       COALESCE(SUM(CASE WHEN t.quantity > 0 THEN COALESCE(t.cost_amount, 0) "
+            + "       COALESCE(SUM(CASE WHEN t.trans_type = 'COST_REALIZED' THEN 0 "
+            + "                         WHEN t.quantity > 0 THEN COALESCE(t.cost_amount, 0) "
             + "                         WHEN t.quantity < 0 THEN -COALESCE(t.cost_amount, 0) "
             + "                         ELSE COALESCE(t.cost_amount, 0) END), 0) AS cost_amount, "
             // 三级：近 12 月加权均价（扣退货）

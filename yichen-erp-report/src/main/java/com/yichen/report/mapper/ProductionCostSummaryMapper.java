@@ -183,22 +183,26 @@ public interface ProductionCostSummaryMapper {
     List<FlowRow> selectFlowBefore(@Param("to") LocalDateTime to);
 
     /**
-     * 完工成本重估差额（期间内）：只算**挂在完工入库流水上的** {@code COST_ADJ}。
+     * 完工成本重估差额（期间内）：只算**挂在完工入库流水上的** {@code COST_ADJ} 与 {@code COST_REALIZED}。
      *
-     * <p>这一条是 5002 口径的关键（M76-a 修正）：{@code COST_ADJ} 有两类，
+     * <p>这一条是 5002 口径的关键（M76-a 修正）：重估差额有两类，
      * <ul>
      *   <li>挂在 {@code MES_IN} 完工流水上的（{@code inv_cost_adjust} 按工单重估、{@code M59-B} 分配后重估）
-     *       —— 凭证是「借 1405 / 贷 5002」，属于 5002 的贷方，必须扣；</li>
+     *       —— 凭证是「借 1405（在库部分）/ 借 6401（已实现部分）/ 贷 5002」，属于 5002 的贷方，必须扣；</li>
      *   <li>挂在别的流水上的（M22-B 存货单价重估）—— 只动存货计价，不碰 5002。</li>
      * </ul>
      * 两类混起来算，5002 的应记额会凭空多出领料重估那一截（真机差 902.14）。
+     *
+     * <p><b>M89 起类型有两个</b>：{@code COST_ADJ}（还有在手）与 {@code COST_REALIZED}（批次已发完，
+     * 凭证只有「借 6401 / 贷 5002」）。两者对 5002 都是贷方，必须一起算——只认 {@code COST_ADJ}
+     * 会让「已发完批次的重估」从 5002 应记额里消失。
      */
     @Select("""
             SELECT COUNT(*)                              AS cnt,
                    COALESCE(SUM(a.cost_amount), 0)       AS amount,
                    0                                     AS excluded_count
             FROM inv_transaction a
-            WHERE a.deleted = FALSE AND a.trans_type = 'COST_ADJ'
+            WHERE a.deleted = FALSE AND a.trans_type IN ('COST_ADJ', 'COST_REALIZED')
               AND a.trans_time >= #{from} AND a.trans_time < #{to}
               AND a.biz_id IN (SELECT i.id FROM inv_transaction i
                                WHERE i.deleted = FALSE AND i.trans_type = 'MES_IN'
@@ -206,13 +210,13 @@ public interface ProductionCostSummaryMapper {
             """)
     SumRow selectReceiptRevaluation(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
-    /** 完工成本重估差额（累计） */
+    /** 完工成本重估差额（累计，两类同 {@link #selectReceiptRevaluation}） */
     @Select("""
             SELECT COUNT(*)                              AS cnt,
                    COALESCE(SUM(a.cost_amount), 0)       AS amount,
                    0                                     AS excluded_count
             FROM inv_transaction a
-            WHERE a.deleted = FALSE AND a.trans_type = 'COST_ADJ'
+            WHERE a.deleted = FALSE AND a.trans_type IN ('COST_ADJ', 'COST_REALIZED')
               AND a.trans_time < #{to}
               AND a.biz_id IN (SELECT i.id FROM inv_transaction i
                                WHERE i.deleted = FALSE AND i.trans_type = 'MES_IN'

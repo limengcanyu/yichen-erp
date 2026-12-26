@@ -51,7 +51,7 @@ public interface WorkOrderCostMapper {
         private BigDecimal amount;
     }
 
-    /** 重估差额汇总（COST_ADJ 的 biz_no 就是工单号） */
+    /** 重估差额汇总（{@code COST_ADJ} 与 {@code COST_REALIZED} 的 biz_no 都是工单号；M89 起两类都是重估差额） */
     @Data
     class AdjustRow {
         private String workOrderNo;
@@ -182,7 +182,7 @@ public interface WorkOrderCostMapper {
               FROM inv_transaction t
              WHERE t.deleted = FALSE
                AND t.biz_type = 'MES_WORK_ORDER'
-               AND t.trans_type = 'COST_ADJ'
+               AND t.trans_type IN ('COST_ADJ', 'COST_REALIZED')
                <if test="from != null"> AND t.trans_time &gt;= #{from} </if>
                <if test="to != null"> AND t.trans_time &lt; #{to} </if>
              GROUP BY t.biz_no

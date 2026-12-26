@@ -496,12 +496,18 @@ public class CostVarianceCloseService {
         return list;
     }
 
-    /** 每条入库流水已生效的重估差额累计（key = 入库流水 id），走 COST_ADJ 流水的 biz_id（M59-A 偏差 2） */
+    /**
+     * 每条入库流水已生效的重估差额累计（key = 入库流水 id），走重估流水的 biz_id（M59-A 偏差 2）。
+     *
+     * <p>M89：{@code COST_ADJ}（在库差额）与 {@code COST_REALIZED}（已实现差额）都要认，
+     * 两者相加才是这条入库流水金额的完整变动。本方法在仓库里有三份副本
+     * （另两处：{@code InvCostAdjustService} / {@code OverheadService}），必须同改。
+     */
     private Map<Long, BigDecimal> effectiveAdjustments(List<InvTransaction> inbounds) {
         Map<Long, BigDecimal> map = new HashMap<>();
         List<Long> ids = inbounds.stream().map(InvTransaction::getId).toList();
         List<InvTransaction> adjs = transactionMapper.selectList(new LambdaQueryWrapper<InvTransaction>()
-                .eq(InvTransaction::getTransType, "COST_ADJ")
+                .in(InvTransaction::getTransType, "COST_ADJ", "COST_REALIZED")
                 .in(InvTransaction::getBizId, ids));
         for (InvTransaction adj : adjs) {
             if (adj.getBizId() != null) {

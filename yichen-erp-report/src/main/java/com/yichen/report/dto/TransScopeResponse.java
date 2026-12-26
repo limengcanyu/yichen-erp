@@ -24,6 +24,14 @@ public class TransScopeResponse {
 
     private BigDecimal bookedAmount;
     private BigDecimal neutralAmount;
+    /**
+     * 只进损益、不动存货（M89）：有 FI 凭证，但凭证里没有 1405/1403 分录。
+     *
+     * <p>代表是「批次已全部发出」的成本重估差额（{@code COST_REALIZED}，借 6401 / 贷 5002）。
+     * 它<b>不进结存</b>，所以不计入 {@link #unbookedAmount}（那会让报表天天喊「有 N 元没记账」，
+     * 而它明明有凭证），也不计入 {@link #bookedAmount}（那个桶的语义是「1405 有对应分录」）。
+     */
+    private BigDecimal finOnlyAmount;
     private BigDecimal unbookedAmount;
 
     /** 尚未登记记账口径的类型码（已按 UNBOOKED 处理，但必须让人看见） */

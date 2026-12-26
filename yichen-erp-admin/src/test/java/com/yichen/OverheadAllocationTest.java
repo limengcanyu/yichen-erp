@@ -351,6 +351,23 @@ class OverheadAllocationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("M89：分配前已有「只进损益」的重估（批次已发完）：起点也要含它，不能退回裸入账额")
+    void realizedOnlyAdjustIncludedInBase() {
+        inbound("OH-12a", "2", "10", "10", "WO-OH-18");
+        StockWriteRequest out = request("OH-12out", "2", null, null, "SO-OH-18");
+        writeService.write(APP_KEY, OpenApiWriteService.API_OUTBOUND, out, "h-OH-12out");
+        // 全部发出后再重估 → 走 adjustFullyRealized，落 COST_REALIZED（不动台账）
+        costAdjustService.adjustByWorkOrder("WO-OH-18", new BigDecimal("30"));
+        assertEquals(1, count("SELECT count(*) FROM inv_transaction WHERE biz_no = 'WO-OH-18'"
+                + " AND trans_type = 'COST_REALIZED'"), "已发完批次的重估落 COST_REALIZED");
+
+        postCollect("20");
+        OverheadAllocationView preview = overheadService.preview(req(OverheadService.BASE_MATERIAL));
+        assertEquals(0, new BigDecimal("30").compareTo(preview.getLines().get(0).getOldTargetAmount()),
+                "起点 = 20 入账 + 10 只进损益的重估；effectiveAdjustments 漏认这一类会退回 20");
+    }
+
+    @Test
     @DisplayName("关账检查项：分配前 5101 有余额报 WARN，分配后通过")
     void unallocatedCheckWarnsBeforeAndPassesAfter() {
         inbound("OH-11a", "2", "10", "10", "WO-OH-17");

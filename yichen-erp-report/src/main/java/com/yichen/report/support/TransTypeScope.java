@@ -7,12 +7,15 @@ import java.util.Map;
 /**
  * 库存流水的「记账口径」唯一出处（M56，见 {@code docs/inventory-booked-scope-design.md}）。
  *
- * <p>三桶，不是两桶：
+ * <p><b>四桶</b>，不是三桶也不是两桶（M89 加第四桶）：
  * <ul>
  *   <li>{@link #BOOKED} —— 已记账，总账（1403/1405）有对应凭证；</li>
  *   <li>{@link #NEUTRAL} —— <b>不记账</b>：同一物料上成对出现、一正一负、净额恒为 0。
  *       仓库之间搬货（调拨）、质量状态换桶（状态转移）都不改变存货总额，SAP 的 311/312、321/322
  *       同样不产生 FI 凭证；</li>
+ *   <li>{@link #FIN_ONLY} —— <b>只进损益、不动存货</b>：有 FI 凭证，但凭证里没有 1405/1403 分录。
+ *       代表是「批次已全部发出」的成本重估差额（借 6401 / 贷 5002）。它<b>不进结存</b>——
+ *       台账侧压根没有这笔金额的载体，把它算成存货会让三本账永远差这一截（M89 真机 752.1369）；</li>
  *   <li>{@link #UNBOOKED} —— 应记而未记，<b>包括尚未登记的新类型</b>。</li>
  * </ul>
  *
@@ -25,6 +28,8 @@ public final class TransTypeScope {
 
     public static final String BOOKED = "BOOKED";
     public static final String NEUTRAL = "NEUTRAL";
+    /** 只进损益、不动存货（M89）。有凭证，但凭证不含 1405/1403 */
+    public static final String FIN_ONLY = "FIN_ONLY";
     public static final String UNBOOKED = "UNBOOKED";
 
     /** 已记账类型的 SQL 字面量（唯一来源，{@link #BOOKED_TYPES} 由它反解） */
@@ -35,6 +40,14 @@ public final class TransTypeScope {
     /** 不记账（中性）类型的 SQL 字面量：调拨一对 + 六种状态转移 */
     public static final String NEUTRAL_SQL = "'TRANSFER_IN','TRANSFER_OUT',"
             + "'UN_TO_QC','UN_TO_BLOCK','QC_TO_UN','QC_TO_BLOCK','BLOCK_TO_UN','BLOCK_TO_QC'";
+
+    /**
+     * 只进损益类型的 SQL 字面量（M89）。
+     *
+     * <p>所有回放的带符号金额表达式必须对它返回 0（{@code InventoryCostMapper.SIGNED_AMOUNT} 等
+     * 三份副本，见设计 §6.1），否则它会同时污染估值表、明细账、台账核对与跌价准备。
+     */
+    public static final String FIN_ONLY_SQL = "'COST_REALIZED'";
 
     /**
      * 「消耗类」出库的 SQL 字面量（M72 库龄报表判「最后动销日」用，见 {@code docs/stock-aging-design.md} D15）。
@@ -48,6 +61,7 @@ public final class TransTypeScope {
     public static final List<String> BOOKED_TYPES = split(BOOKED_SQL);
     public static final List<String> CONSUME_TYPES = split(CONSUME_SQL);
     public static final List<String> NEUTRAL_TYPES = split(NEUTRAL_SQL);
+    public static final List<String> FIN_ONLY_TYPES = split(FIN_ONLY_SQL);
 
     /**
      * 全部已登记类型的中文名（明细账 / 估值行 / 自检三个出口共用一份）。
@@ -65,6 +79,8 @@ public final class TransTypeScope {
         LABELS.put("COST_ADJ", "成本重估");
         // 成本重估的真实写入值是 COST_ADJ（InvCostAdjustService），ADJUSTED 只是历史笔误，两个都要认
         LABELS.put("ADJUSTED", "成本重估");
+        // 「批次已全部发出」的成本重估差额（M89）：只进损益、不动存货，与 COST_ADJ 必须分开
+        LABELS.put("COST_REALIZED", "成本差异结转");
         LABELS.put("MES_IN", "完工入库");
         LABELS.put("MES_OUT", "领料出库");
         LABELS.put("MES_ISSUE", "领料出库");
@@ -102,12 +118,27 @@ public final class TransTypeScope {
         if (NEUTRAL_TYPES.contains(transType)) {
             return NEUTRAL;
         }
+        if (FIN_ONLY_TYPES.contains(transType)) {
+            return FIN_ONLY;
+        }
         return UNBOOKED;
     }
 
     /** 是否已登记过口径（自检用来点出「新类型忘了登记」） */
     public static boolean registered(String transType) {
-        return transType != null && (BOOKED_TYPES.contains(transType) || NEUTRAL_TYPES.contains(transType));
+        return transType != null
+                && (BOOKED_TYPES.contains(transType) || NEUTRAL_TYPES.contains(transType)
+                || FIN_ONLY_TYPES.contains(transType));
+    }
+
+    /**
+     * 该类型是否影响存货结存（M89）。
+     *
+     * <p>SQL 侧由三份 {@code SIGNED_AMOUNT} 副本各自判，Java 侧（明细账逐行金额）用这个方法，
+     * 保证「估值表 / 台账核对 / 跌价准备 / 明细账」四处口径一致。
+     */
+    public static boolean affectsStock(String transType) {
+        return !FIN_ONLY_TYPES.contains(transType);
     }
 
     /** 是否「消耗类」出库（动销口径，见 {@link #CONSUME_SQL}） */
