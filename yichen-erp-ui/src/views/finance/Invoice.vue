@@ -57,6 +57,14 @@
           </span>
         </template>
       </el-table-column>
+      <el-table-column label="价差" width="120" align="right">
+        <template #default="{ row }">
+          <span v-if="!row.priceDiffAmount">—</span>
+          <span v-else :class="row.priceDiffAmount > 0 ? 'diff-up' : 'diff-down'">
+            {{ row.priceDiffAmount > 0 ? '+' : '-' }}¥ {{ $money(Math.abs(row.priceDiffAmount)) }}
+          </span>
+        </template>
+      </el-table-column>
       <el-table-column prop="invoiceNo" label="税局发票号码" min-width="170" />
       <el-table-column prop="invoiceDate" label="开票日期" width="120" />
       <el-table-column label="状态" width="100">
@@ -166,6 +174,10 @@
         <el-form-item label="开票日期">
           <el-date-picker v-model="issueForm.invoiceDate" type="date" value-format="YYYY-MM-DD" style="width: 100%" />
         </el-form-item>
+        <el-form-item v-if="isInputSettleable" label="少开结清">
+          <el-checkbox v-model="issueForm.finalSettle">本次开票后不再补开，差额入 1404 材料成本差异</el-checkbox>
+        </el-form-item>
+        <el-alert v-if="settleHint" type="warning" :closable="false" show-icon :title="settleHint" style="margin-bottom: 8px" />
       </el-form>
       <template #footer>
         <el-button @click="issueVisible = false">取消</el-button>
@@ -224,6 +236,12 @@
         <el-descriptions-item label="来源单据">{{ current?.sourceNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="往来单位">{{ current ? partnerName(current) : '-' }}</el-descriptions-item>
         <el-descriptions-item label="价税合计">¥ {{ $money(current?.amount || 0) }}</el-descriptions-item>
+        <el-descriptions-item label="价差（1404）">
+          <span v-if="!current?.priceDiffAmount">—</span>
+          <span v-else :class="current.priceDiffAmount > 0 ? 'diff-up' : 'diff-down'">
+            {{ current.priceDiffAmount > 0 ? '超支 +' : '节约 ' }}¥ {{ $money(Math.abs(current.priceDiffAmount)) }}
+          </span>
+        </el-descriptions-item>
         <el-descriptions-item label="税局发票号码">{{ current?.invoiceNo || '-' }}</el-descriptions-item>
         <el-descriptions-item label="发票抬头">{{ current?.invoiceTitle || '-' }}</el-descriptions-item>
         <el-descriptions-item label="纳税人识别号">{{ current?.taxNo || '-' }}</el-descriptions-item>
@@ -316,7 +334,13 @@ const selectedRemaining = computed(() => targetOptions.value.find(item => item.i
 const createVisible = ref(false)
 const createForm = ref<{ invoiceType: 'OUTPUT' | 'INPUT'; targetId?: string; amount?: number; remark?: string }>({ invoiceType: 'OUTPUT' })
 const issueVisible = ref(false)
-const issueForm = ref<{ invoiceNo: string; invoiceTitle?: string; taxNo?: string; invoiceDate?: string }>({ invoiceNo: '' })
+const issueForm = ref<{ invoiceNo: string; invoiceTitle?: string; taxNo?: string; invoiceDate?: string; finalSettle?: boolean }>({ invoiceNo: '' })
+/** M104：进项发票可以声明「少开结清」，把发票额与应付剩余额的差额一次结进 1404 */
+const isInputSettleable = computed(() => current.value?.invoiceType === 'INPUT')
+const settleHint = computed(() => {
+  if (!isInputSettleable.value || !issueForm.value.finalSettle) return ''
+  return '本次为最后一张发票：发票额低于应付剩余额时差额记 1404 节约；高于剩余额时按超支记（容差为应付额的 10%）。'
+})
 const current = ref<InvoiceRecord | null>(null)
 const detailVisible = ref(false)
 
@@ -421,7 +445,7 @@ async function saveCreate() {
 
 function openIssue(row: InvoiceRecord) {
   current.value = row
-  issueForm.value = { invoiceNo: '' }
+  issueForm.value = { invoiceNo: '', finalSettle: false }
   issueVisible.value = true
 }
 
@@ -550,4 +574,12 @@ onMounted(() => Promise.all([load(), loadTargets(), loadMaterials()]))
 <style scoped>
 .amount { color: var(--el-color-primary); font-weight: 600; }
 .red-amount { color: var(--el-color-danger); }
+
+.diff-up {
+  color: var(--el-color-danger);
+}
+
+.diff-down {
+  color: var(--el-color-success);
+}
 </style>

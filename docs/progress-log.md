@@ -2333,3 +2333,17 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **修复的共用缺陷（坑 203）**：`composables/useListQuery.ts` 的 URL 同步器不认「自己是不是当前页」，离开后仍会用**本页筛选** `router.push({ query })` 覆盖目标页参数。修复后 `syncQuery/watchUrl` 都先判 `route.path === ownerPath`，`push` 显式带 `path`。这条修的是**所有列表页**，不只 M103：任何「从列表页跳到别的页面并带参数」的入口都受影响。
 
 **验证**：`CreditReleaseTest` **15 例全绿**；相邻 6 类 **69 例全绿**；真机 V90 应用、权限 210/211/212、全链路 7 步（拦截 → 建单 → 审批 → 下单/出库放行 → 过期失效 → 重建自动关旧单 → 撤销/重复守卫）；`vue-tsc` 0 错误、`npm run build` 通过；e2e **20 OK / 0 FAIL / 0 errors**。设计 + 交付记录见 `docs/credit-release-design.md`（§12 记 2 处偏差、§14 是交付记录）。
+
+## M104 采购发票价差（V91，2026-12-26）
+
+**立项依据不是「想做」而是「查出来的缺口」**：`docs/material-return-cost-design.md:72` 早就写着「真正的价差来自采购发票与入库价不一致，属采购/财务范畴」，而 `InvoiceService.issue()` 只做「开票额度 / 累计 / 红冲 / 当月作废」，**价差一个字都没有落点**；同时 `ensureWithinLimit` 把超开的门彻底焊死——发票比入库高就开不出来，用户只能去改入库单（等于篡改库存成本与已出凭证）。
+
+**口径（对标 SAP `MIRO` 的 PRD / Oracle IPV / 用友金蝶暂估差异）**：结清时 `diff = 已开票累计 − 暂估应付额`，`fin_payable.amount` 对齐到发票额（2202 总账余额必须等于应付台账未结之和），**库存成本不重估**。两个结清入口：开满/开超自动结清、`finalSettle=true` 少开结清；超开容差 10%（常量，不建配置表）。
+
+**这轮踩到的四个结构性细节（已进 AGENTS 205~208）**：
+1. **科目种子 `tenant_id` 必须是 1**：首版按「全局表」写了 0，Flyway 报 success、测试全线「科目不存在」——迁移 success ≠ 生效。
+2. **作废反冲必须换 bizType**：幂等键 `bizType + bizId` 会把反向凭证原样返回，账上 1404 挂着、应付已回退。
+3. **`ensureWithinLimit` 在建草稿时也拦**：只改 `issue()` 则超开草稿建不出来，结清分支永远进不去。新增 `ensureWithinTolerance`。
+4. **`amount` 与 `invoiced_amount` 同一次 update 写**；价差 0 时传 `null` 表示「不动这一列」（坑 16 的正面用法，方法注释里必须写明）。
+
+**验证**：`InvoicePriceDiffTest` 12 例全绿；相邻 7 类 71 例全绿（含 `ChartOfAccountsTest` 科目数 51→52、`LedgerTest` 的 bizType 覆盖校验、`BalanceSheetTest`/`CashFlowIndirectTest` 报表口径）；真机四场景（超开 +5 / 超容差拦截 / 红冲回退 / 少开结清 −15 与作废）全过，资负表 `balanced=true`、存货行含 1404；`vue-tsc` 0 错、`npm run build` 通过；e2e **12 OK / 0 FAIL / 0 errors**。设计 + 交付记录见 `docs/invoice-price-diff-design.md`（§14 记 3 处实现偏差）。

@@ -441,6 +441,8 @@ export interface InvoiceRecord {
   taxNo?: string
   invoiceDate?: string
   amount?: number
+  /** 本票采购价差（M104）：正 = 发票高于入库、负 = 低于入库、0 = 未结清或无差异 */
+  priceDiffAmount?: number
   status?: 'DRAFT' | 'ISSUED' | 'VOID'
   issuedTime?: string
   voidTime?: string
@@ -476,6 +478,8 @@ export function listInvoiceReceiveLines(payableId: string) {
 
 export function issueInvoice(id: string | number, data: {
   invoiceNo: string; invoiceTitle?: string; taxNo?: string; invoiceDate?: string
+  /** 少开结清（M104）：本次开票额小于剩余可开票额时显式声明差额不再开票，差额入 1404 */
+  finalSettle?: boolean
 }) {
   return request.post(`/v1/finance/invoices/${id}/issue`, data)
 }
