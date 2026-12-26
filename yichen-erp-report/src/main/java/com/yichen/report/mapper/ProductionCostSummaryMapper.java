@@ -297,6 +297,24 @@ public interface ProductionCostSummaryMapper {
             """)
     BigDecimal selectAdjustAmount(@Param("code") String code, @Param("toDate") LocalDate toDate);
 
+    /**
+     * 生产成本差异的「已结转净额」= Σ(−balance_amount)，只取 APPLIED 的结转单（M87 D17）。
+     *
+     * <p>符号定义与 {@code actual} 同口径（借 − 贷）：结转把 5002 的贷方余额 1,081.5533 摊掉，
+     * 相当于「使该科目净额 +1,081.5533」，所以取负号。只有 5002 有值——表里只记 5002 的结转，
+     * 其它成本科目调用方按 0 处理。
+     *
+     * <p>按 {@code period <= toPeriod} 取累计：结转单是「某期末把当时余额摊平」，
+     * 后一期的结转不能算进前一期的对账（与 {@code selectAdjustAmount} 的 {@code voucher_date <=} 同理）。
+     */
+    @Select("""
+            SELECT COALESCE(SUM(-c.balance_amount), 0)
+            FROM inv_cost_variance_close c
+            WHERE c.deleted = FALSE AND c.status = 'APPLIED'
+              AND c.period <= #{toPeriod}
+            """)
+    BigDecimal selectClosedAmount(@Param("toPeriod") String toPeriod);
+
     /** 科目名（取不到由调用方用兜底名） */
     @Select("SELECT subject_name FROM fin_voucher_line WHERE subject_code = #{code} ORDER BY id DESC LIMIT 1")
     String selectSubjectName(@Param("code") String code);

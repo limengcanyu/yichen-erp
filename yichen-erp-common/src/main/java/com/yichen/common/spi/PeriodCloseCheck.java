@@ -45,6 +45,12 @@ public interface PeriodCloseCheck {
     /** 本期有存货结存但没生成跌价计提单（M73）：无需计提也要留一张差额为 0 的单据 */
     String IMPAIRMENT_NOT_PROVISIONED = "IMPAIRMENT_NOT_PROVISIONED";
 
+    /**
+     * 截至期末 5002 生产成本差异仍有余额（M87）：差异没摊回存货/销售成本，
+     * 资负表「存货」里就永远挂着一笔说不清的成本差异（M76 报表的 VARIANCE_UNSETTLED 只是事后看见）。
+     */
+    String PROD_VARIANCE_UNCLOSED = "PROD_VARIANCE_UNCLOSED";
+
     /** 系统应有的检查项全集：缺了要显性告诉用户（「全绿」不能是假的） */
     List<String> ALL_CODES = List.of(
             VOUCHER_UNBALANCED,
@@ -56,7 +62,8 @@ public interface PeriodCloseCheck {
             STOCK_VOUCHER_GAP,
             UNREVIEWED_DOC,
             OVERHEAD_UNALLOCATED,
-            IMPAIRMENT_NOT_PROVISIONED);
+            IMPAIRMENT_NOT_PROVISIONED,
+            PROD_VARIANCE_UNCLOSED);
 
     /** 严重级：BLOCK 硬拦（必须修好才能关账）/ WARN 可放行（必须填原因） */
     enum Severity {

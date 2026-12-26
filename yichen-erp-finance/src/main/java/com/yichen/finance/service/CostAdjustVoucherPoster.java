@@ -4,10 +4,13 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.CostAdjustVoucherPort;
 import com.yichen.finance.dto.VoucherPostRequest;
+import com.yichen.finance.entity.FinPeriod;
+import com.yichen.finance.mapper.FinVoucherMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -35,6 +38,27 @@ public class CostAdjustVoucherPoster implements CostAdjustVoucherPort {
     private static final String VARIANCE = "5002";
 
     private final FinanceService financeService;
+    private final FinPeriodService periodService;
+    private final FinVoucherMapper voucherMapper;
+
+    /**
+     * M87 差异结转取 5002 累计余额（借方为正）。
+     * <p>必须走「截至某日」累计口径而非本期发生额：5002 的残额是历史累积的（设计 D17）。
+     */
+    @Override
+    public BigDecimal debitBalanceUntil(String subjectCode, LocalDate toDate) {
+        if (subjectCode == null || toDate == null) {
+            return null;
+        }
+        return voucherMapper.selectDebitBalanceUntil(subjectCode, toDate);
+    }
+
+    /** M87 守卫：已关账期间不允许再摊差异（重估会往已结的期间塞凭证） */
+    @Override
+    public boolean periodClosed(String period) {
+        FinPeriod row = periodService.findByPeriod(period);
+        return row != null && "CLOSED".equals(row.getStatus());
+    }
 
     @Override
     public void postCostAdjust(CostAdjustVoucher voucher) {

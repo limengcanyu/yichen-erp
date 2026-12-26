@@ -51,4 +51,16 @@ public interface FinVoucherMapper extends BaseMapper<FinVoucher> {
             + "AND l.subject_code = #{code} AND to_char(v.voucher_date, 'YYYY-MM') = #{period}")
     java.math.BigDecimal selectPeriodDebitBalance(@org.apache.ibatis.annotations.Param("code") String code,
                                                   @org.apache.ibatis.annotations.Param("period") String period);
+
+    /**
+     * 某科目「截至某日」的累计余额（借方为正，只算 POSTED）。
+     * <p>M87 生产成本差异期末结转要用它拿 5002 的 **累计** 余额：差异是历史累积的，
+     * {@link #selectPeriodDebitBalance} 的本期发生额口径会把往期残额漏掉（设计 D17）。
+     */
+    @org.apache.ibatis.annotations.Select("SELECT COALESCE(SUM(COALESCE(l.debit_amount, 0) - COALESCE(l.credit_amount, 0)), 0) "
+            + "FROM fin_voucher_line l JOIN fin_voucher v ON v.id = l.voucher_id "
+            + "WHERE v.status = 'POSTED' AND v.deleted = FALSE AND l.deleted = FALSE "
+            + "AND l.subject_code = #{code} AND v.voucher_date <= #{toDate}")
+    java.math.BigDecimal selectDebitBalanceUntil(@org.apache.ibatis.annotations.Param("code") String code,
+                                                 @org.apache.ibatis.annotations.Param("toDate") java.time.LocalDate toDate);
 }

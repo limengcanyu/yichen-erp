@@ -407,6 +407,17 @@ public class InvCostAdjustService {
      * <p>取数走 {@code COST_ADJ} 流水按 {@code biz_id} 分组，不走 {@code inv_cost_adjust.trans_id}——
      * 那一列存的是「调整流水自己的 id」（见实体注释），拿它去匹配入库流水 id 永远匹配不上，
      * 于是「重估过一次的工单再重估」会把上一轮差额漏掉（真机 CA-001 就是这样被漏的）。
+     *
+     * <p><b>还要补「已销部分」（M87）</b>：流水 {@code cost_amount} 在两条写路径上口径不同——
+     * {@link #adjustFullyRealized}（批次已发完）写的是<b>净额</b>，{@link #adjustOne}（还有在手）
+     * 走的是 {@code InventoryService.adjustCost}，只写<b>在手那部分</b>，已销差额只进凭证。
+     * 少了这半截，「当前生效金额」就偏大，反做结转会只反在库部分：真机 M87 结转 1081.55、
+     * 反做只回 967.39，缺口 114.16 全在这里。
+     *
+     * <p>补法上不能一律加 {@code realized_diff_amount}——{@code adjustFullyRealized} 的净额已经在
+     * 流水里了，再加就重复。区分办法是 {@code trans_id}：只有 {@code adjustFullyRealized} 不回写
+     * （它压根没有「调整自己的流水」以外要记录的关系），{@code adjustOne} 会回写。
+     * 所以补的集合 = 「{@code trans_id} 非空的重估单」的 {@code realized_diff_amount}。
      */
     private Map<Long, BigDecimal> effectiveAdjustments(String workOrderNo) {
         Map<Long, BigDecimal> map = new HashMap<>();
@@ -414,11 +425,24 @@ public class InvCostAdjustService {
                 .eq(InvTransaction::getBizType, "MES_WORK_ORDER")
                 .eq(InvTransaction::getBizNo, workOrderNo)
                 .eq(InvTransaction::getTransType, "COST_ADJ"));
+        Map<Long, Long> flowToInbound = new HashMap<>();
         for (InvTransaction adj : adjs) {
             if (adj.getBizId() == null) {
                 continue;
             }
             map.merge(adj.getBizId(), nz(adj.getCostAmount()), BigDecimal::add);
+            flowToInbound.put(adj.getId(), adj.getBizId());
+        }
+        List<InvCostAdjust> realized = adjustMapper.selectList(new LambdaQueryWrapper<InvCostAdjust>()
+                .eq(InvCostAdjust::getWorkOrderNo, workOrderNo == null ? null : workOrderNo.trim())
+                .isNotNull(InvCostAdjust::getTransId)
+                .ne(InvCostAdjust::getRealizedDiffAmount, BigDecimal.ZERO));
+        for (InvCostAdjust adj : realized) {
+            Long inbound = flowToInbound.get(adj.getTransId());
+            if (inbound == null) {
+                continue;
+            }
+            map.merge(inbound, nz(adj.getRealizedDiffAmount()), BigDecimal::add);
         }
         return map;
     }

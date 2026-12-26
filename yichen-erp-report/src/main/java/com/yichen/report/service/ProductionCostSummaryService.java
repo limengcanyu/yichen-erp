@@ -218,10 +218,19 @@ public class ProductionCostSummaryService {
                     periodFlow.getAllocatedAmount().subtract(periodFlow.getCollectedAmount())));
         }
         if (balance5002.abs().compareTo(EPS) >= 0) {
-            list.add(new ProductionCostAnomalyView(ANOMALY_VARIANCE_UNSETTLED, "INFO",
-                    "5002 生产成本差异期末余额 " + money(balance5002)
-                            + "：目前没有期末分摊机制，这笔差异会一直挂在资产端存货里",
-                    balance5002));
+            BigDecimal closed = scale(mapper.selectClosedAmount(period(view.getTo())));
+            String message;
+            if (closed.signum() != 0) {
+                // 结转是「逐批重估」，每批各自四舍五入到 4 位，几十批累加会留厘级尾差（真机 0.008）
+                message = "5002 期末还余 " + money(balance5002) + "，本期已结转 " + money(closed)
+                        + "：这笔余额是逐批四舍五入的尾差，0.01 以内可忽略；"
+                        + "若超过 0.01，说明结转之后又发生了新的完工入库或重估，可再结一次";
+            } else {
+                message = "5002 生产成本差异期末余额 " + money(balance5002)
+                        + "：可点页面下方「差异结转」把差异按各批当前成本摊回完工入库批次"
+                        + "（在库部分进存货、已销部分进销售成本，差异为贷方时是「冲减」进货成本）";
+            }
+            list.add(new ProductionCostAnomalyView(ANOMALY_VARIANCE_UNSETTLED, "INFO", message, balance5002));
         }
         return list;
     }
@@ -237,9 +246,23 @@ public class ProductionCostSummaryService {
         // 把已订正净额从差额里扣掉，订正前后 diff 逐分不变（否则一订正就报红，把「修账」变成「报错」）
         BigDecimal adjust = scale(mapper.selectAdjustAmount(code, toDate));
         row.setAdjustAmount(adjust);
+        // M87 D17：结转金额**只做展示列、不参与 diff**。结转是「逐批重估」，它会写一条 COST_ADJ 流水，
+        // 而 should 侧（revaluationAmount）本来就按流水算 —— should 因此自动跟着变，
+        // 再从这里扣一次等于扣两遍（实现阶段实测：扣了以后 diff 从 −100 变成 −200）。
+        row.setClosedAmount(PRODUCTION_VARIANCE.equals(code)
+                ? scale(mapper.selectClosedAmount(period(toDate))) : BigDecimal.ZERO);
         BigDecimal diff = scale(actual.subtract(should).subtract(adjust));
         row.setDiff(diff);
-        row.setCause(diff.abs().compareTo(EPS) >= 0 ? causeWhenDiff : null);
+        String cause = diff.abs().compareTo(EPS) >= 0 ? causeWhenDiff : null;
+        if (cause != null && PRODUCTION_VARIANCE.equals(code) && row.getClosedAmount().signum() != 0) {
+            // 结转写过 COST_ADJ 流水 → should 侧的 revaluationAmount 跟着涨，但「部分出库批次」的
+            // 已销差额只进凭证、不进库存流水（adjustOne 只调在手那部分），于是 should 涨得比 closed 少一截。
+            // 这个缺口是 M76 定下的重估口径的固有差，不是结转漏账 —— 写清楚，别让用户以为是新问题。
+            cause = "本期已结转 " + money(row.getClosedAmount()) + "，实记已摊平；"
+                    + "剩余差额属重估流水口径：部分出库批次的已销差额只进凭证、不进库存流水，"
+                    + "「应记」因此少算这部分。原始归因：" + causeWhenDiff;
+        }
+        row.setCause(cause);
         ProductionCostSummaryMapper.DebitCreditRow dc = mapper.selectDebitCredit(code, toDate);
         if (dc != null) {
             row.setVoucherDebit(scale(nvl(dc.getDebit())));
@@ -305,6 +328,11 @@ public class ProductionCostSummaryService {
 
     private static BigDecimal nvl(BigDecimal value) {
         return value == null ? BigDecimal.ZERO : value;
+    }
+
+    /** 截止日所属期间（yyyy-MM）：结转单按期间记，与对账截止日的「期末」对齐 */
+    private static String period(java.time.LocalDate toDate) {
+        return java.time.YearMonth.from(toDate).toString();
     }
 
     private static BigDecimal scale(BigDecimal value) {

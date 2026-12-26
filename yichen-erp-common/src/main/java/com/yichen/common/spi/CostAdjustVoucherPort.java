@@ -20,6 +20,32 @@ public interface CostAdjustVoucherPort {
     void postCostAdjust(CostAdjustVoucher voucher);
 
     /**
+     * 某科目「截至某日」的累计余额（借方为正，只算 POSTED、未删除凭证）。
+     *
+     * <p>M87 差异结转要用它拿 5002 的累计余额：inventory 不能直接读 {@code fin_*} 表
+     * （业务模块之间不互相依赖），所以走本 port。缺实现时返回 {@code null}，
+     * 调用方按「无法取得余额 → 拒绝结转」处理，而不是当成 0 静默跳过。
+     *
+     * @param subjectCode 科目编码（目前只有 5002 调用）
+     * @param toDate      截止日（含）
+     */
+    default BigDecimal debitBalanceUntil(String subjectCode, LocalDate toDate) {
+        return null;
+    }
+
+    /**
+     * 某会计期间是否已关账。
+     *
+     * <p>M87 差异结转要拦「关账后改历史期间」：关账后重估会往已结的期间塞凭证，
+     * 让已出的报表与账面不符（M59-B 的同一条守卫）。
+     * 缺实现时返回 {@code false}——但此时 {@link #debitBalanceUntil} 也为 {@code null}，
+     * 结转会在取余额那一步就拒绝，不会漏过。
+     */
+    default boolean periodClosed(String period) {
+        return false;
+    }
+
+    /**
      * @param adjustId      成本重估单 id（凭证 biz_id）
      * @param docNo         重估单号 CA…（凭证 biz_no）
      * @param workOrderNo   MES 工单号

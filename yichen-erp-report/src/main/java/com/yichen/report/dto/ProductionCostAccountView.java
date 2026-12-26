@@ -28,7 +28,18 @@ public class ProductionCostAccountView {
      * 订正只改 {@code actual}，不改诊断结论。
      */
     private BigDecimal adjustAmount = BigDecimal.ZERO;
-    /** 差额 = 实记 − 应记 − 已订正 */
+    /**
+     * 已结转净额（M87 D17）：{@code Σ(−balance_amount)}，只有 5002 有值。
+     *
+     * <p>结转 = 「逐批重估把 5002 摊平」：在库批次改 1405、已销批次进 6401，5002 实记因此归零。
+     *
+     * <p><b>它只做展示列，不参与 {@code diff}</b>：结转写的是 {@code COST_ADJ} 流水，
+     * 而「应记」侧（{@code revaluationAmount}）本来就按流水算，结转后 should 会自动跟着变；
+     * 再从 diff 里扣一次就是扣两遍（实现阶段实测 diff 从 −100 变 −200）。
+     * 与 {@code adjustAmount}（已订正）不同：订正只动凭证不动流水，所以那个必须扣。
+     */
+    private BigDecimal closedAmount = BigDecimal.ZERO;
+    /** 差额 = 实记 − 应记 − 已订正（已结转只做展示，见 {@link #closedAmount} 说明） */
     private BigDecimal diff = BigDecimal.ZERO;
     /** 归因（差额为 0 时为空） */
     private String cause;
