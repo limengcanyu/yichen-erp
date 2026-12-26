@@ -11,6 +11,7 @@ import com.yichen.finance.service.CustomerCreditQueryService;
 import com.yichen.sales.dto.CreditCheckResult;
 import com.yichen.sales.dto.CreditViewPage;
 import com.yichen.sales.dto.CreditViewRow;
+import com.yichen.sales.entity.SalesCreditRelease;
 import com.yichen.sales.entity.SalesOrder;
 import com.yichen.sales.entity.SalesOrderItem;
 import com.yichen.sales.mapper.SalesDeliveryItemMapper;
@@ -18,6 +19,7 @@ import com.yichen.sales.mapper.SalesOrderItemMapper;
 import com.yichen.sales.mapper.SalesOrderMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -61,6 +63,8 @@ public class SalesCreditService {
     private final SalesOrderItemMapper orderItemMapper;
     private final SalesDeliveryItemMapper deliveryItemMapper;
     private final CustomerCreditQueryService creditQuery;
+    /** 信用放行（M103）：懒解析，避免本类与 CreditReleaseService 构造环（坑 29） */
+    private final ObjectProvider<CreditReleaseService> creditReleaseProvider;
 
     // ==================== 对外：三道闸 ====================
 
@@ -71,6 +75,17 @@ public class SalesCreditService {
      * @param excludeOrderId 需要从「未交订单」里排除的订单（订单自身，防双算）
      */
     public void assertAllowed(Long customerId, BigDecimal amount, Long excludeOrderId) {
+        assertAllowed(customerId, amount, excludeOrderId, null);
+    }
+
+    /**
+     * 带信用放行单的硬校验（M103）：{@code releaseOrderId} 是本单来源订单，
+     * 该订单有「审批通过且未过期」的放行单时，只跳过<b>额度超限</b>这一条（D2），逾期照拦。
+     *
+     * <p>参数是显式的、由调用方传，而不是让调用方自己判断要不要跳过——三道闸只有一个入口，
+     * 判定才只有一份。出库传 {@code delivery.getOrderId()}（M44 起出库单头级一对一来源订单）。</p>
+     */
+    public void assertAllowed(Long customerId, BigDecimal amount, Long excludeOrderId, Long releaseOrderId) {
         // 客户已归档（逻辑删除）时跳过信用管控：这是历史单据补录，不是新交易，不能 500。
         // 与 M38「客户查不到 → 账期退到 30 天、出库照常」同一条口径；
         // 预检接口 check() 仍要求客户存在（那里用户是主动查一个客户，查不到就该报错）。
@@ -79,14 +94,41 @@ public class SalesCreditService {
             return;
         }
         CreditCheckResult r = check(customerId, amount, excludeOrderId);
-        if (!r.isAllowed()) {
-            throw new BusinessException(ErrorCode.CREDIT_LIMIT_EXCEEDED, r.getMessage());
+        if (r.isAllowed()) {
+            if ("WARN".equals(r.getLevel())) {
+                log.info("客户信用超额放行（WARN）：customerId={} 额度={} 已占用={} 本单={} 超出={}",
+                        customerId, money(r.getLimitAmount()), money(r.getExposure()),
+                        money(amount), money(r.getExposure().add(nz(amount)).subtract(nz(r.getLimitAmount()))));
+            }
+            return;
         }
-        if ("WARN".equals(r.getLevel())) {
-            log.info("客户信用超额放行（WARN）：customerId={} 额度={} 已占用={} 本单={} 超出={}",
-                    customerId, money(r.getLimitAmount()), money(r.getExposure()),
-                    money(amount), money(r.getExposure().add(nz(amount)).subtract(nz(r.getLimitAmount()))));
+        // 逾期不可放行：放行单解决的是「这一单额度不够」，不是「客户不还钱」
+        if (!"OVERDUE".equals(r.getLevel())) {
+            SalesCreditRelease release = effectiveRelease(releaseOrderId);
+            if (release != null) {
+                log.info("信用放行单命中：docNo={} orderId={} 客户={} 本单={} 已占用={} 额度={}",
+                        release.getDocNo(), releaseOrderId, customerId, money(amount),
+                        money(r.getExposure()), money(r.getLimitAmount()));
+                return;
+            }
         }
+        String message = r.getMessage();
+        if ("OVERDUE".equals(r.getLevel()) && effectiveRelease(releaseOrderId) != null) {
+            message = message + "（本单持有放行单，但放行不豁免逾期）";
+        }
+        throw new BusinessException(ErrorCode.CREDIT_LIMIT_EXCEEDED, message);
+    }
+
+    /**
+     * 该订单是否有生效放行单。用 {@link ObjectProvider} 懒解析：{@code CreditReleaseService} 反过来要
+     * 依赖本类做预检，构造期互相注入会直接 {@code BeanCurrentlyInCreationException}（坑 29）。
+     */
+    private SalesCreditRelease effectiveRelease(Long orderId) {
+        if (orderId == null) {
+            return null;
+        }
+        CreditReleaseService service = creditReleaseProvider.getIfAvailable();
+        return service == null ? null : service.findEffective(orderId);
     }
 
     // ==================== 预检 ====================

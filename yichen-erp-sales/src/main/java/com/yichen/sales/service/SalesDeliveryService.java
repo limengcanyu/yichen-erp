@@ -259,7 +259,8 @@ public class SalesDeliveryService {
 
         // M47 信用闸（最后一道）：真正发货前的检查。放在扣库存之前——拒单时库存必须未动，
         // 否则日志里出现「先扣后回滚」会让真机排查误判。本单金额不加（订单余量已含本单待发量，设计 §5②）
-        creditService.assertAllowed(delivery.getCustomerId(), BigDecimal.ZERO, null);
+        // M103：传本单来源订单，该订单有生效放行单时额度闸放行（逾期仍拦）
+        creditService.assertAllowed(delivery.getCustomerId(), BigDecimal.ZERO, null, delivery.getOrderId());
 
         // 自动记账分录（收入确认 + 成本结转，两组借贷各自平衡）
         List<VoucherPostRequest.Line> voucherLines = new ArrayList<>();

@@ -30,6 +30,8 @@ public final class ApprovalBizType {
     public static final String INV_SERIAL_DISPOSAL = "INV_SERIAL_DISPOSAL";
     /** 期间费用报销单（M77）：唯一接入审批的财务单据，审核通过即记账 */
     public static final String EXPENSE_CLAIM = "EXPENSE_CLAIM";
+    /** 客户信用放行单（M103）：审批通过后该订单豁免「额度超限」拦截（不豁免逾期） */
+    public static final String SALES_CREDIT_RELEASE = "SALES_CREDIT_RELEASE";
 
     /** 全部可配规则的单据类型（顺序即规则页下拉顺序） */
     public static final List<String> ALL = Arrays.asList(
@@ -37,7 +39,7 @@ public final class ApprovalBizType {
             SUBCONTRACT,
             SALES_QUOTATION, SALES_ORDER, SALES_DELIVERY, SALES_RETURN,
             INV_CHECK, INV_TRANSFER, INV_STATUS_TRANSFER, INV_SERIAL_DISPOSAL,
-            EXPENSE_CLAIM);
+            EXPENSE_CLAIM, SALES_CREDIT_RELEASE);
 
     /** 单据来源：手工建单 / MES 等外部系统推送 */
     public static final String SOURCE_MANUAL = "MANUAL";

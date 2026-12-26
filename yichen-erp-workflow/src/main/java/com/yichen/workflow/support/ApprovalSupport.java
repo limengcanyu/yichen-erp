@@ -36,6 +36,7 @@ public final class ApprovalSupport {
         AUDIT_PERMISSION.put(ApprovalBizType.INV_STATUS_TRANSFER, "inv:status:audit");
         AUDIT_PERMISSION.put(ApprovalBizType.INV_SERIAL_DISPOSAL, "inv:disposal:audit");
         AUDIT_PERMISSION.put(ApprovalBizType.EXPENSE_CLAIM, "fin:expense:audit");
+        AUDIT_PERMISSION.put(ApprovalBizType.SALES_CREDIT_RELEASE, "sales:credit-release:audit");
 
         BIZ_TYPE_NAME.put(ApprovalBizType.PURCHASE_REQUISITION, "请购单");
         BIZ_TYPE_NAME.put(ApprovalBizType.PURCHASE_QUOTATION, "采购报价单");
@@ -52,6 +53,7 @@ public final class ApprovalSupport {
         BIZ_TYPE_NAME.put(ApprovalBizType.INV_STATUS_TRANSFER, "库存状态转移单");
         BIZ_TYPE_NAME.put(ApprovalBizType.INV_SERIAL_DISPOSAL, "序列号处置单");
         BIZ_TYPE_NAME.put(ApprovalBizType.EXPENSE_CLAIM, "费用报销单");
+        BIZ_TYPE_NAME.put(ApprovalBizType.SALES_CREDIT_RELEASE, "信用放行单");
     }
 
     private ApprovalSupport() {

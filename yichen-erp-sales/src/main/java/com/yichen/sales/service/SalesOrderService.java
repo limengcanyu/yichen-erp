@@ -260,7 +260,8 @@ public class SalesOrderService {
     @Transactional
     public void submit(Long id) {
         SalesOrder order = requireOrder(id);
-        creditService.assertAllowed(order.getCustomerId(), amount(order), order.getId());
+        // M103：本单来源订单有生效放行单时，额度闸放行（逾期仍拦）
+        creditService.assertAllowed(order.getCustomerId(), amount(order), order.getId(), order.getId());
         transition(order, "DRAFT", "REJECTED", "SUBMITTED");
         approvalEngine.start(BIZ, id, order.getDocNo(), order.getTotalAmount(),
                 ApprovalBizType.SOURCE_MANUAL);
@@ -298,7 +299,7 @@ public class SalesOrderService {
     @Transactional
     public void markApproved(Long id) {
         SalesOrder order = requireOrder(id);
-        creditService.assertAllowed(order.getCustomerId(), amount(order), order.getId());
+        creditService.assertAllowed(order.getCustomerId(), amount(order), order.getId(), order.getId());
         transition(order, "SUBMITTED", "APPROVED");
         order.setAuditorId(currentUserId());
         order.setAuditTime(LocalDateTime.now());

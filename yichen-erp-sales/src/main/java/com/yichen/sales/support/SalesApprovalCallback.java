@@ -2,6 +2,7 @@ package com.yichen.sales.support;
 
 import com.yichen.common.spi.ApprovalBizType;
 import com.yichen.common.spi.ApprovalCallback;
+import com.yichen.sales.service.CreditReleaseService;
 import com.yichen.sales.service.SalesDeliveryService;
 import com.yichen.sales.service.SalesOrderService;
 import com.yichen.sales.service.SalesQuotationService;
@@ -25,6 +26,7 @@ public class SalesApprovalCallback implements ApprovalCallback {
     private final SalesQuotationService quotationService;
     private final SalesDeliveryService deliveryService;
     private final SalesReturnService returnService;
+    private final CreditReleaseService creditReleaseService;
 
     @Override
     public String bizType() {
@@ -34,7 +36,8 @@ public class SalesApprovalCallback implements ApprovalCallback {
     @Override
     public List<String> bizTypes() {
         return List.of(ApprovalBizType.SALES_QUOTATION, ApprovalBizType.SALES_ORDER,
-                ApprovalBizType.SALES_DELIVERY, ApprovalBizType.SALES_RETURN);
+                ApprovalBizType.SALES_DELIVERY, ApprovalBizType.SALES_RETURN,
+                ApprovalBizType.SALES_CREDIT_RELEASE);
     }
 
     @Override
@@ -44,6 +47,7 @@ public class SalesApprovalCallback implements ApprovalCallback {
             case ApprovalBizType.SALES_ORDER -> orderService.markApproved(bizId);
             case ApprovalBizType.SALES_DELIVERY -> deliveryService.markApproved(bizId);
             case ApprovalBizType.SALES_RETURN -> returnService.markApproved(bizId);
+            case ApprovalBizType.SALES_CREDIT_RELEASE -> creditReleaseService.markApproved(bizId);
             default -> throw new IllegalStateException("销售模块收到未接入的单据类型：" + bizType);
         }
     }
@@ -55,6 +59,7 @@ public class SalesApprovalCallback implements ApprovalCallback {
             case ApprovalBizType.SALES_ORDER -> orderService.markRejected(bizId, comment);
             case ApprovalBizType.SALES_DELIVERY -> deliveryService.markRejected(bizId, comment);
             case ApprovalBizType.SALES_RETURN -> returnService.markRejected(bizId, comment);
+            case ApprovalBizType.SALES_CREDIT_RELEASE -> creditReleaseService.markRejected(bizId, comment);
             default -> throw new IllegalStateException("销售模块收到未接入的单据类型：" + bizType);
         }
     }

@@ -2317,3 +2317,19 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 
 **环境提示**：本轮首次跑 `ReceiptRunTest` 时 10 例 error（`CannotGetJdbcConnection` / `PostgreSQL connection refused`），查明是本机另一个仓库（`yichen-pay`）的 surefire 正在跑、其清理脚本按全局 label 删掉了本项目的 Testcontainers PG（坑 50）。代码一行没改，等它结束后重跑 **22/22 绿**——「单类跑挂在 JDBC 连接上」先看有没有别的 surefire 进程，别改代码。
 
+
+## M103 客户信用放行单（V90，`RL` 放行单）
+
+**做什么**：M47 的额度闸只有一个出口——改客户主数据（`credit_limit`），副作用是「这个客户以后所有单都能超额」，没有到期、没有对象、没有审批人、没有责任人。M103 补「单张订单放行单」（对标 SAP `VKM1`「已冻结的销售凭证」里的单张放行、Oracle Order Management 的 `Credit Check` 手工放行）：**一个客户 + 一张销售订单**，审批通过且未过期时豁免「额度超限」这一道闸，`RL + yyyyMMdd + 3 位`。**刻意不豁免逾期**（D2）：逾期阈值是显式配置的硬规则，要放行就去改阈值，那是有审计的动作；把两件事叠在一张单里会让「逾期的客户为什么能发货」永远查不清。
+
+**五条规则**：一客户一张订单（R1）；只豁免额度、逾期照拦（R2）；有效期必填、缺省 +7 天、上限 +30 天、**过期靠读时判定不落状态**（R3）；`DRAFT→SUBMITTED→APPROVED`，`REJECTED`/`CLOSED`，撤销理由必填，只有 DRAFT/REJECTED 可删（R6，坑 18）；预算式的「已放行额度」不复用，放行金额只在审批那一刻定格成快照（R5）。
+
+**这轮踩到的两个结构性细节**：
+1. **「一单一张」的唯一索引谓词不含草稿** → 占位发生在**提交**这一刻。第一版只在建单时靠索引拦，结果第二张草稿提交时直接 `10005`（`DuplicateKeyException` 没被翻译），补了 `assertNoRunningRelease` 友好提示 + `catch` 兜并发。判据：**部分唯一索引的谓词里有状态枚举时，先问「哪个动作会跨进这个集合」**，拦截要挂在那动作上。
+2. **过期单仍占着索引**：`valid_until` 不是索引列。不引入定时任务，改为**建单路径顺手关旧单**（`closeExpiredOfOrder`，`close_reason='已过期，被新单替代'`）——用户视角只是「重新申请一次」，旧单自动让位。
+
+**前端**：`views/sales/CreditRelease.vue`（状态筛选 + 台账 + 建单弹窗带远程选单/有效期限制/理由必填 + 详情抽屉四个金额快照）、`SalesOrder.vue` 信用条加「已有生效放行单 ⭢ 单号/有效期/放行额」提示与「申请放行」入口（带 `orderId/orderNo/amount` 跳过去并自动开弹窗）、路由 + `views/layout/Index.vue` 手写菜单（坑 49 三处）。
+
+**修复的共用缺陷（坑 203）**：`composables/useListQuery.ts` 的 URL 同步器不认「自己是不是当前页」，离开后仍会用**本页筛选** `router.push({ query })` 覆盖目标页参数。修复后 `syncQuery/watchUrl` 都先判 `route.path === ownerPath`，`push` 显式带 `path`。这条修的是**所有列表页**，不只 M103：任何「从列表页跳到别的页面并带参数」的入口都受影响。
+
+**验证**：`CreditReleaseTest` **15 例全绿**；相邻 6 类 **69 例全绿**；真机 V90 应用、权限 210/211/212、全链路 7 步（拦截 → 建单 → 审批 → 下单/出库放行 → 过期失效 → 重建自动关旧单 → 撤销/重复守卫）；`vue-tsc` 0 错误、`npm run build` 通过；e2e **20 OK / 0 FAIL / 0 errors**。设计 + 交付记录见 `docs/credit-release-design.md`（§12 记 2 处偏差、§14 是交付记录）。
