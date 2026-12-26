@@ -3,7 +3,7 @@ import request from './request'
 // ---------------- 仓库 ----------------
 
 export interface Warehouse {
-  id?: number
+  id?: string
   code?: string
   name?: string
   address?: string
@@ -16,16 +16,16 @@ export const warehouseApi = {
   list: (params: { pageNum: number; pageSize: number; keyword?: string }) =>
     request.get('/v1/base/warehouses', { params }),
   create: (data: Warehouse) => request.post('/v1/base/warehouses', data),
-  update: (id: number, data: Partial<Warehouse>) => request.put(`/v1/base/warehouses/${id}`, data),
-  remove: (id: number) => request.delete(`/v1/base/warehouses/${id}`)
+  update: (id: string | number, data: Partial<Warehouse>) => request.put(`/v1/base/warehouses/${id}`, data),
+  remove: (id: string | number) => request.delete(`/v1/base/warehouses/${id}`)
 }
 
 // ---------------- 库存 ----------------
 
 export interface InvStock {
-  id?: number
-  materialId?: number
-  warehouseId?: number
+  id?: string
+  materialId?: string
+  warehouseId?: string
   batchNo?: string
   /** 非限制使用库存（可用量，SAP LABST） */
   quantity?: number
@@ -39,9 +39,9 @@ export interface InvStock {
 }
 
 export interface InvTransaction {
-  id?: number
-  materialId?: number
-  warehouseId?: number
+  id?: string
+  materialId?: string
+  warehouseId?: string
   transType?: string
   bizType?: string
   bizNo?: string
@@ -65,34 +65,34 @@ export function listStocks(params: {
 }
 
 export function listTransactions(params: {
-  pageNum: number; pageSize: number; materialId?: number; bizType?: string; transType?: string
+  pageNum: number; pageSize: number; materialId?: string; bizType?: string; transType?: string
 }) {
   return request.get('/v1/inventory/transactions', { params })
 }
 
 export function adjustStock(data: {
-  materialId: number; warehouseId: number; direction: 'IN' | 'OUT'; quantity: number; price?: number; remark?: string
+  materialId: string; warehouseId: string; direction: 'IN' | 'OUT'; quantity: number; price?: number; remark?: string
 }) {
   return request.post('/v1/inventory/stocks/adjust', data)
 }
 
 // ---------------- 安全库存预警 ----------------
 
-export function listWarnings(params: { pageNum: number; pageSize: number; warehouseId?: number }) {
+export function listWarnings(params: { pageNum: number; pageSize: number; warehouseId?: string }) {
   return request.get('/v1/inventory/stocks/warning', { params })
 }
 
-export function setSafetyQty(data: { materialId: number; warehouseId: number; safetyQty: number }) {
+export function setSafetyQty(data: { materialId: string; warehouseId: string; safetyQty: number }) {
   return request.put('/v1/inventory/stocks/safety', data)
 }
 
 // ---------------- 库存盘点 ----------------
 
 export interface InvCheck {
-  id?: number
+  id?: string
   docNo?: string
   checkDate?: string
-  warehouseId?: number
+  warehouseId?: string
   status?: string
   totalBookQty?: number
   totalRealQty?: number
@@ -105,32 +105,32 @@ export function listChecks(params: { pageNum: number; pageSize: number; keyword?
   return request.get('/v1/inventory/checks', { params })
 }
 
-export function getCheck(id: number) {
+export function getCheck(id: string | number) {
   return request.get(`/v1/inventory/checks/${id}`)
 }
 
 export function createCheck(data: {
-  warehouseId: number; checkDate?: string; remark?: string; items: { materialId: number; realQty: number }[]
+  warehouseId: string; checkDate?: string; remark?: string; items: { materialId: string; realQty: number }[]
 }) {
   return request.post('/v1/inventory/checks', data)
 }
 
-export function approveCheck(id: number) {
+export function approveCheck(id: string | number) {
   return request.post(`/v1/inventory/checks/${id}/approve`)
 }
 
-export function deleteCheck(id: number) {
+export function deleteCheck(id: string | number) {
   return request.delete(`/v1/inventory/checks/${id}`)
 }
 
 // ---------------- 库存调拨 ----------------
 
 export interface InvTransfer {
-  id?: number
+  id?: string
   docNo?: string
   transferDate?: string
-  fromWarehouseId?: number
-  toWarehouseId?: number
+  fromWarehouseId?: string
+  toWarehouseId?: string
   status?: string
   totalQty?: number
   auditTime?: string
@@ -141,7 +141,7 @@ export function listTransfers(params: { pageNum: number; pageSize: number; keywo
   return request.get('/v1/inventory/transfers', { params })
 }
 
-export function getTransfer(id: number) {
+export function getTransfer(id: string | number) {
   return request.get(`/v1/inventory/transfers/${id}`)
 }
 
@@ -152,34 +152,34 @@ export function createTransfer(data: {
   return request.post('/v1/inventory/transfers', data)
 }
 
-export function approveTransfer(id: number) {
+export function approveTransfer(id: string | number) {
   return request.post(`/v1/inventory/transfers/${id}/approve`)
 }
 
-export function deleteTransfer(id: number) {
+export function deleteTransfer(id: string | number) {
   return request.delete(`/v1/inventory/transfers/${id}`)
 }
 
 // ---------------- 库存状态转移（M14） ----------------
 
 export interface InvStatusTransfer {
-  id?: number
+  id?: string
   docNo?: string
   status?: string
   fromStatus?: string
   toStatus?: string
-  auditorId?: number
+  auditorId?: string
   auditTime?: string
   createdTime?: string
   remark?: string
 }
 
 export interface InvStatusTransferItem {
-  id?: number
-  transferId?: number
+  id?: string
+  transferId?: string
   lineNo?: number
-  materialId?: number
-  warehouseId?: number
+  materialId?: string
+  warehouseId?: string
   quantity?: number
   materialCode?: string
   materialName?: string
@@ -194,7 +194,7 @@ export function listStockTransfers(params: {
   return request.get('/v1/inventory/stock-transfers', { params })
 }
 
-export function getStockTransfer(id: number) {
+export function getStockTransfer(id: string | number) {
   return request.get(`/v1/inventory/stock-transfers/${id}`)
 }
 
@@ -205,11 +205,11 @@ export function createStockTransfer(data: {
   return request.post('/v1/inventory/stock-transfers', data)
 }
 
-export function approveStockTransfer(id: number) {
+export function approveStockTransfer(id: string | number) {
   return request.post(`/v1/inventory/stock-transfers/${id}/approve`)
 }
 
-export function deleteStockTransfer(id: number) {
+export function deleteStockTransfer(id: string | number) {
   return request.delete(`/v1/inventory/stock-transfers/${id}`)
 }
 
@@ -228,10 +228,10 @@ export function getCostAdjust(id: string | number) {
 // ---------------- 库存期初单（M54） ----------------
 
 export interface StockOpeningLine {
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
-  warehouseId?: number
+  warehouseId?: string
   warehouseName?: string
   batchNo?: string
   quantity?: number
@@ -262,8 +262,8 @@ export function getStockOpening() {
 export function saveStockOpening(data: {
   period: string
   lines: {
-    materialId: number
-    warehouseId: number
+    materialId: string
+    warehouseId: string
     batchNo?: string
     quantity: number
     price?: number
@@ -279,20 +279,20 @@ export interface InvSerialDisposal {
   docNo?: string
   /** SCRAP 报废 / CONCEDE 让步接收 */
   disposalType?: string
-  warehouseId?: number
+  warehouseId?: string
   reason?: string
   status?: string
   remark?: string
-  auditorId?: number
+  auditorId?: string
   auditTime?: string
   createdTime?: string
 }
 
 export interface InvSerialDisposalItem {
-  id?: number
-  disposalId?: number
-  materialId?: number
-  serialId?: number
+  id?: string
+  disposalId?: string
+  materialId?: string
+  serialId?: string
   serialNo?: string
   /** 审核时回填：报废出库流水的成本（让步接收为空） */
   costAmount?: number

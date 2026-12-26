@@ -178,8 +178,8 @@ import {
 import { useUserStore } from '@/store/user'
 
 interface EditRow {
-  materialId?: number
-  warehouseId?: number
+  materialId?: string
+  warehouseId?: string
   batchNo?: string
   quantity: number | null
   price: number | null
@@ -227,7 +227,7 @@ function openingDateOf(p: string) {
 }
 
 const serialBatchVisible = ref(false)
-const serialBatch = ref<{ materialId?: number; warehouseId?: number; price: number | null; text: string }>({
+const serialBatch = ref<{ materialId?: string; warehouseId?: string; price: number | null; text: string }>({
   materialId: undefined, warehouseId: undefined, price: null, text: ''
 })
 /** 只列 tracking=SERIAL 的物料：其他物料批量加号没有意义（后端也会拒） */

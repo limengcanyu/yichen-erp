@@ -279,11 +279,11 @@ const warningOnly = computed<boolean>({
 })
 
 const safetyVisible = ref(false)
-const safetyForm = ref<{ materialId?: number; warehouseId?: number; safetyQty?: number }>({})
+const safetyForm = ref<{ materialId?: string; warehouseId?: string; safetyQty?: number }>({})
 
 const adjustVisible = ref(false)
 const saving = ref(false)
-const adjustForm = ref<{ materialId?: number; warehouseId?: number; direction: 'IN' | 'OUT'; quantity?: number; price?: number; remark?: string }>({ direction: 'IN' })
+const adjustForm = ref<{ materialId?: string; warehouseId?: string; direction: 'IN' | 'OUT'; quantity?: number; price?: number; remark?: string }>({ direction: 'IN' })
 
 const txVisible = ref(false)
 const txLoading = ref(false)
@@ -291,7 +291,7 @@ const txRecords = ref<InvTransaction[]>([])
 const txTotal = ref(0)
 const txPageNum = ref(1)
 const txPageSize = 50
-const txMaterialId = ref<number | undefined>()
+const txMaterialId = ref<string | undefined>()
 const txMaterial = ref('')
 
 async function load(page = 1) {
