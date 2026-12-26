@@ -37,6 +37,9 @@
         <knife4j.version>4.5.0</knife4j.version>
         <mapstruct.version>1.6.3</mapstruct.version>
         <lombok.version>1.18.38</lombok.version>
+        <!-- M92 报表导出：POI 5.4.x 是当季最成熟主线。不用 EasyExcel（原作者已停止维护）；
+             不用 6.x（跨大版本移除了部分旧 API，社区案例还少）。 -->
+        <poi.version>5.4.1</poi.version>
         <!-- Testcontainers 1.19.7（Boot 3.2.5 默认）连不上 Docker Desktop 4.39+：docker-java 发的 API 版本低于
              daemon 的 MinAPIVersion（1.40），/info 直接 400。注意 Boot BOM 里是嵌套 import testcontainers-bom，
              覆盖本属性对它无效，所以子模块依赖上显式写了 ${testcontainers.version}。 -->
@@ -139,6 +142,12 @@
                 <groupId>com.yichen</groupId>
                 <artifactId>yichen-erp-openapi</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <!-- M92 报表导出：只引 poi-ooxml（xlsx），不引 poi-scratchpad（doc/ppt 用不到） -->
+            <dependency>
+                <groupId>org.apache.poi</groupId>
+                <artifactId>poi-ooxml</artifactId>
+                <version>${poi.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

@@ -6,11 +6,15 @@ import com.yichen.common.Result;
 import com.yichen.finance.dto.AgingDetailRow;
 import com.yichen.finance.dto.AgingSalesmanSummary;
 import com.yichen.finance.dto.AgingSummary;
+import com.yichen.finance.export.ExcelExporter;
+import com.yichen.finance.export.ExcelResponse;
+import com.yichen.finance.export.ReportExportAssembler;
 import com.yichen.report.dto.PriceTrendResponse;
 import com.yichen.report.dto.TurnoverResponse;
 import com.yichen.report.service.AnalysisService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -51,6 +55,26 @@ public class AnalysisController {
             @RequestParam(required = false) BigDecimal minOutstanding,
             @RequestParam(required = false) Boolean onlyOverdue) {
         return Result.ok(analysisService.aging(type, asOf, basis, partnerId, keyword, minOutstanding, onlyOverdue));
+    }
+
+    /**
+     * 账龄表导出（M92）。筛选条件与查询完全相同，合计同样是「当前筛选结果的合计」（坑 64）。
+     */
+    @GetMapping("/aging/export")
+    @PreAuthorize("hasAuthority('report:analysis')")
+    public ResponseEntity<byte[]> exportAging(
+            @RequestParam(required = false) String type,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOf,
+            @RequestParam(required = false) String basis,
+            @RequestParam(required = false) Long partnerId,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) BigDecimal minOutstanding,
+            @RequestParam(required = false) Boolean onlyOverdue) {
+        AgingSummary summary = analysisService.aging(type, asOf, basis, partnerId, keyword, minOutstanding, onlyOverdue);
+        byte[] bytes = ExcelExporter.write(ReportExportAssembler.aging(summary));
+        // 文件名给中文：用户在下载列表里看到的是「应收账龄_2026-12-26.xlsx」，不是类型码
+        String typeName = "PAYABLE".equalsIgnoreCase(summary.getType()) ? "应付账龄" : "应收账龄";
+        return ExcelResponse.of(bytes, ExcelResponse.filename(typeName, String.valueOf(summary.getAsOf())));
     }
 
     /**

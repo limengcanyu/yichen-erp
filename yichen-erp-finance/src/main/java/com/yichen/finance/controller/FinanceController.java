@@ -11,6 +11,9 @@ import com.yichen.finance.dto.OpeningBalanceView;
 import com.yichen.finance.dto.SubjectBalanceRow;
 import com.yichen.finance.dto.VoucherDetailResponse;
 import com.yichen.finance.entity.FinVoucher;
+import com.yichen.finance.export.ExcelExporter;
+import com.yichen.finance.export.ExcelResponse;
+import com.yichen.finance.export.ReportExportAssembler;
 import com.yichen.finance.service.BalanceSheetService;
 import com.yichen.finance.service.CashFlowService;
 import com.yichen.finance.service.FinanceService;
@@ -18,6 +21,7 @@ import com.yichen.finance.service.OpeningArapService;
 import com.yichen.finance.service.OpeningBalanceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -87,6 +91,28 @@ public class FinanceController {
         // from 不设 required：缺参时由 Service 给出「请指定报表起始日 from」，
         // 而不是被 Spring 抛 MissingServletRequestParameterException 兜成系统内部错误
         return Result.ok(cashFlowService.report(from, to));
+    }
+
+    /** 资产负债表导出（M92）：与查询同一个 Service，页面所见即导出所得 */
+    @GetMapping("/reports/balance-sheet/export")
+    @PreAuthorize("hasAuthority('fin:report')")
+    public ResponseEntity<byte[]> exportBalanceSheet(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        BalanceSheetView view = balanceSheetService.build(date);
+        byte[] bytes = ExcelExporter.write(ReportExportAssembler.balanceSheet(view));
+        return ExcelResponse.of(bytes, ExcelResponse.filename("资产负债表", String.valueOf(view.getDate())));
+    }
+
+    /** 现金流量表导出（M92）：一个文件两个 sheet（直接法 + 补充资料间接法） */
+    @GetMapping("/reports/cash-flow/export")
+    @PreAuthorize("hasAuthority('fin:report')")
+    public ResponseEntity<byte[]> exportCashFlow(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        CashFlowView view = cashFlowService.report(from, to);
+        byte[] bytes = ExcelExporter.write(ReportExportAssembler.cashFlow(view).toArray(new com.yichen.finance.export.ExportSheet[0]));
+        return ExcelResponse.of(bytes, ExcelResponse.filename("现金流量表",
+                String.valueOf(view.getFrom()), String.valueOf(view.getTo())));
     }
 
     // ---------------------------------------------------------------- 期初余额（M34）

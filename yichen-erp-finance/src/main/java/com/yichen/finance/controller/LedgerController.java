@@ -6,9 +6,14 @@ import com.yichen.common.Result;
 import com.yichen.finance.dto.GeneralLedgerView;
 import com.yichen.finance.dto.LedgerView;
 import com.yichen.finance.dto.SubjectOptionView;
+import com.yichen.finance.export.ExcelExporter;
+import com.yichen.finance.export.ExcelResponse;
+import com.yichen.finance.export.ExportSheet;
+import com.yichen.finance.export.ReportExportAssembler;
 import com.yichen.finance.service.LedgerService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -53,6 +58,34 @@ public class LedgerController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(defaultValue = "false") boolean includeChildren) {
         return Result.ok(ledgerService.general(requireCode(subjectCode), from, to, includeChildren));
+    }
+
+    /** 明细账导出（M92）：期初 + 逐笔 + 本期/本年合计 + 期末，全部按查询同参生成 */
+    @GetMapping("/reports/ledger/export")
+    @PreAuthorize("hasAuthority('fin:report')")
+    public ResponseEntity<byte[]> exportLedger(
+            @RequestParam String subjectCode,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "false") boolean includeChildren) {
+        LedgerView view = ledgerService.detail(requireCode(subjectCode), from, to, includeChildren);
+        byte[] bytes = ExcelExporter.write(ReportExportAssembler.ledger(view));
+        return ExcelResponse.of(bytes, ExcelResponse.filename("明细账", view.getSubjectCode(),
+                String.valueOf(view.getYearFrom()), String.valueOf(view.getYearTo())));
+    }
+
+    /** 总账导出（M92）：单科目按月，未结月份带「（未结）」标记 */
+    @GetMapping("/reports/general-ledger/export")
+    @PreAuthorize("hasAuthority('fin:report')")
+    public ResponseEntity<byte[]> exportGeneralLedger(
+            @RequestParam String subjectCode,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "false") boolean includeChildren) {
+        GeneralLedgerView view = ledgerService.general(requireCode(subjectCode), from, to, includeChildren);
+        byte[] bytes = ExcelExporter.write(ReportExportAssembler.generalLedger(view));
+        return ExcelResponse.of(bytes, ExcelResponse.filename("总账", view.getSubjectCode(),
+                String.valueOf(view.getFrom()), String.valueOf(view.getTo())));
     }
 
     /** 全部会计科目（含停用），供明细账的科目下拉；不含逻辑删除行 */

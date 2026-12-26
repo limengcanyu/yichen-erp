@@ -13,11 +13,15 @@ import com.yichen.finance.dto.SettleRequest;
 import com.yichen.finance.entity.FinPayable;
 import com.yichen.finance.entity.FinReceivable;
 import com.yichen.finance.entity.FinSettlement;
+import com.yichen.finance.export.ExcelExporter;
+import com.yichen.finance.export.ExcelResponse;
+import com.yichen.finance.export.ReportExportAssembler;
 import com.yichen.finance.service.ArapService;
 import com.yichen.finance.service.CollectionLogService;
 import com.yichen.finance.service.ProfitStatementService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -124,6 +128,18 @@ public class ArapController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         return Result.ok(profitStatementService.build(from, to));
+    }
+
+    /** 利润表导出（M92）：`build(from,to)` 与查询同参，保持「页面所见 = 导出所得」 */
+    @GetMapping("/reports/profit/export")
+    @PreAuthorize("hasAuthority('fin:report')")
+    public ResponseEntity<byte[]> exportProfitStatement(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        ProfitStatementView view = profitStatementService.build(from, to);
+        byte[] bytes = ExcelExporter.write(ReportExportAssembler.profitStatement(view));
+        return ExcelResponse.of(bytes, ExcelResponse.filename("利润表",
+                String.valueOf(view.getFrom()), String.valueOf(view.getTo())));
     }
 
     // ------------------------------------------------------------------ 催收记录（M85）
