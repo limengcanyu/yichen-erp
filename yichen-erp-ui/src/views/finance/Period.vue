@@ -157,6 +157,93 @@
     </el-table>
   </el-card>
 
+  <el-card class="pd-card">
+    <template #header>
+      <div class="card-head">
+        <span class="card-title">材料成本差异分摊</span>
+        <span class="card-sub">
+          把 1404 材料成本差异按「本期存货被消耗的比例」转 6401，没卖出去的那部分留在存货里
+        </span>
+      </div>
+    </template>
+
+    <div class="pd-toolbar">
+      <el-select v-model="pdPeriod" size="small" style="width: 120px" @change="loadPd">
+        <el-option v-for="p in pdPeriods" :key="p" :label="p" :value="p" />
+      </el-select>
+      <el-button size="small" :loading="pdLoading" @click="loadPd">预览</el-button>
+      <el-button
+        size="small" type="primary" :loading="pdAllocating"
+        :disabled="!pdCanAllocate || !hasPerm('fin:period')"
+        @click="onAllocate"
+      >执行分摊</el-button>
+      <span v-if="pd.closed" class="pd-hint">该期间已关账，不能分摊（需先反关账）</span>
+      <span v-else-if="pd.existingAllocId" class="pd-hint">本期已分摊 {{ pd.existingDocNo }}，重算请先反做</span>
+    </div>
+
+    <div v-loading="pdLoading" class="pd-stats">
+      <div class="pd-stat">
+        <span class="k">1404 期末余额</span>
+        <span class="v" :class="{ neg: Number(pd.diffBalance || 0) < 0 }">¥ {{ $money(pd.diffBalance || 0) }}</span>
+      </div>
+      <div class="pd-stat">
+        <span class="k">可供成本</span>
+        <span class="v">¥ {{ $money(pd.availableStock || 0) }}</span>
+      </div>
+      <div class="pd-stat">
+        <span class="k">本期出库</span>
+        <span class="v">¥ {{ $money(pd.stockCredit || 0) }}</span>
+      </div>
+      <div class="pd-stat">
+        <span class="k">已消耗比</span>
+        <span class="v">{{ pct(pd.allocRate) }}</span>
+      </div>
+      <div class="pd-stat">
+        <span class="k">预计结转</span>
+        <span class="v strong" :class="{ neg: Number(pd.allocAmount || 0) < 0 }">¥ {{ $money(pd.allocAmount || 0) }}</span>
+      </div>
+    </div>
+    <div v-if="pd.note" class="pd-note">{{ pd.note }}</div>
+
+    <el-table :data="pdRows" size="small" border class="pd-table">
+      <el-table-column prop="docNo" label="单号" width="150" />
+      <el-table-column prop="period" label="期间" width="90" />
+      <el-table-column label="分摊前 1404" width="126" align="right">
+        <template #default="{ row }">¥ {{ $money(row.diffBalance || 0) }}</template>
+      </el-table-column>
+      <el-table-column label="已消耗比" width="96" align="right">
+        <template #default="{ row }">{{ pct(row.allocRate) }}</template>
+      </el-table-column>
+      <el-table-column label="结转额" width="120" align="right">
+        <template #default="{ row }">
+          <span :class="{ neg: Number(row.allocAmount || 0) < 0 }">¥ {{ $money(row.allocAmount || 0) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="凭证" width="150">
+        <template #default="{ row }">{{ row.voucherNo || '-' }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="96">
+        <template #default="{ row }">
+          <el-tag :type="row.status === 'APPLIED' ? 'success' : 'info'" size="small" effect="plain">
+            {{ row.status === 'APPLIED' ? '已分摊' : '已反做' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="反做" width="140" fixed="right">
+        <template #default="{ row }">
+          <el-button
+            v-if="row.status === 'APPLIED' && hasPerm('fin:period')"
+            link type="danger" @click="onReverse(row)"
+          >反做</el-button>
+          <span v-else class="muted">{{ row.reversedVoucherNo || '-' }}</span>
+        </template>
+      </el-table-column>
+      <template #empty>
+        <span class="muted">暂无分摊单</span>
+      </template>
+    </el-table>
+  </el-card>
+
   <el-drawer v-model="checkVisible" :title="`关账检查 · ${checking.period || ''}`" size="860px">
     <div v-loading="checkLoading" class="check-body">
       <el-alert
@@ -226,8 +313,11 @@ import {
   listPeriods, closePeriod, reopenPeriod, transferProfit, rollbackClosing, type FinPeriod,
   listYears, closeYear, rollbackYear, type YearClosingView,
   periodChecks, type PeriodCheckView,
+  previewPriceDiffAlloc, allocatePriceDiffAlloc, reversePriceDiffAlloc, listPriceDiffAlloc,
+  type PriceDiffAllocPreview, type PriceDiffAllocView,
 } from '@/api/finance'
 import { useUserStore } from '@/store/user'
+import { money } from '@/utils/format'
 
 const userStore = useUserStore()
 function hasPerm(code?: string) {
@@ -443,9 +533,79 @@ async function onReopen(row: FinPeriod) {
   load()
 }
 
+// ---------------- 材料成本差异分摊（M105） ----------------
+const pdPeriod = ref(thisMonth())
+const pd = ref<PriceDiffAllocPreview>({})
+const pdRows = ref<PriceDiffAllocView[]>([])
+const pdLoading = ref(false)
+const pdAllocating = ref(false)
+
+/** 期间下拉：期间列表 ∪ 当前月（当前月可能还没建期） */
+const pdPeriods = computed(() => {
+  const set = new Set<string>((rows.value || []).map(r => r.period).filter((p): p is string => !!p))
+  set.add(pdPeriod.value)
+  return Array.from(set).sort().reverse()
+})
+const pdCanAllocate = computed(() =>
+  !pd.value.closed
+  && !pd.value.existingAllocId
+  && Math.abs(Number(pd.value.allocAmount || 0)) >= 0.005)
+
+function thisMonth() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+}
+
+function pct(v?: number) {
+  return v == null ? '-' : (Number(v) * 100).toFixed(2) + '%'
+}
+
+async function loadPd() {
+  if (!pdPeriod.value) return
+  pdLoading.value = true
+  try {
+    pd.value = await previewPriceDiffAlloc(pdPeriod.value)
+    pdRows.value = await listPriceDiffAlloc(pdPeriod.value)
+  } finally {
+    pdLoading.value = false
+  }
+}
+
+async function onAllocate() {
+  const p = pd.value
+  await ElMessageBox.confirm(
+    `期间 ${p.period}：把 1404 余额 ¥${money(p.diffBalance || 0)} 按已消耗比 ${pct(p.allocRate)} `
+    + `结转 ¥${money(p.allocAmount || 0)} 进 6401，剩余 ¥${money(p.remainAmount || 0)} 留在存货。`,
+    '执行材料成本差异分摊',
+    { type: 'warning' },
+  )
+  pdAllocating.value = true
+  try {
+    const v = await allocatePriceDiffAlloc(pdPeriod.value)
+    ElMessage.success(`已分摊 ${v.docNo}，凭证 ${v.voucherNo}`)
+    await load()
+    await loadPd()
+  } finally {
+    pdAllocating.value = false
+  }
+}
+
+async function onReverse(row: PriceDiffAllocView) {
+  await ElMessageBox.confirm(
+    `反做 ${row.docNo}：红冲凭证落回原期间期末（${row.toDate}），原期间已关账会被拒绝。`,
+    '反做分摊单',
+    { type: 'warning' },
+  )
+  await reversePriceDiffAlloc(String(row.id))
+  ElMessage.success('已反做')
+  await load()
+  await loadPd()
+}
+
 onMounted(() => {
   load()
   loadYears()
+  loadPd()
 })
 </script>
 
@@ -498,4 +658,18 @@ onMounted(() => {
 .detail-note { color: #909399; }
 .detail-more { font-size: 12px; color: #c0c4cc; padding-left: 2px; }
 .detail-empty { font-size: 12px; color: #909399; padding: 2px 24px; }
+.pd-card { margin-top: 16px; }
+.pd-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.pd-hint { margin-left: auto; font-size: 12px; color: #e6a23c; }
+.pd-stats { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.pd-stat {
+  flex: 1 1 150px; min-width: 150px; padding: 10px 12px;
+  background: var(--el-fill-color-lighter); border-radius: 6px;
+}
+.pd-stat .k { display: block; font-size: 12px; color: #909399; margin-bottom: 4px; }
+.pd-stat .v { font-size: 15px; font-variant-numeric: tabular-nums; }
+.pd-stat .v.strong { font-weight: 600; color: var(--el-color-primary); }
+.pd-note { font-size: 12px; color: #909399; line-height: 1.7; margin-bottom: 10px; }
+.pd-table { margin-top: 4px; }
+.neg { color: var(--el-color-danger); }
 </style>

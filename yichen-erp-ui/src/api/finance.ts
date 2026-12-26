@@ -2250,3 +2250,63 @@ export function deleteReceiptRun(id: string) {
 export function listReceiptMethods() {
   return request.get('/v1/finance/receipt-run/methods') as unknown as Promise<string[]>
 }
+
+// ---------------- 材料成本差异期末分摊（M105） ----------------
+
+/** 分摊预览（只读）：三个取数 + 已消耗比 + 预计结转额 */
+export interface PriceDiffAllocPreview {
+  period?: string
+  fromDate?: string
+  toDate?: string
+  /** 1404 截至期末余额（借正贷负） */
+  diffBalance?: number
+  openingStock?: number
+  stockDebit?: number
+  stockCredit?: number
+  availableStock?: number
+  allocRate?: number
+  allocAmount?: number
+  remainAmount?: number
+  existingAllocId?: string | null
+  existingDocNo?: string | null
+  closed?: boolean
+  note?: string
+}
+
+export interface PriceDiffAllocView {
+  id?: string
+  docNo?: string
+  period?: string
+  toDate?: string
+  diffBalance?: number
+  allocRate?: number
+  allocAmount?: number
+  voucherId?: string | null
+  voucherNo?: string | null
+  status?: string
+  reversedVoucherNo?: string | null
+  reversedDate?: string | null
+  remark?: string | null
+  createdTime?: string
+}
+
+export function previewPriceDiffAlloc(period: string) {
+  return request.get('/v1/finance/price-diff-alloc/preview',
+    { params: { period } }) as unknown as Promise<PriceDiffAllocPreview>
+}
+
+/** 执行分摊：一期最多一张有效单，重复调用返回 30002 */
+export function allocatePriceDiffAlloc(period: string, remark?: string) {
+  return request.post('/v1/finance/price-diff-alloc',
+    { period, remark }) as unknown as Promise<PriceDiffAllocView>
+}
+
+/** 反做：红冲凭证落回原期间期末，原期间已关账会被拒（需先反关账） */
+export function reversePriceDiffAlloc(id: string) {
+  return request.post(`/v1/finance/price-diff-alloc/${id}/reverse`) as unknown as Promise<PriceDiffAllocView>
+}
+
+export function listPriceDiffAlloc(period?: string) {
+  return request.get('/v1/finance/price-diff-alloc',
+    { params: { period } }) as unknown as Promise<PriceDiffAllocView[]>
+}
