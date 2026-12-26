@@ -67,6 +67,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'finance/arap-statement', component: () => import('@/views/finance/ArapStatement.vue'), meta: { title: '往来对账单', permission: 'fin:arap-statement', desc: '一个往来单位一段期间的三段式账单：期初 → 本期发生/冲减/核销/作废 → 期末，附未结清单，可打印' } },
       { path: 'finance/bank-recon-board', component: () => import('@/views/finance/BankReconBoard.vue'), meta: { title: '银行对账看板', permission: 'fin:bank-recon:report', desc: '月结对账矩阵 + 未达账项账龄与归因 + 挂账期追踪，只读' } },
       { path: 'finance/payment-run', component: () => import('@/views/finance/PaymentRun.vue'), meta: { title: '付款排程与批量付款', permission: 'fin:payment-run:view', desc: '到期应付按供应商排程，一个供应商一张付款批：整批 1 张凭证，核销逐张留痕' } },
+      { path: 'finance/receipt-run', component: () => import('@/views/finance/ReceiptRun.vue'), meta: { title: '收款排程与批量收款', permission: 'fin:receipt-run:view', desc: '到期应收按客户排程，一个客户一张收款批：整批 1 张凭证，核销逐张留痕' } },
       { path: 'report/analysis', component: () => import('@/views/report/Analysis.vue'), meta: { title: '经营分析', permission: 'report:analysis', desc: '账龄、价格趋势与库存周转分析' } },
       { path: 'report/inventory-cost', component: () => import('@/views/report/InventoryCost.vue'), meta: { title: '存货成本', permission: 'report:analysis', desc: '成本明细账与结存估值，含与存货科目 1405 的对账' } },
       { path: 'report/work-order-cost', component: () => import('@/views/report/WorkOrderCost.vue'), meta: { title: '工单成本', permission: 'report:analysis', desc: '工单级材料 / 人工 / 制造费用分项与实际成本，含成本重估差额与分批明细' } },

@@ -2128,3 +2128,121 @@ export function deletePaymentRun(id: string) {
 export function listPaymentMethods() {
   return request.get('/v1/finance/payment-run/methods') as unknown as Promise<string[]>
 }
+
+// ------------------------------------------------------------ 收款批（M102）
+
+/** 收款排程候选行：一张未结应收 */
+export interface ReceiptCandidateRow {
+  /** 雪花 id 一律 string（M95–M100 契约） */
+  receivableId: string
+  docNo?: string
+  bizType?: string
+  bizNo?: string
+  dueDate?: string
+  overdueDays?: number
+  amount?: number
+  settledAmount?: number
+  unsettledAmount?: number
+  suggestedAmount?: number
+  // 催收概况（M85 读时派生值，只读）
+  collectCount?: number
+  lastCollectDate?: string
+  promiseDate?: string
+  promiseAmount?: number
+  promiseStatus?: string
+  promiseDays?: number
+}
+
+export interface ReceiptCandidateGroup {
+  customerId: string
+  customerName?: string
+  totalUnsettled?: number
+  rows: ReceiptCandidateRow[]
+}
+
+export interface ReceiptRunCandidates {
+  groups: ReceiptCandidateGroup[]
+  totalUnsettled?: number
+  dueCount?: number
+  overdueCount?: number
+  asOf?: string
+}
+
+export interface ReceiptRunItem {
+  id?: string
+  runId?: string
+  receivableId?: string
+  receivableDocNo?: string
+  dueDate?: string
+  unsettledAmount?: number
+  amount?: number
+}
+
+export interface FinReceiptRun {
+  id?: string
+  docNo?: string
+  customerId?: string
+  customerName?: string
+  method?: string
+  receiptDate?: string
+  totalAmount?: number
+  itemCount?: number
+  status?: string
+  voucherId?: string
+  voucherNo?: string
+  remark?: string
+  items?: ReceiptRunItem[]
+}
+
+/** 到期应收排程：按客户分组，组内按到期日升序 */
+export function listReceiptRunCandidates(params: {
+  dueFrom?: string
+  dueTo?: string
+  includeOverdue?: boolean
+  customerId?: string
+}) {
+  return request.get('/v1/finance/receipt-run/candidates',
+    { params }) as unknown as Promise<ReceiptRunCandidates>
+}
+
+export function listReceiptRuns(params: {
+  pageNum: number
+  pageSize: number
+  keyword?: string
+  status?: string
+  customerId?: string
+}) {
+  return request.get('/v1/finance/receipt-run',
+    { params }) as unknown as Promise<{ records: FinReceiptRun[]; total: number }>
+}
+
+export function getReceiptRun(id: string) {
+  return request.get(`/v1/finance/receipt-run/${id}`) as unknown as Promise<FinReceiptRun>
+}
+
+export function createReceiptRun(payload: {
+  customerId: string
+  method: string
+  receiptDate: string
+  remark?: string
+  items: { receivableId: string; amount?: number }[]
+}) {
+  return request.post('/v1/finance/receipt-run', payload) as unknown as Promise<FinReceiptRun>
+}
+
+export function postReceiptRun(id: string) {
+  return request.post(`/v1/finance/receipt-run/${id}/post`) as unknown as Promise<FinReceiptRun>
+}
+
+export function voidReceiptRun(id: string, reason?: string) {
+  return request.post(`/v1/finance/receipt-run/${id}/void`,
+    { reason }) as unknown as Promise<FinReceiptRun>
+}
+
+export function deleteReceiptRun(id: string) {
+  return request.delete(`/v1/finance/receipt-run/${id}`) as unknown as Promise<void>
+}
+
+export function listReceiptMethods() {
+  return request.get('/v1/finance/receipt-run/methods') as unknown as Promise<string[]>
+}
