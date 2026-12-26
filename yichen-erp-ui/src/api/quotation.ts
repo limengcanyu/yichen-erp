@@ -8,8 +8,8 @@ import request from './request'
  */
 
 export interface QuotationItem {
-  id?: number
-  materialId?: number
+  id?: string
+  materialId?: string
   quantity?: number
   /** 标准单价（报价原价） */
   price?: number
@@ -23,9 +23,9 @@ export interface QuotationItem {
 }
 
 export interface SalesQuotation {
-  id?: number
+  id?: string
   docNo?: string
-  customerId?: number
+  customerId?: string
   quotationDate?: string
   /** 有效期至；空 = 长期有效 */
   validUntil?: string
@@ -33,9 +33,9 @@ export interface SalesQuotation {
   paymentDays?: number
   totalAmount?: number
   status?: string
-  auditorId?: number
+  auditorId?: string
   auditTime?: string
-  convertedOrderId?: number
+  convertedOrderId?: string
   convertedOrderNo?: string
   convertedTime?: string
   /** 展示字段：是否已过期（后端按 validUntil < today 动态算） */
@@ -59,12 +59,12 @@ export function listQuotations(params: {
   onlyOpen?: boolean
   /** 已过期（有效期已过且未结） */
   onlyExpired?: boolean
-  customerId?: number
+  customerId?: string
 }) {
   return request.get('/v1/sales/quotations', { params })
 }
 
-export function getQuotation(id: number) {
+export function getQuotation(id: string | number) {
   return request.get(`/v1/sales/quotations/${id}`)
 }
 
@@ -72,35 +72,35 @@ export function createQuotation(data: SalesQuotation) {
   return request.post('/v1/sales/quotations', data)
 }
 
-export function updateQuotation(id: number, data: SalesQuotation) {
+export function updateQuotation(id: string | number, data: SalesQuotation) {
   return request.put(`/v1/sales/quotations/${id}`, data)
 }
 
-export function deleteQuotation(id: number) {
+export function deleteQuotation(id: string | number) {
   return request.delete(`/v1/sales/quotations/${id}`)
 }
 
-export function submitQuotation(id: number) {
+export function submitQuotation(id: string | number) {
   return request.post(`/v1/sales/quotations/${id}/submit`)
 }
 
-export function approveQuotation(id: number) {
+export function approveQuotation(id: string | number) {
   return request.post(`/v1/sales/quotations/${id}/approve`)
 }
 
-export function rejectQuotation(id: number, comment?: string) {
+export function rejectQuotation(id: string | number, comment?: string) {
   return request.post(`/v1/sales/quotations/${id}/reject`, { comment })
 }
 
-export function reopenQuotation(id: number) {
+export function reopenQuotation(id: string | number) {
   return request.post(`/v1/sales/quotations/${id}/reopen`)
 }
 
-export function closeQuotation(id: number) {
+export function closeQuotation(id: string | number) {
   return request.post(`/v1/sales/quotations/${id}/close`)
 }
 
 /** 转销售订单：只允许覆盖订单日期与备注，明细全继承 */
-export function convertQuotation(id: number, data?: { orderDate?: string; remark?: string }) {
+export function convertQuotation(id: string | number, data?: { orderDate?: string; remark?: string }) {
   return request.post(`/v1/sales/quotations/${id}/convert`, data || {})
 }

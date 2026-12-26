@@ -210,9 +210,8 @@ const data: any = await getCostAdjust(Number(row.id))
 | 1 | `base.ts` | 2 | **M96 已做** | `BaseData.id` + `salesmanId` 联合类型；连带 7 个页面、5 个 api 文件 |
 | 2 | `inventory.ts` | 63 | **M97 已做** | 30 块级 + 28 内联 `xxxId` + 11 处 `getXxx(id)`；连带 2 页（Opening / Stock） |
 | 3 | `finance.ts` | 164 | **M98 已做** | 实际 97 块级 + 102 内联 + 53 处 `getXxx(id)`（共 252 处替换）；连带 8 页 |
-| 3 | `finance.ts` | 164 | 待做 | 最大，建议单独一期 |
-| 4 | `purchase.ts` / `sales.ts` | 61 / 57 | 待做 | 单据页多，`ref<number>` 密集 |
-| 5 | 其余 12 个文件 | 205 | 待做 | `report*` / `subcontract*` / `serial` / `workflow` / `batch` 等 |
+| 4 | `purchase.ts` / `sales.ts` (+ `quotation.ts` / `purchaseQuotation.ts`) | 61 / 57 | **M99 已做** | 实际 152 处（purchase 60 + sales 56 + quotation 16 + purchaseQuotation 20）；连带 9 页 |
+| 5 | 其余 10 个文件 | 约 135 | 待做 | `report*` / `subcontract*` / `serial` / `workflow` / `batch` / `role` / `openapi` / `auth` / `org` 等 |
 
 判定标准（每期统一）：`vue-tsc` 0 错误 + `npm run build` 过 + 该模块页面的 e2e 全绿 + 门禁仍 0 处。
 
@@ -247,3 +246,19 @@ M96 执行时的事实，纠正了「最小切口」这个直觉：
 - **一处不能用 `as string` 糊**：期初往来的 `submitArap()` 用 `.filter(l => l.partnerId && l.amount > 0)` 之后 `partnerId` 仍推不出非空，改成类型守卫 `.filter((l): l is ArapEditRow & { partnerId: string; amount: number } => …)`，让「过滤即证明非空」这件事由类型系统担保。
 - e2e `e2e/m98-finance-id-types.mjs`：**39 OK / 0 FAIL / 0 SKIP**，覆盖 21 个财务路由逐页可开、应收/应付收款付款弹窗、凭证/发票/报销/票据/对账列表、发票详情按 id 拉取、往来对账单按往来单位出账单、资产负债表 47 行 / 现金流量表 26 行带金额。
 - **新踩一个 e2e 坑**：往来对账单的往来单位是 `el-select` 的 **remote 模式**，不输入关键字就**不会发搜索请求**，选项永远为空 → 第一版断言拿到 `SKIP`。修法是先 `fill('C')` 触发搜索再挑可见项（**这正是 `partnerId: string` 入参的验证点，SKIP 掉等于没测**）。
+
+### 11.4 第 4 批实测：`purchase.ts` + `sales.ts`（M99）
+
+- 设计表把 `purchase.ts` / `sales.ts` 列为 61 / 57，实测是 **purchase 60 + sales 56 = 116 处**，但**顺带被迫并入两个文件**：`quotation.ts`（16 处）与 `purchaseQuotation.ts`（20 处）。原因是销售报价页的 `form` 类型是 `SalesQuotation & { items }`（定义在 `quotation.ts`），销售订单页的 `form.salesmanId` 又依赖 `BaseData.salesmanId`——**不改这两个文件，`vue-tsc` 根本归不了零**。第 5 批剩余文件因此从 12 个降到 10 个。
+- `vue-tsc` 报 **7 个文件 15 处**，全是「页面里拿 id 当 number 用」，且高度同构：
+  - **`doAction(fn: (id: number) => …)` 这个手写签名在单据页重复出现 6 次**（采购订单 / 采购申请 / 采购报价 / 销售订单 / 销售报价 × doAction + doActionRaw）。本轮统一改成 `(id: string | number)`——它只是个把 `row.id` 转手丢掉的行为函数，不需要更窄的类型。
+  - **`ref<number>()` 存下拉选择**：`convertSupplierId`、`autoConvertingId`（采购申请）、`supplierId`（采购退货筛选）、`customerId`（销售退货筛选）、`editForm.customerId`（信用改额度）、`compareMaterialId`（比价）。
+  - **表单草稿里的来源单据 id**：`purchase/Return` 的 `form.supplierId`、`sales/Return` 的 `form.deliveryId`——第 3 层自检（表单草稿）再次命中。
+- **`BaseData.salesmanId` 从 `number | string` 收成 `string`**：M96 当初留成联合类型（「历史数据两种都有」），本轮销售订单 `form.salesmanId = c.salesmanId` 直接报 `string | number` 不能赋给 `string | undefined`。留着联合类型等于把 `number` 这条岔路永久保留，收成 `string` 后全仓 0 错误，说明没有地方真需要 number。
+- e2e `e2e/m99-purchase-sales-id-types.mjs`：**29 OK / 0 FAIL / 0 SKIP**，覆盖 12 个采购/销售路由逐页、采购订单与销售订单「详情」抽屉按 id 拉到**同一张单号**（这是 `getOrder(id)` 最直接的验证点）、采购/销售退货单新建弹窗能选来源并出可退行、采购报价比价抽屉选物料并查询无报错、信用「改额度」带出客户、采购申请「转采购订单」弹窗能开。
+- **反向验证成立**：把 `getOrder(id)` 改回 `id = Number(id)`，e2e 立刻 `FAIL 采购订单详情抽屉按 id 拉到同一张单 → 抽屉未打开` + `api /v1/purchase/orders/2135986319891894300 code=10004 采购订单不存在`（27 OK / 2 FAIL）。恢复后 29 OK。
+- **本轮踩到的三条 e2e 教训（都不是产品 bug）**：
+  1. **`fill('a')` 只能对 remote 下拉做**。采购退货的供应商是本地 `filterable` + 中文名，输字母把选项全滤空 → 假红「无可见选项」。判据：`is-remote` 类 / `input[remote]` 才需要先输关键字。
+  2. **`el-drawer` 和 `el-dialog` 要一起认**。「比价」是 drawer，第一版只数 `.el-dialog:visible` → 弹窗明明开了却报未打开。
+  3. **回归脚本不能按 `/转单/` 模糊匹配按钮**。采购申请首行有两个含「转单」的按钮，前一个是「按默认供应商转单」——点下去是**直接建单的写操作**（还会弹 `MessageBox` 确认），第一版就是这样既误判「弹窗没开」又差点写入脏数据（查库确认未落单）。改成 `/^转采购订单$/` 精确匹配。**凡 e2e 点按钮，正则要精确到「只读入口」，绝不能模糊匹配到会写数据的按钮。**
+

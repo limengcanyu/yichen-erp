@@ -554,13 +554,13 @@ async function openDetail(row: SalesQuotation) {
   detailVisible.value = true
 }
 
-async function doActionRaw(fn: (id: number) => Promise<any>, row: SalesQuotation, successMsg: string) {
+async function doActionRaw(fn: (id: string | number) => Promise<any>, row: SalesQuotation, successMsg: string) {
   await fn(row.id!)
   ElMessage.success(successMsg)
   await load(pageNum.value)
 }
 
-const doAction = (fn: (id: number) => Promise<any>, row: any, successMsg: string) =>
+const doAction = (fn: (id: string | number) => Promise<any>, row: any, successMsg: string) =>
   runLocked('quo-action:' + row.id, () => doActionRaw(fn, row, successMsg))
 
 const handleReject = (row: any) => runLocked('quo-action:' + row.id, async () => {

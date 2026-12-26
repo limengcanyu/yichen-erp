@@ -564,13 +564,13 @@ async function openDetail(row: SalesOrder) {
   detailVisible.value = true
 }
 
-async function doActionRaw(fn: (id: number) => Promise<any>, row: SalesOrder, successMsg: string) {
+async function doActionRaw(fn: (id: string | number) => Promise<any>, row: SalesOrder, successMsg: string) {
   await fn(row.id!)
   ElMessage.success(successMsg)
   await load(pageNum.value)
 }
 
-const doAction = (fn: (id: number) => Promise<any>, row: any, successMsg: string) =>
+const doAction = (fn: (id: string | number) => Promise<any>, row: any, successMsg: string) =>
   runLocked('order-action:' + row.id, () => doActionRaw(fn, row, successMsg))
 
 /** 驳回要带意见：走审批链时后端强制必填，取消弹窗不发请求 */

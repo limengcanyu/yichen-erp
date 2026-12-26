@@ -8,8 +8,8 @@ import request from './request'
  */
 
 export interface PurchaseQuotationItem {
-  id?: number
-  materialId?: number
+  id?: string
+  materialId?: string
   quantity?: number
   /** 供应商原价 */
   price?: number
@@ -24,9 +24,9 @@ export interface PurchaseQuotationItem {
 }
 
 export interface PurchaseQuotation {
-  id?: number
+  id?: string
   docNo?: string
-  supplierId?: number
+  supplierId?: string
   /** 列表回填的供应商名称（后端一次批量取，前端只读） */
   supplierName?: string
   quotationDate?: string
@@ -36,13 +36,13 @@ export interface PurchaseQuotation {
   paymentDays?: number
   totalAmount?: number
   status?: string
-  auditorId?: number
+  auditorId?: string
   auditTime?: string
-  convertedOrderId?: number
+  convertedOrderId?: string
   convertedOrderNo?: string
   convertedTime?: string
   /** 可选来源请购单，纯展示 */
-  sourceRequisitionId?: number
+  sourceRequisitionId?: string
   sourceRequisitionNo?: string
   /** 展示字段：是否已过期（后端按 validUntil < today 动态算） */
   expired?: boolean
@@ -58,9 +58,9 @@ export interface PurchaseQuotationDetail {
 
 /** 比价行：同一物料、不同供应商横向对比 */
 export interface QuotationCompareRow {
-  quotationId: number
+  quotationId: string
   docNo: string
-  supplierId: number
+  supplierId: string
   supplierCode?: string
   supplierName?: string
   quotationDate?: string
@@ -84,12 +84,12 @@ export function listQuotations(params: {
   onlyOpen?: boolean
   /** 已过期（有效期已过且未结） */
   onlyExpired?: boolean
-  supplierId?: number
+  supplierId?: string
 }) {
   return request.get('/v1/purchase/quotations', { params })
 }
 
-export function getQuotation(id: number) {
+export function getQuotation(id: string | number) {
   return request.get(`/v1/purchase/quotations/${id}`)
 }
 
@@ -97,42 +97,42 @@ export function createQuotation(data: PurchaseQuotation) {
   return request.post('/v1/purchase/quotations', data)
 }
 
-export function updateQuotation(id: number, data: PurchaseQuotation) {
+export function updateQuotation(id: string | number, data: PurchaseQuotation) {
   return request.put(`/v1/purchase/quotations/${id}`, data)
 }
 
-export function deleteQuotation(id: number) {
+export function deleteQuotation(id: string | number) {
   return request.delete(`/v1/purchase/quotations/${id}`)
 }
 
-export function submitQuotation(id: number) {
+export function submitQuotation(id: string | number) {
   return request.post(`/v1/purchase/quotations/${id}/submit`)
 }
 
-export function approveQuotation(id: number) {
+export function approveQuotation(id: string | number) {
   return request.post(`/v1/purchase/quotations/${id}/approve`)
 }
 
-export function rejectQuotation(id: number, comment?: string) {
+export function rejectQuotation(id: string | number, comment?: string) {
   return request.post(`/v1/purchase/quotations/${id}/reject`, { comment })
 }
 
-export function reopenQuotation(id: number) {
+export function reopenQuotation(id: string | number) {
   return request.post(`/v1/purchase/quotations/${id}/reopen`)
 }
 
-export function closeQuotation(id: number) {
+export function closeQuotation(id: string | number) {
   return request.post(`/v1/purchase/quotations/${id}/close`)
 }
 
 /** 转采购订单：只允许覆盖订单日期与备注，明细全继承 */
-export function convertQuotation(id: number, data?: { orderDate?: string; remark?: string }) {
+export function convertQuotation(id: string | number, data?: { orderDate?: string; remark?: string }) {
   return request.post(`/v1/purchase/quotations/${id}/convert`, data || {})
 }
 
 /** 比价：同一物料多供应商横向对比（默认只看已批准且未过期） */
 export function compareQuotations(params: {
-  materialId: number
+  materialId: string
   validOnly?: boolean
   limit?: number
 }) {

@@ -2249,3 +2249,24 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **验证**：`vue-tsc` 0 错误 → `npm run build` 通过（门禁 0 处，`built in 10.10s`）→ e2e **39 OK / 0 FAIL / 0 SKIP**：21 个财务路由逐页可开且无 `code≠0`（凭证 20 行 / 余额表 23 / 明细账 3 / 应收 20 / 应付 20 / 利润表 21 / 发票 20 / 会计期间 12 / 固定资产 2 / 期初 3 / 制造费用 60 / 预付 3 / 报销 8 / 应收票据 6 / 应付票据 5 / 银行对账 1 / 对账看板 1；存货跌价、往来对账单首屏空态），应收「收款」与应付「付款」弹窗都能开，发票详情按 id 拉到 `HZ20261224-001`，往来对账单按往来单位出「客户往来对账单」，资产负债表 47 行 / 现金流量表 26 行都渲染出金额。
 
 **新踩的 e2e 坑**：往来对账单的往来单位选择器是 `el-select` 的 **remote 模式**——不输入关键字就不发搜索请求，选项恒为空，第一版断言因此被 SKIP 掉（而这条正是 `partnerId: string` 的验证点）。修法是 `fill('C')` 触发搜索再挑可见项。
+
+## M99 前端 id 类型收口第 4 批：`purchase.ts` + `sales.ts`
+
+**做什么**：§11 第 4 项——采购与销售两个单据 API 层全量 id 改字符串：**purchase.ts 60 处 + sales.ts 56 处 = 116 处**，另**被迫并入 `quotation.ts`（16 处）与 `purchaseQuotation.ts`（20 处）**，合计 **152 处 / 约 190 行**。原因：销售报价页 `form` 的类型是 `SalesQuotation & { items }`（定义在 `quotation.ts`），销售订单页 `form.salesmanId = c.salesmanId` 又依赖 `BaseData.salesmanId`——不一起改，`vue-tsc` 归不了零。第 5 批剩余文件因此从 12 个降到 10 个。
+
+**连带 7 个文件 15 处**，且高度同构：
+- **手写 `doAction(fn: (id: number) => …)` 在单据页重复 6 次**（采购订单 / 采购申请 / 采购报价 / 销售订单 / 销售报价 × `doAction` + `doActionRaw`）→ 统一 `(id: string | number)`。它只是把 `row.id` 转手丢掉的行为函数，不需要更窄的类型。
+- `ref<number>()` 存下拉选择：`convertSupplierId` / `autoConvertingId`（采购申请）、`supplierId`（采购退货筛选）、`customerId`（销售退货筛选）、`editForm.customerId`（信用改额度）、`compareMaterialId`（比价）。
+- 表单草稿里的来源单据 id：`purchase/Return.form.supplierId`、`sales/Return.form.deliveryId`——第 3 层自检（表单草稿与 `ref`）再次命中。
+- **`BaseData.salesmanId` 从 `number | string` 收成 `string`**：M96 当初留联合类型是「历史数据两种都有」的保守选择，本轮销售订单赋值直接报错，收窄后全仓 0 错误 → 说明没有地方真需要 number。
+
+**改动清单**：`api/purchase.ts`、`api/sales.ts`、`api/quotation.ts`、`api/purchaseQuotation.ts`、`api/base.ts`（`salesmanId` 收窄）+ 7 个页面（`purchase/PurchaseOrder`、`purchase/Requisition`、`purchase/Return`、`purchase/Quotation`、`sales/CreditLimit`、`sales/Quotation`、`sales/Return`、`sales/SalesOrder`）；新增 `e2e/m99-purchase-sales-id-types.mjs` + 7 张截图。**零后端、零迁移、零运行时逻辑改动**。
+
+**验证**：`vue-tsc` 0 错误 → `npm run build` 通过（门禁 0 处，`built in 9.18s`）→ e2e **29 OK / 0 FAIL / 0 SKIP**：12 个采购/销售路由逐页无 `code≠0`（采购订单 20 行 / 报价 9 / 申请 20 / 入库 20 / 退货 1 / 委外 8；销售报价 11 / 订单 20 / 承诺 5 / 信用 4 / 出库 20 / 退货 1）、采购订单与销售订单「详情」抽屉按 id 拉到**同一张单号**、采购退货选供应商出 7 行可退行、销售退货选 `SD20261225-003` 出 1 行、采购报价比价抽屉选物料查询无报错、信用「改额度」带出客户、采购申请「转采购订单」弹窗能开。回归 `m96`(14 OK) / `m97`(19 OK) / `m98`(39 OK) 全绿。
+
+**反向验证**：把 `getOrder(id)` 改回 `id = Number(id)` → e2e 立刻 `FAIL 采购订单详情抽屉按 id 拉到同一张单`，且抓到 `api /v1/purchase/orders/2135986319891894300 code=10004 采购订单不存在`（27 OK / 2 FAIL）；恢复后 29 OK。
+
+**三条 e2e 教训（都不是产品 bug，已写进设计 §11.4 与 AGENTS 195）**：
+1. `fill('a')` 只能对 **remote** 下拉做；采购退货的供应商是本地 `filterable` + 中文名，输字母把选项滤空 → 假红「无可见选项」。
+2. 弹窗断言要**同时认 `el-drawer` 与 `el-dialog`**；「比价」是 drawer，只数 `.el-dialog` 会报「未打开」。
+3. **点按钮的正则必须精确到只读入口**：采购申请首行有「转采购订单」和「按默认供应商转单」两个含「转单」的按钮，后者是**直接建单的写操作**（还带 `MessageBox` 确认）。第一版 `/转单/` 模糊匹配点到了它——既误判「弹窗没开」，又差点写入脏数据（查库确认未落单）。改为 `/^转采购订单$/`。

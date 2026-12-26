@@ -3,8 +3,8 @@ import request from './request'
 export interface OrderItem {
   /** 已开票数量（= 该行所有入库行 invoiced_qty 之和，M12-K-B 展示字段） */
   invoicedQty?: number
-  id?: number
-  materialId?: number
+  id?: string
+  materialId?: string
   materialCode?: string
   materialName?: string
   quantity?: number
@@ -22,9 +22,9 @@ export interface PurchaseOrder {
   invoicedAmount?: number
   /** NOT_INVOICED / PARTIAL / INVOICED */
   invoiceStatus?: string
-  id?: number
+  id?: string
   docNo?: string
-  supplierId?: number
+  supplierId?: string
   supplierName?: string
   orderDate?: string
   /** 账期天数，覆盖供应商默认；null = 用供应商账期（M38） */
@@ -38,10 +38,10 @@ export interface PurchaseOrder {
   totalAmount?: number
   status?: string
   /** 来源请购单（转单生成时有值，手工单为空） */
-  sourcePrId?: number
+  sourcePrId?: string
   sourcePrNo?: string
   /** 来源采购报价单（报价转单生成时有值，M49） */
-  sourceQuotationId?: number
+  sourceQuotationId?: string
   sourceQuotationNo?: string
   auditTime?: string
   remark?: string
@@ -60,14 +60,14 @@ export interface OrderPageParams {
 
 /** 到货提醒（工作台/催货清单）：逾期 + N 日内到期，行级 */
 export interface DeliveryAlert {
-  orderId: number
+  orderId: string
   orderNo: string
-  supplierId?: number
+  supplierId?: string
   supplierName?: string
   deliveryDate?: string
   alertStatus?: 'OVERDUE' | 'DUE_SOON'
   daysDiff?: number
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   quantity?: number
@@ -91,42 +91,42 @@ export function createOrder(data: PurchaseOrder) {
   return request.post('/v1/purchase/orders', data)
 }
 
-export function updateOrder(id: number, data: PurchaseOrder) {
+export function updateOrder(id: string | number, data: PurchaseOrder) {
   return request.put(`/v1/purchase/orders/${id}`, data)
 }
 
-export function deleteOrder(id: number) {
+export function deleteOrder(id: string | number) {
   return request.delete(`/v1/purchase/orders/${id}`)
 }
 
-export function submitOrder(id: number) {
+export function submitOrder(id: string | number) {
   return request.post(`/v1/purchase/orders/${id}/submit`)
 }
 
-export function approveOrder(id: number) {
+export function approveOrder(id: string | number) {
   return request.post(`/v1/purchase/orders/${id}/approve`)
 }
 
 /** 驳回；走审批链时意见必填（不填后端报「驳回必须填写意见」） */
-export function rejectOrder(id: number, comment?: string) {
+export function rejectOrder(id: string | number, comment?: string) {
   return request.post(`/v1/purchase/orders/${id}/reject`, { comment })
 }
 
 /** 驳回回草稿：便于重新编辑或删除 */
-export function reopenOrder(id: number) {
+export function reopenOrder(id: string | number) {
   return request.post(`/v1/purchase/orders/${id}/reopen`)
 }
 
-export function closeOrder(id: number) {
+export function closeOrder(id: string | number) {
   return request.post(`/v1/purchase/orders/${id}/close`)
 }
 
 // ---------------- 采购入库单 ----------------
 
 export interface ReceiveItem {
-  id?: number
-  orderItemId?: number
-  materialId?: number
+  id?: string
+  orderItemId?: string
+  materialId?: string
   quantity?: number
   price?: number
   amount?: number
@@ -134,13 +134,13 @@ export interface ReceiveItem {
 }
 
 export interface PurchaseReceive {
-  id?: number
+  id?: string
   docNo?: string
-  orderId?: number
+  orderId?: string
   /** 来源采购订单号（后端回填，展示用） */
   orderNo?: string
-  supplierId?: number
-  warehouseId?: number
+  supplierId?: string
+  warehouseId?: string
   receiveDate?: string
   totalQty?: number
   status?: string
@@ -153,7 +153,7 @@ export function listReceives(params: { pageNum: number; pageSize: number; keywor
   return request.get('/v1/purchase/receives', { params })
 }
 
-export function getReceive(id: number) {
+export function getReceive(id: string | number) {
   return request.get(`/v1/purchase/receives/${id}`)
 }
 
@@ -161,22 +161,22 @@ export function createReceive(data: PurchaseReceive) {
   return request.post('/v1/purchase/receives', data)
 }
 
-export function approveReceive(id: number) {
+export function approveReceive(id: string | number) {
   return request.post(`/v1/purchase/receives/${id}/approve`)
 }
 
-export function deleteReceive(id: number) {
+export function deleteReceive(id: string | number) {
   return request.delete(`/v1/purchase/receives/${id}`)
 }
 
 // ---------------- 采购退货单（M43） ----------------
 
 export interface ReturnItem {
-  id?: number
+  id?: string
   /** 来源入库行（后端必填，前端只传这个 + 数量） */
-  receiveItemId?: number
+  receiveItemId?: string
   receiveDocNo?: string
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   batchNo?: string
@@ -191,11 +191,11 @@ export interface ReturnItem {
 }
 
 export interface PurchaseReturn {
-  id?: number
+  id?: string
   docNo?: string
-  supplierId?: number
+  supplierId?: string
   supplierName?: string
-  warehouseId?: number
+  warehouseId?: string
   warehouseName?: string
   returnDate?: string
   /** QUALITY / OVER_DELIVERY / WRONG_ITEM / PRICE / OTHER */
@@ -213,12 +213,12 @@ export interface PurchaseReturn {
 
 /** 可退入库行：只回「已审核 + 可退 > 0」的行，前端不自己算可退 */
 export interface ReturnableLine {
-  receiveItemId: number
-  receiveId: number
+  receiveItemId: string
+  receiveId: string
   receiveDocNo: string
-  supplierId: number
-  warehouseId: number
-  materialId: number
+  supplierId: string
+  warehouseId: string
+  materialId: string
   materialCode: string
   materialName: string
   batchNo?: string
@@ -231,47 +231,47 @@ export interface ReturnableLine {
 }
 
 export function listReturns(params: {
-  pageNum: number; pageSize: number; keyword?: string; status?: string; supplierId?: number
+  pageNum: number; pageSize: number; keyword?: string; status?: string; supplierId?: string
 }) {
   return (request.get('/v1/purchase/returns', { params }) as unknown) as Promise<{ records: PurchaseReturn[]; total: number }>
 }
 
-export function getReturn(id: number) {
+export function getReturn(id: string | number) {
   return request.get(`/v1/purchase/returns/${id}`) as unknown as Promise<{ order: PurchaseReturn; items: ReturnItem[] }>
 }
 
-export function listReturnableLines(supplierId: number, keyword?: string) {
+export function listReturnableLines(supplierId: string, keyword?: string) {
   return request.get('/v1/purchase/returns/returnable-lines', {
     params: { supplierId, keyword }
   }) as unknown as Promise<ReturnableLine[]>
 }
 
 export function createReturn(data: {
-  supplierId: number; warehouseId: number; returnDate?: string; returnReason?: string
+  supplierId: string; warehouseId: string; returnDate?: string; returnReason?: string
   remark?: string
-  items: { receiveItemId: number; quantity: number; remark?: string; serialNos?: string }[]
+  items: { receiveItemId: string; quantity: number; remark?: string; serialNos?: string }[]
 }) {
   return request.post('/v1/purchase/returns', data)
 }
 
-export function approveReturn(id: number) {
+export function approveReturn(id: string | number) {
   return request.post(`/v1/purchase/returns/${id}/approve`)
 }
 
-export function rejectReturn(id: number, comment?: string) {
+export function rejectReturn(id: string | number, comment?: string) {
   return request.post(`/v1/purchase/returns/${id}/reject`, { comment })
 }
 
-export function deleteReturn(id: number) {
+export function deleteReturn(id: string | number) {
   return request.delete(`/v1/purchase/returns/${id}`)
 }
 
 // ---------------- 采购申请（请购单） ----------------
 
 export interface RequisitionItem {
-  id?: number
+  id?: string
   lineNo?: number
-  materialId?: number
+  materialId?: string
   quantity?: number
   price?: number
   amount?: number
@@ -281,7 +281,7 @@ export interface RequisitionItem {
 }
 
 export interface PurchaseRequisition {
-  id?: number
+  id?: string
   docNo?: string
   sourceType?: string
   externalNo?: string
@@ -290,7 +290,7 @@ export interface PurchaseRequisition {
   totalAmount?: number
   status?: string
   auditTime?: string
-  convertedOrderId?: number
+  convertedOrderId?: string
   convertedOrderNo?: string
   /** 拆单后的全部采购订单号（逗号分隔），convertedOrderNo 是首张 */
   convertedOrderNos?: string
@@ -318,7 +318,7 @@ export function listRequisitions(params: RequisitionPageParams) {
   return request.get('/v1/purchase/requisitions', { params })
 }
 
-export function getRequisition(id: number) {
+export function getRequisition(id: string | number) {
   return request.get(`/v1/purchase/requisitions/${id}`)
 }
 
@@ -326,45 +326,45 @@ export function createRequisition(data: PurchaseRequisition) {
   return request.post('/v1/purchase/requisitions', data)
 }
 
-export function updateRequisition(id: number, data: PurchaseRequisition) {
+export function updateRequisition(id: string | number, data: PurchaseRequisition) {
   return request.put(`/v1/purchase/requisitions/${id}`, data)
 }
 
-export function deleteRequisition(id: number) {
+export function deleteRequisition(id: string | number) {
   return request.delete(`/v1/purchase/requisitions/${id}`)
 }
 
-export function submitRequisition(id: number) {
+export function submitRequisition(id: string | number) {
   return request.post(`/v1/purchase/requisitions/${id}/submit`)
 }
 
-export function approveRequisition(id: number) {
+export function approveRequisition(id: string | number) {
   return request.post(`/v1/purchase/requisitions/${id}/approve`)
 }
 
-export function rejectRequisition(id: number, comment?: string) {
+export function rejectRequisition(id: string | number, comment?: string) {
   return request.post(`/v1/purchase/requisitions/${id}/reject`, { comment })
 }
 
-export function reopenRequisition(id: number) {
+export function reopenRequisition(id: string | number) {
   return request.post(`/v1/purchase/requisitions/${id}/reopen`)
 }
 
 /** 部分转单：每行可单独指定本次转多少，不传 items 表示各行剩余量全转 */
 export interface ConvertLine {
-  itemId: number
+  itemId: string
   quantity: number
 }
 
-export function convertRequisition(id: number, supplierId: number, items?: ConvertLine[]) {
+export function convertRequisition(id: string | number, supplierId: string, items?: ConvertLine[]) {
   return request.post(`/v1/purchase/requisitions/${id}/convert`, { supplierId, items })
 }
 
 /** 按物料默认供应商自动转单：多供应商会拆成多张采购订单，返回订单列表；items 可选（部分转单） */
-export function convertRequisitionAuto(id: number, items?: ConvertLine[]) {
+export function convertRequisitionAuto(id: string | number, items?: ConvertLine[]) {
   return request.post(`/v1/purchase/requisitions/${id}/convert-auto`, { items })
 }
 
-export function closeRequisition(id: number) {
+export function closeRequisition(id: string | number) {
   return request.post(`/v1/purchase/requisitions/${id}/close`)
 }

@@ -291,7 +291,7 @@ const pageNum = ref(1)
 const pageSize = 20
 const keyword = ref('')
 const status = ref('')
-const customerId = ref<number | undefined>()
+const customerId = ref<string | undefined>()
 const loading = ref(false)
 
 const customers = ref<BaseData[]>([])
@@ -305,7 +305,7 @@ const deliveries = ref<SalesDelivery[]>([])
 const lines = ref<DraftLine[]>([])
 const lineKeyword = ref('')
 const form = ref<{
-  deliveryId?: number; returnDate?: string; returnReason?: string; remark?: string
+  deliveryId?: string; returnDate?: string; returnReason?: string; remark?: string
 }>({})
 
 /** 选中出库单：客户与仓库由它决定，不给用户改（跨客户/跨仓要拆单） */

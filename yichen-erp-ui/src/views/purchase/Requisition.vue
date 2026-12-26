@@ -393,11 +393,11 @@ const detailMaterialMap = ref<Record<string, string>>({})
 const convertVisible = ref(false)
 const converting = ref(false)
 const convertTarget = ref<PurchaseRequisition | null>(null)
-const convertSupplierId = ref<number>()
+const convertSupplierId = ref<string>()
 /** 转单弹窗的行：每行单独记录本次转多少（默认 = 剩余量） */
 const convertLines = ref<any[]>([])
 const remaining = (row: any) => Number(row.quantity || 0) - Number(row.convertedQty || 0)
-const autoConvertingId = ref<number | null>(null)
+const autoConvertingId = ref<string | null>(null)
 
 const formTotal = computed(() =>
   (form.value.items || []).reduce((sum, it) => sum + (it.quantity || 0) * (it.price || 0), 0))
@@ -518,13 +518,13 @@ async function openDetail(row: PurchaseRequisition) {
   detailVisible.value = true
 }
 
-async function doActionRaw(fn: (id: number) => Promise<any>, row: PurchaseRequisition, successMsg: string) {
+async function doActionRaw(fn: (id: string | number) => Promise<any>, row: PurchaseRequisition, successMsg: string) {
   await fn(row.id!)
   ElMessage.success(successMsg)
   await load(pageNum.value)
 }
 
-const doAction = (fn: (id: number) => Promise<any>, row: any, successMsg: string) =>
+const doAction = (fn: (id: string | number) => Promise<any>, row: any, successMsg: string) =>
   runLocked('req-action:' + row.id, () => doActionRaw(fn, row, successMsg))
 
 /** 作废/关闭要先确认：已提交的单据作废后不能再转采购订单 */

@@ -425,7 +425,7 @@ const detail = ref<PurchaseQuotationDetail | null>(null)
 
 const compareVisible = ref(false)
 const comparing = ref(false)
-const compareMaterialId = ref<number | undefined>(undefined)
+const compareMaterialId = ref<string | undefined>(undefined)
 const compareIncludeUnapproved = ref(false)
 const compareRows = ref<QuotationCompareRow[]>([])
 
@@ -577,13 +577,13 @@ async function openDetail(row: PurchaseQuotation) {
   detailVisible.value = true
 }
 
-async function doActionRaw(fn: (id: number) => Promise<any>, row: PurchaseQuotation, successMsg: string) {
+async function doActionRaw(fn: (id: string | number) => Promise<any>, row: PurchaseQuotation, successMsg: string) {
   await fn(row.id!)
   ElMessage.success(successMsg)
   await load(pageNum.value)
 }
 
-const doAction = (fn: (id: number) => Promise<any>, row: any, successMsg: string) =>
+const doAction = (fn: (id: string | number) => Promise<any>, row: any, successMsg: string) =>
   runLocked('pq-action:' + row.id, () => doActionRaw(fn, row, successMsg))
 
 const handleReject = (row: any) => runLocked('pq-action:' + row.id, async () => {

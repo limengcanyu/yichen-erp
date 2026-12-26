@@ -260,7 +260,7 @@ const pageNum = ref(1)
 const pageSize = 20
 const keyword = ref('')
 const status = ref('')
-const supplierId = ref<number | undefined>()
+const supplierId = ref<string | undefined>()
 const loading = ref(false)
 
 const suppliers = ref<BaseData[]>([])
@@ -273,7 +273,7 @@ const saving = ref(false)
 const lines = ref<DraftLine[]>([])
 const lineKeyword = ref('')
 const form = ref<{
-  supplierId?: number; returnDate?: string; returnReason?: string; remark?: string
+  supplierId?: string; returnDate?: string; returnReason?: string; remark?: string
 }>({})
 
 const formQty = computed(() => lines.value.reduce((s, it) => s + (it.quantity || 0), 0))

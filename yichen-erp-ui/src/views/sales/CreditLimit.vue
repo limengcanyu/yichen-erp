@@ -296,7 +296,7 @@ async function openDetail(row: CreditViewRow) {
 // ---------------- 改额度 ----------------
 const editVisible = ref(false)
 const saving = ref(false)
-const editForm = ref<{ customerId?: number; code?: string; name?: string; creditLimit?: number; creditCheck?: string; creditOverdueDays?: number }>({})
+const editForm = ref<{ customerId?: string; code?: string; name?: string; creditLimit?: number; creditCheck?: string; creditOverdueDays?: number }>({})
 
 function openEdit(row: CreditViewRow) {
   editForm.value = {

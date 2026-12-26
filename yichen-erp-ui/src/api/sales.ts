@@ -1,8 +1,8 @@
 import request from './request'
 
 export interface SalesItem {
-  id?: number
-  materialId?: number
+  id?: string
+  materialId?: string
   quantity?: number
   price?: number
   amount?: number
@@ -14,9 +14,9 @@ export interface SalesItem {
 }
 
 export interface SalesOrder {
-  id?: number
+  id?: string
   docNo?: string
-  customerId?: number
+  customerId?: string
   orderDate?: string
   deliveryDate?: string
   /** 账期天数，覆盖客户默认；null = 用客户账期（M38） */
@@ -25,11 +25,11 @@ export interface SalesOrder {
   status?: string
   auditTime?: string
   /** 签单人（M84）。改单留空 = 不修改；已出库的订单不允许改 */
-  salesmanId?: number | string
+  salesmanId?: string | string
   /** 只读展示：签单人姓名（后端回填） */
   salesmanName?: string
   /** 来源销售报价单（M48，转单生成时写入） */
-  sourceQuotationId?: number
+  sourceQuotationId?: string
   sourceQuotationNo?: string
   remark?: string
   latestPromiseDate?: string
@@ -79,14 +79,14 @@ export interface PromiseAttainment {
 }
 
 export interface PromiseLine {
-  orderId?: number
+  orderId?: string
   orderNo?: string
   orderDate?: string
   orderStatus?: string
-  customerId?: number
+  customerId?: string
   customerName?: string
-  orderItemId?: number
-  materialId?: number
+  orderItemId?: string
+  materialId?: string
   materialCode?: string
   materialName?: string
   unit?: string
@@ -123,41 +123,41 @@ export function createSalesOrder(data: SalesOrder) {
   return request.post('/v1/sales/orders', data)
 }
 
-export function updateSalesOrder(id: number, data: SalesOrder) {
+export function updateSalesOrder(id: string | number, data: SalesOrder) {
   return request.put(`/v1/sales/orders/${id}`, data)
 }
 
-export function deleteSalesOrder(id: number) {
+export function deleteSalesOrder(id: string | number) {
   return request.delete(`/v1/sales/orders/${id}`)
 }
 
-export function submitSalesOrder(id: number) {
+export function submitSalesOrder(id: string | number) {
   return request.post(`/v1/sales/orders/${id}/submit`)
 }
 
-export function approveSalesOrder(id: number) {
+export function approveSalesOrder(id: string | number) {
   return request.post(`/v1/sales/orders/${id}/approve`)
 }
 
-export function rejectSalesOrder(id: number, comment?: string) {
+export function rejectSalesOrder(id: string | number, comment?: string) {
   return request.post(`/v1/sales/orders/${id}/reject`, { comment })
 }
 
 /** 驳回回草稿：便于重新编辑或删除 */
-export function reopenSalesOrder(id: number) {
+export function reopenSalesOrder(id: string | number) {
   return request.post(`/v1/sales/orders/${id}/reopen`)
 }
 
-export function closeSalesOrder(id: number) {
+export function closeSalesOrder(id: string | number) {
   return request.post(`/v1/sales/orders/${id}/close`)
 }
 
 // ---------------- 销售出库单 ----------------
 
 export interface DeliveryItem {
-  id?: number
-  orderItemId?: number
-  materialId?: number
+  id?: string
+  orderItemId?: string
+  materialId?: string
   quantity?: number
   price?: number
   amount?: number
@@ -165,13 +165,13 @@ export interface DeliveryItem {
 }
 
 export interface SalesDelivery {
-  id?: number
+  id?: string
   docNo?: string
-  orderId?: number
+  orderId?: string
   /** 来源销售订单号（后端回填，展示用） */
   orderNo?: string
-  customerId?: number
-  warehouseId?: number
+  customerId?: string
+  warehouseId?: string
   deliveryDate?: string
   totalQty?: number
   status?: string
@@ -184,7 +184,7 @@ export function listDeliveries(params: { pageNum: number; pageSize: number; keyw
   return request.get('/v1/sales/deliveries', { params })
 }
 
-export function getDelivery(id: number) {
+export function getDelivery(id: string | number) {
   return request.get(`/v1/sales/deliveries/${id}`)
 }
 
@@ -192,11 +192,11 @@ export function createDelivery(data: SalesDelivery) {
   return request.post('/v1/sales/deliveries', data)
 }
 
-export function approveDelivery(id: number) {
+export function approveDelivery(id: string | number) {
   return request.post(`/v1/sales/deliveries/${id}/approve`)
 }
 
-export function deleteDelivery(id: number) {
+export function deleteDelivery(id: string | number) {
   return request.delete(`/v1/sales/deliveries/${id}`)
 }
 
@@ -204,12 +204,12 @@ export function deleteDelivery(id: number) {
 
 /** 明细行：售价（price/amount）与成本（unitCost/costAmount）是两个口径，前端不要混算 */
 export interface SalesReturnItem {
-  id?: number
-  returnId?: number
-  deliveryItemId?: number
-  deliveryId?: number
-  orderItemId?: number
-  materialId?: number
+  id?: string
+  returnId?: string
+  deliveryItemId?: string
+  deliveryId?: string
+  orderItemId?: string
+  materialId?: string
   materialCode?: string
   materialName?: string
   deliveryDocNo?: string
@@ -226,14 +226,14 @@ export interface SalesReturnItem {
 }
 
 export interface SalesReturn {
-  id?: number
+  id?: string
   docNo?: string
-  deliveryId?: number
+  deliveryId?: string
   /** 来源销售出库单号（后端冗余，列表直接展示） */
   deliveryDocNo?: string
-  customerId?: number
+  customerId?: string
   customerName?: string
-  warehouseId?: number
+  warehouseId?: string
   warehouseName?: string
   returnDate?: string
   /** QUALITY / WRONG_ITEM / OVER_DELIVERY / PRICE / OTHER */
@@ -252,13 +252,13 @@ export interface SalesReturn {
 
 /** 可退出库行：只回「出库单已审核 + 可退 > 0」的行，前端不自己算 */
 export interface SalesReturnableLine {
-  deliveryItemId: number
-  deliveryId: number
+  deliveryItemId: string
+  deliveryId: string
   deliveryDocNo: string
-  customerId: number
-  warehouseId: number
-  orderItemId?: number
-  materialId: number
+  customerId: string
+  warehouseId: string
+  orderItemId?: string
+  materialId: string
   materialCode: string
   materialName: string
   batchNo?: string
@@ -271,42 +271,42 @@ export interface SalesReturnableLine {
 }
 
 export function listSalesReturns(params: {
-  pageNum: number; pageSize: number; keyword?: string; status?: string; customerId?: number
+  pageNum: number; pageSize: number; keyword?: string; status?: string; customerId?: string
 }) {
   return (request.get('/v1/sales/returns', { params }) as unknown) as Promise<{ records: SalesReturn[]; total: number }>
 }
 
-export function getSalesReturn(id: number) {
+export function getSalesReturn(id: string | number) {
   return request.get(`/v1/sales/returns/${id}`) as unknown as Promise<{ order: SalesReturn; items: SalesReturnItem[] }>
 }
 
-export function listSalesReturnableLines(deliveryId: number, keyword?: string) {
+export function listSalesReturnableLines(deliveryId: string, keyword?: string) {
   return request.get('/v1/sales/returns/returnable-lines', {
     params: { deliveryId, keyword }
   }) as unknown as Promise<SalesReturnableLine[]>
 }
 
 export function createSalesReturn(data: {
-  deliveryId: number; customerId?: number; warehouseId?: number; returnDate?: string
+  deliveryId: string; customerId?: string; warehouseId?: string; returnDate?: string
   returnReason?: string; remark?: string
-  items: { deliveryItemId: number; quantity: number; remark?: string; serialNos?: string }[]
+  items: { deliveryItemId: string; quantity: number; remark?: string; serialNos?: string }[]
 }) {
   return request.post('/v1/sales/returns', data)
 }
 
-export function approveSalesReturn(id: number) {
+export function approveSalesReturn(id: string | number) {
   return request.post(`/v1/sales/returns/${id}/approve`)
 }
 
-export function rejectSalesReturn(id: number, comment?: string) {
+export function rejectSalesReturn(id: string | number, comment?: string) {
   return request.post(`/v1/sales/returns/${id}/reject`, { comment })
 }
 
-export function closeSalesReturn(id: number) {
+export function closeSalesReturn(id: string | number) {
   return request.post(`/v1/sales/returns/${id}/close`)
 }
 
-export function deleteSalesReturn(id: number) {
+export function deleteSalesReturn(id: string | number) {
   return request.delete(`/v1/sales/returns/${id}`)
 }
 
@@ -330,7 +330,7 @@ export interface CreditCheckResult {
 }
 
 export interface CreditViewRow {
-  customerId: number
+  customerId: string
   code: string
   name: string
   creditLimit: number
@@ -395,17 +395,17 @@ export function listCreditView(params: {
 }
 
 /** 预检：选客户 / 改数量时画额度条；订单编辑页传 excludeOrderId 排除自身 */
-export function checkCredit(params: { customerId: number; amount?: number; excludeOrderId?: number }) {
+export function checkCredit(params: { customerId: string; amount?: number; excludeOrderId?: string }) {
   return (request.get('/v1/sales/credit/check', { params }) as unknown) as Promise<CreditCheckResult>
 }
 
-export function getCreditDetail(customerId: number) {
+export function getCreditDetail(customerId: string) {
   return (request.get(`/v1/sales/credit/${customerId}`) as unknown) as Promise<CreditDetail>
 }
 
 /** 唯一的额度写入口：只改三列，不碰账期（creditDays） */
 export function updateCustomerCredit(
-  id: number,
+  id: string,
   data: { creditLimit: number; creditCheck: string; creditOverdueDays: number }
 ) {
   return request.put(`/v1/base/customers/${id}/credit`, data)
