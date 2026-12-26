@@ -2199,3 +2199,18 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 - 门禁反向验证：把 `CostAdjust.vue` 改回 `Number(row.id)` → `npm run build` **`exit=1`** 被 `prebuild` 拦下（tsc/vite 未启动）；恢复后门禁 0 处、`vue-tsc` 0 错误、`built in 9.95s`。
 
 **本轮踩到并写进 AGENTS 的坑**：191 雪花 id 的同类缺陷都是「静默失败」（`catch` 吞掉 + 列表与详情同构 → 界面看不出），靠规范记不住必须有会失败的脚本；`id` 与数字字面量比较一律先 `String()`。
+
+## M96 前端 id 类型收口第 1 批：`base.ts`
+
+**做什么**：设计文档 §11 排的分批清单第 1 项——把 `BaseData.id?: number` 改成 `string`（后端 Long 全局序列化成字符串，number 是谎话），连带把被它波及的页面与 API 入参签名一起改对。
+
+**实测纠正了设计里的一个判断**：§11 原写「`base.ts` 2 处，最小切口」。真做下去是 **1 个声明 + 15 处连带**：
+- 改声明后 `vue-tsc` 立刻报 8 处，分布 7 个页面——全是「把 `warehouses[0].id` 塞进 `warehouseId?: number` 的表单/明细草稿」：`inventory/Check.vue`、`Disposal.vue`、`StatusTransfer.vue`、`Transfer.vue`、`purchase/Receive.vue`、`sales/Delivery.vue`、`report/Analysis.vue`；
+- 顺着改下去又多 10 处**入参签名**：`listStocks` / `createTransfer` / `createStockTransfer` / `listDisposalCandidates` / `createSerialDisposal` / `updateSerialDisposal`（含 `items[].serialId`）/ `SerialDisposalCandidate` / `InvSerialDisposal.id` / `purchase.getOrder` / `sales.getSalesOrder` / `report.purchasePriceReport`；
+- 还有 4 处 **`Record<number, …>` 拿 id 当键**（盘点页 `batchOptions` + `grouped`、出库页 `batchOptions`）必须改 `Record<string, …>`，否则 tsc 报 `index expression is not of type 'number'`——运行时症状是对象里多一条 `undefined` 键。
+
+**改动清单**：`api/base.ts`（`BaseData.id` → `string`、注释改写）、`api/inventory.ts`（10 处入参/接口字段）、`api/purchase.ts`、`api/sales.ts`（`getOrder` / `getSalesOrder` 放宽 `string | number`）、`api/report.ts`（`purchasePriceReport.materialId` → `string`）、7 个页面（表单草稿 id、`ref<number|null>` → `string|null`、`Record` 键）；新增 `e2e/m96-id-type-smoke.mjs` + 5 张截图。**零后端、零迁移、零运行时逻辑改动**（TypeScript 类型在编译期擦除）。
+
+**验证**：`vue-tsc` 0 错误 → `npm run build` 通过（`prebuild` 门禁 0 处，`built in 10.45s`）→ e2e 冒烟 **14 OK / 0 FAIL / 1 SKIP**（物料 16 行 / 客户 4 行 / 供应商 4 行 / 台账 20 行；盘点·调拨·状态转移「新建」抽屉均能打开并发出 `listStocks`；处置单「详情」抽屉带出单号；采购入库·销售出库「生成单据」能开抽屉；经营分析价格趋势出数；全程无 pageerror、无 `code≠0`）。SKIP 的一条是「处置单没有草稿行」——编辑按钮只对草稿出现，库里无草稿单，属合理跳过。
+
+**留给后续**：§11 第 2~5 批（`inventory.ts` 63 / `finance.ts` 164 / `purchase`+`sales` 118 / 其余 205），每批按 §11.1 的三层自检走。

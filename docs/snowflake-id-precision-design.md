@@ -201,16 +201,33 @@ const data: any = await getCostAdjust(Number(row.id))
 1. **本轮范围只修这 2 处 + 加门禁**，552 处类型声明留作后续分批——按此执行。
 2. **缺陷 B 的写法**用 `String(row.id) === '1'`（D8，不动类型声明），而不是顺手把 `RoleList` 的 `Role.id` 改成 `string`（那会牵出该文件其它 `ref<number>` 连带改动）——按此执行。
 
-## 11 留给后续的分批清单（不在本轮）
+## 11 分批清单（第 1 批已落地，见 §11.1）
 
-按「一个模块一期」推进 `api/*.ts` 的 `id: number` → `string`，建议顺序与规模（本轮实测）：
+按「一个模块一期」推进 `api/*.ts` 的 `id: number` → `string`，顺序与规模：
 
-| 顺序 | 文件 | `id: number` 声明数 | 备注 |
-|---|---|---|---|
-| 1 | `base.ts` | 2 | 已在 M94 加注释；改后报 8 处赋值错，最小切口 |
-| 2 | `inventory.ts` | 63 | 含本轮改过的 `getCostAdjust` |
-| 3 | `finance.ts` | 164 | 最大，建议单独一期 |
-| 4 | `purchase.ts` / `sales.ts` | 61 / 57 | 单据页多，`ref<number>` 密集 |
-| 5 | 其余 12 个文件 | 205 | `report*` / `subcontract*` / `serial` / `workflow` / `batch` 等 |
+| 顺序 | 文件 | `id: number` 声明数 | 状态 | 备注 |
+|---|---|---|---|---|
+| 1 | `base.ts` | 2 | **M96 已做** | `BaseData.id` + `salesmanId` 联合类型；连带 7 个页面、5 个 api 文件 |
+| 2 | `inventory.ts` | 63 | 待做 | 含 M95 改过的 `getCostAdjust`；M96 已顺手改了被 base 波及的 10 处 |
+| 3 | `finance.ts` | 164 | 待做 | 最大，建议单独一期 |
+| 4 | `purchase.ts` / `sales.ts` | 61 / 57 | 待做 | 单据页多，`ref<number>` 密集 |
+| 5 | 其余 12 个文件 | 205 | 待做 | `report*` / `subcontract*` / `serial` / `workflow` / `batch` 等 |
 
 判定标准（每期统一）：`vue-tsc` 0 错误 + `npm run build` 过 + 该模块页面的 e2e 全绿 + 门禁仍 0 处。
+
+### 11.1 第 1 批实测：`base.ts` 的「2 处」实际是「1 个声明 + 15 处连带」
+
+M96 执行时的事实，纠正了「最小切口」这个直觉：
+
+- `BaseData.id?: number` → `string`，`vue-tsc` 立刻报 **8 处**，分布 7 个页面（盘点 / 处置 / 状态转移 / 调拨 / 采购入库 / 销售出库 / 经营分析），全是「把 `warehouses[0].id` 塞进 `warehouseId?: number` 的表单/明细草稿」。
+- 顺着这 8 处往下修，又多出 **10 处**：这些页面的**入参签名**同样是 number——
+  `listStocks(params.materialId/warehouseId)`、`createTransfer`、`createStockTransfer`、`listDisposalCandidates`、`createSerialDisposal` / `updateSerialDisposal`（含 `items[].serialId`）、`SerialDisposalCandidate`、`InvSerialDisposal.id`、`purchase.getOrder(id)`、`sales.getSalesOrder(id)`、`report.purchasePriceReport(materialId)`。
+- 另外两处 `Record<number, …>` 用它当**索引键**（盘点页 `batchOptions`/`grouped`、出库页 `batchOptions`），必须一起改 `Record<string, …>`，否则 `tsc` 报 `index expression is not of type 'number'`。
+
+**结论（后续每批都要按这个自检）**：一个模块的 id 收口从来不是「改声明」，是三层一起改：
+
+1. **实体/主数据声明**（`interface X { id?: number }`）；
+2. **表单草稿与 `ref<number>`**（`warehouseId?: number`、`editingId = ref<number | null>()`）——它们是从主数据下拉里接值的第一站，改不到这里就等于没改；
+3. **API 入参签名 + 用它当键的 `Record`/`Map`**——`tsc` 不会替你想到「字符串当对象的键」，但运行时会多出一条 `undefined` 键。
+
+改完的验证只有一条硬的：`vue-tsc` 归零。**能编译过就说明没有漏站**，因为每一站都是强类型传递的。空跑一次 e2e 冒烟（`e2e/m96-id-type-smoke.mjs`）是为了排除「类型对了但值没接上」，不是重复劳动。
