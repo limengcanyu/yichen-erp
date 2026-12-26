@@ -2364,3 +2364,18 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **前端**：「会计期间」页新增卡片（五项口径卡 + 分摊台账 + 反做），复用 `fin:period`，不加权限码/路由/菜单。
 
 **验证**：`PriceDiffAllocTest` 15 例全绿；相邻 6 类 85 例全绿；真机：价差 +5 → 比率 0.116999 → 结转 0.585（`PZ20261226-269`，日期 12-31）→ 1404 余 4.415 → 重复分摊 30002 → 反做 `PZ...-270` 回 5 → 重结同额 0.585（`PZ...-271`）→ 资负表 `balanced=true`；验后反做 + 红冲发票把 1404 归 0；`vue-tsc` 0 错、`npm run build` 通过；e2e **17 OK / 0 FAIL / 0 errors**。设计 + 交付记录见 `docs/price-diff-alloc-design.md`（§11）。
+
+## M106 MES ↔ ERP 出入库对账看板（V93，跨仓）
+
+**要回答的问题**：MES 说「这张单发了多少」、ERP 库存流水说「记了多少」，两者对不对得上、凭证有没有出。看板落 MES 侧（`yichen-mes/docs/erp-stock-reconcile-design.md`），ERP 侧只出「被查」的能力。
+
+**关联键**：`wo_*.doc_no = sys_outbox.doc_no = inv_transaction.biz_no`；流水 ↔ 凭证靠 `biz_id`（= MES 幂等记录 id）→ `fin_voucher.biz_id`。
+
+**ERP 侧三件事**
+1. `V93__inv_trans_biz_no_index.sql`：`(tenant_id, biz_no)` 索引。外部系统按 100 个单号一批 `IN` 查询，没索引就是全表扫。
+2. `VoucherLookupPort`（common SPI）+ `VoucherLookupServiceImpl`（finance 实现）：只按 `bizId` 批量查、只认 `status='POSTED'`、同一 `bizId` 有多张时取「凭证号最小」。
+3. `OpenApiTransactionService` + `GET /api/v1/open/v1/inventory/transactions?bizNos=a,b,c`（scope `inventory:read`，单批上限 100）：只出 MES 生产流水，凭证号用 `ObjectProvider` 懒取、取不到降级成 `null` 不影响查流水本身。
+
+**真机抓到的缺陷**：出库领料 ERP 写的是 `MES_ISSUE`、入库/退料才是 `MES_WORK_ORDER`，白名单只认后者会把「推送成功、凭证也出了」的领料单判成「ERP 没有这笔流水」（坑 212）。修法是白名单按方向列全 + 补 `includesMesIssueOutbound` 用例。
+
+**验证**：ERP `OpenApiTransactionTest` 8 例全绿（含出库方向）；MES `ErpReconcileTest` 20 例 + 三个既有测试补 `doc_no` 断言后 39 例全绿；真机 `MR202612260001` 对账 `docs=1 / events=1 / okCount=1 / diffCount=0`，凭证 `PZ20261226-274`、`PZ20261226-275`；MES 浏览器回归 `e2e/m106-erp-reconcile.mjs` **13 OK / 0 FAIL**（含反向验证：去掉侧栏菜单项该条变红）。
