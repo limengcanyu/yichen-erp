@@ -14,10 +14,12 @@ import com.yichen.openapi.dto.InventoryCostView;
 import com.yichen.openapi.dto.OpenPage;
 import com.yichen.openapi.dto.OpenSalesItemView;
 import com.yichen.openapi.dto.OpenStockSummaryView;
+import com.yichen.openapi.dto.OpenApiTransactionView;
 import com.yichen.openapi.dto.PurchaseInTransitBucketView;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.openapi.service.OpenApiQueryService;
+import com.yichen.openapi.service.OpenApiTransactionService;
 import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.sales.entity.SalesOrder;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +43,7 @@ import java.util.Map;
 public class OpenApiController {
 
     private final OpenApiQueryService queryService;
+    private final OpenApiTransactionService transactionService;
 
     @GetMapping("/ping")
     public Result<Map<String, Object>> ping(Authentication authentication) {
@@ -105,6 +108,21 @@ public class OpenApiController {
             @RequestParam(required = false) Long warehouseId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime updatedTimeAfter) {
         return Result.ok(queryService.stocks(pageNum, pageSize, materialId, warehouseId, updatedTimeAfter));
+    }
+
+    /**
+     * 按业务单号反查库存流水（M106 对账）：MES 用它核对「推过去的单，ERP 落成了什么」。
+     *
+     * <p>{@code bizNos} 为逗号分隔的业务单号（领料单号 / 退料单号 / 工单号），单批上限 100；
+     * 只返回 MES 生产流水（{@code MES_WORK_ORDER} 入库 / {@code MES_ISSUE} 出库），并带上关联凭证号。
+     */
+    @GetMapping("/inventory/transactions")
+    @PreAuthorize("hasAuthority('SCOPE_inventory:read')")
+    public Result<List<OpenApiTransactionView>> transactions(
+            @RequestParam(defaultValue = "") String bizNos) {
+        List<String> wanted = bizNos.isBlank() ? List.of()
+                : java.util.Arrays.stream(bizNos.split(",")).map(String::trim).toList();
+        return Result.ok(transactionService.byBizNos(wanted));
     }
 
     /**
