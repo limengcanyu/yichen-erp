@@ -20,7 +20,7 @@
         <template #default="{ row }">
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
           <el-button link type="primary" @click="openAssign(row)">分配权限</el-button>
-          <el-button link type="danger" :disabled="row.id === 1" :loading="isBusy('delete:' + row.id)" @click="handleDelete(row)">删除</el-button>
+          <el-button link type="danger" :disabled="String(row.id) === '1'" :loading="isBusy('delete:' + row.id)" @click="handleDelete(row)">删除</el-button>
         </template>
       </el-table-column>
       <template #empty>

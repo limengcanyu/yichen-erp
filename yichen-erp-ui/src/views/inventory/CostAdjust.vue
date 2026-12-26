@@ -180,7 +180,8 @@ async function openDetail(row: CostAdjustRow) {
   current.value = row
   detailVisible.value = true
   try {
-    const data: any = await getCostAdjust(Number(row.id))
+    // id 必须原样传：19 位雪花，`Number(row.id)` 会把末尾几位舍掉 → 后端 10004（M95 修）
+    const data: any = await getCostAdjust(row.id)
     if (data) current.value = data
   } catch {
     // 明细拉取失败时保留列表行数据，不阻塞查看

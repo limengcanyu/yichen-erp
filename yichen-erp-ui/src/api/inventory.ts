@@ -220,7 +220,8 @@ export function listCostAdjusts(params: {
   return request.get('/v1/inventory/cost-adjusts', { params })
 }
 
-export function getCostAdjust(id: number) {
+/** 主键按字符串透传（19 位雪花超 JS 安全整数，见 docs/snowflake-id-precision-design.md） */
+export function getCostAdjust(id: string | number) {
   return request.get(`/v1/inventory/cost-adjusts/${id}`)
 }
 
