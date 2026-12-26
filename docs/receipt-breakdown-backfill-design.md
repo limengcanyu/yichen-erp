@@ -204,3 +204,66 @@ MES 调 cost-adjust → InvCostAdjustService.adjustByWorkOrder(target, material,
 3. 最后改前端文案。
 
 三步同一版本发布，但**迁移必须先进库**：Flyway 在启动时先跑 V85，代码随后生效。反过来（先上代码、后补迁移）会让历史错行被新回填逻辑按「工单最新分项」重写——`WO202612240004` 那两行会变成「两行都写工单总额的新版本」，仍然是错的，只是错得更难认。
+
+---
+
+## 11. 真机实测与验收（2026-12-26）
+
+### 11.1 迁移执行
+
+`V85__receipt_breakdown_backfill.sql` 在真机 Flyway 12:02:40 执行成功（`version=v85`，`execution_time=28ms`）。首次自动执行时 `UPDATE 0` ——「整额重复写」那两行在手工验证阶段已被同一份 SQL 改过，守卫 `RAISE EXCEPTION` 未触发。
+
+改后 `inv_transaction` 有分项的四条有效 `MES_IN`：
+
+| `biz_no` | 数量 | `cost_amount` | 材料 | 人工 | 费用 | 形态 |
+|---|---|---|---|---|---|---|
+| `WO-M59A-2` | 2 | 12.8000 | 3.2000 | 8.0000 | 1.6000 | 正确（三项和 = 本行 cost），**一字未变** |
+| `WO-M59A-2` | 3 | 19.2000 | 4.8000 | 12.0000 | 2.4000 | 正确，**一字未变** |
+| `WO202612240004` | 1 | 100.0000 | 100.0000 | NULL | NULL | 由整额 200 修正为 **100** |
+| `WO202612240004` | 1 | 100.0000 | 100.0000 | NULL | NULL | 由整额 200 修正为 **100** |
+
+### 11.2 端到端验收（开放接口 → 入库 → 重估）
+
+签名为**唯一障碍**：真机现成应用的 `app_secret_cipher` 是密文、明文不入仓（`docs/erp-integration.md` 已定「只走环境变量」），故用 admin token 现场建临时应用取明文 secret。首次全部返回 `503 / code 10002「签名校验服务暂不可用」`——根因不在签名，而是 **`yichen-redis` 容器处于 `Exited`**；`docker start yichen-redis` 后 `PING` 通即恢复。
+
+验证序列（`WO-M91-E2E-1`）：
+
+| 步 | 动作 | 结果 |
+|---|---|---|
+| 1 | `POST /openapi/inventory/inbound`（10 件 × 10） | 生成 `MES_IN` 流水 `cost_amount=100`，三列分项 `NULL`（暂估） |
+| 2 | `POST /openapi/inventory/cost-adjust`（target 120 / 材料 70 / 人工 40 / 费用 10） | `ADJUSTED`，重估单 `CA20261226-257`（100 → 120） |
+| 3 | 再发同一请求（幂等） | `SKIPPED`，重估单 `CA20261226-258`，金额不变、分项不重复叠加 |
+| 4 | 查库 `MES_IN` 行 | 材料 70 / 人工 40 / 费用 10，合计 **120 = 目标额**；另有一条 `COST_ADJ` 20 |
+
+### 11.3 报表口径的确证（本轮最重要的口径订正）
+
+`/reports/production/cost-summary?from=2026-01-01&to=2026-12-26`：
+
+```
+receiptCount 70 · receiptAmount 4938.9174 · receiptSplitAmount 332
+receiptMaterialAmount 4884.9174 · receiptFeeAmount 54 · receiptUnsplitCount 65
+```
+
+**恒等式是「材料 + 工费 = 完工总额」，不是「材料 + 工费 = 拆行金额」**：`receiptMaterialAmount` 把「未拆行的整额」也计入材料列（这类完工只能整额贷记 5001，报表只能把它当材料），4,884.9174 + 54 = 4,938.9174 = `receiptAmount`。而 `receiptSplitAmount 332` 只是「带合法分项的那几行的成本合计」。e2e 首版按「= 拆行金额」断言，直接红。
+
+`receiptUnsplitCount` 仍是 65 —— 验收那笔入库已经回填，**不计入未拆行**，与「M91 之后新完工不再出现」的预期一致。
+
+### 11.4 测试与反向验证
+
+`ReceiptBreakdownBackfillTest` 16 例全绿 + 回归 8 类 138 例全绿。两处反向验证均按预期变红、并已恢复原代码：
+
+| 反向改动 | 应红用例 | 实测 |
+|---|---|---|
+| `sameAmount` 恒返回 `false`（永远认为分项与目标不符） | T6 | 红：`updated_time` 被反复刷新 |
+| 删掉 `shareOf` 的 `last` 分支（末批不吞尾差） | T5 | 红：3.3333 而非 3.3334 |
+
+首跑 16 例挂 11 例的根因不是断言，而是**造数金额恰好等于目标成本 → 走 `SKIPPED` → 不回填**；这条正是真机最常见形态（暂估价恰好等于归集成本），因此在 `SKIPPED` 分支补上回填（见 §4 决策 D3 的落地）。
+
+### 11.5 浏览器回归
+
+`e2e/m91-receipt-breakdown.mjs` **12 OK / 0 FAIL / 0 页面错误**，截图 `m91-01-production-cost.png`、`m91-02-anomaly.png`。
+
+### 11.6 遗留（本轮不处理）
+
+1. `WO-M91-E2E-1` 的验收造数已按「删流水 + 删库存 + 删重估单 + 删凭证 + 停用临时应用」清理，清理后核对该工单流水 / 重估单 / 仓 1 库存 / 凭证均为 0。
+2. `adjustByWorkOrder` 走 `SKIPPED` 分支时仍会写一张状态 `SKIPPED` 的重估单；同一工单被反复以相同目标调用时 **`SKIPPED` 单会持续累积**（真机 `CA20261226-258` 即此形态）。属既有行为，不影响账，留待后续「重估单去重」组件处理。

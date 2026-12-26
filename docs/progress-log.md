@@ -2106,3 +2106,25 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **为什么不新建处置工具**：`M57 voucher-gap` 已经给出 `MISSING / VOIDED / UNKEYED / MATCHED` 四档与逐单金额，页面上的「按单据」tab 可筛选、可看到凭证号与状态。缺的不是「看得见」，而是「谁来判」——这一步交给人。
 
 **给后续的真待办**：演示库要修平这 904.20，走运维动作（删掉那 7 张造数凭证对应的库存流水 + 3 张造数单据，或按单据正常走作废/红冲），不进产品代码。真正的产品缺陷在另一头：`RECEIPT_UNSPLIT`——本期 69 笔完工入库有 65 笔没带材料分项（涉及 4,806.92），根因是 **MES 完工入库推送载荷未带料/工/费分项**（M86 已在 ERP 侧支持拆行），下一组件应在 MES 侧补齐。
+
+> **M91 的订正（重要）**：上句把 `RECEIPT_UNSPLIT` 的根因判给 MES 是**错判**。MES 从 M22-C 起载荷就带三项、ERP 的 `OpenApiWriteService.stampCostBreakdown` 也会写；真因在 ERP 侧两条链，见 M91。
+
+## M91 完工入库成本分项回填与分批分摊（V85）
+
+**结论先行**：`RECEIPT_UNSPLIT`（真机 70 笔完工入库里 65 笔无材料分项 / 4,606.9174）不是 MES 没推分项，而是 **ERP 侧两个缺陷**：① **成本重估链只写 `inv_cost_adjust`、从不回填 `inv_transaction` 的三列分项**——完工按默认价暂估（无分项）→ 重估后金额对了、分项永远 `NULL`；② `stampCostBreakdown` 按 `biz_type + biz_id` 一次刷全部流水行，同一 MES 单据逐件/分批入库多行时**每行都扛工单总额**。真机取证：69 条 `MES_IN` 仅 4 条有分项，`WO-M59A-2` 两条 12.80=(3.20+8.00+1.60) / 19.20=(4.80+12.00+2.40) 属正确形态，`WO202612240004` 两条都 `material=200` 属整额重复写。
+
+**三条口径（用户确认）**：① 历史 65 笔**不编造分项**（宁缺不假，只从「下一次重估」开始正确）；② **「三项和 = `cost_amount`」不当不变量**——M87 差异结转与费用分摊走 `adjustByInbound(..., null,null,null)`，只改金额不传分项，会合法地破坏该等式，故只在「重估写入那一刻」校验、不符只 `WARN`；③ V85 只修「整额重复写」一种形态，差异结转造成的「和不符」一律不动（把差异摊进材料比不修更错）。
+
+**改动清单**：迁移 `V85__receipt_breakdown_backfill.sql`（`grp/step1/step2/step3` CTE + UPDATE + `DO $$ ... RAISE EXCEPTION` 守卫）；`InvCostAdjustService` 新增 `stampBreakdownOnReceipts` / `shareOf`（末批吞尾差）/ `sameAmount`（0.0001 容差）并在 **4 个 return 前**调用（含 `SKIPPED` 分支）；`OpenApiWriteService.stampCostBreakdown` 把分项从整额 wrapper 里摘出，改走 `stampBreakdownByQuantity` 按 `quantity` 分摊（数量合计 ≤ 0 时整额落第一行）；`ProductionCostSummaryService` 的 `RECEIPT_UNSPLIT` 文案删掉错误的「MES 未推送」。
+
+**测试 16 例全绿 + 两处反向验证**：`ReceiptBreakdownBackfillTest`（T1–T16，含 `runV85()` 直接用 `jdbc.execute` 重放整段脚本——`ScriptUtils` 按分号切分会切碎 `DO $$`）。首跑挂 11 例，根因是**造数金额恰好等于目标成本 → 走 `SKIPPED` 分支 → 不回填**（真机大量场景同形），故在 `SKIPPED` 分支补回填。反向验证两次均变红并已恢复：`sameAmount` 恒 `false` → T6 红（`updated_time` 变化）；`shareOf` 去掉 `last` 分支 → T5 红（3.3333 而非 3.3334）。回归 8 类 138 例全绿（`ReceiptBreakdownBackfillTest` 16 + `ReceiptCostSplitTest` 19 + `CostAdjustTest` 16 + `CostRealizedFlowTest` 13 + `OverheadAllocationTest` 19 + `ProductionVarianceCloseTest` 19 + `ProductionCostSummaryTest` 17 + `WorkOrderCostTest`/`OpenApiCostTest` 等 19）。
+
+**真机验收（2026-12-26，V85 已执行 28ms / UPDATE 0 行因手工已修好）**：临建开放应用拿明文 secret（`inventory:write` scope；首次 503 是因 `yichen-redis` 容器 `Exited`，`docker start` 后恢复）。端到端：入库 `WO-M91-E2E-1` 10 件 ×10 = 100 → `cost-adjust` target 120 / 材料 70 / 人工 40 / 费用 10 → `ADJUSTED`（`CA20261226-257`，100→120）；再发一次 `SKIPPED`（`CA20261226-258`，幂等）。查库：`MES_IN` 行三列 70/40/10 合计 120，另有 `COST_ADJ` 20 一条；`WO202612240004` 两行 `material` 由 200 → **各 100**（cost 各 100），`WO-M59A-2` 一字未变。
+
+**报表口径确认**：`receiptUnsplitCount` 仍 65（新增那笔已回填不计入），`receiptCount` 70 / `receiptAmount` 4,938.9174 / `receiptSplitAmount` 332 / `receiptMaterialAmount` 4,884.9174 / `receiptFeeAmount` 54。**恒等式是「材料 + 工费 = 完工总额」而不是「= 拆行金额」**——材料列含「未拆行的整额」（它只能当材料），4,884.9174 + 54 = 4,938.9174。
+
+**浏览器回归** `e2e/m91-receipt-breakdown.mjs` **12 OK / 0 FAIL / 0 页面错误**，2 张截图。两条脚本纪律：① 页面金额带千分位（`4,938.92`），比对前先 `replace(/,/g,'')`；② 报表恒等式按上条口径写，别按「材料+工费=拆行金额」写（首版就是这么红的）。
+
+**验收造数已清理**（`WO-M91-E2E-1` 的 10 件库存与 120 元成本、`MES_IN` + `COST_ADJ` 两条流水、`CA20261226-257/258` 两张重估单、`PROD_RECEIPT` 与 `COST_ADJUST` 两张凭证、物料在 WH01 的 `inv_stock` 与今日快照、两个临时开放应用已 `DISABLED` 且幂等表清空）。清理后核对：该工单流水 0 / 重估单 0 / 仓 1 库存 0 / 两笔凭证 0，有分项的有效 `MES_IN` 仍为原来那 4 行。
+
+**明确不做**：报表 join `inv_cost_adjust` 补分项（一条流水对多条重估单会重复计数）、给 `inv_transaction` 加「分项来源版本」列、完工强制必填分项、动 `adjustCost` 语义、改 MES 侧。设计见 `docs/receipt-breakdown-backfill-design.md`。
