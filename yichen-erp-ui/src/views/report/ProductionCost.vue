@@ -87,9 +87,15 @@
         <el-table-column label="实记（总账）" width="128" align="right">
           <template #default="{ row }">{{ money(row.actualAmount) }}</template>
         </el-table-column>
-        <el-table-column label="已订正" width="112" align="right">
+        <el-table-column label="已订正" width="104" align="right">
           <template #default="{ row }">
             <span v-if="Number(row.adjustAmount)">{{ money(row.adjustAmount) }}</span>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="已结转" width="104" align="right">
+          <template #default="{ row }">
+            <span v-if="Number(row.closedAmount)">{{ money(row.closedAmount) }}</span>
             <span v-else class="muted">-</span>
           </template>
         </el-table-column>
@@ -109,6 +115,47 @@
             <span v-else class="ok">对得上</span>
           </template>
         </el-table-column>
+      </el-table>
+
+      <h3 class="section">
+        5002 差异结转
+        <span v-if="canClose" class="section-actions">
+          <el-button size="small" :loading="closing" :disabled="!Number(account5002?.actualAmount)"
+            @click="doPreview">结转预演</el-button>
+          <el-button v-if="closeState?.alreadyClosed" size="small" type="warning" :loading="closing"
+            @click="doRollbackClose">反做结转</el-button>
+          <el-button v-else type="primary" size="small" :loading="closing"
+            :disabled="!Number(account5002?.actualAmount)" @click="doClose">确认结转</el-button>
+        </span>
+      </h3>
+      <el-alert v-if="closeState?.alreadyClosed" type="success" show-icon :closable="false"
+        style="margin-bottom: 12px"
+        :title="`本期已结转：${closeState.docNo}（凭证 ${closeState.voucherDate}）`"
+        :description="`冲减存货 ${money(closeState.stockAmount)}、进销售成本 ${money(closeState.realizedAmount)}，共 ${closeState.lines?.length || 0} 个完工批次。5002 已摊平，反做会把各批目标成本恢复原值。`" />
+      <el-alert v-else-if="Number(account5002?.actualAmount)" type="warning" show-icon :closable="false"
+        style="margin-bottom: 12px"
+        title="5002 还有余额：完工按暂估价入库、差异一直挂在存货里"
+        description="「结转」不是把余额一笔转进销售成本，而是按各批当前成本比例摊回完工入库流水：在库批次改 1405（存货跟着变），已销批次自动进 6401（销售成本）。可先点「结转预演」看清每批调多少。" />
+      <el-table v-if="previewLines.length" :data="previewLines" border size="small" class="report-table">
+        <el-table-column prop="lineNo" label="#" width="56" align="center" />
+        <el-table-column prop="workOrderNo" label="工单" width="150" show-overflow-tooltip />
+        <el-table-column prop="materialName" label="物料" min-width="180" show-overflow-tooltip />
+        <el-table-column label="数量" width="90" align="right">
+          <template #default="{ row }">{{ Number(row.quantity) }}</template>
+        </el-table-column>
+        <el-table-column label="原目标成本" width="110" align="right">
+          <template #default="{ row }">{{ money(row.oldTargetAmount) }}</template>
+        </el-table-column>
+        <el-table-column label="新目标成本" width="110" align="right">
+          <template #default="{ row }">{{ money(row.newTargetAmount) }}</template>
+        </el-table-column>
+        <el-table-column label="冲减存货" width="110" align="right">
+          <template #default="{ row }">{{ money(row.stockAmount) }}</template>
+        </el-table-column>
+        <el-table-column label="进销售成本" width="110" align="right">
+          <template #default="{ row }">{{ money(row.realizedAmount) }}</template>
+        </el-table-column>
+        <el-table-column prop="adjustDocNo" label="重估单号" width="150" show-overflow-tooltip />
       </el-table>
 
       <h3 class="section">异常项</h3>
@@ -133,19 +180,30 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { money } from '@/utils/format'
 import { productionCostSummary } from '@/api/report'
-import { fixProductionReceiptSplit, rollbackProductionReceiptSplit } from '@/api/finance'
+import {
+  closeProductionVariance, fixProductionReceiptSplit, getProductionVarianceClose,
+  previewProductionVarianceClose, rollbackProductionReceiptSplit, rollbackProductionVariance
+} from '@/api/finance'
 import { useUserStore } from '@/store/user'
+import type { CostVarianceCloseLineView, CostVarianceCloseView } from '@/api/finance'
 
 const period = ref<string>(thisMonth())
 const loading = ref(false)
 const fixing = ref(false)
+const closing = ref(false)
 const view = ref<any>(null)
 const userStore = useUserStore()
 
 /** 与后端同权限码：订正属期末调整，不新增权限（坑 48/49 三处都要改） */
 const canFix = computed(() => userStore.permissionCodes.includes('fin:period:closing'))
+/** 结转后端守卫是 fin:period（与关账同一权限），前端必须同码，否则有权限的人看不到按钮 */
+const canClose = computed(() => userStore.permissionCodes.includes('fin:period'))
 const account5001 = computed(() => (view.value?.accounts || []).find((a: any) => a.subjectCode === '5001'))
 const fixedAmount = computed(() => Number(account5001.value?.adjustAmount || 0))
+const account5002 = computed(() => (view.value?.accounts || []).find((a: any) => a.subjectCode === '5002'))
+const closeState = ref<CostVarianceCloseView | null>(null)
+const previewLines = computed(() =>
+  (closeState.value?.lines || []) as CostVarianceCloseLineView[])
 const splitHint = computed(() => {
   const acc = account5001.value
   // actualAmount 是「借 − 贷」，贷方余额为负数
@@ -200,8 +258,19 @@ async function load() {
   loading.value = true
   try {
     view.value = await productionCostSummary(period.value || undefined)
+    await loadCloseState()
   } finally {
     loading.value = false
+  }
+}
+
+/** 结转状态单独取：这个接口要 fin:period，没权限的人只看报表不该整页报错 */
+async function loadCloseState() {
+  if (!period.value) { closeState.value = null; return }
+  try {
+    closeState.value = await getProductionVarianceClose(period.value)
+  } catch {
+    closeState.value = null
   }
 }
 
@@ -261,6 +330,68 @@ async function doRollback() {
     await load()
   } finally {
     fixing.value = false
+  }
+}
+
+// ---------------- 5002 差异结转（M87）
+
+async function doPreview() {
+  closing.value = true
+  try {
+    closeState.value = await previewProductionVarianceClose(period.value)
+    const v = closeState.value
+    ElMessage.success(`预演：${v.lines?.length || 0} 个批次，冲减存货 ${money(v.stockAmount)}、进销售成本 ${money(v.realizedAmount)}`)
+  } catch {
+    // 提示已由 request.ts 统一弹；这里兜住 rejection，避免控制台出现未捕获错误
+  } finally {
+    closing.value = false
+  }
+}
+
+async function doClose() {
+  const v = closeState.value
+  try {
+    await ElMessageBox.confirm(
+      `把 ${period.value} 期间 5002 的余额 ${money(account5002.value?.actualAmount)} 按各批当前成本比例摊回完工入库流水。`
+      + `预计 ${v?.lines?.length || 0} 个批次：冲减存货 ${money(v?.stockAmount)}、进销售成本 ${money(v?.realizedAmount)}。`
+      + '在库批次改存货（资负表存货跟着变）、已销批次进销售成本，5002 因此归零；每一批都会生成一张成本重估单，可整体反做。'
+      + '注意：批次归属按当前库存判断，调拨过的批次会被当作已出库，那部分差异会直接进销售成本。',
+      `确认结转 ${period.value}`,
+      { type: 'warning', confirmButtonText: '确认结转', cancelButtonText: '取消' })
+  } catch {
+    return
+  }
+  closing.value = true
+  try {
+    const res = await closeProductionVariance(period.value)
+    ElMessage.success(`已结转 ${res.lines?.length || 0} 个批次，单据 ${res.docNo || ''}`)
+    await load()
+  } catch {
+    // 结转失败（如批次成本已被压到 0、分摊额与凭证净额不一致）由统一提示弹给用户，页面保持原状
+  } finally {
+    closing.value = false
+  }
+}
+
+async function doRollbackClose() {
+  try {
+    await ElMessageBox.confirm(
+      `反做 ${period.value} 期间的差异结转（${closeState.value?.docNo}）：逐批把目标成本恢复结转前的值，`
+      + '并冲掉对应的成本重估凭证，5002 余额复原。已在此之后又重估过的批次会被拒绝。',
+      `确认反做结转 ${period.value}`,
+      { type: 'warning', confirmButtonText: '反做结转', cancelButtonText: '取消' })
+  } catch {
+    return
+  }
+  closing.value = true
+  try {
+    await rollbackProductionVariance(period.value)
+    ElMessage.success('结转已反做')
+    await load()
+  } catch {
+    // 同上：反做失败（期间已关账、批次被后续重估过）由统一提示说明原因
+  } finally {
+    closing.value = false
   }
 }
 

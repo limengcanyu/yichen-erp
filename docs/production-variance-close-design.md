@@ -84,7 +84,7 @@ M59 §8 第 7 条写的是「差异按存销比例自动结转——已出库部
 | D13 | 零新权限码、零新菜单、零新路由 | 接口挂 `ProductionCostController`（M86 已建），前端挂 `/report/production-cost`（M76 已建） |
 | D14 | 表 `inv_cost_variance_close`（期间批次）+ `inv_cost_variance_close_line`（批次明细），字段照 `inv_overhead_allocation*` 形态，**多两个分段金额** `stock_amount / realized_amount`（本次分摊到在库 / 已销的部分），供页面解释 | 不复用 `inv_overhead_allocation`：它的 `collect_id NOT NULL` + `base_type` 语义是「制造费用分配」，硬塞会让两种动作共表、页面互相干扰（坑 62 的教训是「同一口径不要两张表」，这里是**两种动作**） |
 | D15 | 试算接口返回：`balance`（B）、`candidateCount`、`candidateCost`（Σ当前成本）、`stockShare / realizedShare`（按各批在手比例预估）、`maxClosable`（可摊上限）、`alreadyClosed`（已结转批次号/金额）、`voucherDate` | 前端在按钮前要能解释「会发生什么」，尤其是余额为负（冲减）时 |
-| D16 | 分摊后 5002 必须为 0（`|余额| < 0.01` 视为 0）；不满足则抛 `10005` 并保留批次记录（便于排查），**不回滚** | 与 M86 订正的「重算后校验」同款；若真出现尾差，说明批次集合取错了（例如某批被排除），必须暴露 |
+| D16 | 两道校验：① **分摊额必须等于凭证实际净额**（`Σshare` 对 `Σadjust.diff + Σadjust.realizedDiff`，容差 0.05）——不等说明有批次的库存单价已触底、diff 被收敛，抛 `10005` 并要求先重建库存成本；② **分摊后 5002 必须接近 0**（`CLOSE_TOLERANCE = 0.05`，64 批各 4 位舍一次会留 0.0029~0.0106 的尾差，0.01 的旧阈值会让摊平过的期间永远结不过去）。任一不满足整单事务回滚 | 与 M86 订正的「重算后校验」同款；尾差若超出 0.05 说明批次集合取错了（例如某批被排除），必须暴露 |
 | D17 | **M76 月结报表同步（含既有异常项文案改写）**：`ProductionCostAccountView` 加 `closedAmount`（只 5002 有值），`diff = actual − should − adjustAmount − closedAmount`；页面三科目表加「已结转」列；**既有异常项 `VARIANCE_UNSETTLED` 的文案必须改**——现在写的是「目前没有期末分摊机制，这笔差异会一直挂在资产端存货里」，M87 之后这句话变成假话，改为「可点下方『② 差异结转』把差异摊回在库批次（进存货）与已销批次（进销售成本）」。**符号定义**：`closedAmount = −balance_amount`（即「结转使该科目净额变化了多少」，带符号；真机 B=−1,081.5533 → `closedAmount = +1,081.5533`）。校验：结转后 `actual=0`，`diff = 0 − 878.1471 − (−1,081.5604) − 1,081.5533 = −878.14`，与结转前**一字不差**（只差 0.0071 的尾差） | 结转后 5002 实记变 0，报表若不认结转额，会立刻报「应记 878 / 实记 0 / 差 −878」，用户刚结完就冒出新的红字差异。与 M86 加 `adjustAmount` 同因（坑 54：同一科目的「履行口径」与「结账口径」要分开算） |
 | D18 | 页面与文档文案**不允许写「不改存货合计」**（M86 订正的文案可以，M87 不行） | 结转的真实效果是：在库部分回填/冲减 1405，已销部分进 6401，**存货合计变化 = ±已销部分**（方向依余额符号，见 §3.1 的推导）。抄 M86 的文案会让财务以为存货一分不动 |
 
@@ -169,7 +169,7 @@ CREATE INDEX idx_inv_cost_variance_close_trans ON inv_cost_variance_close_line (
 
 配色只用语义令牌（tokens/theme），不写死色值。
 
-## 8. 测试计划（`ProductionVarianceCloseTest`，17 例）
+## 8. 测试计划（`ProductionVarianceCloseTest`，18 例——真机验收后补了「部分出库批次可精确反做」）
 
 1. 借方余额 100：单批在库 1,000 成本 → 分摊 100、`adjustByInbound` 目标 1,100、凭证「借 1405 100 / 贷 5002 100」、5002 归零
 2. 贷方余额 −100（造一张平衡凭证「借 5001 100 / 贷 5002 100」）：单批在库 → 目标 900、凭证「借 5002 100 / 贷 1405 100」
@@ -240,32 +240,47 @@ M58 的检查项就是「章节间衔接」的抓手（M59-B D12 同理）。500
 2. **按「当前成本」比例分摊是近似**：5002 的余额是累计的、且混着 M86 搬来的历史残额，它没有「属于哪一批」的真实信息。按成本比例摊是中性选择，不是精确归属。差异金额本身（`B`）精确，只是分配比例是近似。
 3. **`stock_amount / realized_amount` 是分摊时的快照**：与 `inv_cost_adjust.realized_diff_amount`（执行时按实时在手算）可能有厘级差；页面以调整单为准（§9 Q6）。
 4. **不解决存货是否真实高估**：结转只让 5002 归零、把差异按批次归位。如果 MES 附加费本身估得过多，存货真实价值仍然偏低/偏高，那属于 M73 存货跌价准备（1471）的职责边界。
+5. **结转要求「各批台账单价与流水累计一致」**：这是分摊能精确落地的隐含前提。台账单价被历史重估反复调整、又遇到「库存单价已触底（0/极小）」的批次时，`InventoryService.adjustCost` 会把 `diff` 收敛成「吃掉剩余库存金额」，凭证净额于是不再等于本次该摊的金额。D16 的前置守卫会拦住它并要求先重建库存成本——**不硬结**。
+
+### 11.1 真机实测（2026-12-26，yichen_erp 库）
+
+**首轮结转（有效，`CG202612-001`）**：结转前 1405 = 74,096.5667、5002 = −1,081.5533、6401 = 2,183.5792，资负表存货 73,052.5134、`diff = 0`。结转结果：库存侧 −848.8693、已销侧 −232.6840（合计 = 余额，对得上），64 个完工批次、64 张 `CA20261226-001..064` 重估单，耗时 4.3 秒。结转后 1405 = 73,247.7054、**5002 = −0.0080**（逐批 4 位舍入的尾差）、6401 = 1,950.8952（**减少** 232.68，即冲减销售成本，方向正确）、存货 73,285.1974。
+
+> 设计原稿写「存货增加约 367」（= 848.87 − 232.68 − 249 的估算），实际是 **存货 +232.684、销售成本 −232.684**：库存侧那 848.87 是把 5002 的贷方余额从存货里搬走（存货减少），已销侧那 232.68 是销售成本被高估后回冲（存货相对增加），两者净额才是资负表看到的 +232.68。以实测为准。
+
+**真机暴露并已修的三件事**：
+
+1. **`effectiveAdjustments` 少算「已出库部分」**：`adjustFullyRealized`（整批已发完）把净额写进流水 `cost_amount` 但**不回写 `trans_id``；`adjustOne`（还有在手）走 `InventoryService.adjustCost`，流水只写在手部分、已销部分只进凭证但**会回写 `trans_id`**。于是「当前生效金额」漏掉已销那截，反做只反在库部分——首轮反做实测只回 967.39，缺口 114.16（正好是部分出库批次的 realized 部分）。现按 `trans_id` 是否为空区分两条写路径，在流水 `cost_amount` 之外补 `realized_diff_amount`。
+2. **残额容差 0.01 太紧**：64 批各 4 位舍一次会留厘级尾差（实测 0.0029 / 0.0106），「已经摊平的期间」永远结不过去。已改 `CLOSE_TOLERANCE = 0.05`，报错文案同步写成「应接近 0，容差 0.05」。
+3. **分摊额与凭证净额必须相等**：新增前置守卫（D16 第一道）。真机第三轮就是被它拦住的——`分摊额 −866.4684` 对 `凭证实际净额 −1821.5976`，差 −955.1292。
+
+**真机残留（未清，属于账务痕迹不是代码缺陷）**：首轮反做是用**旧版代码**跑的（只反了在库那截），此后两轮 close/rollback 都在脏基础上叠算，现在 5002 停在 **−866.4684**，与原始基线 −1,081.5533 差 215.08；26 个在手工批次里有 **5 个 `cost_price` 已被压到 0**。这种状态再点结转会被 D16 前置守卫拦住并给出「先按估值重建库存成本」的指引。**正确性由 `ProductionVarianceCloseTest` 18 例（干净真实库）承担**，真机这台库要在「库存成本重建」之后才能回到零偏差。
 
 ## 12. 改动清单（预告，实施时以实际为准）
 
 | 层 | 文件 | 说明 |
 |---|---|---|
 | 迁移 | `V82__production_variance_close.sql` | 两张表 + 2 个唯一索引 + 2 个普通索引（**不写死权限 id**，本组件不新增权限码） |
-| common | `spi/CostAdjustVoucherPort.java` | 加 `BigDecimal varianceBalance(LocalDate toDate)`（对方科目 5002 的累计余额，正 = 借） |
-| common | `spi/PeriodCloseCheck.java` | 加常量 `PROD_VARIANCE_UNCLOSED` 并登记进 `ALL` |
+| common | `spi/CostAdjustVoucherPort.java` | 加 `BigDecimal debitBalanceUntil(String subjectCode, LocalDate toDate)`（5002 的借方 − 贷方累计余额）+ `boolean periodClosed(String period)`（**结转不因期间已关账而阻断**：关账后仍要能补做，权限由接口守卫）；`varianceBalance` 是 `debitBalanceUntil("5002", toDate)` 的便捷写法 |
+| common | `spi/PeriodCloseCheck.java` | 加常量 `PROD_VARIANCE_UNCLOSED` 并登记进 `ALL_CODES` |
 | inventory | `entity/InvCostVarianceClose.java`、`entity/InvCostVarianceCloseLine.java` | 新实体 |
 | inventory | `mapper/InvCostVarianceCloseMapper.java`、`mapper/InvCostVarianceCloseLineMapper.java` | 新 mapper（含余额不在此查，走 SPI） |
 | inventory | `service/CostVarianceCloseService.java` | 新服务：`preview` / `close` / `rollback` / `view`；分摊用 D4 比例 + D6 水位法；逐条 `adjustByInbound` |
 | inventory | `controller/CostVarianceCloseController.java` | 三个接口，`@RequestMapping("/api/v1/finance/production/variance-close")`——与 M59-B 的 `OverheadController` 同范式：服务归 inventory（要调 `InvCostAdjustService`），路径按「财务动作」挂在 `/finance` 下 |
-| finance | `service/CostAdjustVoucherPoster.java` | 实现 `varianceBalance`（`FinVoucherMapper` 新方法，`voucher_date <= toDate`） |
+| finance | `service/CostAdjustVoucherPoster.java` | 实现 `debitBalanceUntil`（`FinVoucherMapper.selectDebitBalanceUntil`，`voucher_date <= toDate`）与 `periodClosed` |
 | finance | `mapper/FinVoucherMapper.java` | 加 `selectDebitBalanceUntil(code, toDate)` |
 | finance | `service/check/ProductionVarianceUnclosedCheck.java` | 新检查项（WARN、order 86、累计口径） |
 | report | `dto/ProductionCostAccountView.java`、`service/ProductionCostSummaryService.java`、`mapper/ProductionCostSummaryMapper.java` | 加 `closedAmount`（读 `inv_cost_variance_close`），`diff` 减掉它（D17） |
 | ui | `views/report/ProductionCost.vue` | 「② 差异结转」区 + 「已结转」列 + 列宽重算（坑 59） |
 | ui | `api/finance.ts` | 三个方法 + `CostVarianceCloseView` |
-| 测试 | `ProductionVarianceCloseTest`（17 例）+ 8 类回归 | §8 |
+| 测试 | `ProductionVarianceCloseTest`（18 例）+ 8 类回归 | §8 |
 | 回归 | `e2e/m87-variance-close.mjs` | 试算 → 结转 → 撤销 → 重结，四态截图 |
 | 文档 | 本文、`progress-log.md`、`AGENTS.md`、`e2e/README.md` | |
 
-## 13. 交付验收要点（给自己列的清单）
+## 13. 交付验收要点（实测结论，2026-12-26）
 
-- 真机：5002 从 −1,081.5533 结转到 0，且资负表存货变化 = `realized_amount`（B 为负时；不是 0，也不是全额）；
-- 真机：反做后余额精确复原（|差| < 0.0001）；
-- 真机：结账前 M58 检查项 WARN → 结转后 PASS；
-- 浏览器：`/report/production-cost` 上「② 差异结转」区完整走一遍（试算 → 结转 → 撤销 → 重结），0 控制台错误；
-- 回归：`BalanceSheetTest` / `ProfitStatementTest` / `PeriodCloseChecklistTest` 必须绿（5002 口径变化会直接影响这三类）。
+- **真机（首轮 `CG202612-001`，已达成）**：5002 从 −1,081.5533 结转到 **−0.0080**（逐批舍入尾差，容差 0.05 内）；64 批、库存侧 −848.8693 + 已销侧 −232.6840 = 余额；资负表 `diff = 0`、存货 73,285.1974（**+232.684**，不是 0、也不是全额）；6401 由 2,183.5792 降到 1,950.8952（冲减销售成本，方向正确）。
+- **测试库（干净真实库，必须全绿）**：`ProductionVarianceCloseTest` **18 例**，含「部分出库批次反做精确复原」（`rollbackRestoresPartiallyShippedBatch`）与「已摊平期间重结幂等」。
+- **浏览器**：`/report/production-cost` 的「5002 差异结转」区走了一遍（预演 64 批 9 列 → 确认框 → 守卫报错 → 页面保持原状），`e2e/m87-variance-close.mjs` **29 项全过、0 控制台错误**，4 张截图。
+- **未达成（真机账务痕迹）**：真机 5002 现停在 −866.4684（首轮旧版反做污染），需「库存成本重建」后再结；该项已列为后续待办，不在本组件内。
+- **回归**：`CostAdjustTest` 15 / `ReceiptCostSplitTest` 19 / `OverheadAllocationTest` 18 / `ProductionVarianceCloseTest` 18 / `WorkOrderCostTest` 9 / `BalanceSheetTest` 8 / `ProfitStatementTest` 13 / `PeriodCloseChecklistTest` 15 全绿。

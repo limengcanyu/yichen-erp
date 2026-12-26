@@ -1957,3 +1957,61 @@ export function rollbackProductionReceiptSplit(period: string) {
   return request.post('/v1/finance/production/receipt-split-fix/rollback',
     { period }) as unknown as Promise<ProductionSplitFixView>
 }
+
+/** 5002 差异结转（M87）：按各批当前成本把 5002 余额摊回完工入库流水，逐批重估，可反做 */
+export interface CostVarianceCloseLineView {
+  lineNo: number
+  transId: number
+  workOrderNo?: string
+  materialId?: number
+  materialName?: string
+  quantity: number
+  baseValue: number
+  shareAmount: number
+  oldTargetAmount: number
+  newTargetAmount: number
+  realizedQty: number
+  stockAmount: number
+  realizedAmount: number
+  adjustDocNo?: string
+  status?: string
+}
+
+export interface CostVarianceCloseView {
+  period: string
+  balance: number
+  totalAmount: number
+  stockAmount: number
+  realizedAmount: number
+  candidateCount: number
+  candidateCost: number
+  maxClosable: number
+  status?: string
+  docNo?: string
+  voucherDate?: string
+  adjustDocNos?: string[]
+  lines?: CostVarianceCloseLineView[]
+  alreadyClosed: boolean
+  periodClosed: boolean
+}
+
+/** 结转预演：只算不落库，返回分摊到各批的明细 */
+export function previewProductionVarianceClose(period: string) {
+  return request.post('/v1/finance/production/variance-close/preview',
+    { period }) as unknown as Promise<CostVarianceCloseView>
+}
+
+export function closeProductionVariance(period: string) {
+  return request.post('/v1/finance/production/variance-close',
+    { period }) as unknown as Promise<CostVarianceCloseView>
+}
+
+export function rollbackProductionVariance(period: string) {
+  return request.post('/v1/finance/production/variance-close/rollback',
+    { period }) as unknown as Promise<CostVarianceCloseView>
+}
+
+export function getProductionVarianceClose(period: string) {
+  return request.get('/v1/finance/production/variance-close',
+    { params: { period } }) as unknown as Promise<CostVarianceCloseView>
+}
