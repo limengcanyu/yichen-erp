@@ -1,5 +1,12 @@
 <template>
-  <BaseList :api="materialApi" :columns="columns" :form-fields="formFields" :empty-form="emptyForm" name="物料" />
+  <BaseList
+    :api="materialApi"
+    :columns="columns"
+    :form-fields="formFields"
+    :empty-form="emptyForm"
+    name="物料"
+    import-perm="base:material:import"
+  />
 </template>
 
 <script setup lang="ts">

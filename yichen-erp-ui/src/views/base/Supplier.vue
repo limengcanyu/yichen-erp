@@ -1,5 +1,12 @@
 <template>
-  <BaseList :api="supplierApi" :columns="columns" :form-fields="formFields" :empty-form="emptyForm" name="供应商" />
+  <BaseList
+    :api="supplierApi"
+    :columns="columns"
+    :form-fields="formFields"
+    :empty-form="emptyForm"
+    name="供应商"
+    import-perm="base:supplier:import"
+  />
 </template>
 
 <script setup lang="ts">

@@ -5,6 +5,7 @@
     :form-fields="formFields"
     :empty-form="emptyForm"
     name="客户"
+    import-perm="base:customer:import"
   />
 </template>
 
