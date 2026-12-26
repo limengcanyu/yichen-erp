@@ -4,9 +4,9 @@ import request from './request'
 export interface SubcontractItem {
   /** 前端展开态用的稳定键（不提交给后端） */
   _k?: string
-  id?: number
+  id?: string
   lineNo?: number
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   /** 成品数量 */
@@ -27,10 +27,10 @@ export interface SubcontractItem {
 
 /** 组件行 */
 export interface SubcontractComponent {
-  id?: number
-  itemId?: number
+  id?: string
+  itemId?: string
   lineNo?: number
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   /** 单位用量 */
@@ -52,7 +52,7 @@ export interface SubcontractComponent {
 
 /** 发料/收货/退料 单据（子单） */
 export interface SubcontractDoc {
-  id?: number
+  id?: string
   docType?: 'ISSUE' | 'RECEIPT' | 'RETURN'
   docNo?: string
   bizDate?: string
@@ -71,11 +71,11 @@ export interface SubcontractDocLine {
 }
 
 export interface Subcontract {
-  id?: number
+  id?: string
   docNo?: string
-  supplierId?: number
+  supplierId?: string
   supplierName?: string
-  warehouseId?: number
+  warehouseId?: string
   warehouseName?: string
   subcontractDate?: string
   status?: string
@@ -120,12 +120,12 @@ export interface SubcontractPageParams {
   pageSize: number
   keyword?: string
   status?: string
-  supplierId?: number
+  supplierId?: string
 }
 
 export interface SubcontractSaveRequest {
-  supplierId?: number
-  warehouseId?: number
+  supplierId?: string
+  warehouseId?: string
   subcontractDate?: string
   remark?: string
   items: SubcontractItem[]
@@ -133,24 +133,24 @@ export interface SubcontractSaveRequest {
 
 export interface SubcontractIssueRequest {
   issueDate?: string
-  lines: { componentId: number; quantity: number; batchNo?: string }[]
+  lines: { componentId: string; quantity: number; batchNo?: string }[]
 }
 
 export interface SubcontractReceiptRequest {
   receiptDate?: string
-  lines: { itemId: number; quantity: number; batchNo?: string }[]
+  lines: { itemId: string; quantity: number; batchNo?: string }[]
 }
 
 export interface SubcontractReturnRequest {
   returnDate?: string
-  lines: { componentId: number; quantity: number; batchNo?: string }[]
+  lines: { componentId: string; quantity: number; batchNo?: string }[]
 }
 
 export function listSubcontracts(params: SubcontractPageParams) {
   return request.get('/v1/purchase/subcontracts', { params })
 }
 
-export function getSubcontract(id: number) {
+export function getSubcontract(id: string | number) {
   return request.get<SubcontractDetail>(`/v1/purchase/subcontracts/${id}`)
 }
 
@@ -158,38 +158,38 @@ export function createSubcontract(data: SubcontractSaveRequest) {
   return request.post<number>('/v1/purchase/subcontracts', data)
 }
 
-export function updateSubcontract(id: number, data: SubcontractSaveRequest) {
+export function updateSubcontract(id: string | number, data: SubcontractSaveRequest) {
   return request.put(`/v1/purchase/subcontracts/${id}`, data)
 }
 
-export function deleteSubcontract(id: number) {
+export function deleteSubcontract(id: string | number) {
   return request.delete(`/v1/purchase/subcontracts/${id}`)
 }
 
-export function submitSubcontract(id: number) {
+export function submitSubcontract(id: string | number) {
   return request.post(`/v1/purchase/subcontracts/${id}/submit`)
 }
 
-export function approveSubcontract(id: number) {
+export function approveSubcontract(id: string | number) {
   return request.post(`/v1/purchase/subcontracts/${id}/approve`)
 }
 
-export function rejectSubcontract(id: number, comment?: string) {
+export function rejectSubcontract(id: string | number, comment?: string) {
   return request.post(`/v1/purchase/subcontracts/${id}/reject`, { comment })
 }
 
-export function closeSubcontract(id: number) {
+export function closeSubcontract(id: string | number) {
   return request.post<SubcontractDetail>(`/v1/purchase/subcontracts/${id}/close`)
 }
 
-export function issueComponents(id: number, data: SubcontractIssueRequest) {
+export function issueComponents(id: string | number, data: SubcontractIssueRequest) {
   return request.post<SubcontractDetail>(`/v1/purchase/subcontracts/${id}/issues`, data)
 }
 
-export function receiveProducts(id: number, data: SubcontractReceiptRequest) {
+export function receiveProducts(id: string | number, data: SubcontractReceiptRequest) {
   return request.post<SubcontractDetail>(`/v1/purchase/subcontracts/${id}/receipts`, data)
 }
 
-export function returnComponents(id: number, data: SubcontractReturnRequest) {
+export function returnComponents(id: string | number, data: SubcontractReturnRequest) {
   return request.post<SubcontractDetail>(`/v1/purchase/subcontracts/${id}/returns`, data)
 }

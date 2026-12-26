@@ -200,7 +200,7 @@ function tagType(code?: string) {
 }
 
 const warehouses = ref<Warehouse[]>([])
-const warehouseId = ref<number | undefined>()
+const warehouseId = ref<string | undefined>()
 const keyword = ref('')
 const bucket = ref<string | undefined>()
 const idleTag = ref<string | undefined>()

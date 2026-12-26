@@ -171,8 +171,8 @@ async function savePermissions() {
   if (assigning.value) return
   if (!current.value) return
   // 叶子全选时父节点也会包含在 getCheckedKeys + getHalfCheckedKeys 中
-  const checked = permTreeRef.value?.getCheckedKeys() as number[]
-  const half = permTreeRef.value?.getHalfCheckedKeys() as number[]
+  const checked = permTreeRef.value?.getCheckedKeys() as string[]
+  const half = permTreeRef.value?.getHalfCheckedKeys() as string[]
   assigning.value = true
   try {
     await assignRolePermissions(current.value.id!, [...(half || []), ...(checked || [])])

@@ -2,9 +2,9 @@ import request from './request'
 
 /** 委外台账的一行：一张委外单（M61） */
 export interface SubcontractLedgerRow {
-  id?: number
+  id?: string
   docNo?: string
-  supplierId?: number
+  supplierId?: string
   /** 供应商名（服务层回填，查不到时为 ID:xxx） */
   supplierName?: string
   subcontractDate?: string
@@ -50,7 +50,7 @@ export interface SubcontractLedgerResponse {
 
 /** 在外物资：一行一个供应商 */
 export interface SubcontractOutsideRow {
-  supplierId?: number
+  supplierId?: string
   supplierName?: string
   outsideAmount?: number
   docCount?: number
@@ -82,7 +82,7 @@ export interface SubcontractOutsideResponse {
 
 /** 在外明细：某供应商下还有在外料的单 */
 export interface SubcontractOutsideLine {
-  subcontractId?: number
+  subcontractId?: string
   docNo?: string
   subcontractDate?: string
   status?: string
@@ -99,7 +99,7 @@ export interface SubcontractLedgerQuery {
   pageNum?: number
   pageSize?: number
   keyword?: string
-  supplierId?: number
+  supplierId?: string
   status?: string
   from?: string
   to?: string
@@ -110,12 +110,12 @@ export interface SubcontractLedgerQuery {
 export const subcontractLedgerReport = (params: SubcontractLedgerQuery): Promise<SubcontractLedgerResponse> =>
   request.get('/v1/reports/subcontract/ledger', { params })
 
-export const subcontractOutsideReport = (params: { asOf?: string; supplierId?: number }):
+export const subcontractOutsideReport = (params: { asOf?: string; supplierId?: string }):
   Promise<SubcontractOutsideResponse> =>
   request.get('/v1/reports/subcontract/outside', { params })
 
 /** 下钻：某供应商还有在外料的单（最多 200 行） */
-export const subcontractOutsideLines = (params: { supplierId: number; asOf?: string }):
+export const subcontractOutsideLines = (params: { supplierId: string; asOf?: string }):
   Promise<SubcontractOutsideLine[]> =>
   request.get('/v1/reports/subcontract/outside/lines', { params })
 
@@ -123,12 +123,12 @@ export const subcontractOutsideLines = (params: { supplierId: number; asOf?: str
 
 /** 结算明细：一行一张委外收货单 */
 export interface SubcontractSettlementLine {
-  receiptId?: number
+  receiptId?: string
   receiptNo?: string
   receiptDate?: string
-  subcontractId?: number
+  subcontractId?: string
   subcontractNo?: string
-  supplierId?: number
+  supplierId?: string
   supplierName?: string
   /** 应计：收货单上的加工费 */
   processingAmount?: number
@@ -139,8 +139,8 @@ export interface SubcontractSettlementLine {
   invoicedAmount?: number
   /** 未开票 = 应计 − 已开票 */
   uninvoicedAmount?: number
-  payableId?: number
-  payableFoundId?: number
+  payableId?: string
+  payableFoundId?: string
   payableNo?: string
   payableAmount?: number
   dueDate?: string
@@ -157,7 +157,7 @@ export interface SubcontractSettlementLine {
 
 /** 结算汇总：一行一个供应商 */
 export interface SubcontractSettlementRow {
-  supplierId?: number
+  supplierId?: string
   supplierName?: string
   docCount?: number
   accruedAmount?: number
@@ -207,11 +207,11 @@ export interface SubcontractSettlementResponse {
 }
 
 /** 加工费结算：按供应商汇总（合计跟筛选，页面自证） */
-export const subcontractSettlementReport = (params: { asOf?: string; supplierId?: number; onlyUnpaid?: boolean }):
+export const subcontractSettlementReport = (params: { asOf?: string; supplierId?: string; onlyUnpaid?: boolean }):
   Promise<SubcontractSettlementResponse> =>
   request.get('/v1/reports/subcontract/settlement', { params })
 
 /** 加工费结算下钻：某供应商的收货单明细 */
-export const subcontractSettlementLines = (params: { supplierId: number; asOf?: string }):
+export const subcontractSettlementLines = (params: { supplierId: string; asOf?: string }):
   Promise<SubcontractSettlementLine[]> =>
   request.get('/v1/reports/subcontract/settlement/lines', { params })

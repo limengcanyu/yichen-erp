@@ -7,10 +7,10 @@ export interface LoginParams {
 
 export interface LoginResult {
   token: string
-  userId: number
+  userId: string
   username: string
   realName: string
-  tenantId: number
+  tenantId: string
 }
 
 export function login(params: LoginParams): Promise<LoginResult> {
@@ -25,11 +25,11 @@ export interface UiPrefs {
 }
 
 export interface MeResult {
-  userId: number
+  userId: string
   username: string
   realName: string
-  tenantId: number
-  roleIds: number[]
+  tenantId: string
+  roleIds: string[]
   permissionCodes: string[]
   prefs?: UiPrefs
 }

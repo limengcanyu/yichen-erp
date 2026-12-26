@@ -211,9 +211,11 @@ const data: any = await getCostAdjust(Number(row.id))
 | 2 | `inventory.ts` | 63 | **M97 已做** | 30 块级 + 28 内联 `xxxId` + 11 处 `getXxx(id)`；连带 2 页（Opening / Stock） |
 | 3 | `finance.ts` | 164 | **M98 已做** | 实际 97 块级 + 102 内联 + 53 处 `getXxx(id)`（共 252 处替换）；连带 8 页 |
 | 4 | `purchase.ts` / `sales.ts` (+ `quotation.ts` / `purchaseQuotation.ts`) | 61 / 57 | **M99 已做** | 实际 152 处（purchase 60 + sales 56 + quotation 16 + purchaseQuotation 20）；连带 9 页 |
-| 5 | 其余 10 个文件 | 约 135 | 待做 | `report*` / `subcontract*` / `serial` / `workflow` / `batch` / `role` / `openapi` / `auth` / `org` 等 |
+| 5 | 其余 11 个文件 | 约 135 | **M100 已做** | 实际 214 处（比估的多，`report.ts` 就 52 处）；连带 8 页；**至此 `src/api/*.ts` 里 id 的 `number` 声明归零** |
 
 判定标准（每期统一）：`vue-tsc` 0 错误 + `npm run build` 过 + 该模块页面的 e2e 全绿 + 门禁仍 0 处。
+
+**收口状态（M100 完成后）**：`grep -rcE "([A-Za-z]*[Ii]d)\??: number\b|\(id: number|Ids?\??: number" src/api/*.ts` **全部为 0**；`src/views` 里只剩一个 `months = ref<number>(6)`（真是数字，业务量而非 id）。五批合计改 **700+ 处**（第 1 批 1 声明 + 15 连带 → 第 5 批 214 处 + 30 连带），零后端改动、零迁移。
 
 ### 11.1 第 1 批实测：`base.ts` 的「2 处」实际是「1 个声明 + 15 处连带」
 
@@ -262,3 +264,14 @@ M96 执行时的事实，纠正了「最小切口」这个直觉：
   2. **`el-drawer` 和 `el-dialog` 要一起认**。「比价」是 drawer，第一版只数 `.el-dialog:visible` → 弹窗明明开了却报未打开。
   3. **回归脚本不能按 `/转单/` 模糊匹配按钮**。采购申请首行有两个含「转单」的按钮，前一个是「按默认供应商转单」——点下去是**直接建单的写操作**（还会弹 `MessageBox` 确认），第一版就是这样既误判「弹窗没开」又差点写入脏数据（查库确认未落单）。改成 `/^转采购订单$/` 精确匹配。**凡 e2e 点按钮，正则要精确到「只读入口」，绝不能模糊匹配到会写数据的按钮。**
 
+
+### 11.5 第 5 批实测：其余 11 个文件（M100）——收口完成
+
+- 设计表估「约 135」，实测 **214 处**（`report.ts` 52 / `purchaseSubcontract.ts` 33 / `serial.ts` 34 / `reportSubcontract.ts` 25 / `prepayment.ts` 18 / `batch.ts` 14 / `workflow.ts` 12 / `auth.ts` 8 / `role.ts` 8 / `openapi.ts` 5 / `org.ts` 5）。估少的根源同 §11.3：设计表只数「块级声明」，内联 `xxxId` 往往是它的两倍。
+- `vue-tsc` 报 **8 个文件 30 处**，其中 13 处集中在 `purchase/Subcontract.vue`（`filters.supplierId`、`form.supplierId/warehouseId`、`opLines.keyId`、`refresh(id: number)` 五个声明，改完全部自愈）。其余是报表页的筛选 `ref`：`InventoryCost`（`valuationWarehouseId` / `ledgerMaterialId` / `ledgerWarehouseId`）、`SerialTrace`（`materialId` / `customerId`）、`StockAging`（`warehouseId`）、`SubcontractLedger`（`ledgerQuery.supplierId`）、`base/Serial`（`materialId` / `customerId`）、`finance/Prepayment`（`supplierId` / `applyForm.payableId` / `subcontracts[].id`）、`components/ApprovalTrace`（`bizId` 属性从 `number | string | null` 收成 `string | null`）。
+- **批量正则的盲区（本轮补上）**：`xxxId: number` 能命中，但 **`xxxIds: number[]`（复数）打不到**——`applyLedgerReconcile(reconcileId, lineIds?: number[])`、`assignRolePermissions(id, permissionIds: number[])`、`LoginRequest.roleIds: number[]` 三处漏网，直到 `vue-tsc` 报 `RoleList.vue(178) number[] 不能赋给 string[]` 才暴露。**下一轮（或任何批量重命名）要把「复数 Ids + `Id[]`」写进正则。**
+- 顺带清掉前几批留下的**退化联合类型**：`string | string`（`finance.ts` 5 处、`sales.ts`、`report.ts`、`batch.ts`、`workflow.ts`）与 `string | number | string`（`finance.ts` 3 处）。这是机械替换「把 `number` 换成 `string`」在原本 `string | number` 或 `string` 上重复施加的产物——`tsc` 不报错，但它把「本来已经对了」的声明又写丑了，且会误导后来人以为这里真的有两个类型。
+- e2e `e2e/m100-rest-id-types.mjs`：**27 OK / 0 FAIL / 0 SKIP**，覆盖 13 个路由逐页、存货成本三个 tab（结存估值 41 / 成本明细账 41 / 台账核对 48）、委外台账按供应商筛出 7 行、库龄分析按仓库筛出 20 行、委外加工单详情按 id 拉到 `SC202612-008`、序列号档案按物料筛出 13 行、角色分配权限树 148 节点、用户编辑弹窗角色多选可选出「超级管理员」。
+- **反向验证**：把 `getSubcontract(id)` 注入 `id = Number(id)` → `FAIL 委外加工单详情按 id 拉到同一张单` + `code=10004 委外加工单不存在`（25 OK / 2 FAIL）；还原后 27 OK。**注入缺陷时先写成语法正确的形式**——第一版把 `{` 塞到赋值行同一行导致整文件语法错、脚本挂成 24 OK/2 FAIL/1 SKIP，看起来像产品坏了。
+- 全量回归：`m96` 14 OK / `m97` 19 OK / `m98` 39 OK / `m99` 29 OK / `m100` 27 OK，合计 **128 OK / 0 FAIL / 1 SKIP**（SKIP 是「库无草稿处置单」这条历史数据相关断言）。
+- **收口判定**：`src/api/*.ts` 里 id 的 `number` 声明**归零**；`src/views` 只剩 `BankReconBoard.vue` 的 `months = ref<number>(6)`（业务量，不是 id）。五批合计 700+ 处，全程零后端、零迁移、零运行时语义改动——**这是纯类型治理，风险全在「漏站」和「批量正则误伤数值字段」两处**，前者靠 `vue-tsc` 归零兜住，后者靠每批 `diff` 人工过一遍 `quantity/price/amount` 兜住。

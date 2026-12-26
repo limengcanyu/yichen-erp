@@ -25,7 +25,7 @@ export interface SalesOrder {
   status?: string
   auditTime?: string
   /** 签单人（M84）。改单留空 = 不修改；已出库的订单不允许改 */
-  salesmanId?: string | string
+  salesmanId?: string
   /** 只读展示：签单人姓名（后端回填） */
   salesmanName?: string
   /** 来源销售报价单（M48，转单生成时写入） */

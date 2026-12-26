@@ -516,11 +516,11 @@ const materials = ref<BaseData[]>([])
 const warehouses = ref<any[]>([])
 
 const valuationAsOf = ref(fmt(new Date()))
-const valuationWarehouseId = ref<number>()
+const valuationWarehouseId = ref<string>()
 const valuation = ref<ValuationResponse>({})
 
-const ledgerMaterialId = ref<number>()
-const ledgerWarehouseId = ref<number>()
+const ledgerMaterialId = ref<string>()
+const ledgerWarehouseId = ref<string>()
 const ledgerBatchNo = ref('')
 const ledgerRange = ref<string[]>(defaultRange(90))
 const ledger = ref<CostLedgerResponse>({})
@@ -612,7 +612,7 @@ async function doPreview() {
 async function doApply() {
   const id = reconcile.value.id
   if (!id) return
-  const ids = reconcilePicked.value.map(r => r.id).filter((v): v is number => !!v)
+  const ids = reconcilePicked.value.map(r => r.id).filter((v): v is string => !!v)
   const tip = ids.length
     ? `将纠正选中的 ${ids.length} 行台账（只改数量与单价，不出凭证）。`
     : `将纠正本单全部可修行（${reconcile.value.fixableCount ?? 0} 行，只改数量与单价，不出凭证）。`

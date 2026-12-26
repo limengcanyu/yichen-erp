@@ -110,7 +110,7 @@ export interface ArapRecord {
   status?: string
   remark?: string
   /** M84 业务员：建单时快照，改客户归属不回溯 */
-  salesmanId?: string | string
+  salesmanId?: string
   salesmanName?: string
   // ---- M85 催收概况（列表回填，不落库；promiseStatus 是算出来的，随时会变）----
   collectCount?: number
@@ -219,7 +219,7 @@ export function listReceivables(params: {
  * <p>只允许「没人认领 → 某人」，已归属的会被 30002 拒绝；本轮页面上不放入口，
  * 留给数据治理脚本 / 后续迭代。保留在这里是为了契约完整。
  */
-export function updateReceivableSalesman(id: string | number | string, salesmanId: string | string) {
+export function updateReceivableSalesman(id: string | number, salesmanId: string) {
   return request.put(`/v1/finance/receivables/${id}/salesman`, { salesmanId })
 }
 
@@ -283,7 +283,7 @@ export interface CollectionLog {
 }
 
 export interface CollectionLogRequest {
-  receivableId: string | string
+  receivableId: string
   collectDate: string
   method: string
   contact?: string
@@ -323,7 +323,7 @@ export interface CollectionFollowUpResult {
 }
 
 /** 某张应收 / 某个客户的催收历史（二选一，都不传返回空） */
-export function listCollections(params: { receivableId?: string | string; customerId?: string | string }) {
+export function listCollections(params: { receivableId?: string; customerId?: string }) {
   return request.get('/v1/finance/collections', { params }) as unknown as Promise<CollectionLog[]>
 }
 
@@ -332,13 +332,13 @@ export function createCollection(data: CollectionLogRequest) {
 }
 
 /** 只改描述性四个字段；日期/方式/承诺是事实，改不了 */
-export function updateCollection(id: string | number | string, data: {
+export function updateCollection(id: string | number, data: {
   contact?: string; content?: string; nextFollowDate?: string; remark?: string
 }) {
   return request.put(`/v1/finance/collections/${id}`, data) as unknown as Promise<CollectionLog>
 }
 
-export function deleteCollection(id: string | number | string) {
+export function deleteCollection(id: string | number) {
   return request.delete(`/v1/finance/collections/${id}`)
 }
 

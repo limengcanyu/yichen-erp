@@ -37,7 +37,7 @@
 import { computed, ref, watch } from 'vue'
 import { approvalState, type ApprovalState } from '@/api/workflow'
 
-const props = defineProps<{ bizType: string; bizId?: number | string | null }>()
+const props = defineProps<{ bizType: string; bizId?: string | null }>()
 
 const state = ref<ApprovalState | null>(null)
 

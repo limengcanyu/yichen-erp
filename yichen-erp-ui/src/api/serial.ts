@@ -7,9 +7,9 @@ import request from './request'
  */
 
 export interface SerialRow {
-  id?: number
+  id?: string
   serialNo?: string
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   /** 父批次（一期只读） */
@@ -36,18 +36,18 @@ export interface SerialRow {
   /** 派生：当前在库数量（一件一桶，正常 0 或 1） */
   onHandQty?: number
   /** 派生：有量时所在的仓库 */
-  warehouseId?: number
+  warehouseId?: string
 }
 
 export interface SerialTraceEvent {
-  flowId?: number
+  flowId?: string
   transTime?: string
   transType?: string
   transTypeName?: string
   bizType?: string
-  bizId?: number
+  bizId?: string
   bizNo?: string
-  warehouseId?: number
+  warehouseId?: string
   warehouseName?: string
   quantity?: number
   costAmount?: number
@@ -58,7 +58,7 @@ export interface SerialTraceEvent {
 }
 
 export interface SerialTraceComponent {
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   batchNo?: string
@@ -67,7 +67,7 @@ export interface SerialTraceComponent {
 
 export interface SerialTrace {
   serialNo?: string
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   status?: string
@@ -75,7 +75,7 @@ export interface SerialTrace {
   sourceType?: string
   sourceDocNo?: string
   firstInAt?: string
-  onHand?: { warehouseId?: number; warehouseName?: string; quantity?: number }[]
+  onHand?: { warehouseId?: string; warehouseName?: string; quantity?: number }[]
   events?: SerialTraceEvent[]
   workOrderNo?: string
   workOrderComponents?: SerialTraceComponent[]
@@ -83,32 +83,32 @@ export interface SerialTrace {
 
 export interface SerialSearchRow {
   serialNo?: string
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   docNo?: string
   transTime?: string
   quantity?: number
-  customerId?: number
+  customerId?: string
   customerName?: string
 }
 
 export function listSerials(params: {
   pageNum: number
   pageSize: number
-  materialId?: number
+  materialId?: string
   keyword?: string
   inStock?: boolean
 }) {
   return request.get('/v1/base/serials', { params })
 }
 
-export function getSerial(id: number) {
+export function getSerial(id: string | number) {
   return request.get(`/v1/base/serials/${id}`)
 }
 
 /** 某物料在某仓还有量的序列号清单（单据行选择器用） */
-export function serialOptions(materialId: number, warehouseId?: number) {
+export function serialOptions(materialId: string, warehouseId?: string) {
   return request.get('/v1/base/serials/options', { params: { materialId, warehouseId } })
 }
 
@@ -116,7 +116,7 @@ export function createSerial(data: Partial<SerialRow>) {
   return request.post('/v1/base/serials', data)
 }
 
-export function updateSerial(id: number, data: Partial<SerialRow>) {
+export function updateSerial(id: string | number, data: Partial<SerialRow>) {
   return request.put(`/v1/base/serials/${id}`, data)
 }
 
@@ -126,7 +126,7 @@ export function updateSerial(id: number, data: Partial<SerialRow>) {
  * <p>M68：冻结必须给原因（进 body，不再用 query 传 status），解冻可不填；
  * 冻结后这件在销售出库、委外发料、采购退货、调拨、盘亏五条路上都会被拦。</p>
  */
-export function changeSerialStatus(id: number, status: 'ACTIVE' | 'FROZEN', reason?: string) {
+export function changeSerialStatus(id: string | number, status: 'ACTIVE' | 'FROZEN', reason?: string) {
   return request.post(`/v1/base/serials/${id}/status`, { status, reason })
 }
 
@@ -134,11 +134,11 @@ export function changeSerialStatus(id: number, status: 'ACTIVE' | 'FROZEN', reas
  * 检验结论判定（M69）：判不合格会自动冻结该件（复用 M68 的 30006），
  * 判合格**不会**自动解冻；待检不拦出库。
  */
-export function judgeInspection(id: number, status: 'NONE' | 'PENDING' | 'PASSED' | 'FAILED', note?: string) {
+export function judgeInspection(id: string | number, status: 'NONE' | 'PENDING' | 'PASSED' | 'FAILED', note?: string) {
   return request.post(`/v1/base/serials/${id}/inspection`, { status, note })
 }
 
-export function deleteSerial(id: number) {
+export function deleteSerial(id: string | number) {
   return request.delete(`/v1/base/serials/${id}`)
 }
 
@@ -148,7 +148,7 @@ export function getSerialTrace(serialNo: string) {
 }
 
 /** 反查：某客户买到过哪些序列号 */
-export function serialsByCustomer(params: { customerId: number; keyword?: string; limit?: number }) {
+export function serialsByCustomer(params: { customerId: string; keyword?: string; limit?: number }) {
   return request.get('/v1/reports/serial/by-customer', { params })
 }
 
@@ -160,7 +160,7 @@ export function serialsByCustomer(params: { customerId: number; keyword?: string
  */
 export interface TraceRow {
   serialNo?: string
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   /** IN_STOCK / SOLD / CONSUMED / DISPOSED / SCRAPPED / UNKNOWN（派生，不落库） */
@@ -215,7 +215,7 @@ export function traceByDoc(params: {
 
 /** 按物料 / 关键字反查（两者至少给一个） */
 export function traceSearch(params: {
-  materialId?: number
+  materialId?: string
   keyword?: string
   status?: string
   inspectionStatus?: string

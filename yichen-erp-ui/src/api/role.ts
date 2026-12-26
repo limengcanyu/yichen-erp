@@ -1,7 +1,7 @@
 import request from './request'
 
 export interface Role {
-  id?: number
+  id?: string
   name: string
   code: string
   status?: string
@@ -9,8 +9,8 @@ export interface Role {
 }
 
 export interface PermissionNode {
-  id: number
-  parentId: number
+  id: string
+  parentId: string
   name: string
   code: string
   type: string
@@ -32,19 +32,19 @@ export function createRole(data: Role) {
   return request.post('/v1/system/roles', data)
 }
 
-export function updateRole(id: number, data: Partial<Role>) {
+export function updateRole(id: string | number, data: Partial<Role>) {
   return request.put(`/v1/system/roles/${id}`, data)
 }
 
-export function deleteRole(id: number) {
+export function deleteRole(id: string | number) {
   return request.delete(`/v1/system/roles/${id}`)
 }
 
-export function getRolePermissionIds(id: number) {
+export function getRolePermissionIds(id: string | number) {
   return request.get(`/v1/system/roles/${id}/permissionIds`)
 }
 
-export function assignRolePermissions(id: number, permissionIds: number[]) {
+export function assignRolePermissions(id: string | number, permissionIds: string[]) {
   return request.put(`/v1/system/roles/${id}/permissions`, { permissionIds })
 }
 

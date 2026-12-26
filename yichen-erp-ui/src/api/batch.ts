@@ -8,10 +8,10 @@ import request from './request'
  */
 
 export interface BatchRow {
-  id?: number
+  id?: string
   docNo?: string
   batchNo?: string
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   unit?: string
@@ -41,7 +41,7 @@ export interface BatchTraceLine {
   transType?: string
   bizType?: string
   bizNo?: string
-  warehouseId?: number
+  warehouseId?: string
   qty?: number
   absQty?: number
   unitCost?: number
@@ -52,9 +52,9 @@ export interface BatchTraceLine {
 }
 
 export interface BatchTrace {
-  batchId?: number
+  batchId?: string
   batchNo?: string
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   unit?: string
@@ -71,13 +71,13 @@ export interface BatchTrace {
 }
 
 export function listBatches(params: {
-  pageNum: number; pageSize: number; keyword?: string; materialId?: number | string
+  pageNum: number; pageSize: number; keyword?: string; materialId?: string
   expiryStatus?: string; status?: string
 }) {
   return request.get('/v1/inventory/batches', { params })
 }
 
-export function getBatchTrace(id: number) {
+export function getBatchTrace(id: string | number) {
   return request.get(`/v1/inventory/batches/${id}/trace`)
 }
 
@@ -85,15 +85,15 @@ export function createBatch(data: Partial<BatchRow>) {
   return request.post('/v1/base/batches', data)
 }
 
-export function updateBatch(id: number, data: Partial<BatchRow>) {
+export function updateBatch(id: string | number, data: Partial<BatchRow>) {
   return request.put(`/v1/base/batches/${id}`, data)
 }
 
 /** 冻结 / 解冻：冻结后指定该批次出库会被拒绝 */
-export function changeBatchStatus(id: number, status: 'ACTIVE' | 'FROZEN') {
+export function changeBatchStatus(id: string | number, status: 'ACTIVE' | 'FROZEN') {
   return request.post(`/v1/base/batches/${id}/status`, { status })
 }
 
-export function removeBatch(id: number) {
+export function removeBatch(id: string | number) {
   return request.delete(`/v1/base/batches/${id}`)
 }

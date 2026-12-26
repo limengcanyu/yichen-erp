@@ -2,16 +2,16 @@ import request from './request'
 
 /** 审批规则的一步（M30）：步骤名 + 该步审批角色 */
 export interface ApprovalRuleStep {
-  id?: number
+  id?: string
   stepNo?: number
   stepName: string
-  roleId?: number
+  roleId?: string
   roleName?: string
 }
 
 /** 审批规则：单据类型 + 来源 + 金额区间 → 步骤链 */
 export interface ApprovalRule {
-  id?: number
+  id?: string
   name: string
   bizType: string
   source: string
@@ -54,7 +54,7 @@ export interface TodoTask {
   taskId: string
   bizType: string
   bizTypeName: string
-  bizId: number
+  bizId: string
   docNo: string
   ruleName?: string
   currentStep?: number
@@ -83,7 +83,7 @@ export function listRules(params: RuleQuery) {
   return request.get('/v1/workflow/rules', { params }) as unknown as Promise<any>
 }
 
-export function getRule(id: number) {
+export function getRule(id: string | number) {
   return request.get(`/v1/workflow/rules/${id}`) as unknown as Promise<ApprovalRule>
 }
 
@@ -91,11 +91,11 @@ export function createRule(body: ApprovalRule) {
   return request.post('/v1/workflow/rules', body) as unknown as Promise<number>
 }
 
-export function updateRule(id: number, body: ApprovalRule) {
+export function updateRule(id: string | number, body: ApprovalRule) {
   return request.put(`/v1/workflow/rules/${id}`, body) as unknown as Promise<void>
 }
 
-export function deleteRule(id: number) {
+export function deleteRule(id: string | number) {
   return request.delete(`/v1/workflow/rules/${id}`) as unknown as Promise<void>
 }
 
@@ -107,15 +107,15 @@ export function myTodo(limit = 50) {
   return request.get('/v1/workflow/todo', { params: { limit } }) as unknown as Promise<TodoTask[]>
 }
 
-export function approvalState(bizType: string, bizId: number | string) {
+export function approvalState(bizType: string, bizId: string) {
   return request.get(`/v1/workflow/${bizType}/${bizId}/state`) as unknown as Promise<ApprovalState>
 }
 
-export function approveBiz(bizType: string, bizId: number | string, comment?: string) {
+export function approveBiz(bizType: string, bizId: string, comment?: string) {
   return request.post(`/v1/workflow/${bizType}/${bizId}/approve`, { comment }) as unknown as Promise<void>
 }
 
-export function rejectBiz(bizType: string, bizId: number | string, comment: string) {
+export function rejectBiz(bizType: string, bizId: string, comment: string) {
   return request.post(`/v1/workflow/${bizType}/${bizId}/reject`, { comment }) as unknown as Promise<void>
 }
 

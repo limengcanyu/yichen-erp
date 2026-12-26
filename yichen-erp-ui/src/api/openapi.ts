@@ -1,7 +1,7 @@
 import request from './request'
 
 export interface OpenApp {
-  id?: number
+  id?: string
   name?: string
   appKey?: string
   scopes?: string[]
@@ -12,7 +12,7 @@ export interface OpenApp {
 }
 
 export interface OpenAppSecret {
-  id: number
+  id: string
   name: string
   appKey: string
   appSecret: string
@@ -38,14 +38,14 @@ export function createOpenApp(data: { name: string; scopes: string[]; remark?: s
   return request.post('/v1/openapi/apps', data)
 }
 
-export function resetOpenAppSecret(id: number) {
+export function resetOpenAppSecret(id: string | number) {
   return request.post(`/v1/openapi/apps/${id}/reset-secret`)
 }
 
-export function enableOpenApp(id: number) {
+export function enableOpenApp(id: string | number) {
   return request.post(`/v1/openapi/apps/${id}/enable`)
 }
 
-export function disableOpenApp(id: number) {
+export function disableOpenApp(id: string | number) {
   return request.post(`/v1/openapi/apps/${id}/disable`)
 }

@@ -422,7 +422,7 @@ const total = ref(0)
 const loading = ref(false)
 const pageNum = ref(1)
 const pageSize = ref(20)
-const filters = ref<{ keyword?: string; status?: string; supplierId?: number }>({})
+const filters = ref<{ keyword?: string; status?: string; supplierId?: string }>({})
 
 const suppliers = ref<BaseData[]>([])
 const materials = ref<BaseData[]>([])
@@ -452,7 +452,7 @@ async function load(page = pageNum.value) {
 
 const formVisible = ref(false)
 const saving = ref(false)
-const form = ref<{ id?: number; docNo?: string; supplierId?: number; warehouseId?: number;
+const form = ref<{ id?: string; docNo?: string; supplierId?: string; warehouseId?: string;
   subcontractDate?: string; remark?: string; items: SubcontractItem[] }>({
   items: []
 })
@@ -607,7 +607,7 @@ async function handleDeleteRaw(row: Subcontract) {
 }
 const handleDelete = rowLocked<Subcontract>('sc-delete', handleDeleteRaw)
 
-async function refresh(id: number) {
+async function refresh(id: string) {
   await load()
   if (detailVisible.value && detail.value?.id === id) {
     detail.value = await getSubcontract(id) as any
@@ -648,7 +648,7 @@ async function doClose() {
 const opVisible = ref(false)
 const opMode = ref<'ISSUE' | 'RECEIPT' | 'RETURN'>('ISSUE')
 const opSaving = ref(false)
-const opLines = ref<{ keyId: number; label: string; available: number; quantity: number; batchNo?: string; serialNos?: string }[]>([])
+const opLines = ref<{ keyId: string; label: string; available: number; quantity: number; batchNo?: string; serialNos?: string }[]>([])
 
 function openIssue() {
   opMode.value = 'ISSUE'

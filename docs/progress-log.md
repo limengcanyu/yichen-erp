@@ -2270,3 +2270,19 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 1. `fill('a')` 只能对 **remote** 下拉做；采购退货的供应商是本地 `filterable` + 中文名，输字母把选项滤空 → 假红「无可见选项」。
 2. 弹窗断言要**同时认 `el-drawer` 与 `el-dialog`**；「比价」是 drawer，只数 `.el-dialog` 会报「未打开」。
 3. **点按钮的正则必须精确到只读入口**：采购申请首行有「转采购订单」和「按默认供应商转单」两个含「转单」的按钮，后者是**直接建单的写操作**（还带 `MessageBox` 确认）。第一版 `/转单/` 模糊匹配点到了它——既误判「弹窗没开」，又差点写入脏数据（查库确认未落单）。改为 `/^转采购订单$/`。
+
+## M100 前端 id 类型收口第 5 批：其余 11 个文件（**收口完成**）
+
+**做什么**：§11 最后一项——报表 / 委外 / 序列号 / 审批 / 系统 / 开放平台 / 认证全量 id 改字符串：**214 处**（`report.ts` 52、`purchaseSubcontract.ts` 33、`serial.ts` 34、`reportSubcontract.ts` 25、`prepayment.ts` 18、`batch.ts` 14、`workflow.ts` 12、`auth.ts` 8、`role.ts` 8、`openapi.ts` 5、`org.ts` 5），设计表估「约 135」——同 §11.3 的原因：估的是块级声明，内联 `xxxId` 是它的两倍。
+
+**连带 8 个文件 30 处**：`purchase/Subcontract.vue` 独占 13 处（`filters.supplierId`、`form.supplierId/warehouseId`、`opLines.keyId`、`refresh(id: number)`，改完全部自愈）；报表页筛选 `ref` 一批（`InventoryCost` 3 个、`SerialTrace` 2 个、`StockAging` 1 个、`SubcontractLedger` 1 个）；`base/Serial` 2 个；`finance/Prepayment` 3 个；`components/ApprovalTrace` 的 `bizId` 属性从 `number | string | null` 收成 `string | null`。
+
+**本轮补上批量正则的盲区**：`xxxId: number` 能命中，**`xxxIds: number[]`（复数）打不到**——`applyLedgerReconcile(…, lineIds?: number[])`、`assignRolePermissions(id, permissionIds: number[])`、`LoginRequest.roleIds: number[]` 三处漏网，靠 `vue-tsc` 报 `RoleList.vue number[] 不能赋给 string[]` 才暴露。顺带清掉前几批机械替换留下的退化联合类型 `string | string`（5 个文件 9 处）与 `string | number | string`（`finance.ts` 3 处）。
+
+**改动清单**：11 个 `api/*.ts` + 8 个页面/组件（`purchase/Subcontract`、`report/{InventoryCost,SerialTrace,StockAging,SubcontractLedger}`、`base/Serial`、`finance/Prepayment`、`system/RoleList`、`components/ApprovalTrace`）；新增 `e2e/m100-rest-id-types.mjs` + 8 张截图。**零后端、零迁移、零运行时语义改动。**
+
+**验证**：`vue-tsc` 0 错误 → `npm run build` 通过（门禁 0 处，`built in 15.14s`）→ e2e **27 OK / 0 FAIL / 0 SKIP**：13 路由逐页无 `code≠0`、存货成本三个 tab（41/41/48 行）、委外台账按供应商筛 7 行、库龄分析按仓库筛 20 行、委外详情按 id 拉到 `SC202612-008`、序列号档案按物料筛 13 行、角色权限树 148 节点、用户编辑的角色多选可选出「超级管理员」。全量回归 m96–m100 合计 **128 OK / 0 FAIL / 1 SKIP**。
+
+**反向验证**：给 `getSubcontract(id)` 注入 `id = Number(id)` → 立刻 `FAIL 委外加工单详情按 id 拉到同一张单` + `code=10004 委外加工单不存在`；还原后 27 OK。（教训：注入缺陷要写成语法正确的形式，第一版把 `{` 挤到赋值行同一行，整文件语法错，看起来像产品坏。）
+
+**收口判定**：`src/api/*.ts` 里 id 的 `number` 声明**归零**；`src/views` 只剩 `BankReconBoard.vue` 的 `months = ref<number>(6)`（业务量，不是 id）。五批（M96–M100）合计 **700+ 处**，全程零后端、零迁移、零运行时语义改动。

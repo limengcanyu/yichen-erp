@@ -425,7 +425,7 @@ const ledgerQuery = reactive({
   pageNum: 1,
   pageSize: 20,
   keyword: '',
-  supplierId: undefined as number | undefined,
+  supplierId: undefined as string | undefined,
   status: undefined as string | undefined,
   onlyOpen: false,
   hasOutside: false

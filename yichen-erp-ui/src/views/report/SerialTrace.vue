@@ -280,7 +280,7 @@ async function loadDoc(page = 1) {
 
 // ---------------- 按物料
 const materials = ref<BaseData[]>([])
-const materialId = ref<number | undefined>()
+const materialId = ref<string | undefined>()
 const keyword = ref('')
 const searchStatus = ref('')
 const searchInspection = ref('')
@@ -314,7 +314,7 @@ async function loadSearch(page = 1) {
 
 // ---------------- 按客户
 const customers = ref<BaseData[]>([])
-const customerId = ref<number | undefined>()
+const customerId = ref<string | undefined>()
 const customerKeyword = ref('')
 const customerRows = ref<SerialSearchRow[]>([])
 

@@ -1,8 +1,8 @@
 import request from './request'
 
 export interface OrgNode {
-  id: number
-  parentId?: number | null
+  id: string
+  parentId?: string | null
   name: string
   code?: string | null
   sortNo?: number
@@ -25,10 +25,10 @@ export function createOrg(data: Partial<OrgNode>) {
   return request.post('/v1/system/orgs', data)
 }
 
-export function updateOrg(id: number, data: Partial<OrgNode>) {
+export function updateOrg(id: string | number, data: Partial<OrgNode>) {
   return request.put(`/v1/system/orgs/${id}`, data)
 }
 
-export function deleteOrg(id: number) {
+export function deleteOrg(id: string | number) {
   return request.delete(`/v1/system/orgs/${id}`)
 }

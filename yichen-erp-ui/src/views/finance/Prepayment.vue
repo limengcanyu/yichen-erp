@@ -236,13 +236,13 @@ const pageNum = ref(1)
 const pageSize = 20
 const keyword = ref('')
 const status = ref('')
-const supplierId = ref<number>()
+const supplierId = ref<string>()
 const range = ref<[string, string] | null>(null)
 const loading = ref(false)
 const saving = ref(false)
 const suppliers = ref<BaseData[]>([])
 const supplierMap = computed(() => Object.fromEntries(suppliers.value.map(s => [s.id!, s.name as string])))
-const subcontracts = ref<{ id?: number; docNo?: string; supplierId?: number; supplierName?: string }[]>([])
+const subcontracts = ref<{ id?: string; docNo?: string; supplierId?: string; supplierName?: string }[]>([])
 
 const balanceRows = ref<PrepaymentBalanceRow[]>([])
 const balanceTotal = computed(() => balanceRows.value.reduce((s, r) => s + Number(r.unappliedAmount || 0), 0))
@@ -253,7 +253,7 @@ const createVisible = ref(false)
 const form = ref<Partial<Prepayment>>({ method: 'BANK' })
 
 const applyVisible = ref(false)
-const applyForm = ref<{ payableId?: number; amount?: number; settleDate?: string; remark?: string }>({})
+const applyForm = ref<{ payableId?: string; amount?: number; settleDate?: string; remark?: string }>({})
 const view = ref<PrepaymentView | null>(null)
 const applyMax = computed(() => {
   const unpaid = (view.value?.payables || []).find(p => p.id === applyForm.value.payableId)?.unpaidAmount

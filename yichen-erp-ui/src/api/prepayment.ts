@@ -2,9 +2,9 @@ import request from './request'
 
 /** 预付单（M64） */
 export interface Prepayment {
-  id?: number
+  id?: string
   docNo?: string
-  supplierId?: number
+  supplierId?: string
   /** 供应商名（后端按 SPI 回填，查不到时为空，前端用 supplierMap 兜底） */
   supplierName?: string
   prepayDate?: string
@@ -14,7 +14,7 @@ export interface Prepayment {
   method?: string
   /** 来源单据：本期只有 SUBCONTRACT（只做追溯，不约束冲抵对象） */
   bizType?: string
-  bizId?: number
+  bizId?: string
   bizNo?: string
   /** OPEN / PARTIAL / CLOSED / VOID */
   status?: string
@@ -23,8 +23,8 @@ export interface Prepayment {
 
 /** 一条冲抵记录（来自 fin_settlement，method=PREPAY） */
 export interface PrepaymentAppliedLine {
-  settlementId?: number
-  payableId?: number
+  settlementId?: string
+  payableId?: string
   payableDocNo?: string
   amount?: number
   settleDate?: string
@@ -36,7 +36,7 @@ export interface PrepaymentAppliedLine {
 
 /** 冲抵弹窗里可选的未结应付 */
 export interface PayableOption {
-  id?: number
+  id?: string
   docNo?: string
   bizType?: string
   sourceNo?: string
@@ -56,7 +56,7 @@ export interface PrepaymentView {
 
 /** 按供应商汇总的预付余额 */
 export interface PrepaymentBalanceRow {
-  supplierId?: number
+  supplierId?: string
   supplierName?: string
   totalAmount?: number
   appliedAmount?: number
@@ -67,7 +67,7 @@ export interface PrepaymentBalanceRow {
 export interface PrepaymentQuery {
   pageNum?: number
   pageSize?: number
-  supplierId?: number
+  supplierId?: string
   status?: string
   keyword?: string
   from?: string
@@ -76,11 +76,11 @@ export interface PrepaymentQuery {
 
 export const prepaymentApi = {
   page: (params: PrepaymentQuery) => request.get('/v1/finance/prepayments', { params }),
-  detail: (id: number) => request.get(`/v1/finance/prepayments/${id}`),
+  detail: (id: string | number) => request.get(`/v1/finance/prepayments/${id}`),
   balance: () => request.get('/v1/finance/prepayments/balance'),
   create: (data: Partial<Prepayment>) => request.post('/v1/finance/prepayments', data),
-  apply: (id: number, data: { payableId: number; amount: number; settleDate?: string; remark?: string }) =>
+  apply: (id: string | number, data: { payableId: string; amount: number; settleDate?: string; remark?: string }) =>
     request.post(`/v1/finance/prepayments/${id}/apply`, data),
-  void: (id: number, remark?: string) =>
+  void: (id: string | number, remark?: string) =>
     request.post(`/v1/finance/prepayments/${id}/void`, null, { params: { remark } })
 }

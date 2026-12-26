@@ -7,7 +7,7 @@ export type AgingBasis = 'BIZ_DATE' | 'DUE_DATE'
 
 /** 账龄汇总的一行：一个往来单位的四档分布（四档之和恒等于 outstanding） */
 export interface AgingPartnerRow {
-  partnerId?: number
+  partnerId?: string
   partnerCode?: string
   partnerName?: string
   bucket0To30?: number
@@ -45,7 +45,7 @@ export interface AgingSummary {
 
 /** 账龄明细的一行（不返回 status：历史时点下「当前状态」会与未结金额自相矛盾） */
 export interface AgingDetailRow {
-  id?: number
+  id?: string
   docNo?: string
   bizType?: string
   bizNo?: string
@@ -69,7 +69,7 @@ export interface PriceTrendPoint {
 }
 
 export interface PriceTrendResponse {
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   unit?: string
@@ -82,7 +82,7 @@ export interface PriceTrendResponse {
 }
 
 export interface TurnoverRow {
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   unit?: string
@@ -114,7 +114,7 @@ export function agingReport(params: {
   type?: AgingType
   asOf?: string
   basis?: AgingBasis
-  partnerId?: number
+  partnerId?: string
   keyword?: string
   minOutstanding?: number
   onlyOverdue?: boolean
@@ -123,7 +123,7 @@ export function agingReport(params: {
 }
 
 export interface AgingSalesmanRow {
-  salesmanId?: number | string | null
+  salesmanId?: string | null
   salesmanName?: string
   salesmanStatus?: string | null
   bucket0To30?: number
@@ -174,7 +174,7 @@ export function agingBySalesmanReport(params: {
 
 export function agingDetailReport(params: {
   type?: AgingType
-  partnerId: number
+  partnerId: string
   asOf?: string
   basis?: AgingBasis
 }) {
@@ -194,7 +194,7 @@ export function turnoverReport(params: { from?: string; to?: string }) {
 /* ---------------- M40 存货成本（明细账 + 结存估值） ---------------- */
 
 export interface CostLedgerLine {
-  transId?: number
+  transId?: string
   transTime?: string
   docNo?: string
   transType?: string
@@ -217,13 +217,13 @@ export interface CostLedgerLine {
 }
 
 export interface CostLedgerResponse {
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   unit?: string
   from?: string
   to?: string
-  warehouseId?: number
+  warehouseId?: string
   warehouseName?: string
   batchNo?: string | null
   openingQty?: number
@@ -240,13 +240,13 @@ export interface CostLedgerResponse {
 }
 
 export interface ValuationRow {
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   spec?: string
   unit?: string
   category?: string
-  warehouseId?: number
+  warehouseId?: string
   warehouseCode?: string
   warehouseName?: string
   batchNo?: string
@@ -278,7 +278,7 @@ export interface ValuationResponse {
 }
 
 export function costLedgerReport(params: {
-  materialId: number; warehouseId?: number; batchNo?: string; from?: string; to?: string
+  materialId: string; warehouseId?: string; batchNo?: string; from?: string; to?: string
 }) {
   return request.get('/v1/reports/inventory/cost-ledger', { params })
 }
@@ -298,7 +298,7 @@ export interface TransScopeRow {
 export interface TransScopeResponse {
   from?: string
   to?: string
-  warehouseId?: number
+  warehouseId?: string
   rows?: TransScopeRow[]
   bookedAmount?: number
   neutralAmount?: number
@@ -312,7 +312,7 @@ export interface TransScopeResponse {
   note?: string
 }
 
-export function valuationReport(params: { asOf?: string; warehouseId?: number; materialId?: number }) {
+export function valuationReport(params: { asOf?: string; warehouseId?: string; materialId?: string }) {
   return request.get('/v1/reports/inventory/valuation', { params })
 }
 
@@ -320,7 +320,7 @@ export function valuationReport(params: { asOf?: string; warehouseId?: number; m
  * 记账范围自检（M56）：区间内每种库存流水类型该不该记总账，以及有没有没登记口径的新类型。
  * 流量口径 [from, to)，与估值表的时点口径不是同一件事。
  */
-export function transScopeReport(params: { from?: string; to?: string; warehouseId?: number }) {
+export function transScopeReport(params: { from?: string; to?: string; warehouseId?: string }) {
   return request.get('/v1/reports/inventory/trans-scope', { params })
 }
 
@@ -331,7 +331,7 @@ export interface VoucherGapRow {
   family?: string
   familyName?: string
   bizType?: string | null
-  bizId?: number | null
+  bizId?: string | null
   bizNo?: string | null
   /** 库存流水带符号金额 */
   invAmount?: number
@@ -378,7 +378,7 @@ export function voucherGapReport(params: { asOf?: string; family?: string; limit
 /** 工单成本表一行：一张工单的一个产出成品 */
 export interface WorkOrderCostRow {
   workOrderNo?: string
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   quantity?: number
@@ -427,7 +427,7 @@ export interface WorkOrderCostResponse {
 
 /** 某工单的分批入库明细 */
 export interface WorkOrderBatch {
-  transId?: number
+  transId?: string
   batchNo?: string
   quantity?: number
   costAmount?: number
@@ -468,11 +468,11 @@ export interface AgingBucket {
 }
 
 export interface StockAgingRow {
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   unit?: string
-  warehouseId?: number
+  warehouseId?: string
   warehouseName?: string
   batchNo?: string
   stockQty?: number
@@ -530,7 +530,7 @@ export interface StockAgingResponse {
 
 /** 存货库龄与呆滞分析（M72）：单接口，一次回放给明细 + 六档汇总 + 两套合计 */
 export function stockAging(params: {
-  warehouseId?: number; keyword?: string; bucket?: string; idleTag?: string
+  warehouseId?: string; keyword?: string; bucket?: string; idleTag?: string
   sort?: string; pageNum?: number; pageSize?: number
 }) {
   return request.get('/v1/reports/stock/aging', { params })
@@ -543,12 +543,12 @@ export function productionCostSummary(period?: string) {
 
 /** 库存台账核对明细行（M88） */
 export interface LedgerReconcileLine {
-  id?: number
+  id?: string
   lineNo?: number
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
-  warehouseId?: number
+  warehouseId?: string
   warehouseName?: string
   batchNo?: string
   stockQty?: number
@@ -574,7 +574,7 @@ export interface LedgerReconcileLine {
 
 /** 库存台账核对单（M88） */
 export interface LedgerReconcileView {
-  id?: number
+  id?: string
   docNo?: string
   status?: string
   asOf?: string
@@ -600,7 +600,7 @@ export function previewLedgerReconcile() {
 }
 
 /** 某张核对单（含明细与实时复算） */
-export function getLedgerReconcile(reconcileId: number) {
+export function getLedgerReconcile(reconcileId: string) {
   return request.get('/v1/inventory/ledger-reconcile', { params: { reconcileId } })
 }
 
@@ -610,11 +610,11 @@ export function latestLedgerReconcile() {
 }
 
 /** 执行纠正：只改台账，不出凭证 */
-export function applyLedgerReconcile(reconcileId: number, lineIds?: number[]) {
+export function applyLedgerReconcile(reconcileId: string, lineIds?: string[]) {
   return request.post(`/v1/inventory/ledger-reconcile/${reconcileId}/apply`, { lineIds })
 }
 
 /** 反做：把纠正前的值写回 */
-export function rollbackLedgerReconcile(reconcileId: number) {
+export function rollbackLedgerReconcile(reconcileId: string) {
   return request.post(`/v1/inventory/ledger-reconcile/${reconcileId}/rollback`, {})
 }

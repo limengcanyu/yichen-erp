@@ -262,7 +262,7 @@ const total = ref(0)
 const pageNum = ref(1)
 const pageSize = ref(20)
 const keywordFilter = ref('')
-const materialId = ref<number | undefined>()
+const materialId = ref<string | undefined>()
 const onlyInStock = ref(false)
 
 const materials = ref<BaseData[]>([])
@@ -457,7 +457,7 @@ function statusTagType(status?: string) {
 }
 
 // ---------------- 按客户反查
-const customerId = ref<number | undefined>()
+const customerId = ref<string | undefined>()
 const customerKeyword = ref('')
 const customerRows = ref<SerialSearchRow[]>([])
 const customerLoading = ref(false)
