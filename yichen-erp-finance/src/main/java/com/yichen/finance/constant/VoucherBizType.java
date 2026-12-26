@@ -81,7 +81,15 @@ public enum VoucherBizType {
      */
     BILL_ISSUE("票据开立"),
     BILL_PAY("票据付款"),
-    BILL_PAYABLE_DISHONOR("票据退票");
+    BILL_PAYABLE_DISHONOR("票据退票"),
+    /**
+     * M101 付款批：一张单号对应**一次实际付款**，借方 2202 按应付逐行、贷方 1001/1002 一行合计。
+     * <p>不能复用 {@link #PAYMENT}——PAYMENT 的中文是「付款核销」，而它的 {@code biz_id} 语义是
+     * 「一条 fin_settlement 行」，与「一个付款批」是两种粒度；混用会让明细账上分不清
+     * 「这笔是手工单张核销」还是「这笔是批次汇总」，也让 {@code ArapService} 的凭证反查走错分支。
+     */
+    PAYMENT_RUN("批量付款"),
+    PAYMENT_RUN_REVERSAL("批量付款红冲");
 
     private final String label;
 

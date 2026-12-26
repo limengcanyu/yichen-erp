@@ -15,6 +15,7 @@ import com.yichen.finance.dto.SettleRequest;
 import com.yichen.finance.dto.VoucherPostRequest;
 import com.yichen.finance.entity.FinArapAdjust;
 import com.yichen.finance.entity.FinPayable;
+import com.yichen.finance.entity.FinPaymentRun;
 import com.yichen.finance.entity.FinReceivable;
 import com.yichen.finance.entity.FinPrepayment;
 import com.yichen.finance.entity.FinSettlement;
@@ -22,6 +23,7 @@ import com.yichen.finance.entity.FinVoucher;
 import com.yichen.finance.entity.FinVoucherLine;
 import com.yichen.finance.mapper.FinArapAdjustMapper;
 import com.yichen.finance.mapper.FinPayableMapper;
+import com.yichen.finance.mapper.FinPaymentRunMapper;
 import com.yichen.finance.mapper.FinReceivableMapper;
 import com.yichen.finance.mapper.FinInvoiceMapper;
 import com.yichen.finance.mapper.FinPrepaymentMapper;
@@ -43,6 +45,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -96,6 +99,8 @@ public class ArapService {
     private final FinReceivableMapper receivableMapper;
     private final FinPayableMapper payableMapper;
     private final FinSettlementMapper settlementMapper;
+    /** M101：只在「作废带批次的核销行」时读一次批号，用来点名该去作废哪张批 */
+    private final FinPaymentRunMapper paymentRunMapper;
     private final FinInvoiceMapper invoiceMapper;
     private final FinVoucherMapper voucherMapper;
     private final FinVoucherLineMapper voucherLineMapper;
@@ -509,6 +514,71 @@ public class ArapService {
     public record BillSettleResult(FinSettlement settlement, FinVoucher voucher) {
     }
 
+    /**
+     * M101：付款批里的**一行**核销 —— 回写一张应付 + 落一条 {@code fin_settlement}（带 {@code batch_id}），
+     * <b>不在这里出凭证</b>：整批的凭证由 {@code PaymentRunService#post} 用一条 2202 借方行汇总记一张。
+     *
+     * <p>为什么要把这条从 {@link #doSettle} 拆出来，而不是给 {@code doSettle} 加个开关：{@code doSettle}
+     * 的返回类型就是「核销单 + 凭证」，加开关会让它返回一个凭证为 null 的对象，调用方每一处都得判空
+     * （M45 的作废逻辑、票据回填、预付回写全依赖那张凭证）。拆出来的一行只做三件事，语义干净。
+     *
+     * <p>校验与 {@code doSettle} 同源、同一套错误码：状态必须 OPEN/PARTIAL、金额 ≤ 未结额、
+     * 回写走 {@code updateById} 并查影响行数（坑 52：并发下别人可能刚核销过这张单）。
+     *
+     * @param runDocNo 付款批单号，写进核销行摘要，出纳拿批号能一跳查到每条明细
+     */
+    @Transactional
+    public FinSettlement settleForRun(Long payableId, BigDecimal amount, LocalDate payDate, String method,
+                                      Long runId, String runDocNo) {
+        if (amount == null || amount.signum() <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "付款金额必须大于 0");
+        }
+        FinPayable ap = payableMapper.selectById(payableId);
+        if (ap == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "应付单不存在：" + payableId);
+        }
+        if (!"OPEN".equals(ap.getStatus()) && !"PARTIAL".equals(ap.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "应付单 " + ap.getDocNo() + " 当前状态为 " + ap.getStatus() + "，不能再付款");
+        }
+        BigDecimal total = ap.getAmount() == null ? BigDecimal.ZERO : ap.getAmount();
+        BigDecimal settled = ap.getSettledAmount() == null ? BigDecimal.ZERO : ap.getSettledAmount();
+        BigDecimal remaining = total.subtract(settled);
+        BigDecimal amt = amount.setScale(4, RoundingMode.HALF_UP);
+        if (amt.compareTo(remaining) > 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "应付单 " + ap.getDocNo() + " 付款金额超过未结金额（剩余 " + remaining.toPlainString() + "）");
+        }
+        BigDecimal newSettled = settled.add(amt);
+        ap.setSettledAmount(newSettled);
+        ap.setStatus(newSettled.compareTo(total) >= 0 ? "SETTLED" : "PARTIAL");
+        requireUpdated(payableMapper.updateById(ap), "应付单 " + ap.getDocNo());
+
+        FinSettlement record = new FinSettlement();
+        record.setSettleType("PAY");
+        record.setTargetId(payableId);
+        record.setAmount(amt);
+        record.setSettleDate(payDate);
+        record.setMethod(method);
+        record.setStatus(FinSettlement.STATUS_NORMAL);
+        record.setBatchId(runId);
+        record.setRemark("付款批 " + runDocNo + " / " + ap.getDocNo());
+        record.setDocNo(nextSettlementDocNo());
+        settlementMapper.insert(record);
+        return record;
+    }
+
+    /**
+     * M101：批次凭证与核销行的关联查询用 —— 给定付款批 id 取批次凭证。
+     * <p>作废时要用它做「原凭证仍 POSTED」的前置校验（与单笔作废同一守卫）。
+     */
+    public FinVoucher paymentRunVoucher(Long runId) {
+        return voucherMapper.selectOne(new LambdaQueryWrapper<FinVoucher>()
+                .eq(FinVoucher::getBizType, VoucherBizType.PAYMENT_RUN.name())
+                .eq(FinVoucher::getBizId, runId)
+                .last("LIMIT 1"));
+    }
+
     private BillSettleResult doSettle(String type, Long id, SettleRequest req, Long prepaymentId, String billNo) {
         if (!"RECEIVE".equalsIgnoreCase(type) && !"PAY".equalsIgnoreCase(type)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "核销类型只能是 RECEIVE 或 PAY");
@@ -600,6 +670,14 @@ public class ArapService {
         if (METHOD_BILL_PAYABLE.equalsIgnoreCase(s.getMethod())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
                     "票据核销不能在此作废，请用「应付票据」的退票处理");
+        }
+        // M101：付款批内的核销行没有自己的凭证（凭证由批次承担），单笔作废会
+        // 「回退一张应付、但批次凭证与银行支出还在」——账上凭空多一张已付款的应付（设计 D4）
+        if (s.getBatchId() != null) {
+            FinPaymentRun run = paymentRunMapper.selectById(s.getBatchId());
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "该核销属于付款批 " + (run == null ? s.getBatchId() : run.getDocNo())
+                            + "，不能单独作废，请在「付款排程」页作废整批");
         }
         BigDecimal amount = s.getAmount() == null ? BigDecimal.ZERO : s.getAmount();
         if (amount.signum() <= 0) {
@@ -924,7 +1002,28 @@ public class ArapService {
                 .in(FinVoucher::getBizId, ids))) {
             byBiz.put(v.getBizType() + ":" + v.getBizId(), v);
         }
+        // M101：付款批内的行没有自己的 PAYMENT 凭证，凭证挂在批次（biz_type=PAYMENT_RUN、biz_id=run.id）上。
+        // 一次把涉及的批次凭证查出来，不做 N+1（注释页口径见设计 §4.4）
+        Set<Long> runIds = rows.stream().map(FinSettlement::getBatchId)
+                .filter(Objects::nonNull).collect(Collectors.toSet());
+        Map<Long, FinVoucher> runVouchers = new HashMap<>();
+        if (!runIds.isEmpty()) {
+            for (FinVoucher v : voucherMapper.selectList(new LambdaQueryWrapper<FinVoucher>()
+                    .eq(FinVoucher::getBizType, VoucherBizType.PAYMENT_RUN.name())
+                    .in(FinVoucher::getBizId, runIds))) {
+                runVouchers.put(v.getBizId(), v);
+            }
+        }
         for (FinSettlement s : rows) {
+            if (s.getBatchId() != null) {
+                FinVoucher rv0 = runVouchers.get(s.getBatchId());
+                if (rv0 != null) {
+                    s.setVoucherDocNo(rv0.getDocNo());
+                    s.setVoucherStatus(rv0.getStatus());
+                }
+                // 批次行的红冲凭证挂在批次上（PAYMENT_RUN_REVERSAL），在批次页看，不在这里重复展示
+                continue;
+            }
             FinVoucher v = byBiz.get(("RECEIVE".equals(s.getSettleType()) ? BIZ_TYPE_RECEIPT : BIZ_TYPE_PAYMENT)
                     + ":" + s.getId());
             if (v != null) {

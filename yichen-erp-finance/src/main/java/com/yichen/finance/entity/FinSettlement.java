@@ -31,6 +31,14 @@ public class FinSettlement extends BaseEntity {
     private Long prepaymentId;
 
     /**
+     * M101：付款批 id —— 该行由「付款批执行」产生时为非空，<b>此时本行不出凭证</b>，
+     * 凭证（biz_type = PAYMENT_RUN）由批次承担。
+     * <p>{@code ArapService.reverseSettlement} 对带 batchId 的行直接拒绝（作废整批才对），
+     * 否则会「回退一张应付、但批次凭证与银行支出还在」。
+     */
+    private Long batchId;
+
+    /**
      * 作废日期（M50/V58）：status 置 REVERSED 的同一次 update 写入。
      * <p>账龄表做「asOf 时点重放」要用它判断「当时这笔核销是否已作废」；
      * 不能用 updated_time（任何无关更新都会刷新它）。
