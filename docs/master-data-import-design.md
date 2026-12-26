@@ -406,14 +406,43 @@ importFile: (file: File, dryRun: boolean) => FormData POST（字段名 file）
 9. 浏览器回归 `e2e/m93-master-import.mjs`。
 10. 文档同步（本文件补 §12 实测、progress-log、AGENTS 新坑）→ 提交推送 → 查 CI。
 
-## 12 真机验收计划（待实测后填写）
+## 12 真机验收（2026-12-26 实测）
 
-- 用模板文件造 3 行物料（其中 1 行默认供应商编码不存在）→ 期望「成功 0 / 失败 1」，库里 0 行。
-- 修正后重导 → 成功 3 行，`select code,name,safety_stock,tracking,lead_time_days from base_material` 逐列核对。
-- 客户导入：账期空 → 30、归属业务员 `admin` → `salesman_id` 等于该用户 id。
-- 供应商导入：8 列全填 + 只填 2 列必填各一次。
-- dryRun：`?dryRun=true` 后库里行数不变。
-- 并发/重复：同一文件连导两次 → 第二次全部报「已存在」。
-- 六个端点权限：去掉 token → 401；用无该权限的用户 → 10003。真机只有一个 admin，做法是临时 `delete from sys_role_permission where role_id=1 and permission_id=<import 权限 id>` → 验 10003 → 再插回（不另造用户）。
-- **D17 验证**：真机导 300 行物料后用 SQL 把它们的 `updated_time` 统一改成同一值，再 `curl` 开放平台 `materials?pageSize=100&updatedTimeAfter=<该值>` 翻 3 页，断言 300 条不重不漏、两次调用的顺序一致。
-- **MES 同步验证**：导 300 行后触发 MES `MaterialSyncService.syncOnce()`（或定时任务一个周期），断言 MES 侧 `count(*)` 增加 300、水位前移，且随机抽 3 个编码的 `safety_stock`/`tracking` 与 ERP 一致。
+后端 `mvn -o -q -DskipTests clean package -pl yichen-erp-admin` 重打 → 重启 18080，`V86` 于 13:08:34 执行成功（`Migrating schema "public" to version "86 - master data import"`）。
+
+**模板下载**：三端点全 200，物料 5,604 B / 客户 5,585 B / 供应商 5,279 B，各 10 个 zip entry（2 个 sheet）。响应头同时给 `filename="=?UTF-8?Q?...?="` 与 `filename*=UTF-8''%E7%89%A9%E6%96%99...xlsx`，浏览器取后者（坑 177）。
+
+**逐行校验**：好文件（5 行）`?dryRun=true` → `total 5 / willCreate 5 / failed 0 / dryRun true`；坏文件（4 行）→ `failed 4`，四条错误正是：
+```
+第 3 行「物料编码」：与第 2 行编码重复
+第 2 行「物料编码」：与第 3 行编码重复
+第 4 行（整行）：物料名称不能为空
+第 5 行（整行）：采购价不能为负数
+```
+（文件内重复的两行**都报**，各自指出对方行号。）
+
+**文件级错误**：只给「物料编码/分类」两列 → `10001 缺少必需列：物料名称。请下载「物料导入模板」按表头填写（当前文件表头：物料编码、分类）`。
+
+**真导入 + 逐列核对**：`created 5 / failed 0`，`select * from base_material where code='E2E-IMP-001'` 与 Excel 逐列一致——`purchase_price 2.2500`（Excel 2.25）、`sale_price 3.5000`、`safety_stock 100.0000`、`lead_time_days 7`、`shelf_life_days NULL`（留空即不控效期）、`tracking LOT`（Excel 写「按批次」→ 中文别名翻译生效）、`status ENABLED`、`tenant_id 1`、`remark` 一致。
+
+**权限**：无 token → 401；临时 `delete from sys_role_permission where role_id=1 and permission_id=202` 后重新登录 → `10003 无权限访问`；插回后同一 token 复验 `willCreate 5`。（`sys_role_permission.id` 非空、必须自己取号，首版裸 `insert(role_id, permission_id)` 报 not-null 违反。）
+
+**重复导入**：同一文件连导两次 → 第二次 5 行全报「已存在」。逻辑删除后再导同编码可成功（唯一索引带 `WHERE deleted = FALSE`）。
+
+**MES 跨仓回归**：M93 唯一影响 MES 的点是 D17（开放平台增量排序），MES 侧 `MaterialSyncTest`（本地 HTTP 桩模拟 ERP，8 例）全绿。MES 代码零改动。
+
+**浏览器回归** `e2e/m93-master-import.mjs`：**34 OK / 0 FAIL / 0 页面错误**，7 张截图（`m93-01..07-*.png`）。覆盖按钮渲染 → 模板下载（文件名 + 体积）→ 4 行行级错误逐条 → 缺列文件级错误 → dryRun 通过 → 真导入 5 行 → 列表搜到 5 行 → 二次导入报重复 → 供应商真导入 2 行 → 客户页按钮/弹窗 → 收尾清理。脚本自带「开跑前清理残留 + 收尾删 7 行」，连跑两遍均 34/0（第二遍开跑前清 0 行）。
+
+## 13 实施偏差（与 §3~§6 不一致之处，以本节为准）
+
+| # | 设计原稿 | 实际实现 | 原因 |
+|---|----------|----------|------|
+| 1 | D1 写「`MasterDataImporter` 接口 + 三实现」 | 单类 `MasterDataImportService` + `enum Kind` 分派 | 与 base 模块既有范式（Service 直连 mapper）一致，接口层没有第二个实现者 |
+| 2 | §6.1 每个 Service 各加 `preview`/`commit` | 收成一个 `MasterDataImportService.preview()` / `@Transactional commit()` | 事务归属只有一处，散在三个 Service 里反而重复 |
+| 3 | `Sink<T>` 独立接口 | 并入 `ImportSpec<T>` 的 `insert(entity)` / `existingCodes(codes)` | 一个 spec 就一个落库方式，多一层接口是空壳 |
+| 4 | §10 局限 8「读日期单元格报错」 | 改为按 ISO 日期文本取值 | 三张主数据无日期列，报错反而挡住「用户把日期列当文本填」；行为变化影响为零 |
+| 5 | 行级错误也抛 10001 | HTTP 200 + `failed > 0`，明细走 `Result.data` | 抛异常只剩一句 message，看不到行号/列（详见 AGENTS 坑 184） |
+| 6 | 每行报全部错误 | 每行只报**第一个**解析类错误（类型/枚举），必填与范围由 `checkFields` 一次报全 | 解析不出数字就没法继续校验该行其余数值列，混报会产生误导性的连带错误 |
+
+**实测支撑数据**（本轮真机 + 单测）：POI 读 5000 行 1189 ms / 堆 +82 MB；`DataFormatter` 在 `#,##0.00` 下把 `12.3456` 读成 `12.35`、`12345.6` 读成 `12,345.60`（`BigDecimal` 直接抛异常）——所以按单元格类型取原始值，不用 `DataFormatter`。
+

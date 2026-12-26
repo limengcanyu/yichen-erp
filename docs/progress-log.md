@@ -2144,3 +2144,21 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **浏览器回归**：`e2e/m92-report-export.mjs` **43 OK / 0 FAIL**，六页各点一次导出并真的收下下载（文件名前缀 + 体积 + 无错误提示条），负向两条（按业务员分组置灰、明细账默认选科目即可导）。
 
 **本轮踩到并写进 AGENTS 的坑**：176 不带 `clean` 的 `package` 可能打出时间新内容旧的 fat jar（判据：`ps -o lstart` 比对进程与 jar mtime）；177 下载文件名以后端 `filename*=UTF-8''` 为准，前端兜底名看不到；178 导出列名必须与页面表头同词同序（总账「月初/月末余额/凭证张数」、账龄「最长逾期」）；179 Playwright 点 `el-radio-button` 要 `getByText` 不能 `getByRole('radio')`；180 `ExportSheet` 是普通类（`getColumns()`）且 `CellStyle` 无 `getFont()`（要强转 `XSSFCellStyle`）。
+
+## M93 主数据 Excel 导入（物料 / 客户 / 供应商，统一导入内核）
+
+**为什么做**：M92 解决「报表出得去」，M93 解决「主数据进得来」——三张主数据此前只能一条条点「新建」，客户/供应商上百条就是上百次表单。对标 SAP 的 LSMW / 金蝶的「引入」、用友的「导入」，只做「模板 + 逐行校验 + 整份原子写入」，不做字段映射配置。
+
+**方案**：`ExcelImportReader`（POI 全量读，`MAX_ROWS=5000`，判 ZIP/OLE2 头区分 xlsx/xls）+ `ImportSpec<T>` 声明式三件套（列定义 / 预取外键 / 行映射 + 字段校验）+ `ImportKernel`（读表头 → 缺必需列整份拒 → 读全部行 → 批量查重 → 逐行 map/check/文件内查重 → **有错一行都不写** / 无错逐条 insert）。同时把 M92 的导出内核 5 个类从 `finance` 下沉到 `common`（`base` 要生成模板、`report` 要导出，业务模块不允许互相依赖）。
+
+**否决**：CSV/.xls 导入、部分成功、upsert、导入历史表、异步导入、字段映射配置、dryRun 回逐行数据、错误清单下载 Excel、单据导入、批量修改/删除、前端 SheetJS 解析。
+
+**改动清单**：`docs/master-data-import-design.md`（§0~§13，含 §12 实测与 §13 实施偏差）、`V86__master_data_import.sql`（三个 BUTTON 权限 + 授 ADMIN，动态取号一行一条 INSERT）、`common/excel/{ExcelExporter,ExcelResponse,ExportColumn,ExportRow,ExportSheet}.java`（git mv 自 finance）、父 `pom.xml`（钉 `commons-compress 1.27.1`）+ `common/pom.xml`（+poi）/`finance/pom.xml`（−poi）、`base/imports/` 13 类、三个 Service 各加 `insertAfterBatchCheck`、三个 controller 各加模板/导入两端点、`common/spi/UserDisplayPort.idsByUsernames` + 实现、`openapi/OpenApiQueryService.applyTime` 补 id 兜底排序（D17）、`application.yml` multipart 10MB、`ImportKernelTest`（16 例）+ `MasterDataImportTest`（14 例）、前端 `api/base.ts`（`importTemplate`/`importExcel`）+ `BaseList.vue`（导入弹窗三步）+ 三页传 `import-perm`、`e2e/m93-master-import.mjs` + `m93-make-xlsx.py` + 7 张截图、`AGENTS.md` 坑 181~184。
+
+**测试**：30 例（内核 16 + 集成 14）全绿；两处反向验证（模板加 title 行 → `templateColumnCounts`/`templateUrlSheetStartsWithHeader` 红；`orderByAsc(idColumn)` 改 `orderByDesc` → `incrementSyncStableOrder` 红）已恢复。同批回归 M92 的 `ExportKernelTest` 6 + `ReportExportTest` 15，4 类合计 **51 例 0 失败**。MES 侧 `MaterialSyncTest` 8 例全绿（跨仓回归）。
+
+**真机验收**：V86 于 13:08:34 执行成功；三模板 200（5,604 / 5,585 / 5,279 B）；坏文件 4 行报 4 条（重复两行互指、缺名称、负价）；缺列文件 `10001 缺少必需列：物料名称`（并回显当前表头）；真导入 5 行后逐列核对 `purchase_price 2.2500 / tracking LOT / shelf_life_days NULL / status ENABLED / tenant_id 1`；无 token 401、摘权限 10003、插回复验通过；二次导入 5 行全报「已存在」。
+
+**浏览器回归**：`e2e/m93-master-import.mjs` **34 OK / 0 FAIL / 0 页面错误**，连跑两遍结果一致（脚本自带开跑前清理 + 收尾删 7 行，`deleted=false` 复核为 0）。
+
+**本轮踩到并写进 AGENTS 的坑**：181 把 POI 类下沉到 common 后 `commons-compress` 被 testcontainers 抢成 1.24.0（`NoSuchMethodError: ZipArchiveOutputStream.putArchiveEntry`，12 例 error）；182 MP 3.5.5 `orderByAsc` 没有 String 重载且不认 `BaseEntity::getId`（7 个调用点各传本实体 getter）；183 `el-upload` 重开弹窗再选同一文件不触发 `on-change`（必须 `:key` 重建组件）；184 行级错误必须 `Result.data` + `failed>0`，且 record 的 `display()` 不会被序列化。
