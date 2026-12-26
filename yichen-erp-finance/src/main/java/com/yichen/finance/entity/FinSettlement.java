@@ -39,7 +39,15 @@ public class FinSettlement extends BaseEntity {
     private Long batchId;
 
     /**
-     * 作废日期（M50/V58）：status 置 REVERSED 的同一次 update 写入。
+     * M102：批种 —— {@link #BATCH_TYPE_PAYMENT_RUN} / {@link #BATCH_TYPE_RECEIPT_RUN}，普通核销为 null。
+     *
+     * <p>M101 只有 {@code batch_id}，批种靠 {@code settle_type} 能推断；进来第二种批之后
+     * 「一个字段承载两类批」会让作废守卫退化成靠方向猜（设计 D4）。显式列后守卫直接按它分流
+     * 「去查付款批表还是收款批表」，加第三种批也不需要再改语义。
+     */
+    private String batchType;
+
+    /** 作废日期（M50/V58）：status 置 REVERSED 的同一次 update 写入。
      * <p>账龄表做「asOf 时点重放」要用它判断「当时这笔核销是否已作废」；
      * 不能用 updated_time（任何无关更新都会刷新它）。
      */
@@ -64,4 +72,9 @@ public class FinSettlement extends BaseEntity {
     public static final String STATUS_NORMAL = "NORMAL";
     /** 状态常量：已作废（已出红冲凭证、应收应付已回退） */
     public static final String STATUS_REVERSED = "REVERSED";
+
+    /** 批种常量（M102）：该行由付款批执行产生（M101） */
+    public static final String BATCH_TYPE_PAYMENT_RUN = "PAYMENT_RUN";
+    /** 批种常量（M102）：该行由收款批执行产生 */
+    public static final String BATCH_TYPE_RECEIPT_RUN = "RECEIPT_RUN";
 }

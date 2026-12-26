@@ -89,7 +89,14 @@ public enum VoucherBizType {
      * 「这笔是手工单张核销」还是「这笔是批次汇总」，也让 {@code ArapService} 的凭证反查走错分支。
      */
     PAYMENT_RUN("批量付款"),
-    PAYMENT_RUN_REVERSAL("批量付款红冲");
+    PAYMENT_RUN_REVERSAL("批量付款红冲"),
+    /**
+     * M102 收款批：与 {@link #PAYMENT_RUN} 镜像（一次到账 = 一张单号 = 一张凭证），
+     * 不能复用 {@link #RECEIPT}——那个的 {@code biz_id} 是「一条 fin_settlement 行」，
+     * 与「一个收款批」是两种粒度。
+     */
+    RECEIPT_RUN("批量收款"),
+    RECEIPT_RUN_REVERSAL("批量收款红冲");
 
     private final String label;
 

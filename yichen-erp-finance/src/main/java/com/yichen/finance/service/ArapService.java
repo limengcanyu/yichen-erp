@@ -101,6 +101,8 @@ public class ArapService {
     private final FinSettlementMapper settlementMapper;
     /** M101：只在「作废带批次的核销行」时读一次批号，用来点名该去作废哪张批 */
     private final FinPaymentRunMapper paymentRunMapper;
+    /** M102：作废守卫按 batch_type 分流时要取收款批单号，只在这一个分支用 */
+    private final com.yichen.finance.mapper.FinReceiptRunMapper receiptRunMapper;
     private final FinInvoiceMapper invoiceMapper;
     private final FinVoucherMapper voucherMapper;
     private final FinVoucherLineMapper voucherLineMapper;
@@ -562,10 +564,68 @@ public class ArapService {
         record.setMethod(method);
         record.setStatus(FinSettlement.STATUS_NORMAL);
         record.setBatchId(runId);
+        record.setBatchType(FinSettlement.BATCH_TYPE_PAYMENT_RUN);
         record.setRemark("付款批 " + runDocNo + " / " + ap.getDocNo());
         record.setDocNo(nextSettlementDocNo());
         settlementMapper.insert(record);
         return record;
+    }
+
+    /**
+     * M102：收款批执行时逐张应收核销 —— 只回写应收 + 落核销行，**不出凭证**（凭证由批次承担）。
+     *
+     * <p>与 {@link #settleForRun} 完全镜像，只改三个地方：方向（RECEIVE）、目标表（应收）、
+     * 批种（{@code RECEIPT_RUN}）。校验与 {@code doSettle} 同源、同一套错误码，
+     * 回写走 {@code updateById} 并查影响行数（坑 52）。
+     */
+    @Transactional
+    public FinSettlement settleForReceiptRun(Long receivableId, BigDecimal amount, LocalDate receiptDate,
+                                             String method, Long runId, String runDocNo) {
+        if (amount == null || amount.signum() <= 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "收款金额必须大于 0");
+        }
+        FinReceivable ar = receivableMapper.selectById(receivableId);
+        if (ar == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "应收单不存在：" + receivableId);
+        }
+        if (!"OPEN".equals(ar.getStatus()) && !"PARTIAL".equals(ar.getStatus())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "应收单 " + ar.getDocNo() + " 当前状态为 " + ar.getStatus() + "，不能再收款");
+        }
+        BigDecimal total = ar.getAmount() == null ? BigDecimal.ZERO : ar.getAmount();
+        BigDecimal settled = ar.getSettledAmount() == null ? BigDecimal.ZERO : ar.getSettledAmount();
+        BigDecimal remaining = total.subtract(settled);
+        BigDecimal amt = amount.setScale(4, RoundingMode.HALF_UP);
+        if (amt.compareTo(remaining) > 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "应收单 " + ar.getDocNo() + " 收款金额超过未结金额（剩余 " + remaining.toPlainString() + "）");
+        }
+        BigDecimal newSettled = settled.add(amt);
+        ar.setSettledAmount(newSettled);
+        ar.setStatus(newSettled.compareTo(total) >= 0 ? "SETTLED" : "PARTIAL");
+        requireUpdated(receivableMapper.updateById(ar), "应收单 " + ar.getDocNo());
+
+        FinSettlement record = new FinSettlement();
+        record.setSettleType("RECEIVE");
+        record.setTargetId(receivableId);
+        record.setAmount(amt);
+        record.setSettleDate(receiptDate);
+        record.setMethod(method);
+        record.setStatus(FinSettlement.STATUS_NORMAL);
+        record.setBatchId(runId);
+        record.setBatchType(FinSettlement.BATCH_TYPE_RECEIPT_RUN);
+        record.setRemark("收款批 " + runDocNo + " / " + ar.getDocNo());
+        record.setDocNo(nextSettlementDocNo());
+        settlementMapper.insert(record);
+        return record;
+    }
+
+    /** M102：给定收款批 id 取批次凭证（作废前校验「原凭证仍 POSTED」，与付款批同一守卫） */
+    public FinVoucher receiptRunVoucher(Long runId) {
+        return voucherMapper.selectOne(new LambdaQueryWrapper<FinVoucher>()
+                .eq(FinVoucher::getBizType, VoucherBizType.RECEIPT_RUN.name())
+                .eq(FinVoucher::getBizId, runId)
+                .last("LIMIT 1"));
     }
 
     /**
@@ -673,11 +733,22 @@ public class ArapService {
         }
         // M101：付款批内的核销行没有自己的凭证（凭证由批次承担），单笔作废会
         // 「回退一张应付、但批次凭证与银行支出还在」——账上凭空多一张已付款的应付（设计 D4）
+        // M102：收款批同一约束，且必须按 batch_type 分流去查对应批表：
+        // 一个 batch_id 承载两类批，靠 settle_type 猜会在「收付款批号撞号」时给出错误批号（坑 201）
         if (s.getBatchId() != null) {
-            FinPaymentRun run = paymentRunMapper.selectById(s.getBatchId());
+            boolean receiptBatch = FinSettlement.BATCH_TYPE_RECEIPT_RUN.equals(s.getBatchType());
+            String docNo = null;
+            if (receiptBatch) {
+                com.yichen.finance.entity.FinReceiptRun run = receiptRunMapper.selectById(s.getBatchId());
+                docNo = run == null ? null : run.getDocNo();
+            } else {
+                FinPaymentRun run = paymentRunMapper.selectById(s.getBatchId());
+                docNo = run == null ? null : run.getDocNo();
+            }
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
-                    "该核销属于付款批 " + (run == null ? s.getBatchId() : run.getDocNo())
-                            + "，不能单独作废，请在「付款排程」页作废整批");
+                    "该核销属于" + (receiptBatch ? "收款批 " : "付款批 ")
+                            + (docNo == null ? s.getBatchId() : docNo)
+                            + "，不能单独作废，请在「" + (receiptBatch ? "收款排程" : "付款排程") + "」页作废整批");
         }
         BigDecimal amount = s.getAmount() == null ? BigDecimal.ZERO : s.getAmount();
         if (amount.signum() <= 0) {
@@ -1003,20 +1074,23 @@ public class ArapService {
             byBiz.put(v.getBizType() + ":" + v.getBizId(), v);
         }
         // M101：付款批内的行没有自己的 PAYMENT 凭证，凭证挂在批次（biz_type=PAYMENT_RUN、biz_id=run.id）上。
-        // 一次把涉及的批次凭证查出来，不做 N+1（注释页口径见设计 §4.4）
+        // M102：收款批镜像（biz_type=RECEIPT_RUN）。一次把两类批次凭证都查出来，不做 N+1；
+        // 批种不同、biz_id 可能撞号，key 必须带上 biz_type（坑 201 的同一面）
         Set<Long> runIds = rows.stream().map(FinSettlement::getBatchId)
                 .filter(Objects::nonNull).collect(Collectors.toSet());
-        Map<Long, FinVoucher> runVouchers = new HashMap<>();
+        Map<String, FinVoucher> runVouchers = new HashMap<>();
         if (!runIds.isEmpty()) {
             for (FinVoucher v : voucherMapper.selectList(new LambdaQueryWrapper<FinVoucher>()
-                    .eq(FinVoucher::getBizType, VoucherBizType.PAYMENT_RUN.name())
+                    .in(FinVoucher::getBizType, VoucherBizType.PAYMENT_RUN.name(), VoucherBizType.RECEIPT_RUN.name())
                     .in(FinVoucher::getBizId, runIds))) {
-                runVouchers.put(v.getBizId(), v);
+                runVouchers.put(v.getBizType() + ":" + v.getBizId(), v);
             }
         }
         for (FinSettlement s : rows) {
             if (s.getBatchId() != null) {
-                FinVoucher rv0 = runVouchers.get(s.getBatchId());
+                String runBizType = FinSettlement.BATCH_TYPE_RECEIPT_RUN.equals(s.getBatchType())
+                        ? VoucherBizType.RECEIPT_RUN.name() : VoucherBizType.PAYMENT_RUN.name();
+                FinVoucher rv0 = runVouchers.get(runBizType + ":" + s.getBatchId());
                 if (rv0 != null) {
                     s.setVoucherDocNo(rv0.getDocNo());
                     s.setVoucherStatus(rv0.getStatus());
