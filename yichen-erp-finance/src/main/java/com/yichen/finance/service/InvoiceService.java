@@ -9,11 +9,13 @@ import com.yichen.common.spi.PurchaseOrderTrace;
 import com.yichen.common.spi.PurchaseReceiveTrace;
 import com.yichen.common.spi.ReceiveLine;
 import com.yichen.common.spi.ReturnAmountTrace;
+import com.yichen.finance.constant.VoucherBizType;
 import com.yichen.finance.dto.InvoiceCreateRequest;
 import com.yichen.finance.dto.InvoiceIssueRequest;
 import com.yichen.finance.dto.InvoiceItemRequest;
 import com.yichen.finance.dto.RedInvoiceCreateRequest;
 import com.yichen.finance.dto.RedInvoiceItemRequest;
+import com.yichen.finance.dto.VoucherPostRequest;
 import com.yichen.finance.entity.FinInvoice;
 import com.yichen.finance.entity.FinInvoiceItem;
 import com.yichen.finance.entity.FinPayable;
@@ -53,6 +55,13 @@ import java.util.stream.Collectors;
 public class InvoiceService {
 
     private static final DateTimeFormatter DOC_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
+    /** M104：价差科目（材料成本差异）与应付科目 */
+    private static final String SUBJECT_PRICE_DIFF = "1404";
+    private static final String SUBJECT_PAYABLE = "2202";
+    /** M104：超开容差 = 应付额的 10%（对标 SAP tolerance key，但刻意不建配置表） */
+    private static final BigDecimal PRICE_DIFF_TOLERANCE = new BigDecimal("0.10");
+    /** M104：分币级忽略阈值——4 位小数金额，界面只显示 2 位，比「分」更小的差额不出凭证（坑 42） */
+    private static final BigDecimal PRICE_DIFF_MIN = new BigDecimal("0.005");
 
     private final FinInvoiceMapper invoiceMapper;
     private final FinInvoiceItemMapper invoiceItemMapper;
@@ -64,6 +73,8 @@ public class InvoiceService {
     private final ObjectProvider<PurchaseReceiveTrace> receiveTraceProvider;
     /** purchase / sales 提供的「退货单金额」只读查询（M46 红冲上限）；缺失时跳过该校验 */
     private final ObjectProvider<ReturnAmountTrace> returnAmountProvider;
+    /** M104：价差凭证走统一过账入口（幂等键 = bizType + 发票 id） */
+    private final FinanceService financeService;
 
     @Transactional
     public FinInvoice create(InvoiceCreateRequest req) {
@@ -79,7 +90,12 @@ public class InvoiceService {
             return createWithItems(type, target, itemReqs, req);
         }
         BigDecimal amount = positiveAmount(req.getAmount());
-        ensureWithinLimit(target, amount);
+        // M104：进项允许「开满即结清」，额度上限放宽到「剩余 + 应付额 10% 的价差容差」；销项仍是硬上限
+        if ("INPUT".equals(type)) {
+            ensureWithinTolerance(target, amount);
+        } else {
+            ensureWithinLimit(target, amount);
+        }
 
         FinInvoice invoice = new FinInvoice();
         invoice.setInvoiceType(type);
@@ -162,7 +178,7 @@ public class InvoiceService {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
                     "发票总额与明细行合计不一致（明细合计 " + total.toPlainString() + "）");
         }
-        ensureWithinLimit(target, total);
+        ensureWithinTolerance(target, total);
 
         FinInvoice invoice = new FinInvoice();
         invoice.setInvoiceType(type);
@@ -361,6 +377,9 @@ public class InvoiceService {
 
         boolean red = FinInvoice.DIRECTION_RED.equals(invoice.getDirection());
         TargetInfo target = loadTarget(invoice.getInvoiceType(), invoice.getTargetId());
+        LocalDate voucherDate = req.getInvoiceDate() != null ? req.getInvoiceDate() : LocalDate.now();
+        // M104：本票要记的价差（0 = 不记）；红冲时取自原票的反向
+        BigDecimal priceDiff = BigDecimal.ZERO;
         if (red) {
             // 草稿期间可能已有别的红字开出去，开票时按最新上限再校验一次
             FinInvoice original = requireInvoice(invoice.getOriginalInvoiceId());
@@ -374,13 +393,41 @@ public class InvoiceService {
                 throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
                         "关联往来单已开票金额不足，不能红冲");
             }
-            updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced);
+            // 按原票自己的价差反向（不按当前余额重算，见设计 §5.2 推演）
+            priceDiff = zeroIfNull(original.getPriceDiffAmount()).negate();
+            updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced,
+                    priceDiff.signum() == 0 ? null : target.totalAmount().subtract(zeroIfNull(original.getPriceDiffAmount())));
             // 红字回退入库行的已开票数量
             applyInvoicedQty(invoice.getId(), true);
         } else {
-            ensureWithinLimit(target, invoice.getAmount());
-            BigDecimal newInvoiced = target.invoicedAmount().add(invoice.getAmount());
-            updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced);
+            // M104：只有进项发票才结价差；销项发票金额与应收不一致属「开票差异」，口径不同，不做
+            BigDecimal amount = invoice.getAmount();
+            BigDecimal remaining = target.totalAmount().subtract(target.invoicedAmount());
+            BigDecimal newInvoiced = target.invoicedAmount().add(amount);
+            boolean settle = "INPUT".equals(invoice.getInvoiceType())
+                    && (amount.compareTo(remaining) >= 0 || Boolean.TRUE.equals(req.getFinalSettle()));
+            if (settle) {
+                if (amount.compareTo(remaining) > 0) {
+                    BigDecimal over = amount.subtract(remaining);
+                    BigDecimal cap = target.totalAmount().multiply(PRICE_DIFF_TOLERANCE)
+                            .setScale(4, RoundingMode.HALF_UP);
+                    if (over.compareTo(cap) > 0) {
+                        throw new BusinessException(ErrorCode.PARAM_ERROR,
+                                "超出价差容差：本次超出 " + over.toPlainString()
+                                        + "，上限 " + cap.toPlainString() + "（应付额的 10%）");
+                    }
+                }
+                priceDiff = newInvoiced.subtract(target.totalAmount()).setScale(4, RoundingMode.HALF_UP);
+                if (priceDiff.abs().compareTo(PRICE_DIFF_MIN) < 0) {
+                    priceDiff = BigDecimal.ZERO;
+                }
+                updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced,
+                        priceDiff.signum() == 0 ? null : newInvoiced.setScale(4, RoundingMode.HALF_UP));
+            } else {
+                // 部分开票：仍不允许超开（超开却没有结清，差额无处安放）
+                ensureWithinLimit(target, amount);
+                updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced, null);
+            }
             // 行级累加：条件更新兜住并发，任何一行超开都回滚整张发票
             applyInvoicedQty(invoice.getId(), false);
         }
@@ -388,10 +435,16 @@ public class InvoiceService {
         invoice.setInvoiceNo(invoiceNo);
         invoice.setInvoiceTitle(req.getInvoiceTitle());
         invoice.setTaxNo(req.getTaxNo());
-        invoice.setInvoiceDate(req.getInvoiceDate() != null ? req.getInvoiceDate() : LocalDate.now());
+        invoice.setInvoiceDate(voucherDate);
         invoice.setIssuedTime(LocalDateTime.now());
         invoice.setStatus("ISSUED");
+        if (priceDiff.signum() != 0) {
+            invoice.setPriceDiffAmount(priceDiff);
+        }
         invoiceMapper.updateById(invoice);
+        if (priceDiff.signum() != 0) {
+            postPriceDiffVoucher(invoice, priceDiff, voucherDate, VoucherBizType.INVOICE_PRICE_DIFF.getCode());
+        }
         return invoice;
     }
 
@@ -433,12 +486,20 @@ public class InvoiceService {
         if (!red && newInvoiced.signum() < 0) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "关联往来单已开票金额异常，不能作废");
         }
-        updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced);
+        // M104：本票记过的价差反向一次，并把应付额回退（用本票自己的 price_diff_amount，不按当前余额重算）
+        BigDecimal ownDiff = zeroIfNull(invoice.getPriceDiffAmount());
+        updateTargetInvoiced(invoice.getInvoiceType(), target, newInvoiced,
+                ownDiff.signum() == 0 ? null : target.totalAmount().subtract(ownDiff));
         // 正常票作废 = 回退；红字票作废 = 把冲掉的加回来
         applyInvoicedQty(invoice.getId(), !red);
         invoice.setStatus("VOID");
         invoice.setVoidTime(LocalDateTime.now());
         invoiceMapper.updateById(invoice);
+        if (ownDiff.signum() != 0) {
+            postPriceDiffVoucher(invoice, ownDiff.negate(), invoice.getInvoiceDate() != null
+                    ? invoice.getInvoiceDate() : LocalDate.now(),
+                    VoucherBizType.INVOICE_PRICE_DIFF_REVERSAL.getCode());
+        }
         return invoice;
     }
 
@@ -704,6 +765,61 @@ public class InvoiceService {
                 ap.getBizType(), ap.getBizId());
     }
 
+    /**
+     * M104 价差凭证：超支「借 1404 材料成本差异 / 贷 2202 应付账款」，节约反向。
+     *
+     * <p>金额为 0 一律不调用——{@code FinanceService.post} 会以「每条分录必须有且仅有一个正数金额」拒掉（坑 35）。
+     * 幂等键是 {@code bizType + 发票 id}：同一张票重复开票/重放不会重复记账；作废用
+     * {@link VoucherBizType#INVOICE_PRICE_DIFF_REVERSAL} 才能与开票那张区分开。</p>
+     */
+    private void postPriceDiffVoucher(FinInvoice invoice, BigDecimal diff, LocalDate date, String bizType) {
+        if (diff == null || diff.signum() == 0) {
+            return;
+        }
+        BigDecimal abs = diff.abs().setScale(4, RoundingMode.HALF_UP);
+        VoucherPostRequest.Line diffLine = new VoucherPostRequest.Line();
+        VoucherPostRequest.Line payableLine = new VoucherPostRequest.Line();
+        if (diff.signum() > 0) {
+            diffLine.setSubjectCode(SUBJECT_PRICE_DIFF);
+            diffLine.setDebitAmount(abs);
+            diffLine.setSummary("发票高于入库（超支）");
+            payableLine.setSubjectCode(SUBJECT_PAYABLE);
+            payableLine.setCreditAmount(abs);
+            payableLine.setSummary("应付按发票额调整");
+        } else {
+            payableLine.setSubjectCode(SUBJECT_PAYABLE);
+            payableLine.setDebitAmount(abs);
+            payableLine.setSummary("应付按发票额调整");
+            diffLine.setSubjectCode(SUBJECT_PRICE_DIFF);
+            diffLine.setCreditAmount(abs);
+            diffLine.setSummary("发票低于入库（节约）");
+        }
+        VoucherPostRequest req = new VoucherPostRequest();
+        req.setBizType(bizType);
+        req.setBizId(invoice.getId());
+        req.setBizNo(invoice.getDocNo());
+        req.setVoucherDate(date);
+        req.setRemark("采购发票价差 " + invoice.getDocNo());
+        req.setLines(new ArrayList<>(List.of(diffLine, payableLine)));
+        financeService.post(req);
+    }
+
+    /**
+     * M104：进项发票的额度上限 = 剩余可开票额 + 价差容差（应付额的 10%）。
+     * 超了报出两个数字，让用户看清「还能开多少」和「容差放宽了多少」。
+     */
+    private void ensureWithinTolerance(TargetInfo target, BigDecimal amount) {
+        BigDecimal remaining = target.totalAmount().subtract(target.invoicedAmount());
+        BigDecimal tolerance = target.totalAmount().multiply(PRICE_DIFF_TOLERANCE)
+                .setScale(4, RoundingMode.HALF_UP);
+        BigDecimal cap = remaining.add(tolerance);
+        if (amount.compareTo(cap) > 0) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "开票金额超出价差容差：最多 " + cap.toPlainString() + "（剩余 " + remaining.toPlainString()
+                            + " + 容差 " + tolerance.toPlainString() + "）");
+        }
+    }
+
     private void ensureWithinLimit(TargetInfo target, BigDecimal amount) {
         BigDecimal remaining = target.totalAmount().subtract(target.invoicedAmount());
         if (amount.compareTo(remaining) > 0) {
@@ -714,18 +830,33 @@ public class InvoiceService {
 
     /** 通过往来单 version 乐观锁防止并发开票突破额度 */
     private void updateTargetInvoiced(String type, TargetInfo target, BigDecimal newAmount) {
+        updateTargetInvoiced(type, target, newAmount, null);
+    }
+
+    /**
+     * 通过往来单 version 乐观锁防止并发开票突破额度。
+     *
+     * <p>M104：{@code newTotal} 非空时同一次 update 里把「应付/应收额」也改掉——价差结清要把
+     * {@code amount} 对齐到发票额，分两次写会在 version 上撞车，表现为「价差记了、应付没调」（坑 52 的另一面）。</p>
+     */
+    private void updateTargetInvoiced(String type, TargetInfo target, BigDecimal newInvoiced,
+                                      BigDecimal newTotal) {
         int updated;
+        BigDecimal invoiced = newInvoiced.setScale(4, RoundingMode.HALF_UP);
+        BigDecimal total = newTotal == null ? null : newTotal.setScale(4, RoundingMode.HALF_UP);
         if ("OUTPUT".equals(type)) {
             FinReceivable ar = new FinReceivable();
             ar.setId(target.id());
             ar.setVersion(target.version());
-            ar.setInvoicedAmount(newAmount.setScale(4, RoundingMode.HALF_UP));
+            ar.setInvoicedAmount(invoiced);
+            ar.setAmount(total);
             updated = receivableMapper.updateById(ar);
         } else {
             FinPayable ap = new FinPayable();
             ap.setId(target.id());
             ap.setVersion(target.version());
-            ap.setInvoicedAmount(newAmount.setScale(4, RoundingMode.HALF_UP));
+            ap.setInvoicedAmount(invoiced);
+            ap.setAmount(total);
             updated = payableMapper.updateById(ap);
         }
         if (updated == 0) {

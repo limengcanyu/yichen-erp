@@ -29,6 +29,11 @@ public class FinInvoice extends BaseEntity {
     private String taxNo;
     private LocalDate invoiceDate;
     private BigDecimal amount;
+    /**
+     * 本票的采购价差（M104）：结清时「发票累计额 − 暂估应付额」的差额，正 = 发票高于入库、负 = 低于入库。
+     * 红字票取其相反数，作废/红冲按本字段反向（不按当前余额重算，见 {@code docs/invoice-price-diff-design.md} §5.2）。
+     */
+    private BigDecimal priceDiffAmount;
     private LocalDateTime issuedTime;
     private LocalDateTime voidTime;
 

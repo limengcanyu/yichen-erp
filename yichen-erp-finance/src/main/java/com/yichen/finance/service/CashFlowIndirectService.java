@@ -64,7 +64,7 @@ public class CashFlowIndirectService {
      * <p>已知缺口（M52 遗留，本里程碑刻意不补）：{@code 1408 委外加工物资} 与 {@code 5101 制造费用}
      * 也不在清单里。补它们会改变历史期间的间接法数字，属于「改口径」不是「加功能」，需要单独一个里程碑。
      */
-    private static final List<String> INVENTORY_CODES = List.of("1403", "1405", "1406", "5001", "5002", "1471");
+    private static final List<String> INVENTORY_CODES = List.of("1403", "1404", "1405", "1406", "5001", "5002", "1471");
     private static final List<String> AR_CODES = List.of("1122", "1123", "1221", "1121");
     private static final List<String> AP_CODES = List.of("2202", "2203", "2211", "2221", "2241", "2201");
 

@@ -96,7 +96,15 @@ public enum VoucherBizType {
      * 与「一个收款批」是两种粒度。
      */
     RECEIPT_RUN("批量收款"),
-    RECEIPT_RUN_REVERSAL("批量收款红冲");
+    RECEIPT_RUN_REVERSAL("批量收款红冲"),
+    /**
+     * M104 采购发票价差：发票结清时「发票累计额 − 暂估应付额」的差额进 1404 材料成本差异。
+     * <p>{@code biz_id} 是<b>发票</b> id；红字票各自记自己的反向差额（正/负号已含在分录方向里），
+     * 所以红字票复用本类型即可。而<b>作废</b>动的是同一张票，它已经有一张本类型凭证，
+     * 幂等会把它原样返回 → 必须用 {@link #INVOICE_PRICE_DIFF_REVERSAL} 才能发出反向凭证。
+     */
+    INVOICE_PRICE_DIFF("采购发票价差"),
+    INVOICE_PRICE_DIFF_REVERSAL("采购发票价差红冲");
 
     private final String label;
 
