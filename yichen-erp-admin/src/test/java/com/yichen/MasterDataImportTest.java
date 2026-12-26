@@ -12,12 +12,15 @@ import com.yichen.base.mapper.BaseSupplierMapper;
 import com.yichen.base.service.CustomerService;
 import com.yichen.base.service.SupplierService;
 import com.yichen.common.excel.ExcelExporter;
+import com.yichen.framework.config.TenantContext;
 import com.yichen.support.PostgresIntegrationTest;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -53,6 +56,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 编码翻译、状态强制、整份拒绝、dryRun、模板表头位置、6 个端点的路径与权限码。
  */
 class MasterDataImportTest extends PostgresIntegrationTest {
+
+    /**
+     * 导入写库靠 {@code MetaObjectHandler} 从 {@link TenantContext} 取 tenant_id 填充，
+     * 基类不清这个 ThreadLocal、别的测试类又会 clear，不自己设就会「单独跑绿、与别的类同跑整类红」
+     * （症状是 {@code null value in column "tenant_id"}）。
+     */
+    @BeforeEach
+    void setTenant() {
+        TenantContext.setTenantId(1L);
+    }
+
+    @AfterEach
+    void clearTenant() {
+        TenantContext.clear();
+    }
 
     private static final String[] MATERIAL_HEADERS = {
             "物料编码", "物料名称", "分类", "规格型号", "单位", "采购价", "销售价",

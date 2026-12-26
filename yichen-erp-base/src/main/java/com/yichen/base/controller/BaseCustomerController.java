@@ -1,10 +1,13 @@
 package com.yichen.base.controller;
 
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.yichen.base.dto.CustomerBatchUpdateRequest;
+import com.yichen.base.dto.CustomerBatchUpdateResult;
 import com.yichen.base.dto.CustomerCreditRequest;
 import com.yichen.base.entity.BaseCustomer;
 import com.yichen.base.imports.ImportResult;
 import com.yichen.base.imports.MasterDataImportService;
+import com.yichen.base.service.CustomerBatchUpdateService;
 import com.yichen.base.service.CustomerService;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
@@ -31,6 +34,7 @@ import java.time.LocalDateTime;
 public class BaseCustomerController {
 
     private final CustomerService customerService;
+    private final CustomerBatchUpdateService batchUpdateService;
     private final MasterDataImportService importService;
 
     @GetMapping
@@ -68,6 +72,21 @@ public class BaseCustomerController {
     public Result<Void> delete(@PathVariable Long id) {
         customerService.delete(id);
         return Result.ok();
+    }
+
+    /**
+     * 批量变更（M94）：选中多行改<b>一个</b>字段，全成或全败。
+     *
+     * <p>能改 {@code creditDays}（上面 {@code /credit} 刻意不改）：本端点属于「主数据批量编辑」，
+     * 与 {@code PUT /{id}} 同一族、走同一套校验（{@code validateCreditDays} / {@code validateSalesman}）；
+     * 而 {@code /credit} 是「信用额度调整」这一特定动作，权限语义是 {@code sales:credit:edit}。
+     *
+     * <p>权限码单独一个：一次改 200 条与改 1 条风险不是一个量级（design §1.4）。
+     */
+    @PostMapping("/batch-update")
+    @PreAuthorize("hasAuthority('base:customer:batch-update')")
+    public Result<CustomerBatchUpdateResult> batchUpdate(@RequestBody CustomerBatchUpdateRequest req) {
+        return Result.ok(batchUpdateService.execute(req));
     }
 
     /** 下载导入模板（M93）：两个 sheet，数据 sheet 只有表头 */
