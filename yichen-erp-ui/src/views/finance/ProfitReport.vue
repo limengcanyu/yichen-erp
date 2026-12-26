@@ -9,6 +9,7 @@
         <el-button @click="quick('year')">本年</el-button>
       </el-button-group>
       <el-button type="primary" :loading="loading" @click="load()">查询</el-button>
+      <el-button :loading="exporting" @click="doExport">导出 Excel</el-button>
       <span class="hint">{{ periodText }}</span>
     </div>
 
@@ -66,6 +67,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { profitReport, type ProfitStatement } from '@/api/finance'
 import { money as fmtMoney } from '@/utils/format'
+import { downloadExcel } from '@/utils/download'
 
 const range = ref<string[]>([])
 const report = ref<ProfitStatement>({ rows: [], metrics: {}, unmapped: [], balanced: true })
@@ -131,6 +133,18 @@ function quick(kind: 'month' | 'quarter' | 'year') {
   // 首屏必须把区间显式传下去：日期控件挂载时可能把 v-model 初值清空，
   // 只读 range.value 会导致第一次请求丢掉 from/to
   load(next)
+}
+
+const exporting = ref(false)
+
+/** 导出（M92）：区间取当前页面同一份 range，空值交给后端默认 */
+async function doExport() {
+  const [from, to] = range.value || []
+  exporting.value = true
+  try {
+    await downloadExcel('/v1/finance/reports/profit/export', { from, to },
+      `利润表_${from || '本年初'}_${to || '今天'}.xlsx`)
+  } finally { exporting.value = false }
 }
 
 async function load(explicit?: string[]) {

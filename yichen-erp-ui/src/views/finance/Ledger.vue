@@ -22,6 +22,7 @@
       />
       <el-checkbox v-model="includeChildren" style="margin-right: 12px" @change="query">含下级科目</el-checkbox>
       <el-button type="primary" :loading="loading" @click="query">查询</el-button>
+      <el-button :loading="exporting" :disabled="!subjectCode" @click="doExport">导出 Excel</el-button>
       <span class="hint">只统计已记账凭证；已冲销（VOID）凭证不计入，期末结转凭证计入</span>
     </div>
 
@@ -148,6 +149,7 @@ import {
 } from '@/api/finance'
 import { ensureBizTypes } from '@/utils/voucher'
 import { money } from '@/utils/format'
+import { downloadExcel } from '@/utils/download'
 
 const CATEGORY: Record<string, string> = {
   ASSET: '资产', LIABILITY: '负债', EQUITY: '所有者权益', INCOME: '收入', EXPENSE: '费用'
@@ -159,6 +161,7 @@ const range = ref<string[]>([])
 const includeChildren = ref(false)
 const tab = ref<'detail' | 'general'>('detail')
 const loading = ref(false)
+const exporting = ref(false)
 const detail = ref<LedgerView | null>(null)
 const general = ref<GeneralLedgerView | null>(null)
 const futureTip = ref('')
@@ -188,6 +191,21 @@ function yearStart(): string {
 /** 查询：日期区间一律显式传参，不读 v-model（el-date-picker 挂载会回写一次，AGENTS.md 坑 68） */
 function query() {
   load(range.value?.[0], range.value?.[1])
+}
+
+/** 导出（M92）：按当前 tab 导明细账或总账，日期区间显式取 range，不读 v-model（坑 68） */
+async function doExport() {
+  if (!subjectCode.value) return
+  const from = range.value?.[0]
+  const to = range.value?.[1]
+  const url = tab.value === 'detail'
+    ? '/v1/finance/reports/ledger/export'
+    : '/v1/finance/reports/general-ledger/export'
+  exporting.value = true
+  try {
+    await downloadExcel(url, { subjectCode: subjectCode.value, from, to, includeChildren: includeChildren.value },
+      `${tab.value === 'detail' ? '明细账' : '总账'}_${subjectCode.value}.xlsx`)
+  } finally { exporting.value = false }
 }
 
 async function load(from?: string, to?: string) {

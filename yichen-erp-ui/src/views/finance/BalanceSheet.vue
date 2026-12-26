@@ -5,6 +5,7 @@
         placeholder="报表日（默认今天）" style="width: 180px; margin-right: 12px" @change="load" />
       <el-button @click="load">查询</el-button>
       <el-button @click="date = ''; load()">今天</el-button>
+      <el-button :loading="exporting" @click="doExport">导出 Excel</el-button>
       <el-tag v-if="view.balanced" type="success" effect="plain" class="flag">借贷平衡</el-tag>
       <el-tag v-else type="danger" effect="plain" class="flag">不平 ¥ {{ $money(view.diff || 0) }}</el-tag>
       <span class="hint">期末 = 截至 {{ view.date || '今天' }}；年初 = 截至 {{ view.beginDate || '—' }}</span>
@@ -78,10 +79,12 @@
 import { computed, onMounted, ref } from 'vue'
 import { balanceSheet, type BalanceSheetRow, type BalanceSheetView } from '@/api/finance'
 import { money as fmt } from '@/utils/format'
+import { downloadExcel } from '@/utils/download'
 
 const date = ref('')
 const view = ref<BalanceSheetView>({ rows: [] })
 const loading = ref(false)
+const exporting = ref(false)
 
 type Block =
   | { kind: 'group'; name: string }
@@ -126,6 +129,15 @@ async function load() {
   try {
     view.value = await balanceSheet({ date: date.value || undefined }) as any as BalanceSheetView
   } finally { loading.value = false }
+}
+
+/** 导出（M92）：参数与查询完全一致，后端走同一个 Service，导出所得 = 页面所见 */
+async function doExport() {
+  exporting.value = true
+  try {
+    await downloadExcel('/v1/finance/reports/balance-sheet/export',
+      { date: date.value || undefined }, `资产负债表_${view.value.date || date.value || 'today'}.xlsx`)
+  } finally { exporting.value = false }
 }
 
 onMounted(() => load())

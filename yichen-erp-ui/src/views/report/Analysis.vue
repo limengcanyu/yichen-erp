@@ -29,6 +29,9 @@
             style="width: 110px" @keyup.enter="loadAging" @clear="loadAging" />
           <el-checkbox v-model="agingOnlyOverdue" @change="loadAging">只看逾期</el-checkbox>
           <el-button type="primary" @click="loadAging">查询</el-button>
+          <el-button :loading="agingExporting" :disabled="agingGroup !== 'PARTNER'" @click="exportAging">
+            导出 Excel
+          </el-button>
         </div>
 
         <el-row :gutter="16" class="metrics">
@@ -289,6 +292,7 @@ import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { materialApi, type BaseData } from '@/api/base'
 import { money, price } from '@/utils/format'
+import { downloadExcel } from '@/utils/download'
 import {
   agingReport, agingDetailReport, agingBySalesmanReport, purchasePriceReport, turnoverReport,
   type AgingSummary, type AgingType, type AgingBasis,
@@ -298,6 +302,7 @@ import {
 
 const activeTab = ref('aging')
 const agingLoading = ref(false)
+const agingExporting = ref(false)
 const turnoverLoading = ref(false)
 
 const agingType = ref<AgingType>('RECEIVABLE')
@@ -311,6 +316,21 @@ type AgingGroup = 'PARTNER' | 'SALESMAN'
 const agingGroup = ref<AgingGroup>('PARTNER')
 const aging = ref<AgingSummary>({})
 const salesmanAging = ref<AgingSalesmanSummary>({})
+/** 导出（M92）：筛选条件与查询同参；合计同样是「当前筛选结果的合计」（坑 64） */
+async function exportAging() {
+  agingExporting.value = true
+  try {
+    await downloadExcel('/v1/reports/aging/export', {
+      type: agingType.value,
+      asOf: agingAsOf.value || undefined,
+      basis: agingBasis.value,
+      keyword: agingKeyword.value || undefined,
+      minOutstanding: agingMinOutstanding.value || undefined,
+      onlyOverdue: agingOnlyOverdue.value || undefined
+    }, `${agingType.value === 'PAYABLE' ? '应付' : '应收'}账龄_${agingAsOf.value || 'today'}.xlsx`)
+  } finally { agingExporting.value = false }
+}
+
 const basisLabel = computed(() => agingBasis.value === 'DUE_DATE' ? '按到期日算账龄' : '按业务日期算账龄')
 
 /** 指标卡要跟着分组换数据源：两边的 total 结构不同（家数 vs 人数） */

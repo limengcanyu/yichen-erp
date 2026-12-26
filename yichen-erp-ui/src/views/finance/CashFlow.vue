@@ -11,6 +11,7 @@
       <el-button @click="load()">查询</el-button>
       <el-button @click="setThisMonth">本月</el-button>
       <el-button @click="setThisYear">本年</el-button>
+      <el-button :loading="exporting" @click="doExport">导出 Excel</el-button>
       <template v-if="tab === 'direct'">
         <el-tag v-if="view.balanced" type="success" effect="plain" class="flag">口径自洽</el-tag>
         <el-tag v-else type="danger" effect="plain" class="flag">不平 ¥ {{ money(view.diff) }}</el-tag>
@@ -124,6 +125,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import {
   cashFlow,
   type CashFlowIndirectRow,
@@ -131,11 +133,13 @@ import {
   type CashFlowView
 } from '@/api/finance'
 import { money as fmt } from '@/utils/format'
+import { downloadExcel } from '@/utils/download'
 
 const tab = ref<'direct' | 'indirect'>('direct')
 const range = ref<[string, string] | null>(null)
 const view = ref<CashFlowView>({ sections: [] })
 const loading = ref(false)
+const exporting = ref(false)
 
 const sections = computed<CashFlowSection[]>(() => view.value.sections || [])
 const indirect = computed(() => view.value.indirect)
@@ -192,6 +196,18 @@ async function load(explicit?: [string, string] | null) {
   try {
     view.value = await cashFlow({ from, to: r?.[1] || undefined })
   } finally { loading.value = false }
+}
+
+/** 导出（M92）：一个文件两个 sheet（直接法 + 补充资料），主页/间接法 tab 都导同一份 */
+async function doExport() {
+  const r = range.value
+  const from = r && r[0]
+  if (!from) { ElMessage.warning('请先选择起始日'); return }
+  exporting.value = true
+  try {
+    await downloadExcel('/v1/finance/reports/cash-flow/export',
+      { from, to: r?.[1] || undefined }, `现金流量表_${from}_${r?.[1] || '今天'}.xlsx`)
+  } finally { exporting.value = false }
 }
 
 onMounted(() => setThisMonth())
