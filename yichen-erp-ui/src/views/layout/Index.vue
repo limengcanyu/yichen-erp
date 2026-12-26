@@ -414,6 +414,7 @@ const menus: MenuNode[] = [
       { path: '/finance/bill-payables', title: '应付票据', permission: 'fin:bill-payable', keywords: 'yfpj bill payable 票据 开票 承兑 付款 退票' },
       { path: '/finance/arap-statement', title: '往来对账单', permission: 'fin:arap-statement', keywords: 'wldzd statement 对账单 客户对账 供应商对账 期初 期末 未结 打印' },
       { path: '/finance/bank-recon-board', title: '银行对账看板', permission: 'fin:bank-recon:report', keywords: 'yhdzhkb board 对账看板 矩阵 账龄 未达 挂账 月结 逾期' },
+      { path: '/finance/payment-run', title: '付款排程', permission: 'fin:payment-run:view', keywords: 'fkpc payment run 付款排程 批量付款 付款批 到期 应付 出纳' },
       { path: '/finance/bank-recon', title: '银行对账', permission: 'fin:bank-recon', keywords: 'yhdzh bank reconciliation 对账单 流水 勾对 调节表 未达' }
     ]
   },

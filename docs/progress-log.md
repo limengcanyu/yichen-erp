@@ -2286,3 +2286,19 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **反向验证**：给 `getSubcontract(id)` 注入 `id = Number(id)` → 立刻 `FAIL 委外加工单详情按 id 拉到同一张单` + `code=10004 委外加工单不存在`；还原后 27 OK。（教训：注入缺陷要写成语法正确的形式，第一版把 `{` 挤到赋值行同一行，整文件语法错，看起来像产品坏。）
 
 **收口判定**：`src/api/*.ts` 里 id 的 `number` 声明**归零**；`src/views` 只剩 `BankReconBoard.vue` 的 `months = ref<number>(6)`（业务量，不是 id）。五批（M96–M100）合计 **700+ 处**，全程零后端、零迁移、零运行时语义改动。
+
+## M101 应付付款排程与批量付款（V88，`PW` 付款批）
+
+**做什么**：此前应付**只有逐张核销一个入口**——一次银行付款要覆盖 18 张到期应付，就得录 18 次、出 18 张凭证（1002 上 18 行贷方），而银行流水只有 1 行 −53,600.00，M81 的按金额一对一勾对根本用不上；也没有「这一批付了什么」的单据载体。M101 补这一块（对标 SAP `F110` 付款运行 / `F-53` 付款、Oracle Payments、用友/金蝶「付款单」）：**付款批** `PW + yyyyMMdd + 3 位`，形状钉死为「一个供应商 + 一种结算方式 + 一个付款日」（D1）——一笔汇款不可能跨供应商。
+
+**核心口径**：**整批 1 张凭证**（用户决策，否掉「循环 `doSettle` 出 N 张」）：借 2202 每张应付一行（摘要「批量付款 PW… → YF…」，出纳在明细账上逐张对得上）、贷 1001|1002 一行合计；核销留痕**仍逐张落 `fin_settlement`** 并加 `batch_id`（核销单号 `HX` 不变）。因此「一次核销一张凭证」这个不变量分叉：带 `batch_id` 的核销行**禁止单独作废**，`ArapService.reverseSettlement` 直接拒绝并点名批号（D4）；要退就作废整批（红冲 `PAYMENT_RUN_REVERSAL` + 回退 N 张应付 + 核销行置 `REVERSED` + `reversed_date` 落库）。**不接审批流**（用户决策）：批是「已经付掉了」的凭证载体，不是付款计划。
+
+**排程候选**：`GET /finance/payment-run/candidates`，按供应商分组、组内按到期日升序，回「未结额 / 逾期天数 / 建议付款额（= 未结额，本项目没有付款条件主数据，账期在采购入库建应付时已算进 `due_date`）」，另带该供应商未冲抵预付余额**仅参考**（不做自动抵扣，D7）。三条口径细节：① **截止日缺省 = 今天**——首屏不该逼用户先选区间（坑 70 的入口校验陷阱，`candidatesDefaultDueToToday` 锁死）；② `includeOverdue=false` 是「**排除**逾期」，因此前端复选框写的是「隐藏逾期」且默认**不勾**（把字段名当文案会得到一片空白，实测首屏 0 组）；③ 汇总额（`totalUnsettled / dueCount / overdueCount`）**跟筛选走**，页面内自证、不与总账对账（坑 64，与存货估值表刻意相反）。
+
+**守卫**：跨供应商/重复应付/超未结额/0 额/付款日未来 → 10001；关账月 → 30004 整批回滚；执行时按**当前**未结额重校（`unsettledAmount` 只作建批快照，供事后解释「当时为什么建议这么多」）；`post` 幂等靠 CAS（`update(patch, wrapper.eq(status,'DRAFT'))` 返回 0 行则回现状）。**`post` 里两条实现坑**：① `update(entity, wrapper)` 已由 `MetaObjectHandler` 填 `updated_time`，wrapper 再 `.set(updatedTime)` → PG `multiple assignments to same column`（坑 86 复现）；② 回填凭证号时 `updateById(patch2)` 忘了 `setId` → `WHERE id = null` 静默 0 行，症状是「凭证已生成、批次没有凭证号」。
+
+**改动清单**：新增迁移 `V88__payment_run.sql`（`fin_payment_run` / `fin_payment_run_item` + `fin_settlement.batch_id` + 索引 + 权限 `fin:payment-run:view`(206, MENU) / `fin:payment-run:manage`(207, BUTTON)，动态取号逐条 INSERT）；`finance` 模块新增 `FinPaymentRun` / `FinPaymentRunItem` 实体、两个 mapper（`FinPaymentRunMapper.selectMaxDocNoIncludeDeleted`，坑 17）、`PaymentRunSaveRequest` / `PaymentRunCandidates` DTO、`PaymentRunService`（candidates/page/detail/create/post/voidRun/delete）、`PaymentRunController`（7 端点 + `/methods`）；`VoucherBizType` 加 `PAYMENT_RUN` / `PAYMENT_RUN_REVERSAL`；`ArapService` 加 `settleForRun` / `paymentRunVoucher`、`reverseSettlement` 与 `fillVoucherInfo` 的 batch 分支；前端 `api/finance.ts` 追加 7 个封装 + `views/finance/PaymentRun.vue`（候选分组勾选 → 建批弹窗可改付款额 → 台账 + 详情抽屉）+ 路由 + `views/layout/Index.vue` 手写 `menus`（坑 49 三处同批）；测试 `PaymentRunTest` **21 例**；浏览器回归 `e2e/m101-payment-run.mjs` + 3 张截图；设计 `docs/payment-run-design.md`（D1–D15 + 口径 + 表 + 接口 + 被否方案 + 风险 + 测试清单 + 验收口径）。
+
+**验证**：`PaymentRunTest` 21 例全绿；受影响回归 16 类 **250 例全绿**（ARAP 账龄/对账单/票据×2/结算凭证/结算作废/预付/期初往来/银行对账/对账看板/报销×2/凭证断号/利润表/期初余额/委外结算）；真机 V88 已应用、权限 206/207 落库；真机走通四步：① `PW20261226-001` 两张应付全额 400（300 + 100）→ 执行出 `PZ20261226-257`，**整批只有 3 行**（2202 借 300、2202 借 100、1002 贷 400），两张应付 `SETTLED`、两条 `HX` 核销行带 `batch_id`；② 作废该批出红冲 `PZ20261226-258`（400/400），两张应付回 `OPEN`、核销行 `REVERSED` + `reversed_date=2026-12-26`；③ `PW20261226-002` 只对 003 部分付 100 → 执行出 `PZ20261226-259`（2202 借 100 / 1002 贷 100），003 转 `PARTIAL`（余 200 仍在候选区）；④ 页面上勾选 → 建批改 50 → 保存 → 台账多一行草稿 → 删除（脚本自清理，真机不留脏数据）；`vue-tsc` 0 错误、`npm run build` 通过（门禁 0 处）、e2e **21 OK / 0 FAIL**。
+
+**反向验证**：脚本调优前有 4 条真 FAIL 暴露了三个真问题——① 首屏候选区 0 组（`includeOverdue` 语义反了）；② `.el-table` 用 `.last()` 指到候选表而不是台账表（改「标题相邻兄弟」定位）；③ 删除确认框 700ms 未渲染就点，草稿没删掉（改等 `.el-message-box:visible` + 等 DELETE 响应）。三条都不是产品逻辑错，但第 ① 条是产品缺陷（已修）。

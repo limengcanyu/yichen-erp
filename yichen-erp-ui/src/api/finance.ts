@@ -2015,3 +2015,116 @@ export function getProductionVarianceClose(period: string) {
   return request.get('/v1/finance/production/variance-close',
     { params: { period } }) as unknown as Promise<CostVarianceCloseView>
 }
+
+// ------------------------------------------------------------ 付款批（M101）
+
+/** 付款排程候选行：一张未结应付 */
+export interface PaymentCandidateRow {
+  /** 雪花 id 一律 string（M95–M100 契约，M68 门禁 R1–R4 会拦） */
+  payableId: string
+  docNo?: string
+  bizType?: string
+  bizNo?: string
+  dueDate?: string
+  overdueDays?: number
+  amount?: number
+  settledAmount?: number
+  unsettledAmount?: number
+  suggestedAmount?: number
+}
+
+export interface PaymentCandidateGroup {
+  supplierId: string
+  supplierName?: string
+  /** 未冲抵预付余额，仅参考（付款批不做自动抵扣） */
+  prepayBalance?: number
+  totalUnsettled?: number
+  rows: PaymentCandidateRow[]
+}
+
+export interface PaymentRunCandidates {
+  groups: PaymentCandidateGroup[]
+  totalUnsettled?: number
+  dueCount?: number
+  overdueCount?: number
+  asOf?: string
+}
+
+export interface PaymentRunItem {
+  id?: string
+  runId?: string
+  payableId?: string
+  payableDocNo?: string
+  dueDate?: string
+  unsettledAmount?: number
+  amount?: number
+}
+
+export interface FinPaymentRun {
+  id?: string
+  docNo?: string
+  supplierId?: string
+  supplierName?: string
+  method?: string
+  payDate?: string
+  totalAmount?: number
+  itemCount?: number
+  status?: string
+  voucherId?: string
+  voucherNo?: string
+  remark?: string
+  items?: PaymentRunItem[]
+}
+
+/** 到期应付排程：按供应商分组，组内按到期日升序 */
+export function listPaymentRunCandidates(params: {
+  dueFrom?: string
+  dueTo?: string
+  includeOverdue?: boolean
+  supplierId?: string
+}) {
+  return request.get('/v1/finance/payment-run/candidates',
+    { params }) as unknown as Promise<PaymentRunCandidates>
+}
+
+export function listPaymentRuns(params: {
+  pageNum: number
+  pageSize: number
+  keyword?: string
+  status?: string
+  supplierId?: string
+}) {
+  return request.get('/v1/finance/payment-run',
+    { params }) as unknown as Promise<{ records: FinPaymentRun[]; total: number }>
+}
+
+export function getPaymentRun(id: string) {
+  return request.get(`/v1/finance/payment-run/${id}`) as unknown as Promise<FinPaymentRun>
+}
+
+export function createPaymentRun(payload: {
+  supplierId: string
+  method: string
+  payDate: string
+  remark?: string
+  items: { payableId: string; amount?: number }[]
+}) {
+  return request.post('/v1/finance/payment-run', payload) as unknown as Promise<FinPaymentRun>
+}
+
+export function postPaymentRun(id: string) {
+  return request.post(`/v1/finance/payment-run/${id}/post`) as unknown as Promise<FinPaymentRun>
+}
+
+export function voidPaymentRun(id: string, reason?: string) {
+  return request.post(`/v1/finance/payment-run/${id}/void`,
+    { reason }) as unknown as Promise<FinPaymentRun>
+}
+
+export function deletePaymentRun(id: string) {
+  return request.delete(`/v1/finance/payment-run/${id}`) as unknown as Promise<void>
+}
+
+export function listPaymentMethods() {
+  return request.get('/v1/finance/payment-run/methods') as unknown as Promise<string[]>
+}
