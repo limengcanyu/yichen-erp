@@ -6,6 +6,8 @@
     :empty-form="emptyForm"
     name="客户"
     import-perm="base:customer:import"
+    batch-perm="base:customer:batch-update"
+    :batch-fields="batchFields"
   />
 </template>
 
@@ -95,6 +97,50 @@ const emptyForm = {
   creditLimit: 0, creditCheck: 'BLOCK', creditOverdueDays: 0, creditDays: 30,
   address: '', remark: ''
 }
+
+/**
+ * 批量变更支持的字段（M94）：只做「一批客户改成同一个值」真有场景的 5 个属性。
+ *
+ * <p>刻意不含 {@code status}：客户状态在销售侧没有任何校验，批量「停用」只改标记，
+ * 会让人误以为这客户不能下单了（design §1.2）。编码/名称/联系人逐条不同，设成同一个值一定是误操作。
+ */
+const batchFields = computed(() => [
+  {
+    value: 'salesmanId',
+    label: '归属业务员',
+    type: 'select',
+    options: salesmanOptions.value,
+    hint: '只改新单的默认带出值，已生成的应收不受影响'
+  },
+  {
+    value: 'creditDays',
+    label: '账期(天)',
+    placeholder: '0=现结，0~365',
+    hint: '新生成的应收按新账期算到期日，已有应收不变'
+  },
+  {
+    value: 'creditLimit',
+    label: '信用额度',
+    placeholder: '0 = 不控额度，最多 4 位小数',
+    hint: '立即影响下单与出库的额度校验'
+  },
+  {
+    value: 'creditCheck',
+    label: '超限处理',
+    type: 'select',
+    options: [
+      { label: '直接拒绝', value: 'BLOCK' },
+      { label: '仅提醒', value: 'WARN' }
+    ],
+    hint: '立即影响额度用超时的动作'
+  },
+  {
+    value: 'creditOverdueDays',
+    label: '逾期阈值',
+    placeholder: '0 = 不启用，0~365',
+    hint: '立即影响逾期阻断（逾期满 N 天拒绝下单与出库）'
+  }
+])
 
 onMounted(async () => {
   try {

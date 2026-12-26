@@ -10,12 +10,23 @@
         @clear="load(1)"
       />
       <el-button @click="load(1)">搜索</el-button>
+      <el-button v-if="canBatch" :disabled="!selectedRows.length" @click="openBatch">
+        批量变更{{ selectedRows.length ? `（已选 ${selectedRows.length}）` : '' }}
+      </el-button>
       <el-button :loading="exporting" style="margin-left: auto" @click="exportCsv">导出 CSV</el-button>
       <el-button v-if="canImport" @click="openImport">Excel 导入</el-button>
       <el-button type="primary" @click="openCreate">新建</el-button>
     </div>
 
-    <el-table :data="records" v-loading="loading" border>
+    <el-table
+      ref="tableRef"
+      :data="records"
+      v-loading="loading"
+      border
+      :row-key="canBatch ? 'id' : undefined"
+      @selection-change="onSelectionChange"
+    >
+      <el-table-column v-if="canBatch" type="selection" width="44" :reserve-selection="false" />
       <el-table-column
         v-for="col in columns"
         :key="col.prop"
@@ -181,6 +192,56 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- M94 批量变更：选中多行 → 选字段 → 填值 → 一次提交（只改一个字段） -->
+    <el-dialog v-model="batchVisible" title="批量变更" width="520px">
+      <el-alert type="warning" :closable="false" show-icon style="margin-bottom: 12px">
+        将把「{{ selectedRows.length }}」条{{ props.name || '记录' }}的同一个字段改成同一个值，值没变的行不会写库。
+      </el-alert>
+
+      <el-form label-width="100px">
+        <el-form-item label="变更字段" required>
+          <el-select v-model="batchForm.field" style="width: 100%" @change="onBatchFieldChange">
+            <el-option
+              v-for="f in props.batchFields || []"
+              :key="f.value"
+              :label="f.label"
+              :value="f.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item :label="currentBatchField?.label || '新值'" required>
+          <el-select
+            v-if="currentBatchField?.type === 'select'"
+            v-model="batchForm.value"
+            filterable
+            style="width: 100%"
+            :placeholder="currentBatchField?.placeholder || '请选择'"
+          >
+            <el-option
+              v-for="o in currentBatchField?.options || []"
+              :key="o.value"
+              :label="o.label"
+              :value="o.value"
+            />
+          </el-select>
+          <el-input
+            v-else
+            v-model="batchForm.value"
+            style="width: 100%"
+            :placeholder="currentBatchField?.placeholder || '请输入新值'"
+          />
+        </el-form-item>
+        <el-form-item v-if="currentBatchField?.hint" label="生效范围">
+          <span class="batch-hint">{{ currentBatchField.hint }}</span>
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <el-button @click="batchVisible = false">取消</el-button>
+        <el-button type="primary" :loading="batching" @click="submitBatch">确定变更</el-button>
+      </template>
+    </el-dialog>
   </el-card>
 </template>
 
@@ -206,6 +267,18 @@ interface FormField {
   clearable?: boolean
 }
 
+/** 批量变更支持的字段（M94）：不传就没有多选列与「批量变更」按钮 */
+interface BatchField {
+  value: string
+  label: string
+  /** select = 下拉（值恒为字符串）；不传 = 文本框 */
+  type?: string
+  options?: { label: string; value: string }[]
+  placeholder?: string
+  /** 生效范围提示（如「只影响新单默认带出」） */
+  hint?: string
+}
+
 const props = defineProps<{
   api: {
     list: any
@@ -215,6 +288,8 @@ const props = defineProps<{
     /** M93：只有物料 / 客户 / 供应商三个页面提供了导入能力 */
     importTemplate?: () => Promise<any>
     importExcel?: (file: File, dryRun: boolean) => Promise<any>
+    /** M94：只有客户页提供了批量变更 */
+    batchUpdate?: (ids: string[], field: string, value: string) => Promise<any>
   }
   columns: Column[]
   formFields: FormField[]
@@ -223,11 +298,18 @@ const props = defineProps<{
   name?: string
   /** 导入按钮的权限码；不传则不显示导入按钮（M93） */
   importPerm?: string
+  /** 批量变更支持的字段；不传则不显示多选列与按钮（M94） */
+  batchFields?: BatchField[]
+  /** 批量变更的权限码（M94） */
+  batchPerm?: string
 }>()
 
 const userStore = useUserStore()
 const canImport = computed(() => !!props.importPerm && !!props.api.importExcel
   && userStore.hasPermission(props.importPerm))
+const canBatch = computed(() => !!props.batchPerm && !!props.api.batchUpdate
+  && (props.batchFields?.length ?? 0) > 0
+  && userStore.hasPermission(props.batchPerm))
 
 const records = ref<BaseData[]>([])
 const total = ref(0)
@@ -341,6 +423,70 @@ function onSizeChange(size: number) {
   load(1)
 }
 
+// ---------------------------------------------------------------- 批量变更（M94）
+
+const tableRef = ref<any>(null)
+const selectedRows = ref<BaseData[]>([])
+const batchVisible = ref(false)
+const batching = ref(false)
+const batchForm = ref<{ field: string; value: string }>({ field: '', value: '' })
+
+const currentBatchField = computed(() =>
+  (props.batchFields || []).find(f => f.value === batchForm.value.field))
+
+function onSelectionChange(rows: BaseData[]) {
+  selectedRows.value = rows
+}
+
+function openBatch() {
+  batchForm.value = { field: '', value: '' }
+  batchVisible.value = true
+}
+
+/** 换字段要把上一个字段的值清掉：账期填的「45」不能带到业务员选择框里 */
+function onBatchFieldChange() {
+  batchForm.value.value = ''
+}
+
+async function submitBatch() {
+  if (batching.value || !props.api.batchUpdate) return
+  const field = currentBatchField.value
+  if (!field) {
+    ElMessage.warning('请选择要变更的字段')
+    return
+  }
+  if (!String(batchForm.value.value ?? '').trim()) {
+    ElMessage.warning(`请填新的「${field.label}」`)
+    return
+  }
+  // id 必须是字符串：雪花 19 位，`Number(r.id)` 会丢精度 → 后端报「客户不存在」（M94 浏览器回归抓到）
+  const ids = selectedRows.value.map(r => String(r.id))
+  // 20 条以上先确认：批量写主数据误操作影响面太大
+  if (ids.length >= 20) {
+    try {
+      await ElMessageBox.confirm(`确定把 ${ids.length} 条记录的「${field.label}」改成同一个值吗？`, '批量变更', {
+        type: 'warning'
+      })
+    } catch {
+      return
+    }
+  }
+  batching.value = true
+  try {
+    const result = await props.api.batchUpdate(ids, field.value, String(batchForm.value.value).trim())
+    const r = result as { requested: number; updated: number; unchanged: number }
+    ElMessage.success(`已更新 ${r.updated} 个，${r.unchanged} 个值未变`)
+    batchVisible.value = false
+    tableRef.value?.clearSelection()
+    selectedRows.value = []
+    await load(pageNum.value)
+  } catch {
+    /* 请求拦截器已统一提示（含 10001 校验、10004 客户不存在） */
+  } finally {
+    batching.value = false
+  }
+}
+
 // ---------------------------------------------------------------- Excel 导入（M93）
 
 const importVisible = ref(false)
@@ -421,5 +567,11 @@ async function doImport(dryRun: boolean) {
 
 .import-result {
   margin-top: 12px;
+}
+
+.batch-hint {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
 }
 </style>
