@@ -2214,3 +2214,17 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **验证**：`vue-tsc` 0 错误 → `npm run build` 通过（`prebuild` 门禁 0 处，`built in 10.45s`）→ e2e 冒烟 **14 OK / 0 FAIL / 1 SKIP**（物料 16 行 / 客户 4 行 / 供应商 4 行 / 台账 20 行；盘点·调拨·状态转移「新建」抽屉均能打开并发出 `listStocks`；处置单「详情」抽屉带出单号；采购入库·销售出库「生成单据」能开抽屉；经营分析价格趋势出数；全程无 pageerror、无 `code≠0`）。SKIP 的一条是「处置单没有草稿行」——编辑按钮只对草稿出现，库里无草稿单，属合理跳过。
 
 **留给后续**：§11 第 2~5 批（`inventory.ts` 63 / `finance.ts` 164 / `purchase`+`sales` 118 / 其余 205），每批按 §11.1 的三层自检走。
+
+## M97 前端 id 类型收口第 2 批：`inventory.ts`
+
+**做什么**：§11 第 2 项——把库存模块 API 层的 id 全部改字符串。机械替换三类：块级 `xxxId?: number` **30 处**、内联 `xxxId: number`（明细/入参字面量）**28 处**、`getXxx(id: number)` **11 处**（放宽成 `string | number`，只用来拼 URL）。
+
+**逐行复核**：`diff` 88 行改动全是 id 相关，`quantity` / `price` / `realQty` / `safetyQty` 一个数值字段都没被误改（这条复核必须做——正则批量改最容易连累数量字段）。
+
+**连带只有 2 个页面 10 处**（比第 1 批顺）：`Opening.vue`（`EditRow.materialId/warehouseId`、批量加序列号草稿）、`Stock.vue`（`safetyForm` / `adjustForm` 的 `materialId/warehouseId`、`txMaterialId = ref<number|undefined>` → `string|undefined`）。原因是 `inventory.ts` 的消费者集中在库存模块内部，不像 `BaseData` 被 7 个模块共用。
+
+**改动清单**：`api/inventory.ts`（88 行）、`views/inventory/Opening.vue`、`views/inventory/Stock.vue`；新增 `e2e/m97-inventory-id-types.mjs` + 11 张截图。**零后端、零迁移、零运行时逻辑改动**。
+
+**验证**：`vue-tsc` 0 错误 → `npm run build` 通过（门禁 0 处，`built in 11.55s`）→ e2e **19 OK / 0 FAIL / 0 SKIP**：台账 20 行 + 「流水」抽屉 50 行（验证 `listTransactions(materialId: string)`）、安全库存/调整库存弹窗各带 2 个下拉、仓库 4 行、盘点 9 行 / 调拨 4 行 / 状态转移 14 行且三个「新建」都能开、期初「批量加序列号」弹窗、盘点·调拨·成本重估·处置四个详情抽屉全部按 id 拉到真数据（`CK20261221-001` / `TF20261217-002` / `CA20261226-256` / `SD20261224-002`），全程无 pageerror、无 `code≠0`。
+
+**踩到的坑（纯 e2e 假红，已写进设计 §11.2）**：抽屉点开不等入场动画就数可见元素 → `count=0` 假红；`goto` 后不等表格渲染就数行 → `0 行` 假红。单独跑绿、连跑红就是等待问题，已固化成 `gotoPage()`（等 `.el-table` 可见 + 600ms）。

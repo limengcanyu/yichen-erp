@@ -208,7 +208,7 @@ const data: any = await getCostAdjust(Number(row.id))
 | 顺序 | 文件 | `id: number` 声明数 | 状态 | 备注 |
 |---|---|---|---|---|
 | 1 | `base.ts` | 2 | **M96 已做** | `BaseData.id` + `salesmanId` 联合类型；连带 7 个页面、5 个 api 文件 |
-| 2 | `inventory.ts` | 63 | 待做 | 含 M95 改过的 `getCostAdjust`；M96 已顺手改了被 base 波及的 10 处 |
+| 2 | `inventory.ts` | 63 | **M97 已做** | 30 块级 + 28 内联 `xxxId` + 11 处 `getXxx(id)`；连带 2 页（Opening / Stock） |
 | 3 | `finance.ts` | 164 | 待做 | 最大，建议单独一期 |
 | 4 | `purchase.ts` / `sales.ts` | 61 / 57 | 待做 | 单据页多，`ref<number>` 密集 |
 | 5 | 其余 12 个文件 | 205 | 待做 | `report*` / `subcontract*` / `serial` / `workflow` / `batch` 等 |
@@ -231,3 +231,10 @@ M96 执行时的事实，纠正了「最小切口」这个直觉：
 3. **API 入参签名 + 用它当键的 `Record`/`Map`**——`tsc` 不会替你想到「字符串当对象的键」，但运行时会多出一条 `undefined` 键。
 
 改完的验证只有一条硬的：`vue-tsc` 归零。**能编译过就说明没有漏站**，因为每一站都是强类型传递的。空跑一次 e2e 冒烟（`e2e/m96-id-type-smoke.mjs`）是为了排除「类型对了但值没接上」，不是重复劳动。
+
+### 11.2 第 2 批实测：`inventory.ts`（M97）
+
+- 机械替换三类（块级 `xxxId?: number` 30 处、内联 `xxxId: number` 28 处、`getXxx(id: number)` 11 处 → `string` / `string | number`），`diff` 逐行复核**没有碰到 `quantity` / `price` / `realQty` / `safetyQty` 任何数值字段**。
+- `vue-tsc` 只报 **2 个文件 10 处**（`Opening.vue` 的 `EditRow` + 批量加号草稿、`Stock.vue` 的 `safetyForm` / `adjustForm` / `txMaterialId`），修完归零——比第 1 批更顺，因为 `inventory.ts` 的消费者集中在库存模块，不像 `BaseData` 那样被 7 个模块共用。
+- e2e `e2e/m97-inventory-id-types.mjs`：**19 OK / 0 FAIL / 0 SKIP**（台账 20 行、流水抽屉 50 行、安全库存与调整库存弹窗各 2 个下拉、仓库 4 行、盘点 9 / 调拨 4 / 状态转移 14 行、期初批量加号弹窗、四个「详情」抽屉全部按 id 拉到真数据）。
+- **踩到一个纯 e2e 的假红**：抽屉点击后不等 `el-drawer` 入场动画就数可见元素，读到 `count=0` 报 FAIL；`goto` 后不等表格渲染就数行，读到 `0 行`。两者都是脚本问题，不是产品问题——修法是「先等元素可见 + 600ms 稳定等待」，已固化进脚本的 `gotoPage()`。**判据：同一断言单独跑绿、连跑红，先查等待，别改代码。**
