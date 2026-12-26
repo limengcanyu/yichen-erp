@@ -1,0 +1,216 @@
+# 雪花 id 精度与类型一致性治理（M95）设计
+
+> 目标：把「19 位雪花 id 在前端被当数字处理」这一类缺陷**修掉现存实例**，并加一道
+> **构建期门禁**，让同类写法再也进不了主干。不是一次性把 552 处类型声明全改完（§8）。
+
+## 0 结论
+
+1. 后端**已经**做对：`JacksonConfig` 把 `Long` / `long` 全局配成 `ToStringSerializer`，所有 id 以字符串下发。
+   风险全在前端——`api/*.ts` 里有 **552 处** `id?: number` / `id: number` 声明（运行时是 `string`，类型是谎话）。
+2. 这类谎话已经造成 **3 起真实缺陷**（M94 批量变更已修，本轮发现 2 起未修）：
+   - **成本重估单详情永远打不开**：`CostAdjust.vue` 用 `Number(row.id)` 拉详情，被 `catch` 静默吞掉，界面看着正常；
+   - **内置超级管理员的「删除」按钮没被禁用**：`RoleList.vue` 写的是 `row.id === 1`，而后端下发的是 `"1"`，严格比较恒 `false`。
+3. 本轮做三件事：**修这 2 处** + **加构建期门禁脚本**（扫 4 类模式，挂 `prebuild`，CI 自动执行）+ **e2e 双向锁死**（先跑红、修后跑绿）。
+4. **不做**：552 处类型声明统一改 `string`（连带数百处赋值报错、回归面覆盖全前端），列入后续按模块分批（§8）。
+
+## 1 现状核查（真机证据，非推测）
+
+### 1.1 后端确实全局字符串化
+
+`yichen-erp-framework/src/main/java/com/yichen/framework/config/JacksonConfig.java`：
+
+```java
+.serializerByType(Long.class, ToStringSerializer.instance)
+.serializerByType(Long.TYPE, ToStringSerializer.instance);
+```
+
+真机 `GET /api/v1/system/roles?pageNum=1&pageSize=5` 首行：`{"id":"1","tenantId":"1", ...}`——**带引号**。
+
+### 1.2 缺陷 A：成本重估单详情永远拉不到（静默）
+
+`yichen-erp-ui/src/views/inventory/CostAdjust.vue:183`：
+
+```ts
+const data: any = await getCostAdjust(Number(row.id))
+```
+
+真机对照（同一张单）：
+
+| 请求 | 结果 |
+|---|---|
+| `GET /api/v1/inventory/cost-adjusts/2136642581218516993` | `0 success` |
+| `GET /api/v1/inventory/cost-adjusts/2136642581218517000` | `10004 成本调整单不存在` |
+
+右列就是 `Number("2136642581218516993")` 的结果（double 只能保留 17 位有效数字，末尾被舍入）。
+更麻烦的是 `openDetail` 的 `catch {}` 里写着「明细拉取失败时保留列表行数据，不阻塞查看」——
+列表接口 `InvCostAdjustController.list` 返回的是**同一个实体全字段**，所以详情拉失败时抽屉里显示的是列表行，
+字段一样、界面完全正常，**用户与开发者都看不出异常**，只有抓网络才看得到那条 10004。
+
+### 1.3 缺陷 B：内置超级管理员的删除按钮没禁用
+
+`yichen-erp-ui/src/views/system/RoleList.vue:23`：
+
+```html
+<el-button link type="danger" :disabled="row.id === 1" ...>删除</el-button>
+```
+
+后端下发 `"1"`（字符串），`row.id === 1` 恒 `false` → 按钮永远是亮的。
+后端有守卫（真机 `DELETE /api/v1/system/roles/1` → `10001 内置超级管理员角色不允许删除`），所以**不会真删掉**，
+但「界面允许点、点了报错」是明确的可用性缺陷，且掩盖了「这是内置角色」的设计意图。
+
+### 1.4 已发生过的同类事故（M94）
+
+`BaseList.submitBatch` 曾写 `map(r => Number(r.id))`，批量变更每次都报 `10004 客户不存在或已删除`；
+真机 curl 手工拼精确 id 全过，只有浏览器点选才暴露（见 `AGENTS.md` 坑 188）。
+
+### 1.5 全仓扫描结果（本轮实测）
+
+- `src/**` 里 `Number(<...>.id)` / `parseInt(<...>id)` 的实例：**1 处**（缺陷 A，M94 那处已修）。
+- `id` 与数字字面量严格比较（`.id === <数字>`）：**1 处**（缺陷 B）。其余 `===` 比较两侧都是同源字段（字符串对字符串），无风险。
+- `api/*.ts` 里 `id` 声明为 `number`：**552 处**，分布 18 个文件（`finance.ts` 164、`inventory.ts` 63、`purchase.ts` 61、`sales.ts` 57、`report.ts` 30 等）。
+- 其它 `Number(...)` 调用（`Number(row.quantity)`、`Number(price)`、`Number(data.total)`）都是金额/数量/计数，**与 id 无关，不动**。
+
+## 2 方案取舍
+
+| 方案 | 判断 |
+|---|---|
+| **A. 前端改成 `json-bigint` / 自定义 parse 保留精度** | 否决：后端已经下发字符串，问题不在解析层；引入第三方库只是给「类型谎话」续命 |
+| **B. 后端把 id 改成数字下发** | 否决：19 位必然丢精度，这是 Java/JS 的硬事实 |
+| **C. 552 处类型声明一次性改 `string`** | 本轮否决：机械替换后 `vue-tsc` 预计数百处赋值报错（`ref<number>`、`(id: number)` 参数、`el-select` 的 value 类型），一次改完回归面覆盖全前端，违反「一次一个组件」；且当前只有 2 个真实缺陷，收益/风险不匹配 |
+| **D. 修现存 2 处 + 构建期门禁 + e2e 双向锁死**（本轮） | 采纳：直接消灭缺陷；门禁让新代码写不出同类模式；e2e 保证这两个页面长期不退化 |
+
+## 3 决策
+
+- **D1 门禁而不是规范**：只写进 `AGENTS.md` 靠人记不住（188 号坑已经写过一次，`CostAdjust.vue` 仍然是老写法——它是 M22-B 时写的，比坑更早）。必须有会失败的脚本。
+- **D2 门禁挂 `prebuild`，不单独加 CI 步骤**：CI 前端 job 跑的是 `npm install && npm run build`，`prebuild` 会被 npm 自动前置执行，**零改 workflow**。
+- **D3 只扫「确定是 id」的模式**，不做「所有 Number 都不许用」：`Number(row.quantity)` 合法且大量存在，误报会让门禁被绕过。
+- **D4 注释行跳过**：`AGENTS.md` 与源码注释里会引用 `Number(row.id)` 作为反例（如 `api/base.ts` 的注释），扫到就跳过（行首 `//`、`*`、`/*`）。
+- **D5 白名单为空，不留后门**：真有必须转换的场景，写法要改成 `String(x.id)` 或用 `BigInt`，不需要例外。
+- **D6 不改后端**：后端已正确，本轮零迁移、零 Java 改动（除文档）。
+- **D7 `getCostAdjust` 的参数类型放宽为 `string | number`**，与 `finance.ts` 里既有的 `updateReceivableSalesman(id: number | string, ...)` 保持一致口径；不强制全仓统一。
+- **D8 缺陷 B 用 `String(row.id) === '1'` 而不是 `row.id === '1'`**：类型声明是 `number`（谎话），直接比 `'1'` 会被 TS 判为「不可能相等」；`String()` 包裹后既通过类型检查又语义正确，且不依赖「类型已经改对」。
+
+## 4 门禁规则（`yichen-erp-ui/scripts/check-id-precision.mjs`）
+
+扫 `src/**/*.{ts,vue}` 逐行匹配，命中即收集：
+
+| 编号 | 正则（示意） | 拦的是什么 |
+|---|---|---|
+| R1 | `Number(\s*[\w.$]*\b(id\|Id)\s*)` / `Number(\s*[\w.$]*\.\w*Id\s*)` | 把 id 转数字（缺陷 A 的形态） |
+| R2 | `parseInt(\s*[\w.$]*\b(id\|Id)\b` / `parseFloat(...)` | 同上，另一种写法 |
+| R3 | `\.\w*[Ii]d\s*===\s*-?\d` / `-?\d\s*===\s*[\w.$]*\.\w*[Ii]d` | id 与数字字面量严格比较（缺陷 B 的形态） |
+| R4 | `\+\s*[\w.$]*\.\w*[Ii]d\b`（一元加号，排除 `a + b.id`） | `+row.id` 隐式转数字 |
+
+- 输出格式：`<相对路径>:<行号>: <命中规则> <代码片段>`，末尾汇总 `共 N 处`。
+- 退出码：有命中 → `1`（`prebuild` 失败 → `npm run build` 失败 → CI 红）；无命中 → `0` 并打印 `雪花 id 精度检查通过（0 处）`。
+- 跳过：行首（去空白后）为 `//`、`*`、`/*` 的行；`.md` 不扫。
+- 规则集合刻意保守：宁可漏掉 `x['id']` 这种写法，也不要误报金额/数量导致门禁被业主绕过。
+
+## 5 改动清单
+
+| 文件 | 改动 |
+|---|---|
+| `yichen-erp-ui/scripts/check-id-precision.mjs` | **新建**：门禁脚本（§4） |
+| `yichen-erp-ui/package.json` | 加 `"prebuild": "node scripts/check-id-precision.mjs"` |
+| `yichen-erp-ui/src/views/inventory/CostAdjust.vue` | `Number(row.id)` → `row.id`（配合 D7 放宽类型） |
+| `yichen-erp-ui/src/api/inventory.ts` | `getCostAdjust(id: number)` → `getCostAdjust(id: string \| number)` |
+| `yichen-erp-ui/src/views/system/RoleList.vue` | `row.id === 1` → `String(row.id) === '1'`（D8） |
+| `e2e/m95-id-precision.mjs` | **新建**：浏览器回归（§7） |
+| `docs/snowflake-id-precision-design.md` | 本文档 |
+| `docs/progress-log.md` / `AGENTS.md` | 进度段 + 坑 191（门禁 + 静默 catch 掩盖） |
+
+零迁移、零后端改动。
+
+## 6 测试与反向验证（已执行，下面全是实测）
+
+前端无单测框架（`package.json` 只有 `build`），所以验收分三层：
+
+1. **门禁修前基线**：脚本落地后立刻执行，**命中 2 处**，无任何误报（102 个文件）：
+   ```
+   src/views/inventory/CostAdjust.vue:183  [R1] Number(row.id)
+   src/views/system/RoleList.vue:23  [R3] row.id === 1
+   共 2 处。
+   ```
+   `Number(row.quantity)` / `Number(price)` / `Number(data.total)` 这些合法用法**没有被误报**，说明规则够窄。
+2. **e2e 先跑红、修后跑绿**（记录的是一条真实缺陷状态，不是「改回去看它红」）：
+
+   | 断言 | 修前 | 修后 |
+   |---|---|---|
+   | 内置角色删除按钮禁用 | **FAIL**（`disabled=false`） | OK（`disabled=true`） |
+   | 详情接口 `code=0` | **FAIL**（`code=10004 成本调整单不存在`） | OK（`code=0 success`） |
+   | 详情返回 `data.id` 与请求 id 一致 | **FAIL**（无 `data`） | OK（`2136642581218516993`） |
+   | 非内置角色按钮可用 / 有数据行 / 抽屉单号一致 / 无异常 | OK | OK |
+
+   合计：修前 **5 OK / 3 FAIL** → 修后 **8 OK / 0 FAIL**。
+3. **门禁反向验证（已做）**：把 `CostAdjust.vue` 改回 `Number(row.id)` 后跑 `npm run build`，**`prebuild` 直接拦下、构建 `exit=1`**（tsc/vite 根本没启动）：
+   ```
+   雪花 id 精度检查失败：…
+     src/views/inventory/CostAdjust.vue:184  [R1] Number(row.id)
+   共 1 处。
+   build-exit=1
+   ```
+   恢复后 0 处、`vue-tsc` 0 错误、`built in 9.95s`。
+
+## 7 浏览器回归 `e2e/m95-id-precision.mjs`
+
+沿用 M93/M94 的脚本范式（系统 Edge headless、`check(label, ok, detail)` 计数、`page.on('response')` 收集 `code!==0`）：
+
+| # | 断言 | 实测 |
+|---|---|---|
+| 1 | 登录成功 | ✓ |
+| 2 | `/system/roles` 首行「超级管理员」的删除按钮 `disabled` = true（**修前 FAIL**） | 修前 `false` → 修后 `true` |
+| 3 | 同页其它角色的删除按钮可用——证明不是「全表禁用」蒙对 | ✓ |
+| 4 | `/inventory/cost-adjusts` 打开第一行「详情」，`/cost-adjusts/{id}` 响应 `code=0`（**修前 FAIL**） | 修前 `10004` → 修后 `0` |
+| 5 | 详情返回的 `data.id` 与请求 URL 里的 id 逐字一致 | `2136642581218516993` 一致 |
+| 6 | 抽屉「调整单号」与列表该行一致（防修好后拉到**别的**单） | `CA20261226-256` 一致 |
+| 7 | 全程无 `pageerror`、无其它 `code!==0` 响应 | ✓ |
+
+真机前置：需要至少一条 `inv_cost_adjust`（真机已有 `CA20261226-256` 等）；**只读，不造数、不改数据**。截图 `e2e/m95-01-roles.png`、`e2e/m95-02-cost-adjust-detail.png`。
+
+## 8 不做
+
+1. **552 处 `id: number` 声明统一改 `string`**：连带数百处赋值/参数报错，按模块分批（建议顺序：`base` → `inventory` → `finance` → `purchase`/`sales` → 其余），每批一期。
+2. **引入 `json-bigint` / 自定义 `transformResponse`**：后端已下发字符串（§2 A）。
+3. **改后端 `Long` 序列化策略**：已正确。
+4. **给 `request.ts` 加「响应里出现裸大整数就警告」的运行时守卫**：全局序列化已覆盖，真出现说明有接口绕过了 Jackson，属于后端问题，应由后端测试发现，不在前端加噪音。
+5. **ESLint 规则**：项目没有 eslint 配置（M94 已确认），为一个规则引入整套 lint 不合算，用独立 Node 脚本。
+6. **`x['id']`、解构 `const { id } = row` 后转数字**：正则难以精确覆盖，宁可漏（§4 末条）。
+
+## 9 发布顺序
+
+1. `scripts/check-id-precision.mjs` + `package.json` 的 `prebuild` → **先跑一次，确认命中 2 处**（修前基线）。
+2. `e2e/m95-id-precision.mjs` → **跑一次，记录 2 条 FAIL 的截图/输出**（修前基线）。
+3. 修 `CostAdjust.vue` + `inventory.ts` + `RoleList.vue`。
+4. `node scripts/check-id-precision.mjs`、`npx vue-tsc --noEmit`、`npm run build` 三绿 → e2e 重跑全绿。
+5. 真机浏览器手动点一遍两个页面（角色页删除按钮灰、成本重估详情有数据）。
+6. 文档（progress-log、AGENTS 坑 191）→ 提交推送 → 查 CI（前端 job 会跑 `prebuild`，等于门禁进了 CI）。
+
+### 9.1 实际执行记录
+
+| 步骤 | 结果 |
+|---|---|
+| 1 门禁修前 | 命中 2 处（R1 `CostAdjust.vue:183`、R3 `RoleList.vue:23`），扫描 102 文件无误报 |
+| 2 e2e 修前 | **5 OK / 3 FAIL**（删除按钮 `disabled=false`、详情 `10004`、无 `data.id`） |
+| 3 修复 | 3 个文件 4 行改动 |
+| 4 三绿 + e2e | 门禁 0 处、`vue-tsc` 0 错误、`built in 9.95s`、e2e **8 OK / 0 FAIL** |
+| 5 浏览器 | 由 e2e 覆盖（真实 Edge headless 点两页，非接口直调） |
+| 6 反向验证 | 改回 `Number(row.id)` → `npm run build` `exit=1` 被 `prebuild` 拦下（tsc/vite 未启动）；恢复后 0 处 |
+
+## 10 两点范围决策（设计时提出、实施按此执行）
+
+1. **本轮范围只修这 2 处 + 加门禁**，552 处类型声明留作后续分批——按此执行。
+2. **缺陷 B 的写法**用 `String(row.id) === '1'`（D8，不动类型声明），而不是顺手把 `RoleList` 的 `Role.id` 改成 `string`（那会牵出该文件其它 `ref<number>` 连带改动）——按此执行。
+
+## 11 留给后续的分批清单（不在本轮）
+
+按「一个模块一期」推进 `api/*.ts` 的 `id: number` → `string`，建议顺序与规模（本轮实测）：
+
+| 顺序 | 文件 | `id: number` 声明数 | 备注 |
+|---|---|---|---|
+| 1 | `base.ts` | 2 | 已在 M94 加注释；改后报 8 处赋值错，最小切口 |
+| 2 | `inventory.ts` | 63 | 含本轮改过的 `getCostAdjust` |
+| 3 | `finance.ts` | 164 | 最大，建议单独一期 |
+| 4 | `purchase.ts` / `sales.ts` | 61 / 57 | 单据页多，`ref<number>` 密集 |
+| 5 | 其余 12 个文件 | 205 | `report*` / `subcontract*` / `serial` / `workflow` / `batch` 等 |
+
+判定标准（每期统一）：`vue-tsc` 0 错误 + `npm run build` 过 + 该模块页面的 e2e 全绿 + 门禁仍 0 处。

@@ -753,3 +753,5 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 190. **TS 里 `export const f = async (...) => ...` 换行接 `as` 类型断言会报 `')' expected`**：M94 在 `api/base.ts` 写箭头函数返回 `Promise<BatchUpdateResult>` 时把断言甩到下一行，`vue-tsc` 直接语法错。正解：要类型断言就用 `export async function f(...): Promise<T>`（函数声明 + 返回值注解），箭头函数只在简单内联时用。**判据：`')' expected` 这类「括号没配平」的报错，先看上一行是不是 `as` / `satisfies` 断行断在表达式中间。**
 
+191. **雪花 id 的同类缺陷是「静默失败」，靠人记规范记不住——必须有会失败的脚本**：坑 188 写过一次「id 一律按字符串走」，M22-B 时期写的 `CostAdjust.vue` 仍然用 `Number(row.id)` 拉详情，结果**详情接口永远 10004**，而 `catch {}` 里写着「失败时保留列表行数据，不阻塞查看」，而列表接口返回的是同一个实体全字段 → 界面完全正常，只有抓网络才看得到。同一批还发现 `RoleList.vue` 的 `row.id === 1` 恒 `false`（后端下发 `"1"`），**内置超管的删除按钮一直是亮的**（后端有守卫，点了报 10001）。修法不是再写一遍规范，而是 `yichen-erp-ui/scripts/check-id-precision.mjs` + `prebuild`：扫 4 类模式（`Number(x.id)`、`parseInt(x.id)`、`x.id === 数字`、`+x.id`），命中 `exit 1`，`npm run build` 直接中断，CI 前端 job 零改动就生效。规则刻意窄（`Number(row.quantity)` / `Number(price)` 不拦），宽了会被业主绕过。**判据：① 出现 `catch { /* 忽略 */ }` 包着「按 id 拉详情」的地方，先怀疑 id 精度而不是接口；② 凡「id 与数字字面量比较」（`=== 1`、`=== 0`）都要先 `String()`——后端所有 Long 都是字符串。**
+

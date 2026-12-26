@@ -2180,3 +2180,22 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **浏览器回归抓出两个真实前端缺陷（后端全对）**：① `customerApi` 没挂 `batchUpdate`，`canBatch` 为假 → 客户页**静默不渲染**多选列与按钮（控制台零报错）；② `submitBatch` 用 `Number(r.id)` 把雪花 id 精度抹掉 → 每次 `10004 客户不存在或已删除`。修 `customerApi = { ...makeApi(...), batchUpdate }` + `String(r.id)` 后 **22 OK / 0 FAIL**（6 张截图）。第 ② 条正是「真机 curl 过、浏览器必错」的典型：curl 手写精确 id 永远发现不了。
 
 **本轮踩到并写进 AGENTS 的坑**：185 测试类不自己设 `TenantContext` 会「单独跑绿、批量跑红」；186 `hasAnyAuthority` 引用库里不存在的权限码静默降级 + ADMIN 无通配；187 Docker VM 磁盘满表现为整类 testcontainers error（先 `docker builder prune -f`）；188 前端 `Number(row.id)` 把后端 Long→String 的防精度设计又丢回去（e2e 的 `JSON.parse` 同犯）；189 `api` 对象没挂方法 → 页面静默不渲染功能；190 TS 箭头函数体换行接 `as` 报 `')' expected`。
+
+## M95 雪花 id 精度治理（修 2 处现存缺陷 + 构建期门禁）
+
+**为什么做**：M94 批量变更栽在 `Number(row.id)` 上（真机 curl 全过、浏览器每次 10004）后，把「前端把 19 位 id 当数字」这条线彻底搜了一遍。结论：后端 `JacksonConfig` 已把 `Long`/`long` 全局 `ToStringSerializer`（下发字符串），风险全在前端——`api/*.ts` 里 **552 处** `id: number` 是类型谎话，且已经造成 3 起缺陷，其中 **2 起还没修**。
+
+**两个真实缺陷（真机证据）**：
+1. **成本重估单详情永远拉不到**：`CostAdjust.vue` 用 `getCostAdjust(Number(row.id))`；真机同一张单 `.../cost-adjusts/2136642581218516993` → `0`，`.../2136642581218517000` → `10004 成本调整单不存在`。`catch` 里「失败时保留列表行数据」，而列表接口返回同一实体全字段 → **抽屉内容看着完全正常，只有抓网络才看得见那条 10004**。
+2. **内置超级管理员的删除按钮一直亮着**：`RoleList.vue` 写 `:disabled="row.id === 1"`，后端下发 `"1"` → 严格比较恒 `false`。后端有守卫（`DELETE /system/roles/1` → `10001 内置超级管理员角色不允许删除`），删不掉，但「能点、点了报错」是明确的可用性缺陷。
+
+**方案**：修这 2 处 + 新增 `yichen-erp-ui/scripts/check-id-precision.mjs` 门禁（4 条规则：`Number(x.id)`、`parseInt(x.id)`、`x.id === 数字`、`+x.id`；注释行跳过、规则刻意窄不误伤金额/数量），挂 `prebuild` → `npm run build` 前置执行 → CI 前端 job **零改 workflow** 就带上。552 处类型声明统一改 `string` 列为后续按模块分批（`docs/snowflake-id-precision-design.md` §11 给了顺序与规模）。
+
+**改动清单**：`docs/snowflake-id-precision-design.md`（新建，11 节）、`yichen-erp-ui/scripts/check-id-precision.mjs`（新建）、`package.json`（+`prebuild`）、`CostAdjust.vue`（`row.id` 原样传）、`api/inventory.ts`（`getCostAdjust(id: string | number)`）、`RoleList.vue`（`String(row.id) === '1'`）、`e2e/m95-id-precision.mjs`（新建 7 项断言）+ 2 张截图、`AGENTS.md` 坑 191。**零迁移、零后端改动。**
+
+**验证（先红后绿，全是实测）**：
+- 门禁修前基线命中 **2 处**（R1 `CostAdjust.vue:183`、R3 `RoleList.vue:23`），扫 102 文件无误报；
+- e2e 修前 **5 OK / 3 FAIL**（删除按钮 `disabled=false`、详情 `10004`、无 `data.id`）→ 修后 **8 OK / 0 FAIL**（`disabled=true`、`code=0`、`data.id=2136642581218516993` 与请求 id 逐字一致、抽屉单号 `CA20261226-256` 与列表一致）；
+- 门禁反向验证：把 `CostAdjust.vue` 改回 `Number(row.id)` → `npm run build` **`exit=1`** 被 `prebuild` 拦下（tsc/vite 未启动）；恢复后门禁 0 处、`vue-tsc` 0 错误、`built in 9.95s`。
+
+**本轮踩到并写进 AGENTS 的坑**：191 雪花 id 的同类缺陷都是「静默失败」（`catch` 吞掉 + 列表与详情同构 → 界面看不出），靠规范记不住必须有会失败的脚本；`id` 与数字字面量比较一律先 `String()`。
