@@ -2057,3 +2057,31 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **浏览器回归** `e2e/m88-ledger-reconcile.mjs` **25 OK / 0 FAIL / 0 页面错误**，3 张截图。首跑 8 条红全是 selector 没限定 tab 容器（`四张合计卡片都在 → 10`），见坑 168。
 
 **明确不做**：给台账差额出凭证、`COST_ADJ` 流水留痕、自动清 `ORPHAN_STOCK`、新建页面/菜单/权限（挂 `views/report/InventoryCost.vue` 第三个 tab、复用 `inv:stock:adjust`）、按仓库或物料缩小范围（差异超 500 行直接拒）、历史时点核对（`asOf` 只取执行时刻）。设计见 `docs/stock-ledger-reconcile-design.md`。
+
+## M89 已实现成本差异的流水口径：`COST_REALIZED` 与自检第四桶（V84）
+
+**做的是什么**：把「批次已全部发出后的成本重估差额」从存货流水里摘出来，单独立一种流水类型 `COST_REALIZED`（中文「成本差异结转」），并给 `TransTypeScope` 加第四桶 `FIN_ONLY`（只出 FI 凭证、不动存货）。之所以要单立类型而不是删改凭证，见下面根因。
+
+**根因（M88 残留 −752.1393 的真相）**：`InvCostAdjustService.adjustFullyRealized`（批次已全部发出）写了一条 `COST_ADJ` 存货流水，金额 = 已实现差额，但它的凭证是「借 6401 / 贷 5002」——**1405 一分没动**。而回放按 `SIGNED_AMOUNT` 把 `quantity = 0` 的行也按 `+cost_amount` 累加，于是回放凭空多出这 752。**不是台账缺金额载体，是一条不该进存货的流水进了存货。**真机 33 条 / 752.1369。
+
+**方案**：① 新类型 `COST_REALIZED`；② `SIGNED_AMOUNT` 对该类型返回 0（一处常量，全局生效）；③ 自检页拆 `SCOPE_AMOUNT`（未归零，让页面能看到这条流水的真实金额）与 `SIGNED_AMOUNT`（进结存用）；④ 历史 33 条由 V84 迁过去（`UPDATE ... WHERE EXISTS` 双判据 + `DO $$ ... RAISE EXCEPTION` 守卫，迁移不干净就整支回滚）。
+
+**哪些地方「必须同批改」**：`SIGNED_AMOUNT` 在仓库里有**三份副本**（`InventoryCostMapper` / `InvLedgerReconcileMapper` / `ImpairmentMapper`），`effectiveAdjustments` 也有**三份**（`InvCostAdjustService` / `CostVarianceCloseService` / `OverheadService`）——模块依赖方向决定 inventory/finance 不能依赖 report，只能各抄一份。漏一份的症状各不相同且只在一个页面可见（见坑 169）。
+
+**自审推翻的三个方案**：① 删掉这条流水、改从 `inv_cost_adjust` 取数（丢审计链、四处改取数）；② 给单据补 `trans_id` 让取数路径统一——**会双算**（`effectiveAdjustments` 对「`trans_id` 非空 + `realized_diff_amount ≠ 0`」额外补一次，而流水已是全额）；③ 让凭证贷 1405（1405 台账侧没有这笔金额，只会从「回放多 752」变成「总账少 752」）。
+
+**设计文档 §7 用例 7 的恒等式原文是错的**：写的是「booked + neutral + unbooked + finOnly + opening = total」，但 `finOnly` 不进结存，加上它就是多算一遍。已在 §5.1 加修正块：`total = opening + booked + neutral + unbooked`，`finOnly` 单列、只用来对账「有凭证但不动存货」。
+
+**写码阶段发现并修掉的第 4 个问题**：`adjustByWorkOrder`（工单级重估）对「批次已发完」没有分流——只有单批入口 `adjustByInbound` 有 `onHand <= 0 → adjustFullyRealized` 分支，工单级会直接抛「该批次当前在手量 0，无法重估成本」把整次重估打回，`COST_REALIZED` 从工单入口永远走不到（新增 13 例首跑 11 例 error 才暴露）。已抽 `onHandOf` 三处共用并在工单级循环内分流（见坑 171）。
+
+**真机验收（2026-12-26，V84 已执行 0.068s）**：迁移前 `fin_voucher` 586 张 / 1405+1403 借−贷 **74,462.7841** / 待迁 `COST_ADJ` 33 条 **752.1369**；迁移后张数与金额**逐分不变**，旧 `COST_ADJ` 剩 0、`COST_REALIZED` 33 条 752.1369。估值接口 `totalAmount` 74,852.4841、`unbookedAmount` **0**、`variance` / `bookedVariance` **−904.2**；自检接口四桶 74,852.4841 / 0 / **752.1369（只进损益）** / 0，行级 `COST_ADJ`=(`BOOKED`, 289 条, 6,197.4334)、`COST_REALIZED`=(`FIN_ONLY`, 33 条, 752.1369)。M88 核对 `RC202612-005` 的 `lineCount` 从 33 变 **0**，`diffStockReplay` 从 −752.1393 收敛到 **−0.0024**（舍入，<0.01 容差）。
+
+**剩下的 `diffReplayGl 904.2` 不在本轮范围**：389.70 是「回放 vs 总账」的真实差异（M90 候选）+ 514.5 是 M57 记过的「7 张 `VOID` 凭证但库存未回滚」。
+
+**测试 5 个类 285 例全绿**：`CostRealizedFlowTest` 13（新建）+ `TransScopeTest` 13 + `ProductionVarianceCloseTest` 19 + `OverheadAllocationTest` 19 + `CostAdjustTest` 16；全量回归 64 + 87 + 83 + 51 = 285。三处首跑红都是**断言写错**：`partiallyShippedStillCostAdjust` 台账应是 60 不是 70（出库 1 件按旧价 10 结转）；同批号默认 `DEFAULT` 会把两批合并，必须显式传不同 `batchNo` 才能造出「在手 0」；`subjectBalance("5002")` 是「借 − 贷」，贷方 40 要断言 **−40**。
+
+**浏览器回归** `e2e/m89-cost-realized.mjs` **22 OK / 0 FAIL / 0 页面错误**，3 张截图（四张卡 / 类型表 / 说明）。同时把 `e2e/m88-ledger-reconcile.mjs` 按 M89 后的基线适配（台账已对齐 → 明细 0 行）并复跑 **24 OK / 0 FAIL**。两条脚本纪律：数字断言必须按 `td` 取列（坑 172）；断言文案前先看页面真实 `note`，别按设计文档措辞猜。
+
+**前端**：自检抽屉三卡改四卡（`:span="6"`），加「只进损益（不动存货）」卡与 `FIN_ONLY` 口径标签；`utils/inventoryTrans.ts` 补 `COST_REALIZED` 中文名；《生产成本》页重估说明改为「在库借 1405 / 已发完借 6401，两类都贷 5002」。
+
+**明确不做**：加 `affects_stock` 布尔列（口径靠 `TransTypeScope` 单一来源，不再加列）、合并 `effectiveAdjustments` 三副本（要动三处调用约定，风险大于收益）、让凭证贷 1405、给 `COST_REALIZED` 补 `trans_id`、把 389.70 / 514.5 两笔并入本轮。设计见 `docs/cost-realized-flow-design.md`。

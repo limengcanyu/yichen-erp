@@ -333,16 +333,21 @@
       </div>
 
       <el-row :gutter="16" class="metrics">
-        <el-col :span="8">
+        <el-col :span="6">
           <el-card shadow="never"><div class="label">已记账 / 不记账</div>
             <div class="value small">¥ {{ money(scope.bookedAmount) }} / ¥ {{ money(scope.neutralAmount) }}</div></el-card>
         </el-col>
-        <el-col :span="8">
+        <el-col :span="6">
+          <el-card shadow="never"><div class="label">只进损益（不动存货）</div>
+            <div class="value small">¥ {{ money(scope.finOnlyAmount) }}</div>
+            <div class="sub">有凭证、1405 无分录，不计入漏账</div></el-card>
+        </el-col>
+        <el-col :span="6">
           <el-card shadow="never"><div class="label">应记未记</div>
             <div class="value small" :class="Number(scope.unbookedAmount) === 0 ? 'ok' : 'danger'">
               ¥ {{ money(scope.unbookedAmount) }}</div></el-card>
         </el-col>
-        <el-col :span="8">
+        <el-col :span="6">
           <el-card shadow="never"><div class="label">中性净额（全仓应恒为 0）</div>
             <div class="value small">
               {{ scope.neutralNetCheck === null || scope.neutralNetCheck === undefined
@@ -702,10 +707,17 @@ const unbookedHintDesc = computed(() =>
   + '不为 0 通常意味着出现了没登记记账口径的新类型，点「记账范围自检」可以看到是哪个。')
 
 function scopeText(s?: string) {
-  return s === 'BOOKED' ? '已记账' : s === 'NEUTRAL' ? '不记账' : '应记未记'
+  if (s === 'BOOKED') return '已记账'
+  if (s === 'NEUTRAL') return '不记账'
+  // M89 第四桶：有凭证但不动存货，单独显示——并到「应记未记」会让页面天天喊有 N 元没记账
+  if (s === 'FIN_ONLY') return '只进损益'
+  return '应记未记'
 }
 function scopeTagType(s?: string) {
-  return s === 'BOOKED' ? 'success' : s === 'NEUTRAL' ? 'info' : 'warning'
+  if (s === 'BOOKED') return 'success'
+  if (s === 'NEUTRAL') return 'info'
+  if (s === 'FIN_ONLY') return 'primary'
+  return 'warning'
 }
 function openScope() {
   scopeVisible.value = true

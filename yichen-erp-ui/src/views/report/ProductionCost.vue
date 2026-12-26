@@ -238,7 +238,9 @@ const flowRows = computed(() => {
     both('receiptAmount', '完工入库（MES_IN / MES_WORK_ORDER，不含退料）金额', '完工转出'),
     both('collectedAmount', '制造费用归集单（POSTED）明细合计：借 5101 / 贷 费用科目', '工费归集'),
     both('allocatedAmount', '制造费用分配批次（APPLIED）：借 5002 / 贷 5101', '费用分配'),
-    both('revaluationAmount', '完工成本重估（挂完工入库流水的 COST_ADJ）：借 1405 / 贷 5002', '完工重估'),
+    both('revaluationAmount',
+      '完工成本重估（挂完工入库流水的 COST_ADJ / COST_REALIZED）：在库部分借 1405、已发完部分借 6401，'
+        + '两类都贷 5002（M89 起「已实现」单列 COST_REALIZED，不动存货）', '完工重估'),
     {
       label: '无分项完工笔数',
       period: `${p.receiptUnsplitCount || 0} / ${p.receiptCount || 0}`,

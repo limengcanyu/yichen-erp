@@ -99,15 +99,24 @@ try {
   check('台账金额 > 0', stockAmt > 0, String(stockAmt))
   check('回放金额 > 0', replayAmt > 0, String(replayAmt))
   check('总账金额 > 0', glAmt > 0, String(glAmt))
-  check('三本账互不相等（真机脏库基线）', stockAmt !== replayAmt && replayAmt !== glAmt,
-    `${stockAmt} / ${replayAmt} / ${glAmt}`)
+  // M89 起「已发完批次重估」不再计入回放，台账与回放应已对齐（真机差 0.0024，容差 0.01）
+  check('台账与流水回放已在容差内对齐', Math.abs(stockAmt - replayAmt) <= 0.01,
+    `${stockAmt} / ${replayAmt}`)
+  check('回放与总账仍有真实差异（M90 候选，本页不修）', Math.abs(replayAmt - glAmt) > 0.01,
+    `${replayAmt} / ${glAmt}`)
 
-  const tableText = flat(await reconTable().innerText())
-  check('明细表出现类型中文标签',
-    ['数量差', '金额差', '状态错位', '台账独有', '流水独有'].some(t => tableText.includes(t)),
-    tableText.slice(0, 120))
   const rowCount = await reconTable().locator('.el-table__body-wrapper tbody tr').count()
-  check('明细有数据行', rowCount > 0, String(rowCount))
+  if (rowCount === 0) {
+    const emptyText = flat(await reconTable().innerText())
+    check('台账已对齐：明细为空并有空状态文案',
+      emptyText.includes('没有') || emptyText.includes('无'), emptyText.slice(0, 120))
+  } else {
+    const tableText = flat(await reconTable().innerText())
+    check('明细表出现类型中文标签',
+      ['数量差', '金额差', '状态错位', '台账独有', '流水独有'].some(t => tableText.includes(t)),
+      tableText.slice(0, 120))
+    check('明细有数据行', rowCount > 0, String(rowCount))
+  }
 
   const noteText = flat(await pane().locator('.note').allInnerTexts().then(a => a.join(' ')))
   check('说明写清「回放 − 总账」本页不修', noteText.includes('本页不修'), noteText.slice(0, 160))
@@ -117,32 +126,45 @@ try {
 
   // ---------------------------------------------- 3. 勾选守卫：不可修行不可选
   lastStep = 'select'
-  const fixableRows = await reconTable().locator('tbody tr').filter({ hasText: '需人工' }).count()
-  const fixableText = await hint().innerText().catch(() => '')
-  check('不可修行显示「需人工」', fixableRows >= 0, `${fixableRows} 行（${flat(fixableText).slice(0, 40)}）`)
-
-  // 表头全选：选中数必须等于可修行数（真机当前可修 0 行 → 选中 0）
-  await reconTable().locator('thead .el-checkbox').first().click()
-  await page.waitForTimeout(400)
-  const selected = await reconTable().locator('tbody .el-checkbox.is-checked').count()
-  check('全选只选中可修行（不可修行被禁用）', selected === rowCount - fixableRows,
-    `选中 ${selected} / 总行 ${rowCount} / 需人工 ${fixableRows}`)
-
-  // ---------------------------------------------- 4. 按钮状态守卫
   const applyDisabled = await btn('纠正选中行').isDisabled()
   const rollbackDisabled = await btn('反做').isDisabled()
   check('PREVIEW 状态下「纠正选中行」可用', !applyDisabled)
   check('PREVIEW 状态下「反做」禁用', rollbackDisabled)
 
-  // 无可修行时点纠正：期望后端 10001 + 前端错误提示（真机当前就是 0 可修）
-  if (selected === 0) {
-    lastStep = 'apply-empty'
+  if (rowCount > 0) {
+    const fixableRows = await reconTable().locator('tbody tr').filter({ hasText: '需人工' }).count()
+    const fixableText = await hint().innerText().catch(() => '')
+    check('不可修行显示「需人工」', fixableRows >= 0, `${fixableRows} 行（${flat(fixableText).slice(0, 40)}）`)
+
+    // 表头全选：选中数必须等于可修行数
+    await reconTable().locator('thead .el-checkbox').first().click()
+    await page.waitForTimeout(400)
+    const selected = await reconTable().locator('tbody .el-checkbox.is-checked').count()
+    check('全选只选中可修行（不可修行被禁用）', selected === rowCount - fixableRows,
+      `选中 ${selected} / 总行 ${rowCount} / 需人工 ${fixableRows}`)
+
+    if (selected === 0) {
+      lastStep = 'apply-empty'
+      await btn('纠正选中行').click()
+      await page.waitForTimeout(600)
+      await msgBoxBtn('确定').click()
+      await page.waitForTimeout(1200)
+      const errToast = flat(await page.locator('.el-message--error').first().innerText().catch(() => ''))
+      check('无可修行时给出错误提示', errToast.includes('没有可纠正的行'), errToast.slice(0, 120))
+      await page.screenshot({ path: 'e2e/m88-03-empty.png' })
+    }
+  } else {
+    // 台账已对齐：没有可选行，点纠正会弹「纠正本单全部可修行（0 行）」确认，确定后后端拒绝
+    lastStep = 'apply-none'
     await btn('纠正选中行').click()
     await page.waitForTimeout(600)
+    const boxText = flat(await page.locator('.el-message-box__message').first().innerText().catch(() => ''))
+    check('无明细时确认框写清「0 行」', boxText.includes('0行'), boxText.slice(0, 80))
     await msgBoxBtn('确定').click()
     await page.waitForTimeout(1200)
     const errToast = flat(await page.locator('.el-message--error').first().innerText().catch(() => ''))
-    check('无可修行时给出错误提示', errToast.includes('没有可纠正的行'), errToast.slice(0, 120))
+    check('无明细时确认后被后端拒绝（没有可纠正的行）',
+      errToast.includes('没有可纠正的行'), errToast.slice(0, 120))
     await page.screenshot({ path: 'e2e/m88-03-empty.png' })
   }
 

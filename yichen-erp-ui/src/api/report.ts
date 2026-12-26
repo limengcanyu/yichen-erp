@@ -287,7 +287,7 @@ export interface TransScopeRow {
   transType?: string
   /** 中文名；未登记类型为 null，页面回落显示原码 */
   transTypeName?: string | null
-  /** BOOKED / NEUTRAL / UNBOOKED */
+  /** BOOKED / NEUTRAL / FIN_ONLY / UNBOOKED（M89 起四桶） */
   scope?: string
   registered?: boolean
   lineCount?: number
@@ -302,6 +302,8 @@ export interface TransScopeResponse {
   rows?: TransScopeRow[]
   bookedAmount?: number
   neutralAmount?: number
+  /** 只进损益（有凭证但不动存货，如已发完批次的成本差异结转）；单列，不并入其它三桶 */
+  finOnlyAmount?: number
   unbookedAmount?: number
   /** 尚未登记记账口径的类型码 */
   unknownTypes?: string[]
