@@ -416,7 +416,7 @@ interface DraftItem { subjectCode?: string; amount?: number; summary?: string }
 
 const formVisible = ref(false)
 const saving = ref(false)
-const editingId = ref<number | null>(null)
+const editingId = ref<string | null>(null)
 const form = ref<{
   claimDate: string; claimantName: string; deptName?: string; expenseType: string
   payMethod: string; cashSubjectCode?: string; remark?: string; items: DraftItem[]

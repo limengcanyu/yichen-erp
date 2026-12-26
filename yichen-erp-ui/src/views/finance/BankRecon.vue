@@ -422,13 +422,13 @@ const createVisible = ref(false)
 const form = ref<BankStatementSaveRequest>({})
 
 const lineVisible = ref(false)
-const editingLineId = ref<number | null>(null)
+const editingLineId = ref<string | null>(null)
 const lineForm = ref<BankStatementLineRequest>({})
 
 const candidateVisible = ref(false)
 const candidateLine = ref<BankStatementLine | null>(null)
 const candidates = ref<BankVoucherLine[]>([])
-const pickedLineId = ref<number | null>(null)
+const pickedLineId = ref<string | null>(null)
 
 const reconVisible = ref(false)
 const recon = ref<BankReconciliationView | null>(null)

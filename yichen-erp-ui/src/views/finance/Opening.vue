@@ -308,14 +308,14 @@ interface EditRow {
 }
 
 interface PartnerOption {
-  id: number
+  id: string
   code?: string
   name?: string
 }
 
 interface ArapEditRow {
   direction: 'AR' | 'AP'
-  partnerId: number | null
+  partnerId: string | null
   amount: number | null
   bizDate: string | null
   dueDate: string | null
@@ -351,7 +351,7 @@ const arLines = ref<ArapEditRow[]>([])
 const apLines = ref<ArapEditRow[]>([])
 const partnerOptions = ref<PartnerOption[]>([])
 /** 已出现在行里的单位：远端搜索结果换掉后仍要能显示名称，而不是回退成 id */
-const pickedPartners = ref<Map<number, PartnerOption>>(new Map())
+const pickedPartners = ref<Map<string, PartnerOption>>(new Map())
 const partnerLoading = ref(false)
 
 const currentArapLines = computed(() => (arapDirection.value === 'AR' ? arLines.value : apLines.value))
@@ -359,7 +359,7 @@ const arSum = computed(() => arLines.value.reduce((s, r) => s + (r.amount || 0),
 const apSum = computed(() => apLines.value.reduce((s, r) => s + (r.amount || 0), 0))
 const currentArapSum = computed(() => (arapDirection.value === 'AR' ? arSum.value : apSum.value))
 const mergedPartnerOptions = computed(() => {
-  const seen = new Set<number>()
+  const seen = new Set<string>()
   const merged: PartnerOption[] = []
   for (const p of pickedPartners.value.values()) { seen.add(p.id); merged.push(p) }
   for (const p of partnerOptions.value) { if (!seen.has(p.id)) { seen.add(p.id); merged.push(p) } }
@@ -520,7 +520,7 @@ async function loadArap() {
 
 /** 已有行的单位塞进已选缓存，避免下拉显示成 id */
 function seedPickedPartners() {
-  const map = new Map<number, PartnerOption>()
+  const map = new Map<string, PartnerOption>()
   for (const l of arapView.value.lines || []) {
     if (l.partnerId) map.set(l.partnerId, { id: l.partnerId, code: l.partnerCode || '', name: l.partnerName || '' })
   }
@@ -584,7 +584,7 @@ async function searchPartners(keyword: string) {
   }
 }
 
-function rememberPartner(id: number | null) {
+function rememberPartner(id: string | null) {
   if (!id) return
   const found = partnerOptions.value.find(p => p.id === id) || mergedPartnerOptions.value.find(p => p.id === id)
   if (found) pickedPartners.value.set(id, found)
@@ -593,10 +593,12 @@ function rememberPartner(id: number | null) {
 async function submitArap() {
   for (const row of currentArapLines.value) rememberPartner(row.partnerId)
   const lines = [...arLines.value, ...apLines.value]
-    .filter(l => l.partnerId && l.amount && l.amount > 0)
+    // 用类型守卫而不是 `as string`：`partnerId` 在草稿里可为空，过滤后必须真的非空才拼进请求
+    .filter((l): l is ArapEditRow & { partnerId: string; amount: number } =>
+      !!l.partnerId && !!l.amount && l.amount > 0)
     .map(l => ({
       direction: l.direction,
-      partnerId: l.partnerId as number,
+      partnerId: l.partnerId,
       amount: l.amount as number,
       bizDate: l.bizDate || undefined,
       dueDate: l.dueDate || undefined,

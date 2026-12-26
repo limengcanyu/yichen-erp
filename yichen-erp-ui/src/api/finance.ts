@@ -1,7 +1,7 @@
 import request from './request'
 
 export interface FinVoucher {
-  id?: number
+  id?: string
   docNo?: string
   voucherDate?: string
   bizType?: string
@@ -14,7 +14,7 @@ export interface FinVoucher {
 }
 
 export interface VoucherLine {
-  id?: number
+  id?: string
   lineNo?: number
   summary?: string
   subjectCode?: string
@@ -43,11 +43,11 @@ export function listVouchers(params: {
   return request.get('/v1/finance/vouchers', { params })
 }
 
-export function getVoucher(id: number) {
+export function getVoucher(id: string | number) {
   return request.get(`/v1/finance/vouchers/${id}`)
 }
 
-export function voidVoucher(id: number) {
+export function voidVoucher(id: string | number) {
   return request.post(`/v1/finance/vouchers/${id}/void`)
 }
 
@@ -98,10 +98,10 @@ export function saveOpening(payload: { period: string; lines: { subjectCode: str
 // ---------------- 应收应付 ----------------
 
 export interface ArapRecord {
-  id?: number
+  id?: string
   docNo?: string
-  customerId?: number
-  supplierId?: number
+  customerId?: string
+  supplierId?: string
   bizNo?: string
   amount?: number
   settledAmount?: number
@@ -110,7 +110,7 @@ export interface ArapRecord {
   status?: string
   remark?: string
   /** M84 业务员：建单时快照，改客户归属不回溯 */
-  salesmanId?: number | string
+  salesmanId?: string | string
   salesmanName?: string
   // ---- M85 催收概况（列表回填，不落库；promiseStatus 是算出来的，随时会变）----
   collectCount?: number
@@ -124,10 +124,10 @@ export interface ArapRecord {
 }
 
 export interface Settlement {
-  id?: number
+  id?: string
   docNo?: string
   settleType?: string
-  targetId?: number
+  targetId?: string
   amount?: number
   settleDate?: string
   method?: string
@@ -209,7 +209,7 @@ export interface ProfitStatement {
 }
 
 export function listReceivables(params: {
-  pageNum: number; pageSize: number; customerId?: number; status?: string; keyword?: string
+  pageNum: number; pageSize: number; customerId?: string; status?: string; keyword?: string
 }) {
   return request.get('/v1/finance/receivables', { params })
 }
@@ -219,23 +219,23 @@ export function listReceivables(params: {
  * <p>只允许「没人认领 → 某人」，已归属的会被 30002 拒绝；本轮页面上不放入口，
  * 留给数据治理脚本 / 后续迭代。保留在这里是为了契约完整。
  */
-export function updateReceivableSalesman(id: number | string, salesmanId: number | string) {
+export function updateReceivableSalesman(id: string | number | string, salesmanId: string | string) {
   return request.put(`/v1/finance/receivables/${id}/salesman`, { salesmanId })
 }
 
 export function listPayables(params: {
-  pageNum: number; pageSize: number; supplierId?: number; status?: string; keyword?: string
+  pageNum: number; pageSize: number; supplierId?: string; status?: string; keyword?: string
 }) {
   return request.get('/v1/finance/payables', { params })
 }
 
-export function settleReceivable(id: number, data: {
+export function settleReceivable(id: string | number, data: {
   amount: number; settleDate?: string; method?: string; remark?: string
 }) {
   return request.post(`/v1/finance/receivables/${id}/settle`, data)
 }
 
-export function settlePayable(id: number, data: {
+export function settlePayable(id: string | number, data: {
   amount: number; settleDate?: string; method?: string; remark?: string
 }) {
   return request.post(`/v1/finance/payables/${id}/settle`, data)
@@ -246,22 +246,22 @@ export function backfillSettlements() {
   return request.post('/v1/finance/settlements/backfill')
 }
 
-export function listSettlements(params: { settleType: string; targetId: number }) {
+export function listSettlements(params: { settleType: string; targetId: string }) {
   return request.get('/v1/finance/settlements', { params })
 }
 
 /** 作废一笔核销：出红冲凭证 + 回退应收/应付已核销金额（M45） */
-export function reverseSettlement(id: number) {
+export function reverseSettlement(id: string | number) {
   return request.post(`/v1/finance/settlements/${id}/reverse`)
 }
 
 // ---------------- 催收记录与承诺还款（M85） ----------------
 
 export interface CollectionLog {
-  id?: number
-  receivableId?: number
+  id?: string
+  receivableId?: string
   receivableDocNo?: string
-  customerId?: number
+  customerId?: string
   customerName?: string
   collectDate?: string
   method?: string
@@ -276,14 +276,14 @@ export interface CollectionLog {
   /** PENDING=还剩几天；BROKEN=已过期几天；KEPT/NONE=null */
   promiseDays?: number | null
   nextFollowDate?: string
-  collectorId?: number
+  collectorId?: string
   collectorName?: string
   remark?: string
   createdTime?: string
 }
 
 export interface CollectionLogRequest {
-  receivableId: number | string
+  receivableId: string | string
   collectDate: string
   method: string
   contact?: string
@@ -297,9 +297,9 @@ export interface CollectionLogRequest {
 export interface CollectionFollowUpRow {
   /** BROKEN / DUE_SOON / NEVER */
   kind: string
-  receivableId: number
+  receivableId: string
   docNo?: string
-  customerId?: number
+  customerId?: string
   customerName?: string
   amount?: number
   outstanding?: number
@@ -323,7 +323,7 @@ export interface CollectionFollowUpResult {
 }
 
 /** 某张应收 / 某个客户的催收历史（二选一，都不传返回空） */
-export function listCollections(params: { receivableId?: number | string; customerId?: number | string }) {
+export function listCollections(params: { receivableId?: string | string; customerId?: string | string }) {
   return request.get('/v1/finance/collections', { params }) as unknown as Promise<CollectionLog[]>
 }
 
@@ -332,13 +332,13 @@ export function createCollection(data: CollectionLogRequest) {
 }
 
 /** 只改描述性四个字段；日期/方式/承诺是事实，改不了 */
-export function updateCollection(id: number | string, data: {
+export function updateCollection(id: string | number | string, data: {
   contact?: string; content?: string; nextFollowDate?: string; remark?: string
 }) {
   return request.put(`/v1/finance/collections/${id}`, data) as unknown as Promise<CollectionLog>
 }
 
-export function deleteCollection(id: number | string) {
+export function deleteCollection(id: string | number | string) {
   return request.delete(`/v1/finance/collections/${id}`)
 }
 
@@ -398,12 +398,12 @@ export function balanceSheet(params: { date?: string }) {
 
 /** 发票明细行（M12-K-B）：进项按入库行开票时生成 */
 export interface InvoiceItem {
-  id?: number
-  invoiceId?: number
+  id?: string
+  invoiceId?: string
   lineNo?: number
-  receiveItemId?: number
-  orderItemId?: number
-  materialId?: number
+  receiveItemId?: string
+  orderItemId?: string
+  materialId?: string
   quantity?: number
   price?: number
   amount?: number
@@ -411,31 +411,31 @@ export interface InvoiceItem {
 
 /** 可开票的入库行（GET /v1/finance/invoices/receive-lines） */
 export interface ReceiveLine {
-  receiveItemId: number
-  orderItemId?: number
-  materialId: number
+  receiveItemId: string
+  orderItemId?: string
+  materialId: string
   quantity: number
   price: number
   invoicedQty: number
 }
 
 export interface InvoiceRecord {
-  id?: number
+  id?: string
   docNo?: string
   invoiceType?: 'OUTPUT' | 'INPUT'
   /** 方向：NORMAL 正常票 / RED 红字票（M46） */
   direction?: 'NORMAL' | 'RED'
   /** 红字对应的原发票 */
-  originalInvoiceId?: number
+  originalInvoiceId?: string
   originalDocNo?: string
   /** 红字挂的退货单类型与 id */
   sourceBizType?: string
-  sourceBizId?: number
+  sourceBizId?: string
   /** 是否红字票（后端 isRed(); 序列化为 red） */
   red?: boolean
-  targetId?: number
+  targetId?: string
   sourceNo?: string
-  partnerId?: number
+  partnerId?: string
   invoiceNo?: string
   invoiceTitle?: string
   taxNo?: string
@@ -447,51 +447,51 @@ export interface InvoiceRecord {
   /** 进项发票：来源采购订单号（后端两跳回填） */
   purchaseOrderNo?: string
   /** 明细行（详情接口返回） */
-  items?: (InvoiceItem & { originalItemId?: number })[]
+  items?: (InvoiceItem & { originalItemId?: string })[]
   remark?: string
 }
 
 export function listInvoices(params: {
-  pageNum: number; pageSize: number; invoiceType?: string; status?: string; keyword?: string; targetId?: number
+  pageNum: number; pageSize: number; invoiceType?: string; status?: string; keyword?: string; targetId?: string
   purchaseOrderNo?: string; direction?: 'NORMAL' | 'RED' | 'ALL'
 }) {
   return request.get('/v1/finance/invoices', { params })
 }
 
-export function getInvoice(id: number) {
+export function getInvoice(id: string | number) {
   return request.get(`/v1/finance/invoices/${id}`)
 }
 
 export function createInvoice(data: {
-  invoiceType: 'OUTPUT' | 'INPUT'; targetId: number; amount?: number; remark?: string
-  items?: { receiveItemId: number; quantity: number; price?: number }[]
+  invoiceType: 'OUTPUT' | 'INPUT'; targetId: string; amount?: number; remark?: string
+  items?: { receiveItemId: string; quantity: number; price?: number }[]
 }) {
   return request.post('/v1/finance/invoices', data)
 }
 
 /** 按入库行开票的候选行（进项，M12-K-B） */
-export function listInvoiceReceiveLines(payableId: number) {
+export function listInvoiceReceiveLines(payableId: string) {
   return request.get('/v1/finance/invoices/receive-lines', { params: { payableId } })
 }
 
-export function issueInvoice(id: number, data: {
+export function issueInvoice(id: string | number, data: {
   invoiceNo: string; invoiceTitle?: string; taxNo?: string; invoiceDate?: string
 }) {
   return request.post(`/v1/finance/invoices/${id}/issue`, data)
 }
 
-export function voidInvoice(id: number) {
+export function voidInvoice(id: string | number) {
   return request.post(`/v1/finance/invoices/${id}/void`)
 }
 
 /** 建红字发票（M46，POST /v1/finance/invoices/red） */
 export function createRedInvoice(data: {
-  originalInvoiceId: number
+  originalInvoiceId: string
   amount?: number
   remark?: string
   sourceBizType?: string
-  sourceBizId?: number
-  items?: { originalItemId: number; quantity: number; amount?: number }[]
+  sourceBizId?: string
+  items?: { originalItemId: string; quantity: number; amount?: number }[]
 }) {
   return request.post('/v1/finance/invoices/red', data)
 }
@@ -698,7 +698,7 @@ export function cashFlow(params: { from: string; to?: string }): Promise<CashFlo
 // ---------------- 固定资产（M39） ----------------
 
 export interface FinAsset {
-  id?: number
+  id?: string
   docNo?: string
   /** DRAFT / IN_USE / DISPOSED */
   status?: string
@@ -706,7 +706,7 @@ export interface FinAsset {
   /** HOUSE / MACHINE / VEHICLE / ELECTRONIC / FURNITURE / OTHER */
   assetCategory?: string
   spec?: string
-  deptId?: number
+  deptId?: string
   deptName?: string
   location?: string
   /** PURCHASE / SELF_BUILT / INVEST / DONATE */
@@ -721,7 +721,7 @@ export interface FinAsset {
   monthlyDepreciation?: number
   accumulatedDepreciation?: number
   netBookValue?: number
-  supplierId?: number
+  supplierId?: string
   supplierName?: string
   voucherNo?: string
   disposalDate?: string
@@ -737,9 +737,9 @@ export interface FinAsset {
 }
 
 export interface FinAssetDepreciation {
-  id?: number
+  id?: string
   docNo?: string
-  assetId?: number
+  assetId?: string
   assetDocNo?: string
   assetName?: string
   /** yyyy-MM */
@@ -755,7 +755,7 @@ export interface DepreciationRunResult {
   assetCount?: number
   totalAmount?: number
   voucherNo?: string
-  voucherId?: number
+  voucherId?: string
   /** 未启用（启用日晚于该期）台数 */
   skippedNotStarted?: number
   /** 本期已提过（幂等跳过）台数 */
@@ -795,12 +795,12 @@ export function listAssets(params: {
   keyword?: string
   assetCategory?: string
   status?: string
-  deptId?: number
+  deptId?: string
 }) {
   return request.get('/v1/finance/assets', { params })
 }
 
-export function assetDetail(id: number) {
+export function assetDetail(id: string | number) {
   return request.get(`/v1/finance/assets/${id}`)
 }
 
@@ -808,15 +808,15 @@ export function createAsset(data: FinAsset) {
   return request.post('/v1/finance/assets', data)
 }
 
-export function updateAsset(id: number, data: FinAsset) {
+export function updateAsset(id: string | number, data: FinAsset) {
   return request.put(`/v1/finance/assets/${id}`, data)
 }
 
-export function deleteAsset(id: number) {
+export function deleteAsset(id: string | number) {
   return request.delete(`/v1/finance/assets/${id}`)
 }
 
-export function activateAsset(id: number, inServiceDate?: string) {
+export function activateAsset(id: string | number, inServiceDate?: string) {
   return request.post(`/v1/finance/assets/${id}/activate`, { inServiceDate })
 }
 
@@ -832,7 +832,7 @@ export function listAssetDepreciation(period: string) {
   return request.get('/v1/finance/assets/depreciation', { params: { period } })
 }
 
-export function disposeAsset(id: number, disposalDate?: string) {
+export function disposeAsset(id: string | number, disposalDate?: string) {
   return request.post(`/v1/finance/assets/${id}/dispose`, null, { params: { disposalDate } })
 }
 
@@ -844,7 +844,7 @@ export function assetSummary() {
 
 export interface OpeningArapLine {
   direction: string
-  partnerId?: number | null
+  partnerId?: string | null
   partnerCode?: string | null
   partnerName?: string | null
   docNo?: string
@@ -874,7 +874,7 @@ export interface OpeningArapPayload {
   period: string
   lines: Array<{
     direction: string
-    partnerId: number
+    partnerId: string
     amount: number
     bizDate?: string
     dueDate?: string
@@ -902,20 +902,20 @@ export interface OverheadItemView {
 
 export interface OverheadPeriodView {
   period: string
-  id?: number | null
+  id?: string | null
   docNo?: string | null
   status?: string | null
   remark?: string | null
   totalAmount?: number
   voucherNo?: string | null
-  voucherId?: number | null
+  voucherId?: string | null
   items?: OverheadItemView[]
   glBalance?: number
   glDiff?: number
   eligibleCount?: number
   excludedCount?: number
   excludedAmount?: number
-  allocationId?: number | null
+  allocationId?: string | null
   allocationDocNo?: string | null
   allocationStatus?: string | null
   allocationTotal?: number
@@ -928,9 +928,9 @@ export interface OverheadPeriodView {
 
 export interface OverheadAllocationLineView {
   lineNo?: number
-  transId?: number
+  transId?: string
   workOrderNo?: string
-  materialId?: number
+  materialId?: string
   materialName?: string
   quantity?: number
   baseValue?: number
@@ -943,7 +943,7 @@ export interface OverheadAllocationLineView {
 }
 
 export interface OverheadAllocationView {
-  id?: number | null
+  id?: string | null
   docNo?: string | null
   period: string
   baseType?: string
@@ -968,11 +968,11 @@ export function saveOverheadPeriod(data: { period: string; remark?: string; item
   return request.post('/v1/finance/overhead/period', data) as unknown as Promise<OverheadPeriodView>
 }
 
-export function postOverheadPeriod(id: number) {
+export function postOverheadPeriod(id: string | number) {
   return request.post(`/v1/finance/overhead/period/${id}/post`) as unknown as Promise<OverheadPeriodView>
 }
 
-export function reverseOverheadPeriod(id: number) {
+export function reverseOverheadPeriod(id: string | number) {
   return request.post(`/v1/finance/overhead/period/${id}/reverse`) as unknown as Promise<OverheadPeriodView>
 }
 
@@ -984,7 +984,7 @@ export function applyOverheadAllocation(data: { period: string; baseType: string
   return request.post('/v1/finance/overhead/allocation', data) as unknown as Promise<OverheadAllocationView>
 }
 
-export function reverseOverheadAllocation(id: number) {
+export function reverseOverheadAllocation(id: string | number) {
   return request.post(`/v1/finance/overhead/allocation/${id}/reverse`) as unknown as Promise<OverheadAllocationView>
 }
 
@@ -995,7 +995,7 @@ export function getLatestOverheadAllocation(period: string) {
 // ---------------------------------------------------------------- M73 存货跌价准备
 
 export interface ImpairmentSkipped {
-  materialId?: number
+  materialId?: string
   materialCode?: string
   materialName?: string
   qty?: number
@@ -1007,7 +1007,7 @@ export interface ImpairmentOverview {
   period: string
   asOfDate?: string
   status?: string
-  docId?: number | null
+  docId?: string | null
   docNo?: string | null
   voucherNo?: string | null
   totalCostAmount?: number
@@ -1022,8 +1022,8 @@ export interface ImpairmentOverview {
 }
 
 export interface ImpairmentItem {
-  id?: number
-  materialId?: number
+  id?: string
+  materialId?: string
   materialCode?: string
   materialName?: string
   unit?: string
@@ -1043,7 +1043,7 @@ export interface ImpairmentItem {
 }
 
 export interface ImpairmentDoc {
-  id?: number
+  id?: string
   docNo?: string
   status?: string
   period?: string
@@ -1055,7 +1055,7 @@ export interface ImpairmentDoc {
   deltaAmount?: number
   itemCount?: number
   skippedCount?: number
-  voucherId?: number | null
+  voucherId?: string | null
   voucherNo?: string | null
   postedBy?: number
   postedTime?: string
@@ -1079,11 +1079,11 @@ export function listImpairment(params: { pageNum?: number; pageSize?: number; pe
   }>
 }
 
-export function getImpairment(id: number) {
+export function getImpairment(id: string | number) {
   return request.get(`/v1/finance/impairment/${id}`) as unknown as Promise<ImpairmentDoc>
 }
 
-export function updateImpairmentItem(id: number, itemId: number, data: {
+export function updateImpairmentItem(id: string | number, itemId: string, data: {
   estimatedPrice?: number
   sellingExpense?: number
   taxAmount?: number
@@ -1093,11 +1093,11 @@ export function updateImpairmentItem(id: number, itemId: number, data: {
   return request.put(`/v1/finance/impairment/${id}/item/${itemId}`, data) as unknown as Promise<ImpairmentDoc>
 }
 
-export function postImpairment(id: number) {
+export function postImpairment(id: string | number) {
   return request.post(`/v1/finance/impairment/${id}/post`) as unknown as Promise<ImpairmentDoc>
 }
 
-export function closeImpairment(id: number, reason?: string) {
+export function closeImpairment(id: string | number, reason?: string) {
   return request.post(`/v1/finance/impairment/${id}/close`, null, { params: { reason } }) as unknown as Promise<ImpairmentDoc>
 }
 
@@ -1213,27 +1213,27 @@ export function getGeneralLedger(params: LedgerQuery) {
 
 /** 费用报销单（M77）：提交 → 审批 → 记账 → 付款 */
 export interface ExpenseClaim {
-  id?: number
+  id?: string
   docNo?: string
   status?: string
   claimDate?: string
-  claimantId?: number
+  claimantId?: string
   claimantName?: string
   deptName?: string
   expenseType?: string
   payMethod?: string
   cashSubjectCode?: string
   totalAmount?: number
-  voucherId?: number
+  voucherId?: string
   voucherNo?: string
-  payVoucherId?: number
+  payVoucherId?: string
   payVoucherNo?: string
   paidDate?: string
   /** M78 红冲留痕：费用红冲凭证 */
-  reverseVoucherId?: number
+  reverseVoucherId?: string
   reverseVoucherNo?: string
   /** M78 红冲留痕：付款红冲凭证（只有「挂账且已付款」的单才有） */
-  reversePayVoucherId?: number
+  reversePayVoucherId?: string
   reversePayVoucherNo?: string
   reversedDate?: string
   reverseReason?: string
@@ -1242,7 +1242,7 @@ export interface ExpenseClaim {
 }
 
 export interface ExpenseClaimItem {
-  id?: number
+  id?: string
   lineNo?: number
   subjectCode?: string
   subjectName?: string
@@ -1264,7 +1264,7 @@ export interface ExpenseClaimItemRequest {
 
 export interface ExpenseClaimSaveRequest {
   claimDate: string
-  claimantId?: number
+  claimantId?: string
   claimantName: string
   deptName?: string
   expenseType: string
@@ -1300,7 +1300,7 @@ export interface ExpenseClaimOptions {
   payMethods: { value: string; label: string }[]
 }
 
-export function getExpenseClaim(id: number) {
+export function getExpenseClaim(id: string | number) {
   return request.get(`/v1/finance/expense-claims/${id}`) as unknown as Promise<ExpenseClaimDetail>
 }
 
@@ -1308,42 +1308,42 @@ export function createExpenseClaim(data: ExpenseClaimSaveRequest) {
   return request.post('/v1/finance/expense-claims', data) as unknown as Promise<ExpenseClaim>
 }
 
-export function updateExpenseClaim(id: number, data: ExpenseClaimSaveRequest) {
+export function updateExpenseClaim(id: string | number, data: ExpenseClaimSaveRequest) {
   return request.put(`/v1/finance/expense-claims/${id}`, data) as unknown as Promise<ExpenseClaimDetail>
 }
 
-export function deleteExpenseClaim(id: number) {
+export function deleteExpenseClaim(id: string | number) {
   return request.delete(`/v1/finance/expense-claims/${id}`) as unknown as Promise<void>
 }
 
-export function submitExpenseClaim(id: number) {
+export function submitExpenseClaim(id: string | number) {
   return request.post(`/v1/finance/expense-claims/${id}/submit`) as unknown as Promise<void>
 }
 
-export function approveExpenseClaim(id: number) {
+export function approveExpenseClaim(id: string | number) {
   return request.post(`/v1/finance/expense-claims/${id}/approve`) as unknown as Promise<void>
 }
 
-export function rejectExpenseClaim(id: number, comment: string) {
+export function rejectExpenseClaim(id: string | number, comment: string) {
   return request.post(`/v1/finance/expense-claims/${id}/reject`, { comment }) as unknown as Promise<void>
 }
 
 /** 红冲（M78）：另出反向凭证 + 单据置 REVERSED，原凭证与历史期间都不动 */
-export function reverseExpenseClaim(id: number, reason: string) {
+export function reverseExpenseClaim(id: string | number, reason: string) {
   return request.post(`/v1/finance/expense-claims/${id}/reverse`, { reason }) as unknown as Promise<ExpenseClaimDetail>
 }
 
 /** 付款（仅挂账单）：借 2241 / 贷 1001|1002 */
-export function payExpenseClaim(id: number, data: { paidDate: string; cashSubjectCode: string; remark?: string }) {
+export function payExpenseClaim(id: string | number, data: { paidDate: string; cashSubjectCode: string; remark?: string }) {
   return request.post(`/v1/finance/expense-claims/${id}/pay`, data) as unknown as Promise<ExpenseClaimDetail>
 }
 
 // ---------------------------------------------------------------- M79 应收票据
 
 export interface BillReceivable {
-  id?: number
+  id?: string
   docNo?: string
-  customerId?: number
+  customerId?: string
   customerName?: string
   /** BANK_ACCEPT 银行承兑 / COMMERCIAL_ACCEPT 商业承兑 */
   billType?: string
@@ -1356,23 +1356,23 @@ export interface BillReceivable {
   /** RECEIVED / COLLECTED / DISCOUNTED / ENDORSED / DISHONORED */
   status?: string
   receivedDate?: string
-  sourceReceivableId?: number
+  sourceReceivableId?: string
   sourceReceivableNo?: string
-  settlementId?: number
-  settleVoucherId?: number
+  settlementId?: string
+  settleVoucherId?: string
   settleVoucherNo?: string
   actionDate?: string
-  actionVoucherId?: number
+  actionVoucherId?: string
   actionVoucherNo?: string
   discountRate?: number
   discountDays?: number
   discountInterest?: number
   netAmount?: number
-  endorseSupplierId?: number
-  endorsePayableId?: number
+  endorseSupplierId?: string
+  endorsePayableId?: string
   endorsePayableNo?: string
   dishonorReason?: string
-  dishonorReceivableId?: number
+  dishonorReceivableId?: string
   dishonorReceivableNo?: string
   remark?: string
 }
@@ -1382,14 +1382,14 @@ export interface BillReceivableQuery {
   pageSize?: number
   status?: string
   keyword?: string
-  customerId?: number
+  customerId?: string
   dueFrom?: string
   dueTo?: string
   onlyOverdue?: boolean
 }
 
 export interface BillReceivableSaveRequest {
-  customerId?: number
+  customerId?: string
   customerName?: string
   billType?: string
   billNo?: string
@@ -1399,7 +1399,7 @@ export interface BillReceivableSaveRequest {
   dueDate?: string
   amount?: number
   receivedDate?: string
-  receivableId?: number
+  receivableId?: string
   remark?: string
 }
 
@@ -1407,8 +1407,8 @@ export interface BillReceivableSaveRequest {
 export interface BillActionRequest {
   actionDate?: string
   rate?: number
-  supplierId?: number
-  payableId?: number
+  supplierId?: string
+  payableId?: string
   reason?: string
 }
 
@@ -1416,18 +1416,18 @@ export function listBillReceivables(params: BillReceivableQuery) {
   return request.get('/v1/finance/bill-receivables', { params }) as unknown as Promise<any>
 }
 
-export function getBillReceivable(id: number) {
+export function getBillReceivable(id: string | number) {
   return request.get(`/v1/finance/bill-receivables/${id}`) as unknown as Promise<BillReceivable>
 }
 
 /** 收票抽屉的「可核销应收」下拉（同客户、未结 > 0） */
-export function listBillReceivableOptions(customerId?: number) {
+export function listBillReceivableOptions(customerId?: string) {
   return request.get('/v1/finance/bill-receivables/receivable-options',
     { params: { customerId } }) as unknown as Promise<ArapRecord[]>
 }
 
 /** 背书弹窗的「可抵付应付」下拉（同供应商、未结 > 0） */
-export function listBillPayableOptions(supplierId?: number) {
+export function listBillPayableOptions(supplierId?: string) {
   return request.get('/v1/finance/bill-receivables/payable-options',
     { params: { supplierId } }) as unknown as Promise<ArapRecord[]>
 }
@@ -1436,28 +1436,28 @@ export function createBillReceivable(data: BillReceivableSaveRequest) {
   return request.post('/v1/finance/bill-receivables', data) as unknown as Promise<BillReceivable>
 }
 
-export function collectBill(id: number, data: BillActionRequest) {
+export function collectBill(id: string | number, data: BillActionRequest) {
   return request.post(`/v1/finance/bill-receivables/${id}/collect`, data) as unknown as Promise<BillReceivable>
 }
 
-export function discountBill(id: number, data: BillActionRequest) {
+export function discountBill(id: string | number, data: BillActionRequest) {
   return request.post(`/v1/finance/bill-receivables/${id}/discount`, data) as unknown as Promise<BillReceivable>
 }
 
-export function endorseBill(id: number, data: BillActionRequest) {
+export function endorseBill(id: string | number, data: BillActionRequest) {
   return request.post(`/v1/finance/bill-receivables/${id}/endorse`, data) as unknown as Promise<BillReceivable>
 }
 
-export function dishonorBill(id: number, data: BillActionRequest) {
+export function dishonorBill(id: string | number, data: BillActionRequest) {
   return request.post(`/v1/finance/bill-receivables/${id}/dishonor`, data) as unknown as Promise<BillReceivable>
 }
 
 // ---------------------------------------------------------------- M80 应付票据
 
 export interface BillPayable {
-  id?: number
+  id?: string
   docNo?: string
-  supplierId?: number
+  supplierId?: string
   supplierName?: string
   /** BANK_ACCEPT / COMMERCIAL_ACCEPT */
   billType?: string
@@ -1469,19 +1469,19 @@ export interface BillPayable {
   amount?: number
   /** ISSUED / PAID / DISHONORED */
   status?: string
-  sourcePayableId?: number
+  sourcePayableId?: string
   sourcePayableNo?: string
-  settlementId?: number
-  settleVoucherId?: number
+  settlementId?: string
+  settleVoucherId?: string
   settleVoucherNo?: string
   payDate?: string
-  payVoucherId?: number
+  payVoucherId?: string
   payVoucherNo?: string
   dishonorDate?: string
   dishonorReason?: string
-  dishonorVoucherId?: number
+  dishonorVoucherId?: string
   dishonorVoucherNo?: string
-  dishonorPayableId?: number
+  dishonorPayableId?: string
   dishonorPayableNo?: string
   remark?: string
 }
@@ -1491,14 +1491,14 @@ export interface BillPayableQuery {
   pageSize?: number
   status?: string
   keyword?: string
-  supplierId?: number
+  supplierId?: string
   dueFrom?: string
   dueTo?: string
   onlyOverdue?: boolean
 }
 
 export interface BillPayableSaveRequest {
-  supplierId?: number
+  supplierId?: string
   supplierName?: string
   billType?: string
   billNo?: string
@@ -1507,7 +1507,7 @@ export interface BillPayableSaveRequest {
   issueDate?: string
   dueDate?: string
   amount?: number
-  payableId?: number
+  payableId?: string
   remark?: string
 }
 
@@ -1521,12 +1521,12 @@ export function listBillPayables(params: BillPayableQuery) {
   return request.get('/v1/finance/bill-payables', { params }) as unknown as Promise<any>
 }
 
-export function getBillPayable(id: number) {
+export function getBillPayable(id: string | number) {
   return request.get(`/v1/finance/bill-payables/${id}`) as unknown as Promise<BillPayable>
 }
 
 /** 开票抽屉的「可核销应付」下拉（同供应商、未结 > 0） */
-export function listBillPayableSourceOptions(supplierId?: number) {
+export function listBillPayableSourceOptions(supplierId?: string) {
   return request.get('/v1/finance/bill-payables/payable-options',
     { params: { supplierId } }) as unknown as Promise<ArapRecord[]>
 }
@@ -1535,18 +1535,18 @@ export function createBillPayable(data: BillPayableSaveRequest) {
   return request.post('/v1/finance/bill-payables', data) as unknown as Promise<BillPayable>
 }
 
-export function payBill(id: number, data: BillPayableActionRequest) {
+export function payBill(id: string | number, data: BillPayableActionRequest) {
   return request.post(`/v1/finance/bill-payables/${id}/pay`, data) as unknown as Promise<BillPayable>
 }
 
-export function dishonorPayableBill(id: number, data: BillPayableActionRequest) {
+export function dishonorPayableBill(id: string | number, data: BillPayableActionRequest) {
   return request.post(`/v1/finance/bill-payables/${id}/dishonor`, data) as unknown as Promise<BillPayable>
 }
 
 // ---------------------------------------------------------------- M81 银行存款对账
 
 export interface BankStatement {
-  id?: number
+  id?: string
   docNo?: string
   accountCode?: string
   accountName?: string
@@ -1567,8 +1567,8 @@ export interface BankStatement {
 }
 
 export interface BankStatementLine {
-  id?: number
-  statementId?: number
+  id?: string
+  statementId?: string
   seq?: number
   tradeDate?: string
   summary?: string
@@ -1578,9 +1578,9 @@ export interface BankStatementLine {
   outAmount?: number
   balance?: number
   matchStatus?: string
-  matchedVoucherId?: number
+  matchedVoucherId?: string
   matchedVoucherNo?: string
-  matchedLineId?: number
+  matchedLineId?: string
   matchedType?: string
   matchedAt?: string
   ignoreReason?: string
@@ -1588,12 +1588,12 @@ export interface BankStatementLine {
 
 /** 候选/未达分录（企业侧）：一行凭证现金分录 */
 export interface BankVoucherLine {
-  voucherId?: number
+  voucherId?: string
   voucherNo?: string
   voucherDate?: string
   bizType?: string
   bizNo?: string
-  lineId?: number
+  lineId?: string
   lineNo?: number
   summary?: string
   subjectCode?: string
@@ -1661,7 +1661,7 @@ export function listBankStatements(params: BankStatementQuery) {
   return request.get('/v1/finance/bank-recon/statements', { params }) as unknown as Promise<any>
 }
 
-export function getBankStatement(id: number) {
+export function getBankStatement(id: string | number) {
   return request.get(`/v1/finance/bank-recon/statements/${id}`) as unknown as Promise<BankStatementDetail>
 }
 
@@ -1670,7 +1670,7 @@ export function listBankAccounts() {
   return request.get('/v1/finance/bank-recon/accounts') as unknown as Promise<any[]>
 }
 
-export function getBankReconciliation(params: { accountCode?: string; asOf?: string; statementId?: number }) {
+export function getBankReconciliation(params: { accountCode?: string; asOf?: string; statementId?: string }) {
   return request.get('/v1/finance/bank-recon/reconciliation', { params }) as unknown as Promise<BankReconciliationView>
 }
 
@@ -1678,62 +1678,62 @@ export function createBankStatement(data: BankStatementSaveRequest) {
   return request.post('/v1/finance/bank-recon/statements', data) as unknown as Promise<BankStatementDetail>
 }
 
-export function updateBankStatement(id: number, data: BankStatementSaveRequest) {
+export function updateBankStatement(id: string | number, data: BankStatementSaveRequest) {
   return request.put(`/v1/finance/bank-recon/statements/${id}`, data) as unknown as Promise<BankStatement>
 }
 
-export function deleteBankStatement(id: number) {
+export function deleteBankStatement(id: string | number) {
   return request.delete(`/v1/finance/bank-recon/statements/${id}`) as unknown as Promise<void>
 }
 
-export function addBankLine(id: number, data: BankStatementLineRequest) {
+export function addBankLine(id: string | number, data: BankStatementLineRequest) {
   return request.post(`/v1/finance/bank-recon/statements/${id}/lines`, data) as unknown as Promise<BankStatementDetail>
 }
 
-export function updateBankLine(id: number, lineId: number, data: BankStatementLineRequest) {
+export function updateBankLine(id: string | number, lineId: string, data: BankStatementLineRequest) {
   return request.put(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}`, data) as unknown as Promise<BankStatementDetail>
 }
 
-export function deleteBankLine(id: number, lineId: number) {
+export function deleteBankLine(id: string | number, lineId: string) {
   return request.delete(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}`) as unknown as Promise<BankStatementDetail>
 }
 
 /** 自动匹配：逐行独立事务，返回 匹配/未匹配/冲突/同额多条 计数 */
-export function autoMatchBankLines(id: number, windowDays?: number) {
+export function autoMatchBankLines(id: string | number, windowDays?: number) {
   return request.post(`/v1/finance/bank-recon/statements/${id}/auto-match`, null,
     { params: { windowDays } }) as unknown as Promise<any>
 }
 
-export function listBankCandidates(id: number, lineId: number, windowDays?: number) {
+export function listBankCandidates(id: string | number, lineId: string, windowDays?: number) {
   return request.get(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}/candidates`,
     { params: { windowDays } }) as unknown as Promise<BankVoucherLine[]>
 }
 
-export function matchBankLine(id: number, lineId: number, voucherLineId: number) {
+export function matchBankLine(id: string | number, lineId: string, voucherLineId: string) {
   return request.post(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}/match`,
     { voucherLineId }) as unknown as Promise<BankStatementLine>
 }
 
-export function unmatchBankLine(id: number, lineId: number) {
+export function unmatchBankLine(id: string | number, lineId: string) {
   return request.post(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}/unmatch`,
     null) as unknown as Promise<BankStatementLine>
 }
 
-export function ignoreBankLine(id: number, lineId: number, reason: string) {
+export function ignoreBankLine(id: string | number, lineId: string, reason: string) {
   return request.post(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}/ignore`,
     { reason }) as unknown as Promise<BankStatementLine>
 }
 
-export function unignoreBankLine(id: number, lineId: number) {
+export function unignoreBankLine(id: string | number, lineId: string) {
   return request.post(`/v1/finance/bank-recon/statements/${id}/lines/${lineId}/unignore`,
     null) as unknown as Promise<BankStatementLine>
 }
 
-export function confirmBankStatement(id: number) {
+export function confirmBankStatement(id: string | number) {
   return request.post(`/v1/finance/bank-recon/statements/${id}/confirm`, null) as unknown as Promise<BankStatement>
 }
 
-export function reopenBankStatement(id: number, reason: string) {
+export function reopenBankStatement(id: string | number, reason: string) {
   return request.post(`/v1/finance/bank-recon/statements/${id}/reopen`, null,
     { params: { reason } }) as unknown as Promise<BankStatement>
 }
@@ -1804,7 +1804,7 @@ export interface BankOpenItem {
   duplicateGroup?: string[]
   firstSeenPeriod?: string
   periodsOutstanding?: number
-  lineId?: number
+  lineId?: string
 }
 
 export interface BankReconOpenItems {
@@ -1845,7 +1845,7 @@ export function getBankReconOpenItems(params: { accountCode: string; period?: st
 // ------------------------------------------------------------------ M83 往来对账单
 
 export interface ArapStatementPartner {
-  id?: number
+  id?: string
   code?: string
   name?: string
   contact?: string
@@ -1919,7 +1919,7 @@ export interface ArapStatement {
 /** 一份往来对账单：期初 → 本期四类事件 → 期末，附期末未结清单 */
 export function getArapStatement(params: {
   type?: string
-  partnerId: number
+  partnerId: string
   from: string
   to: string
 }) {
@@ -1942,7 +1942,7 @@ export interface ProductionSplitFixView {
   periodReceiptAmount: number
   periodReceiptSplitAmount: number
   splitAmountRatio: number
-  voucherId?: number
+  voucherId?: string
   voucherNo?: string
   voucherDate?: string
   alreadyFixed: boolean
@@ -1961,9 +1961,9 @@ export function rollbackProductionReceiptSplit(period: string) {
 /** 5002 差异结转（M87）：按各批当前成本把 5002 余额摊回完工入库流水，逐批重估，可反做 */
 export interface CostVarianceCloseLineView {
   lineNo: number
-  transId: number
+  transId: string
   workOrderNo?: string
-  materialId?: number
+  materialId?: string
   materialName?: string
   quantity: number
   baseValue: number

@@ -377,7 +377,7 @@ const collectVisible = ref(false)
 const collectLogs = ref<CollectionLog[]>([])
 const cLoading = ref(false)
 const cSaving = ref(false)
-const cForm = ref<CollectionLogRequest>({ receivableId: 0, collectDate: todayStr(), method: 'PHONE' })
+const cForm = ref<CollectionLogRequest>({ receivableId: '', collectDate: todayStr(), method: 'PHONE' })
 
 const editVisible = ref(false)
 const editing = ref<CollectionLog | null>(null)

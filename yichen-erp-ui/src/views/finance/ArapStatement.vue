@@ -210,7 +210,7 @@ import { bizTypeLabel, ensureBizTypes } from '@/utils/voucher'
 
 /** 日期一律用 'YYYY-MM-DD' 字符串：跨时区 new Date('2026-12-01') 会被当成 UTC 零点（M83 刻意不用 Date 对象） */
 const type = ref<'RECEIVABLE' | 'PAYABLE'>('RECEIVABLE')
-const partnerId = ref<number | undefined>(undefined)
+const partnerId = ref<string | undefined>(undefined)
 const partnerOptions = ref<ArapStatementPartner[]>([])
 const searching = ref(false)
 const range = ref<[string, string] | null>(defaultRange())

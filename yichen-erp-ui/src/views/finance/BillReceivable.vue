@@ -362,7 +362,7 @@ async function openCreate() {
   createVisible.value = true
 }
 
-async function onCustomerChange(customerId?: number) {
+async function onCustomerChange(customerId?: string) {
   form.value.receivableId = undefined
   receivables.value = customerId ? await listBillReceivableOptions(customerId) as any : []
   const picked = customers.value.find(c => c.id === customerId)
@@ -411,7 +411,7 @@ const previewInterest = computed(() => {
 
 const previewNet = computed(() => Math.round((Number(current.value?.amount || 0) - previewInterest.value) * 10000) / 10000)
 
-async function loadPayables(supplierId?: number) {
+async function loadPayables(supplierId?: string) {
   actionForm.value.payableId = undefined
   if (!supplierId) { payables.value = []; return }
   payables.value = await listBillPayableOptions(supplierId) as any

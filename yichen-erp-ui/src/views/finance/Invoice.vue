@@ -299,7 +299,7 @@ const materialMap = computed(() => Object.fromEntries(materials.value.map(m => [
 const lineTotal = computed(() => receiveLines.value.reduce((sum, r) => sum + (r.editableQty || 0) * (r.editablePrice || 0), 0))
 const supplierMap = computed(() => Object.fromEntries(suppliers.value.map(s => [s.id!, s.name as string])))
 
-interface TargetOption { id: number; docNo: string; partnerName: string; remaining: number }
+interface TargetOption { id: string; docNo: string; partnerName: string; remaining: number }
 const targetOptions = computed<TargetOption[]>(() => {
   const source = createForm.value.invoiceType === 'OUTPUT' ? receivables.value : payables.value
   return source.map(item => ({
@@ -314,7 +314,7 @@ const targetOptions = computed<TargetOption[]>(() => {
 const selectedRemaining = computed(() => targetOptions.value.find(item => item.id === createForm.value.targetId)?.remaining || 0)
 
 const createVisible = ref(false)
-const createForm = ref<{ invoiceType: 'OUTPUT' | 'INPUT'; targetId?: number; amount?: number; remark?: string }>({ invoiceType: 'OUTPUT' })
+const createForm = ref<{ invoiceType: 'OUTPUT' | 'INPUT'; targetId?: string; amount?: number; remark?: string }>({ invoiceType: 'OUTPUT' })
 const issueVisible = ref(false)
 const issueForm = ref<{ invoiceNo: string; invoiceTitle?: string; taxNo?: string; invoiceDate?: string }>({ invoiceNo: '' })
 const current = ref<InvoiceRecord | null>(null)
@@ -455,7 +455,7 @@ const voidRow = rowLocked<any>('invoice-void', voidRowRaw)
 const redVisible = ref(false)
 const redForm = ref<{
   original?: InvoiceRecord
-  rows: { originalItemId: number; materialId?: number; quantity: number; price: number; maxQty: number }[]
+  rows: { originalItemId: string; materialId?: string; quantity: number; price: number; maxQty: number }[]
   remark?: string
 }>({ rows: [] })
 const redTotal = computed(() => redForm.value.rows.reduce((sum, r) => sum + Number(r.quantity || 0) * Number(r.price || 0), 0))

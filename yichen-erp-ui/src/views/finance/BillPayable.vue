@@ -309,7 +309,7 @@ async function openCreate() {
   createVisible.value = true
 }
 
-async function onSupplierChange(supplierId?: number) {
+async function onSupplierChange(supplierId?: string) {
   form.value.payableId = undefined
   payables.value = supplierId ? await listBillPayableSourceOptions(supplierId) as any : []
   const picked = suppliers.value.find(s => s.id === supplierId)
