@@ -2228,3 +2228,24 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **验证**：`vue-tsc` 0 错误 → `npm run build` 通过（门禁 0 处，`built in 11.55s`）→ e2e **19 OK / 0 FAIL / 0 SKIP**：台账 20 行 + 「流水」抽屉 50 行（验证 `listTransactions(materialId: string)`）、安全库存/调整库存弹窗各带 2 个下拉、仓库 4 行、盘点 9 行 / 调拨 4 行 / 状态转移 14 行且三个「新建」都能开、期初「批量加序列号」弹窗、盘点·调拨·成本重估·处置四个详情抽屉全部按 id 拉到真数据（`CK20261221-001` / `TF20261217-002` / `CA20261226-256` / `SD20261224-002`），全程无 pageerror、无 `code≠0`。
 
 **踩到的坑（纯 e2e 假红，已写进设计 §11.2）**：抽屉点开不等入场动画就数可见元素 → `count=0` 假红；`goto` 后不等表格渲染就数行 → `0 行` 假红。单独跑绿、连跑红就是等待问题，已固化成 `gotoPage()`（等 `.el-table` 可见 + 600ms）。
+
+## M98 前端 id 类型收口第 3 批：`finance.ts`
+
+**做什么**：§11 第 3 项、也是最大的一批——财务 API 层全量 id 改字符串：**97 个块级 id 字段 + 102 个内联 `xxxId` + 53 个 `getXxx(id: number)` → `string` / `string | number`**，共 328 行改动。覆盖凭证、应收应付、票据、发票、报销、银行对账、期初余额/往来、报表全链路。`diff` 复核：改动全是 id 相关，金额/数量/日期字段零误伤。
+
+**连带 8 个页面 16 处**，全是「页面里拿 id 当 number 用」：
+- `ArapStatement.vue`：`partnerId` ref → `string`；
+- `BankRecon.vue`：`editingLineId` / `pickedLineId` 两个 `ref<number | null>` → `string | null`；
+- `BillPayable.vue` / `BillReceivable.vue`：`onSupplierChange(supplierId?: number)` / `onCustomerChange` / `loadPayables` 参数 → `string`；
+- `Expense.vue`：`editingId` → `string | null`；
+- `Invoice.vue`：`TargetOption.id`、`createForm.targetId`、红冲行 `originalItemId/materialId`；
+- `Opening.vue`：`PartnerOption.id`、`ArapEditRow.partnerId`、`Map<number, PartnerOption>` → `Map<string, …>`、`Set<number>` → `Set<string>`、`rememberPartner(id)`；
+- `Receivable.vue`：`CollectionLogRequest.receivableId` 初值 `0` → `''`（传 0 后端会当成「不存在的应收」，改成空串由后端报「必填」更清楚）。
+
+**一处没有用类型断言糊**：期初往来 `submitArap()` 里 `.filter(l => l.partnerId && l.amount > 0)` 之后 `partnerId` 仍推不出非空，改成类型守卫 `.filter((l): l is ArapEditRow & { partnerId: string; amount: number } => …)`——过滤即证明非空，交回类型系统担保，不用 `as string`。
+
+**改动清单**：`api/finance.ts`（328 行）+ 8 个财务页面；新增 `e2e/m98-finance-id-types.mjs` + 6 张截图。**零后端、零迁移、零运行时逻辑改动**。
+
+**验证**：`vue-tsc` 0 错误 → `npm run build` 通过（门禁 0 处，`built in 10.10s`）→ e2e **39 OK / 0 FAIL / 0 SKIP**：21 个财务路由逐页可开且无 `code≠0`（凭证 20 行 / 余额表 23 / 明细账 3 / 应收 20 / 应付 20 / 利润表 21 / 发票 20 / 会计期间 12 / 固定资产 2 / 期初 3 / 制造费用 60 / 预付 3 / 报销 8 / 应收票据 6 / 应付票据 5 / 银行对账 1 / 对账看板 1；存货跌价、往来对账单首屏空态），应收「收款」与应付「付款」弹窗都能开，发票详情按 id 拉到 `HZ20261224-001`，往来对账单按往来单位出「客户往来对账单」，资产负债表 47 行 / 现金流量表 26 行都渲染出金额。
+
+**新踩的 e2e 坑**：往来对账单的往来单位选择器是 `el-select` 的 **remote 模式**——不输入关键字就不发搜索请求，选项恒为空，第一版断言因此被 SKIP 掉（而这条正是 `partnerId: string` 的验证点）。修法是 `fill('C')` 触发搜索再挑可见项。

@@ -209,6 +209,7 @@ const data: any = await getCostAdjust(Number(row.id))
 |---|---|---|---|---|
 | 1 | `base.ts` | 2 | **M96 已做** | `BaseData.id` + `salesmanId` 联合类型；连带 7 个页面、5 个 api 文件 |
 | 2 | `inventory.ts` | 63 | **M97 已做** | 30 块级 + 28 内联 `xxxId` + 11 处 `getXxx(id)`；连带 2 页（Opening / Stock） |
+| 3 | `finance.ts` | 164 | **M98 已做** | 实际 97 块级 + 102 内联 + 53 处 `getXxx(id)`（共 252 处替换）；连带 8 页 |
 | 3 | `finance.ts` | 164 | 待做 | 最大，建议单独一期 |
 | 4 | `purchase.ts` / `sales.ts` | 61 / 57 | 待做 | 单据页多，`ref<number>` 密集 |
 | 5 | 其余 12 个文件 | 205 | 待做 | `report*` / `subcontract*` / `serial` / `workflow` / `batch` 等 |
@@ -238,3 +239,11 @@ M96 执行时的事实，纠正了「最小切口」这个直觉：
 - `vue-tsc` 只报 **2 个文件 10 处**（`Opening.vue` 的 `EditRow` + 批量加号草稿、`Stock.vue` 的 `safetyForm` / `adjustForm` / `txMaterialId`），修完归零——比第 1 批更顺，因为 `inventory.ts` 的消费者集中在库存模块，不像 `BaseData` 那样被 7 个模块共用。
 - e2e `e2e/m97-inventory-id-types.mjs`：**19 OK / 0 FAIL / 0 SKIP**（台账 20 行、流水抽屉 50 行、安全库存与调整库存弹窗各 2 个下拉、仓库 4 行、盘点 9 / 调拨 4 / 状态转移 14 行、期初批量加号弹窗、四个「详情」抽屉全部按 id 拉到真数据）。
 - **踩到一个纯 e2e 的假红**：抽屉点击后不等 `el-drawer` 入场动画就数可见元素，读到 `count=0` 报 FAIL；`goto` 后不等表格渲染就数行，读到 `0 行`。两者都是脚本问题，不是产品问题——修法是「先等元素可见 + 600ms 稳定等待」，已固化进脚本的 `gotoPage()`。**判据：同一断言单独跑绿、连跑红，先查等待，别改代码。**
+
+### 11.3 第 3 批实测：`finance.ts`（M98）
+
+- 规模比设计表里的「164」大：**97 个块级 id 字段 + 102 个内联 `xxxId` + 53 个 `getXxx(id: number)`**，实际改 328 行。设计表当初只数了块级声明。
+- `vue-tsc` 报 **8 个文件 16 处**，全部是「页面里拿 id 当 number 用」：`ArapStatement`（`partnerId` ref）、`BankRecon`（`editingLineId` / `pickedLineId` 两个 `ref<number | null>`）、`BillPayable` / `BillReceivable`（`onSupplierChange(supplierId?: number)` 之类的回调参数）、`Expense`（`editingId`）、`Invoice`（`TargetOption.id`、`createForm.targetId`、红冲行 `originalItemId/materialId`）、`Opening`（`PartnerOption.id`、`ArapEditRow.partnerId`、`Map<number, PartnerOption>`、`Set<number>`）、`Receivable`（`CollectionLogRequest.receivableId` 初值 `0` → `''`）。
+- **一处不能用 `as string` 糊**：期初往来的 `submitArap()` 用 `.filter(l => l.partnerId && l.amount > 0)` 之后 `partnerId` 仍推不出非空，改成类型守卫 `.filter((l): l is ArapEditRow & { partnerId: string; amount: number } => …)`，让「过滤即证明非空」这件事由类型系统担保。
+- e2e `e2e/m98-finance-id-types.mjs`：**39 OK / 0 FAIL / 0 SKIP**，覆盖 21 个财务路由逐页可开、应收/应付收款付款弹窗、凭证/发票/报销/票据/对账列表、发票详情按 id 拉取、往来对账单按往来单位出账单、资产负债表 47 行 / 现金流量表 26 行带金额。
+- **新踩一个 e2e 坑**：往来对账单的往来单位是 `el-select` 的 **remote 模式**，不输入关键字就**不会发搜索请求**，选项永远为空 → 第一版断言拿到 `SKIP`。修法是先 `fill('C')` 触发搜索再挑可见项（**这正是 `partnerId: string` 入参的验证点，SKIP 掉等于没测**）。

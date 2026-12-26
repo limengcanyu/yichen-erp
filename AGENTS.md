@@ -759,3 +759,5 @@ mvn test    # Testcontainers 起库 + Flyway 建表，跑完自动销毁
 
 193. **e2e 里「单独跑绿、连跑红」先怀疑等待，不要改产品代码**：M97 的库存冒烟脚本第一版两个断言假红——① 点「新建」后不等 `el-drawer` 的入场动画就 `count('.el-dialog:visible, .el-drawer:visible')`，读到 0；② `page.goto` 之后 `networkidle` 并不意味着表格已渲染（首屏是「挂载 → 发请求 → 渲染」，中间有一帧空白），直接数 `.el-table__body .el-table__row` 读到 0 行、连带「没有『流水』按钮」的 SKIP。**证伪方法**：把同一段操作单独写成小程序跑一遍，绿 → 就是被前面步骤的时序污染，不是功能坏了（M97 实测这条路 15 分钟定位）。**修法固化成 `gotoPage()`：`goto(networkidle)` + `waitFor('.el-table', visible, 10s)` + `600ms` 稳定等待；每个抽屉点开后 `waitForTimeout(900)` 再断言。** 同源老坑 33（`el-select` 要挑可见下拉）属于同一族：**Element Plus 的动画期元素既在 DOM 又不可见，`count()` 与 `:visible` 都会骗你。**
 
+194. **e2e 里对着 `el-select` 的 `remote` 下拉直接点，永远拿到空选项——它不是「加载慢」，是「没输关键字就不发请求」**：M98 验往来对账单的 `partnerId: string` 入参时，脚本先点开下拉再找 `.el-select-dropdown__item`，等 600ms 依旧 0 项，只能 SKIP；而 SKIP 掉的恰恰是这批要验的那条链路。**remote 模式必须 `fill('关键字')` 触发 `remote-method`，等下拉出现再挑可见项**（本项目里往来单位 / 物料 / 客户的搜索框都是这个形态）。**判据：`<el-select ... remote :remote-method="...">` 的属性出现就按 remote 处理；顺带一条——凡「断言被 SKIP」先问一句「这一条是不是本轮要验的核心」，是就别用 SKIP 放过自己（M98 就是这样把一条空断言变成真断言）。**
+
