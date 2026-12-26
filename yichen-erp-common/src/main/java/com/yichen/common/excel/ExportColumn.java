@@ -1,4 +1,4 @@
-package com.yichen.finance.export;
+package com.yichen.common.excel;
 
 /**
  * 导出一列的定义（M92）。

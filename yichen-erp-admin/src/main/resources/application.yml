@@ -18,6 +18,12 @@ spring:
     enabled: true
     locations: classpath:db/migration
     baseline-on-migrate: true
+  servlet:
+    multipart:
+      # M93 主数据导入：5000 行模板约 240KB，给 10MB 余量。
+      # 服务端另有 5MB 的单文件校验（ImportKernel），这里只是容器层上限。
+      max-file-size: 10MB
+      max-request-size: 10MB
 
 mybatis-plus:
   configuration:

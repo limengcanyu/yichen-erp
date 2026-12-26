@@ -34,5 +34,12 @@
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-annotation</artifactId>
         </dependency>
+        <!-- M92/M93 Excel 内核（导出 + 导入模板）：POI xlsx。版本由父 POM dependencyManagement 统一管理。
+             2026-12-26 从 yichen-erp-finance 下沉到这里——base 要生成导入模板、report 要导出，
+             业务模块之间不允许互相依赖（AGENTS §3），通用能力只能住 common -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+        </dependency>
     </dependencies>
 </project>

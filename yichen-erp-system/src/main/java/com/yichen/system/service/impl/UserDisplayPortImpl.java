@@ -91,6 +91,33 @@ public class UserDisplayPortImpl implements UserDisplayPort {
         return userMapper.selectList(w).stream().map(SysUser::getId).toList();
     }
 
+    /**
+     * 按登录名精确批量取 id（M93）：导入「归属业务员」列翻译用。
+     *
+     * <p>走 {@code IN} 一次查完，不做模糊匹配；逻辑删除的登录名 {@code selectList} 已经滤掉，
+     * 所以结果里没有就代表「不存在」。{@code username} 上有唯一索引，不需要去重兜底。
+     */
+    @Override
+    public Map<String, Long> idsByUsernames(Collection<String> usernames) {
+        Map<String, Long> result = new HashMap<>();
+        if (usernames == null || usernames.isEmpty()) {
+            return result;
+        }
+        Set<String> names = new HashSet<>(usernames);
+        names.remove(null);
+        names.removeIf(name -> !StringUtils.hasText(name));
+        if (names.isEmpty()) {
+            return result;
+        }
+        LambdaQueryWrapper<SysUser> w = new LambdaQueryWrapper<SysUser>()
+                .select(SysUser::getId, SysUser::getUsername)
+                .in(SysUser::getUsername, names);
+        for (SysUser user : userMapper.selectList(w)) {
+            result.put(user.getUsername(), user.getId());
+        }
+        return result;
+    }
+
     private String label(SysUser user) {
         return user.getRealName() != null && !user.getRealName().isBlank()
                 ? user.getRealName() : user.getUsername();

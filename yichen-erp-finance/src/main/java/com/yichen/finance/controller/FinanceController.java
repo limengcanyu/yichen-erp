@@ -11,8 +11,8 @@ import com.yichen.finance.dto.OpeningBalanceView;
 import com.yichen.finance.dto.SubjectBalanceRow;
 import com.yichen.finance.dto.VoucherDetailResponse;
 import com.yichen.finance.entity.FinVoucher;
-import com.yichen.finance.export.ExcelExporter;
-import com.yichen.finance.export.ExcelResponse;
+import com.yichen.common.excel.ExcelExporter;
+import com.yichen.common.excel.ExcelResponse;
 import com.yichen.finance.export.ReportExportAssembler;
 import com.yichen.finance.service.BalanceSheetService;
 import com.yichen.finance.service.CashFlowService;
@@ -110,7 +110,7 @@ public class FinanceController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         CashFlowView view = cashFlowService.report(from, to);
-        byte[] bytes = ExcelExporter.write(ReportExportAssembler.cashFlow(view).toArray(new com.yichen.finance.export.ExportSheet[0]));
+        byte[] bytes = ExcelExporter.write(ReportExportAssembler.cashFlow(view).toArray(new com.yichen.common.excel.ExportSheet[0]));
         return ExcelResponse.of(bytes, ExcelResponse.filename("现金流量表",
                 String.valueOf(view.getFrom()), String.valueOf(view.getTo())));
     }

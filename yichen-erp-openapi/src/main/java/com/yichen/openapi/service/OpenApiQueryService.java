@@ -104,7 +104,7 @@ public class OpenApiQueryService {
                     .or().like(BaseMaterial::getName, keyword)
                     .or().like(BaseMaterial::getSpec, keyword));
         }
-        applyTime(w, after, BaseMaterial::getUpdatedTime);
+        applyTime(w, after, BaseMaterial::getUpdatedTime, BaseMaterial::getId);
         return OpenPage.of(materialMapper.selectPage(page(pageNum, pageSize), w));
     }
 
@@ -115,7 +115,7 @@ public class OpenApiQueryService {
                     .or().like(BaseCustomer::getName, keyword)
                     .or().like(BaseCustomer::getPhone, keyword));
         }
-        applyTime(w, after, BaseCustomer::getUpdatedTime);
+        applyTime(w, after, BaseCustomer::getUpdatedTime, BaseCustomer::getId);
         return OpenPage.of(customerMapper.selectPage(page(pageNum, pageSize), w));
     }
 
@@ -126,7 +126,7 @@ public class OpenApiQueryService {
                     .or().like(BaseSupplier::getName, keyword)
                     .or().like(BaseSupplier::getPhone, keyword));
         }
-        applyTime(w, after, BaseSupplier::getUpdatedTime);
+        applyTime(w, after, BaseSupplier::getUpdatedTime, BaseSupplier::getId);
         return OpenPage.of(supplierMapper.selectPage(page(pageNum, pageSize), w));
     }
 
@@ -135,7 +135,7 @@ public class OpenApiQueryService {
         if (StringUtils.hasText(keyword)) {
             w.and(q -> q.like(BaseWarehouse::getCode, keyword).or().like(BaseWarehouse::getName, keyword));
         }
-        applyTime(w, after, BaseWarehouse::getUpdatedTime);
+        applyTime(w, after, BaseWarehouse::getUpdatedTime, BaseWarehouse::getId);
         return OpenPage.of(warehouseMapper.selectPage(page(pageNum, pageSize), w));
     }
 
@@ -144,7 +144,7 @@ public class OpenApiQueryService {
         LambdaQueryWrapper<InvStock> w = new LambdaQueryWrapper<>();
         if (materialId != null) w.eq(InvStock::getMaterialId, materialId);
         if (warehouseId != null) w.eq(InvStock::getWarehouseId, warehouseId);
-        applyTime(w, after, InvStock::getUpdatedTime);
+        applyTime(w, after, InvStock::getUpdatedTime, InvStock::getId);
         return OpenPage.of(stockMapper.selectPage(page(pageNum, pageSize), w));
     }
 
@@ -240,7 +240,7 @@ public class OpenApiQueryService {
         LambdaQueryWrapper<PurchaseOrder> w = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(keyword)) w.like(PurchaseOrder::getDocNo, keyword);
         if (StringUtils.hasText(status)) w.eq(PurchaseOrder::getStatus, status);
-        applyTime(w, after, PurchaseOrder::getUpdatedTime);
+        applyTime(w, after, PurchaseOrder::getUpdatedTime, PurchaseOrder::getId);
         return OpenPage.of(purchaseOrderMapper.selectPage(page(pageNum, pageSize), w));
     }
 
@@ -249,7 +249,7 @@ public class OpenApiQueryService {
         LambdaQueryWrapper<SalesOrder> w = new LambdaQueryWrapper<>();
         if (StringUtils.hasText(keyword)) w.like(SalesOrder::getDocNo, keyword);
         if (StringUtils.hasText(status)) w.eq(SalesOrder::getStatus, status);
-        applyTime(w, after, SalesOrder::getUpdatedTime);
+        applyTime(w, after, SalesOrder::getUpdatedTime, SalesOrder::getId);
         return OpenPage.of(salesOrderMapper.selectPage(page(pageNum, pageSize), w));
     }
 
@@ -351,12 +351,24 @@ public class OpenApiQueryService {
         return page;
     }
 
+    /**
+     * 水位过滤 + 排序。
+     *
+     * <p><b>{@code orderByAsc(column)} 后面必须再补 {@code orderByAsc(id)}</b>（M93 D17）：
+     * 增量同步的客户端用「固定水位 + offset 翻页」，同一毫秒写入的多行在只按时间列排序时
+     * 顺序不稳定——翻页途中数据库给两份不同的排序，中间的行走丢，而水位前移之后它<b>永远不会再被拉到</b>。
+     * M93 一次导入 5000 行必然产生成批的同毫秒 {@code updated_time}，把这个隐患放大了。
+     *
+     * @param column   时间列
+     * @param idColumn 主键列（雪花 id，单调递增）——二级排序用，各实体自己的 {@code getId}
+     */
     private <T> void applyTime(LambdaQueryWrapper<T> w, LocalDateTime after,
-                               com.baomidou.mybatisplus.core.toolkit.support.SFunction<T, ?> column) {
+                               com.baomidou.mybatisplus.core.toolkit.support.SFunction<T, ?> column,
+                               com.baomidou.mybatisplus.core.toolkit.support.SFunction<T, ?> idColumn) {
         if (after != null) {
-            w.ge(column, after).orderByAsc(column);
+            w.ge(column, after).orderByAsc(column).orderByAsc(idColumn);
         } else {
-            w.orderByDesc(column);
+            w.orderByDesc(column).orderByDesc(idColumn);
         }
     }
 

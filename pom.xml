@@ -40,6 +40,8 @@
         <!-- M92 报表导出：POI 5.4.x 是当季最成熟主线。不用 EasyExcel（原作者已停止维护）；
              不用 6.x（跨大版本移除了部分旧 API，社区案例还少）。 -->
         <poi.version>5.4.1</poi.version>
+        <!-- poi-ooxml 5.4.1 要求 commons-compress 1.27.1；见 dependencyManagement 里的说明（M93 踩坑） -->
+        <commons-compress.version>1.27.1</commons-compress.version>
         <!-- Testcontainers 1.19.7（Boot 3.2.5 默认）连不上 Docker Desktop 4.39+：docker-java 发的 API 版本低于
              daemon 的 MinAPIVersion（1.40），/info 直接 400。注意 Boot BOM 里是嵌套 import testcontainers-bom，
              覆盖本属性对它无效，所以子模块依赖上显式写了 ${testcontainers.version}。 -->
@@ -148,6 +150,17 @@
                 <groupId>org.apache.poi</groupId>
                 <artifactId>poi-ooxml</artifactId>
                 <version>${poi.version}</version>
+            </dependency>
+            <!-- 必须显式管住 commons-compress（M93 实测踩坑）：poi-ooxml 5.4.1 要 1.27.1，
+                 但 testcontainers 1.21.4 会把 1.24.0 带进同一层依赖，最近优先时它胜出，
+                 于是 Runtime 抛 NoSuchMethodError: ZipArchiveOutputStream.putArchiveEntry(ZipArchiveEntry)
+                 ——SXSSF 写文件、XSSF 读文件全炸，测试里表现为「16 个用例 12 个 ERROR」。
+                 M92 时 poi 挂在 finance（依赖更深），恰好没被抢；M93 把 Excel 内核下沉到 common
+                 （依赖更浅）就撞上了。钉版本比依赖顺序可靠 -->
+            <dependency>
+                <groupId>org.apache.commons</groupId>
+                <artifactId>commons-compress</artifactId>
+                <version>${commons-compress.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
