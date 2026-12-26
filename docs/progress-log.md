@@ -2037,3 +2037,23 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **浏览器回归** `e2e/m87-variance-close.mjs` **29 OK / 0 FAIL / 0 页面错误**，4 张截图（结转区 / 预演 / 确认框 / 守卫报错）。三处 selector 教训：① 三科目表按 `hasText('应记') + hasText('已结转')` 定位（同页还有成本流动、预演、异常项三张表）；② `ElMessageBox` 的确认按钮文案是**「确认结转」不是「确定」**（`confirmButtonText` 覆盖了默认值），首跑就是在这卡住、异常被 `finally` 吞掉、只看到 23 项就结束；③ 脚本要主动触发的 10005 必须从 `errors` 里摘掉（判据是 `POST .../variance-close`），否则退出码永远非 0。
 
 **明确不做**：标准成本法差异分解、成本中心/作业类型维度、约当产量、直接手工调 1405 而不动流水、关账时自动触发结转、定时/批量多期结转、改 MES 推工费分项、修 M76 的 902.14 与 894.74。设计见 `docs/production-variance-close-design.md`。
+
+## M88 库存台账核对与修复：三本账对账（V83）
+
+**做的是什么**：`inv_stock`（物化台账）/ `inv_transaction` 回放 / 总账 1405+1403 三本账互不相等时，本组件给出「哪一行差多少、差在哪一类、能不能改」的清单，并支持**只改台账**的纠正与反做。**不出凭证、不动流水、不动总账**——凭证唯一来源是流水，给「从未记账的台账差额」补凭证就是重复记账（v1 就是这么被自己否掉的）。
+
+**六种差异、落库五种**（`BOTH` 拆 `QTY_ONLY` + `AMOUNT_ONLY` 两行）：判定优先级 `MISSING_STOCK` → `ORPHAN_STOCK` → `STATUS_MISMATCH` → `BOTH` → `QTY_ONLY`/`AMOUNT_ONLY`；前三类**只报告不修**（`fixable=false` 且备注写清该走哪条链路）。
+
+**真机实测（`RC202612-001`，7 行）**：台账 75,852.5021 / 回放 75,604.6210 / 总账 73,948.2841；`MAT-001 / DEFAULT` 拆成 `QTY_ONLY`（116 vs 16）+ `AMOUNT_ONLY`（2,155.7324 vs 1,155.7118）两行**可修**，其余 5 行是「已发完批次」（数量 0、回放金额 68.38 / 170.94×4，合计 751.5969）**不可修**。`apply` 后 `quantity` 116→16、`cost_price` 18.5839→**72.2320**（与设计 §1.2 的预测一致）；`rollback` 完整复原（差异回到 247.8811 / 7 行）；再 `preview+apply`（`RC202612-002`）落定。全程 `fin_voucher` 张数与 1405 借方净额**逐分不变**。
+
+**一个必须先说清、别被误解的结论**：修完 `Σ台账 − Σ回放` 是 **−752.1393**，不是 0；M87 仍然结不平（5002 停在 −866.4684）。原因是那 5 行台账侧没有金额载体（数量 0），改台账改不动——**M88 是「让台账回到流水口径」的核对工具，不是「让 M87 结平」的开关**。设计文档 §13 那条乐观预期已改为条件式，并在 §14.3 写明后续应做 `M89 已发完批次的成本尾差处理`。
+
+**测试 `LedgerReconcileTest` 16 例全绿**（设计写 15 例，多出的一例是「批次号空与空白按 DEFAULT 归一」）。三处首跑红都是**测试造数写错**、不是代码错：`stock()` helper 的 5 参重载把第一个参数当成了批次号（于是「台账 116 件」变成「批次名 116、数量 0」，全表退化成 ORPHAN+MISSING）；`updated_time` 用 `now()` 改不出「被别人改过」（同事务内恒等，必须 `+ interval '1 second'`）；反做后的 `afterDiffStockReplay` 应是 1,155.7324（116×18.5839−1000），我写成了数量差 100。
+
+**两个真 bug（都是自己审出来的，真机必现）**：① `STATUS_MISMATCH` 第一版把「任一状态不等」当条件，而 `quantity` 就是非限制量 → 所有数量差被吞成不可修（见坑 166）；② 同一台账行拆两行时，`fixOne` 逐行比 `updated_time`、`rollback` 逐行恢复，第二行必然自相矛盾 → BOTH 组纠正不了也反做不了（见坑 167）。
+
+**回归**：`ReceiptCostSplitTest`(19) + `CostAdjustTest`(15) + `ProductionCostSummaryTest`(17) + `WorkOrderCostTest`(9) + `BalanceSheetTest`(8) + `ProfitStatementTest`(13) + `PeriodCloseChecklistTest`(15) + `ProductionVarianceCloseTest`(18) + `OverheadAllocationTest`(18) + `LedgerReconcileTest`(16)，分两批 **78 + 70 = 148 例全绿**。
+
+**浏览器回归** `e2e/m88-ledger-reconcile.mjs` **25 OK / 0 FAIL / 0 页面错误**，3 张截图。首跑 8 条红全是 selector 没限定 tab 容器（`四张合计卡片都在 → 10`），见坑 168。
+
+**明确不做**：给台账差额出凭证、`COST_ADJ` 流水留痕、自动清 `ORPHAN_STOCK`、新建页面/菜单/权限（挂 `views/report/InventoryCost.vue` 第三个 tab、复用 `inv:stock:adjust`）、按仓库或物料缩小范围（差异超 500 行直接拒）、历史时点核对（`asOf` 只取执行时刻）。设计见 `docs/stock-ledger-reconcile-design.md`。

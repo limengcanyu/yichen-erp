@@ -538,3 +538,81 @@ export function stockAging(params: {
 export function productionCostSummary(period?: string) {
   return request.get('/v1/reports/production/cost-summary', { params: { period } })
 }
+
+/** 库存台账核对明细行（M88） */
+export interface LedgerReconcileLine {
+  id?: number
+  lineNo?: number
+  materialId?: number
+  materialCode?: string
+  materialName?: string
+  warehouseId?: number
+  warehouseName?: string
+  batchNo?: string
+  stockQty?: number
+  stockQcQty?: number
+  stockBlockedQty?: number
+  replayQty?: number
+  replayQcQty?: number
+  replayBlockedQty?: number
+  qtyDiff?: number
+  stockPrice?: number
+  stockAmount?: number
+  replayAmount?: number
+  amountDiff?: number
+  diffType?: string
+  fixable?: boolean
+  status?: string
+  oldQty?: number
+  newQty?: number
+  oldPrice?: number
+  newPrice?: number
+  remark?: string
+}
+
+/** 库存台账核对单（M88） */
+export interface LedgerReconcileView {
+  id?: number
+  docNo?: string
+  status?: string
+  asOf?: string
+  totalStockAmount?: number
+  totalReplayAmount?: number
+  totalGlAmount?: number
+  diffStockReplay?: number
+  diffReplayGl?: number
+  diffStockGl?: number
+  lineCount?: number
+  fixableCount?: number
+  unfixableCount?: number
+  glAvailable?: boolean
+  afterDiffStockReplay?: number
+  afterLineCount?: number
+  remark?: string
+  lines?: LedgerReconcileLine[]
+}
+
+/** 生成核对单（预演落盘）：三本账合计 + 两两差异 + 逐行差异 */
+export function previewLedgerReconcile() {
+  return request.post('/v1/inventory/ledger-reconcile/preview', {})
+}
+
+/** 某张核对单（含明细与实时复算） */
+export function getLedgerReconcile(reconcileId: number) {
+  return request.get('/v1/inventory/ledger-reconcile', { params: { reconcileId } })
+}
+
+/** 最近一次已纠正的核对单；没有则返回当前实时差异的空壳 */
+export function latestLedgerReconcile() {
+  return request.get('/v1/inventory/ledger-reconcile/latest')
+}
+
+/** 执行纠正：只改台账，不出凭证 */
+export function applyLedgerReconcile(reconcileId: number, lineIds?: number[]) {
+  return request.post(`/v1/inventory/ledger-reconcile/${reconcileId}/apply`, { lineIds })
+}
+
+/** 反做：把纠正前的值写回 */
+export function rollbackLedgerReconcile(reconcileId: number) {
+  return request.post(`/v1/inventory/ledger-reconcile/${reconcileId}/rollback`, {})
+}

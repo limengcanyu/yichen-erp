@@ -216,6 +216,108 @@
         </template>
         <el-empty v-else description="先选择一个物料" />
       </el-tab-pane>
+
+      <!-- 台账核对（M88）：只纠正 inv_stock，不出凭证 -->
+      <el-tab-pane label="台账核对" name="reconcile">
+        <div class="toolbar">
+          <el-button type="primary" :loading="reconcileLoading" @click="doPreview">开始核对</el-button>
+          <el-button :disabled="reconcile.status !== 'PREVIEW'" :loading="reconcileLoading"
+            @click="doApply">纠正选中行</el-button>
+          <el-button :disabled="reconcile.status !== 'APPLIED'" :loading="reconcileLoading"
+            @click="doRollback">反做</el-button>
+          <span class="spacer" />
+          <span class="hint" v-if="reconcile.docNo">
+            {{ reconcile.docNo }} · {{ statusName(reconcile.status) }}
+            <template v-if="reconcile.asOf"> · 核对于 {{ reconcile.asOf }}</template>
+          </span>
+        </div>
+
+        <el-alert type="info" :closable="false" show-icon style="margin-bottom: 12px"
+          title="本页只纠正库存台账（inv_stock）的数量与单价，不出凭证、不动流水、不动总账。差异根因在流水或记账侧时，请走库存修正 / M56 自检补账。" />
+
+        <el-row :gutter="12" class="metrics">
+          <el-col :span="6">
+            <el-card shadow="never">
+              <div class="label">台账金额</div>
+              <div class="value small">{{ money(reconcile.totalStockAmount) }}</div>
+            </el-card>
+          </el-col>
+          <el-col :span="6">
+            <el-card shadow="never">
+              <div class="label">流水回放金额</div>
+              <div class="value small">{{ money(reconcile.totalReplayAmount) }}</div>
+            </el-card>
+          </el-col>
+          <el-col :span="6">
+            <el-card shadow="never">
+              <div class="label">总账 1405/1403</div>
+              <div class="value small">{{ money(reconcile.totalGlAmount) }}</div>
+              <div class="sub" v-if="reconcile.glAvailable === false">财务未启用，按 0 计</div>
+            </el-card>
+          </el-col>
+          <el-col :span="6">
+            <el-card shadow="never">
+              <div class="label">台账 − 回放（实时）</div>
+              <div class="value small" :class="isZero(reconcile.afterDiffStockReplay) ? 'ok' : 'danger'">
+                {{ money(reconcile.afterDiffStockReplay) }}
+              </div>
+              <div class="sub">
+                落盘时 {{ money(reconcile.diffStockReplay) }} ·
+                剩余 {{ reconcile.afterLineCount ?? 0 }} 行
+              </div>
+            </el-card>
+          </el-col>
+        </el-row>
+
+        <div class="note" v-if="reconcile.remark">{{ reconcile.remark }}</div>
+        <div class="note">
+          「回放 − 总账」{{ money(reconcile.diffReplayGl) }} 本页不修：那是「有流水没记账」，
+          走 M56 自检 / 补账；本页修完只保证「台账 = 回放」。
+        </div>
+
+        <el-table :data="reconcile.lines" v-loading="reconcileLoading" class="report-table" border
+          size="small" max-height="520" @selection-change="onReconcileSelect">
+          <el-table-column type="selection" width="44" :selectable="(row: any) => !!row.fixable" />
+          <el-table-column prop="lineNo" label="#" width="52" />
+          <el-table-column label="物料" min-width="170" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.materialCode }} {{ row.materialName }}</template>
+          </el-table-column>
+          <el-table-column prop="warehouseName" label="仓库" width="100" show-overflow-tooltip />
+          <el-table-column prop="batchNo" label="批次" width="100" show-overflow-tooltip />
+          <el-table-column label="台账 可发/质检/冻结" width="150" align="right">
+            <template #default="{ row }">
+              {{ qty(row.stockQty) }} / {{ qty(row.stockQcQty) }} / {{ qty(row.stockBlockedQty) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="回放 可发/质检/冻结" width="150" align="right">
+            <template #default="{ row }">
+              {{ qty(row.replayQty) }} / {{ qty(row.replayQcQty) }} / {{ qty(row.replayBlockedQty) }}
+            </template>
+          </el-table-column>
+          <el-table-column label="台账金额" width="110" align="right">
+            <template #default="{ row }">{{ money(row.stockAmount) }}</template>
+          </el-table-column>
+          <el-table-column label="回放金额" width="110" align="right">
+            <template #default="{ row }">{{ money(row.replayAmount) }}</template>
+          </el-table-column>
+          <el-table-column label="类型" width="100">
+            <template #default="{ row }">
+              <el-tag :type="typeTag(row.diffType)" size="small">{{ typeName(row.diffType) }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="改后 数量/单价" width="140" align="right">
+            <template #default="{ row }">
+              <span v-if="row.fixable">{{ qty(row.newQty) }} / {{ price(row.newPrice) }}</span>
+              <span v-else class="warn">需人工</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="remark" label="说明" min-width="240" show-overflow-tooltip />
+        </el-table>
+        <div class="note">
+          只报告不修的三类：状态错位（要补状态转移流水）、台账独有（要走 M42 手工库存修正）、
+          流水独有（补行要凭空定数量与单价）。
+        </div>
+      </el-tab-pane>
     </el-tabs>
 
     <!-- 记账范围自检（M56 类型级 / M57 单据级）：这是机制，不是报表 -->
@@ -390,13 +492,15 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { materialApi, type BaseData } from '@/api/base'
 import { warehouseApi } from '@/api/inventory'
 import { money, price, qty } from '@/utils/format'
 import {
   costLedgerReport, transScopeReport, valuationReport, voucherGapReport,
-  type CostLedgerResponse, type TransScopeResponse, type ValuationResponse, type VoucherGapResponse
+  applyLedgerReconcile, latestLedgerReconcile, previewLedgerReconcile, rollbackLedgerReconcile,
+  type CostLedgerResponse, type TransScopeResponse, type ValuationResponse, type VoucherGapResponse,
+  type LedgerReconcileLine, type LedgerReconcileView
 } from '@/api/report'
 
 const activeTab = ref('valuation')
@@ -438,6 +542,111 @@ const gapFamilies = [
   { value: 'COST_ADJUST', label: '成本重估' }
 ]
 const gapDiffZero = computed(() => Math.abs(Number(gap.value.gapAmount ?? 0)) < 0.01)
+
+// M88 库存台账核对
+const reconcileLoading = ref(false)
+const reconcile = ref<LedgerReconcileView>({ lines: [] })
+const reconcilePicked = ref<LedgerReconcileLine[]>([])
+
+const RECONCILE_TYPES: Record<string, { name: string; tag: string }> = {
+  QTY_ONLY: { name: '数量差', tag: 'warning' },
+  AMOUNT_ONLY: { name: '金额差', tag: 'warning' },
+  STATUS_MISMATCH: { name: '状态错位', tag: 'danger' },
+  ORPHAN_STOCK: { name: '台账独有', tag: 'info' },
+  MISSING_STOCK: { name: '流水独有', tag: 'info' }
+}
+
+function typeName(t?: string) {
+  return (t && RECONCILE_TYPES[t]?.name) || t || ''
+}
+
+function typeTag(t?: string) {
+  return ((t && RECONCILE_TYPES[t]?.tag) || 'info') as any
+}
+
+function statusName(s?: string) {
+  if (s === 'PREVIEW') return '待纠正'
+  if (s === 'APPLIED') return '已纠正'
+  if (s === 'REVERSED') return '已反做'
+  return s || ''
+}
+
+function isZero(v?: number) {
+  return Math.abs(Number(v ?? 0)) < 0.01
+}
+
+function onReconcileSelect(rows: LedgerReconcileLine[]) {
+  reconcilePicked.value = rows
+}
+
+async function loadReconcileLatest() {
+  reconcileLoading.value = true
+  try {
+    reconcile.value = (await latestLedgerReconcile()) as any
+  } catch (e: any) {
+    ElMessage.error(e?.message || '加载最近核对单失败')
+  } finally {
+    reconcileLoading.value = false
+  }
+}
+
+async function doPreview() {
+  reconcileLoading.value = true
+  try {
+    reconcile.value = (await previewLedgerReconcile()) as any
+    const n = Number(reconcile.value.lineCount ?? 0)
+    if (n === 0) ElMessage.success('三本账已一致，无需纠正')
+    else ElMessage.warning(`发现 ${n} 行差异，其中可修 ${reconcile.value.fixableCount ?? 0} 行`)
+  } catch (e: any) {
+    ElMessage.error(e?.message || '核对失败')
+  } finally {
+    reconcileLoading.value = false
+  }
+}
+
+async function doApply() {
+  const id = reconcile.value.id
+  if (!id) return
+  const ids = reconcilePicked.value.map(r => r.id).filter((v): v is number => !!v)
+  const tip = ids.length
+    ? `将纠正选中的 ${ids.length} 行台账（只改数量与单价，不出凭证）。`
+    : `将纠正本单全部可修行（${reconcile.value.fixableCount ?? 0} 行，只改数量与单价，不出凭证）。`
+  try {
+    await ElMessageBox.confirm(tip, '执行纠正', { type: 'warning' })
+  } catch {
+    return
+  }
+  reconcileLoading.value = true
+  try {
+    reconcile.value = (await applyLedgerReconcile(id, ids.length ? ids : undefined)) as any
+    reconcilePicked.value = []
+    ElMessage.success('已纠正，台账已按流水回放归位')
+  } catch (e: any) {
+    ElMessage.error(e?.message || '纠正失败')
+  } finally {
+    reconcileLoading.value = false
+  }
+}
+
+async function doRollback() {
+  const id = reconcile.value.id
+  if (!id) return
+  try {
+    await ElMessageBox.confirm('将把本单纠正过的台账改回纠正前的值，确认反做？', '反做', { type: 'warning' })
+  } catch {
+    return
+  }
+  reconcileLoading.value = true
+  try {
+    reconcile.value = (await rollbackLedgerReconcile(id)) as any
+    reconcilePicked.value = []
+    ElMessage.success('已反做')
+  } catch (e: any) {
+    ElMessage.error(e?.message || '反做失败')
+  } finally {
+    reconcileLoading.value = false
+  }
+}
 
 const ledgerDiffZero = computed(() => {
   // 阈值取 1 分钱：结存金额是 4 位小数，成本单价也是 4 位，多批次「入库取整 + 出库累加」会留下厘级尾差；
@@ -590,6 +799,7 @@ function openLedgerOf(row: any) {
 function onTabChange(name: string | number) {
   if (name === 'valuation' && !valuation.value.rows) loadValuation()
   if (name === 'ledger' && ledgerMaterialId.value && !ledger.value.materialId) loadLedger()
+  if (name === 'reconcile' && !reconcile.value.asOf) loadReconcileLatest()
 }
 
 onMounted(async () => {
