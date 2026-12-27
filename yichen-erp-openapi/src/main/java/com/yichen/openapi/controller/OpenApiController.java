@@ -11,6 +11,7 @@ import com.yichen.common.Result;
 import com.yichen.framework.config.TenantContext;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.openapi.dto.InventoryCostView;
+import com.yichen.openapi.dto.OpenBatchStockView;
 import com.yichen.openapi.dto.OpenPage;
 import com.yichen.openapi.dto.OpenSalesItemView;
 import com.yichen.openapi.dto.OpenStockSummaryView;
@@ -18,6 +19,7 @@ import com.yichen.openapi.dto.OpenApiTransactionView;
 import com.yichen.openapi.dto.PurchaseInTransitBucketView;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
+import com.yichen.openapi.service.OpenApiBatchQueryService;
 import com.yichen.openapi.service.OpenApiQueryService;
 import com.yichen.openapi.service.OpenApiTransactionService;
 import com.yichen.purchase.entity.PurchaseOrder;
@@ -44,6 +46,7 @@ public class OpenApiController {
 
     private final OpenApiQueryService queryService;
     private final OpenApiTransactionService transactionService;
+    private final OpenApiBatchQueryService batchQueryService;
 
     @GetMapping("/ping")
     public Result<Map<String, Object>> ping(Authentication authentication) {
@@ -108,6 +111,25 @@ public class OpenApiController {
             @RequestParam(required = false) Long warehouseId,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime updatedTimeAfter) {
         return Result.ok(queryService.stocks(pageNum, pageSize, materialId, warehouseId, updatedTimeAfter));
+    }
+
+    /**
+     * 批次级可用库存（M112）：MES 领料选批的数据源。
+     *
+     * <p>只回真实批次桶，<b>刻意不返回 {@code DEFAULT}</b>（那是「不按批次管理」的公共桶，
+     * 当批次返回会诱导下游造假批次）。某物料无任何行 = 该物料应「不选批次、由 ERP 自动 FIFO」。
+     * 按到期日 FEFO 排序（无到期日排最后），排序只在这里做。
+     */
+    @GetMapping("/inventory/batches")
+    @PreAuthorize("hasAuthority('SCOPE_inventory:read')")
+    public Result<List<OpenBatchStockView>> batches(
+            @RequestParam(defaultValue = "") String materialIds,
+            @RequestParam Long warehouseId,
+            @RequestParam(defaultValue = "true") boolean onlyAvailable) {
+        List<Long> wanted = materialIds.isBlank() ? List.of()
+                : java.util.Arrays.stream(materialIds.split(",")).map(String::trim)
+                        .filter(s -> !s.isEmpty()).map(Long::valueOf).toList();
+        return Result.ok(batchQueryService.batches(wanted, warehouseId, onlyAvailable));
     }
 
     /**

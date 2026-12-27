@@ -98,6 +98,7 @@ curl "https://erp.example.com/api/v1/open/v1/base/materials?pageNum=1&pageSize=5
 | GET | `/sales/orders` | 同上 |
 | GET | `/sales/open-items` | `pageNum`、`pageSize`、`from`、`to`（按行交期过滤，ISO 日期） |
 | GET | `/inventory/costs` | `bizNos`（逗号分隔业务单号，最多 50 个） |
+| GET | `/inventory/batches` | `materialIds`（逗号分隔，最多 50 个）、`warehouseId`（**必填**）、`onlyAvailable`（默认 true） |
 | POST | `/inventory/inbound` | JSON 请求体，见 §4.1（MES 工单完工入库） |
 | POST | `/inventory/outbound` | JSON 请求体，见 §4.1（领料出库） |
 | POST | `/inventory/quality-release` | JSON 请求体（检验单号 + 判定；合格/让步搬非限制、不合格搬冻结，无流水时 `skipped=true`） |
@@ -107,6 +108,8 @@ curl "https://erp.example.com/api/v1/open/v1/base/materials?pageNum=1&pageSize=5
 `/inventory/stock-summary` 按 `materialId` 聚合**跨仓跨批**的结存：`quantity` 只算**非限制**状态（质检 / 冻结单独返回但不进可用），**不扣 `locked_qty`**（与库存台账「可用量」同口径）。**只回有台账行的物料**——没返回即该物料结存为 0（不是「查不到」）；单个物料可能同时有多仓多批，调用方不要自己再按仓去重加总。`/purchase/in-transit` 同理只回有在途的物料：已审核 PO 的未收差额 + 待审批/已审批请购单**尚未转单的剩余量**（`quantity − converted_qty`，已转单部分不重复计入），**没有交期字段**，因此调用方不能按时间分桶。
 
 `/sales/open-items` 只返回**已审核且未交完**（`delivered_qty < quantity`）的销售订单行，供 MES MRP 做需求源；`deliveryDate` 取行交期（为空时退回订单日期并置 `dateFallback=true`）。注意响应里的 `total` 是字符串。
+
+`/inventory/batches` 返回**批次桶**级明细（`inv_stock` 一行 = 仓 + 物料 + 批号），供 MES 选批使用（M112）：`batchNo`、`quantity`、`lockedQty`、`qcQty`、`blockedQty`、`costPrice`，左连 `base_batch` 档案带出 `expiryDate`、`supplierBatchNo`、`inspectionStatus`、`batchStatus`、`sourceType`、`sourceDocNo`（无档案时为 null，不报错）。两条调用方必须知道的口径：① **不返回 `DEFAULT`**——那是「未按批次管理」的公共桶，不是一个批次，返回它会让调用方以为库存有批次；② 默认只返回 `quantity > 0` 的桶（`onlyAvailable=false` 才回全量）；结果按 `expiry_date NULLS LAST, batch_no` 排好序（FEFO，先到期先出），调用方按顺序取即可。`warehouseId` 必填——批次桶是四维的，不带仓问不出任何桶。
 
 分页：`pageSize` 最大 200，默认 50。  
 增量：`updatedTimeAfter` 为 ISO-8601，如 `2026-12-14T00:00:00`；传入后按更新时间升序返回。
