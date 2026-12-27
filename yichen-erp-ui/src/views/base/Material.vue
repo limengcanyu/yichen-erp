@@ -23,11 +23,27 @@ const columns = [
   { prop: 'purchasePrice', label: '采购价', width: 110, price: true },
   { prop: 'salePrice', label: '销售价', width: 110, price: true },
   { prop: 'safetyStock', label: '安全库存', width: 105, price: true, formatter: (v: number) => (Number(v) ? String(v) : '—') },
+  // 最小起订量 / 整箱倍数 合并成一列「采购批量」：两列各占 110px 会挤掉「追踪方式」（坑 59），且两者本就是一对参数
+  { prop: 'minOrderQty', label: '采购批量', width: 175, formatter: (_v: number, row: any) => lotText(row) },
   { prop: 'shelfLifeDays', label: '保质期', width: 95, formatter: (v: number) => (v ? `${v} 天` : '—') },
   { prop: 'tracking', label: '追踪方式', width: 110, formatter: (v: string) => TRACKING_LABELS[v || 'NONE'] }
 ]
 
 const TRACKING_LABELS: Record<string, string> = { NONE: '不追踪', LOT: '按批次', SERIAL: '按序列号' }
+
+/**
+ * 采购批量参数合成一列展示：`起订 500 / 整箱 300`，两项都未设置显示 —。
+ * 对标 SAP MARC-MINBM（最小起订量）与 MARC-BSTRF（整箱倍数）；0/null 都表示不设。
+ */
+const lotText = (row: any) => {
+  const moq = Number(row.minOrderQty) || 0
+  const mult = Number(row.orderMultiple) || 0
+  if (!moq && !mult) return '—'
+  const parts: string[] = []
+  if (moq) parts.push(`起订 ${moq}`)
+  if (mult) parts.push(`整箱 ${mult}`)
+  return parts.join(' / ')
+}
 
 const suppliers = ref<BaseData[]>([])
 
@@ -41,6 +57,8 @@ const formFields = computed(() => [
   { prop: 'purchasePrice', label: '采购价', type: 'number' },
   { prop: 'salePrice', label: '销售价', type: 'number' },
   { prop: 'safetyStock', label: '安全库存', type: 'number', precision: 4, placeholder: 'MRP 净需求 = 毛需求 + 安全库存 − 供给；空/0 = 不设' },
+  { prop: 'minOrderQty', label: '最小起订量', type: 'number', precision: 4, placeholder: '供应商最小下单量；空/0 = 不设下限' },
+  { prop: 'orderMultiple', label: '整箱倍数', type: 'number', precision: 4, placeholder: '下单量按此取整，如 100 = 100 的整数倍；空/0 = 不取整' },
   { prop: 'leadTimeDays', label: '采购提前期', type: 'number', precision: 0, placeholder: '天，下单时据此推算交期' },
   { prop: 'shelfLifeDays', label: '保质期', type: 'number', precision: 0, placeholder: '天，入库给生产日期时推算失效日期；空=不管效期' },
   {
@@ -66,7 +84,7 @@ const formFields = computed(() => [
 
 const emptyForm = {
   code: '', name: '', category: '', spec: '', unit: '',
-  purchasePrice: 0, salePrice: 0, safetyStock: 0, leadTimeDays: 0, shelfLifeDays: undefined,
+  purchasePrice: 0, salePrice: 0, safetyStock: 0, minOrderQty: 0, orderMultiple: 0, leadTimeDays: 0, shelfLifeDays: undefined,
   tracking: 'NONE', defaultSupplierId: undefined, remark: ''
 }
 
