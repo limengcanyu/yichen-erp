@@ -11,6 +11,7 @@ import com.yichen.common.excel.ExcelResponse;
 import com.yichen.finance.export.ReportExportAssembler;
 import com.yichen.report.dto.PriceTrendResponse;
 import com.yichen.report.dto.TurnoverResponse;
+import com.yichen.report.dto.WarehouseTrendResponse;
 import com.yichen.report.service.AnalysisService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -130,5 +131,15 @@ public class AnalysisController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
         return Result.ok(analysisService.turnover(from, to));
+    }
+
+    /** 按仓库存趋势（M113）：每仓每日期末结存、区间平均库存、销货成本与周转天数。 */
+    @GetMapping("/stock/warehouse-trend")
+    @PreAuthorize("hasAuthority('report:analysis')")
+    public Result<WarehouseTrendResponse> warehouseTrend(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) List<Long> warehouseIds) {
+        return Result.ok(analysisService.warehouseTrend(from, to, warehouseIds));
     }
 }

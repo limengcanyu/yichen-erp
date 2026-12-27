@@ -2,7 +2,9 @@ package com.yichen.report.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yichen.base.entity.BaseMaterial;
+import com.yichen.base.entity.BaseWarehouse;
 import com.yichen.base.mapper.BaseMaterialMapper;
+import com.yichen.base.mapper.BaseWarehouseMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.finance.dto.AgingDetailRow;
@@ -11,6 +13,7 @@ import com.yichen.finance.dto.AgingSummary;
 import com.yichen.finance.service.AgingService;
 import com.yichen.inventory.entity.InvStock;
 import com.yichen.inventory.entity.InvTransaction;
+import com.yichen.inventory.mapper.InvStockDailyWhMapper;
 import com.yichen.inventory.mapper.InvStockMapper;
 import com.yichen.inventory.mapper.InvTransactionMapper;
 import com.yichen.inventory.entity.InvStockDaily;
@@ -45,6 +48,7 @@ public class AnalysisService {
     private static final DateTimeFormatter MONTH_FMT = DateTimeFormatter.ofPattern("yyyy-MM");
 
     private final BaseMaterialMapper materialMapper;
+    private final BaseWarehouseMapper warehouseMapper;
     private final PurchaseReceiveMapper receiveMapper;
     private final PurchaseReceiveItemMapper receiveItemMapper;
     private final InvTransactionMapper transactionMapper;
@@ -273,6 +277,172 @@ public class AnalysisService {
     private static class QtyCost {
         BigDecimal qty = BigDecimal.ZERO;
         BigDecimal cost = BigDecimal.ZERO;
+    }
+
+    // ---------------- 按仓库存趋势（M113） ----------------
+
+    /**
+     * 按仓库存趋势：每仓每日期末结存（前向填充）、区间平均库存、销货成本与周转天数。
+     *
+     * <p>三条口径（设计 D8 / §4.3）：
+     * <ol>
+     *   <li>不跨仓加总再分摊——本期要解决的正是「仓间差异被物料级合计抹平」；</li>
+     *   <li>{@code warehouse_id} 为空/0 的脏行单列「未指定仓」，不并入真实仓；</li>
+     *   <li>销货成本按流水的 {@code warehouse_id} 归仓，与结存侧同源。</li>
+     * </ol>
+     */
+    public WarehouseTrendResponse warehouseTrend(LocalDate from, LocalDate to, List<Long> warehouseIds) {
+        LocalDate end = to == null ? LocalDate.now() : to;
+        LocalDate start = from == null ? end.minusDays(29) : from;
+        if (start.isAfter(end)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "开始日期不能晚于结束日期");
+        }
+        long periodDays = Math.max(1, ChronoUnit.DAYS.between(start, end) + 1);
+        if (periodDays > 366) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "区间最多 366 天");
+        }
+
+        // 回补顺带把仓级写齐（幂等），让首次查询也有真实快照
+        int backfilled = stockDailyService.backfill(start, end);
+        Map<Long, List<InvStockDailyWhMapper.DayTotal>> snaps = stockDailyService.snapshotsWh(start, end);
+
+        List<InvTransaction> txs = transactionMapper.selectList(new LambdaQueryWrapper<InvTransaction>()
+                .eq(InvTransaction::getTransType, "SALE_OUT")
+                .ge(InvTransaction::getTransTime, start.atStartOfDay())
+                .lt(InvTransaction::getTransTime, end.plusDays(1).atStartOfDay()));
+        Map<Long, BigDecimal> saleCost = new LinkedHashMap<>();
+        for (InvTransaction tx : txs) {
+            Long wh = tx.getWarehouseId() == null ? 0L : tx.getWarehouseId();
+            saleCost.merge(wh, zero(tx.getCostAmount()).abs(), BigDecimal::add);
+        }
+
+        Set<Long> scope = new LinkedHashSet<>();
+        scope.addAll(snaps.keySet());
+        scope.addAll(saleCost.keySet());
+        if (warehouseIds != null && !warehouseIds.isEmpty()) {
+            scope.retainAll(new HashSet<>(warehouseIds));
+        }
+        Map<Long, BaseWarehouse> warehouses = scope.isEmpty() ? Map.of()
+                : warehouseMapper.selectBatchIds(scope).stream()
+                .collect(Collectors.toMap(BaseWarehouse::getId, Function.identity(), (a, b) -> a));
+
+        WarehouseTrendResponse resp = new WarehouseTrendResponse();
+        resp.setFrom(start);
+        resp.setTo(end);
+        resp.setPeriodDays(periodDays);
+        resp.setBackfilled(backfilled);
+
+        BigDecimal totalEnd = BigDecimal.ZERO;
+        BigDecimal totalAvg = BigDecimal.ZERO;
+        BigDecimal totalCost = BigDecimal.ZERO;
+        // 「分布未知」的日期 = 有未指定仓行、但当天没有任何真实仓行的日子（历史 capture 没有仓分布，
+        // V95 把差额整日归未指定仓）。这些日子真实仓必须归 0，否则「真实仓 carry 的旧值 + 未指定仓的当日全量」
+        // 会把同一批货算两遍——真机就是这样把期末合计算成 14,679（物料级只有 9,102）。
+        // 混合日（当天既有真实仓行、又有未指定仓行）不清零：那天的真实仓行是真的，carry 也还有意义。
+        Set<LocalDate> unspecDays = new HashSet<>();
+        Set<LocalDate> realDays = new HashSet<>();
+        for (Map.Entry<Long, List<InvStockDailyWhMapper.DayTotal>> e : snaps.entrySet()) {
+            boolean isUnspec = e.getKey() == null || e.getKey() == 0L;
+            for (InvStockDailyWhMapper.DayTotal p : e.getValue()) {
+                if (p.getStatDate() == null) continue;
+                if (isUnspec) {
+                    unspecDays.add(p.getStatDate());
+                } else {
+                    realDays.add(p.getStatDate());
+                }
+            }
+        }
+        Set<LocalDate> unknownDays = new HashSet<>(unspecDays);
+        unknownDays.removeAll(realDays);
+        List<WarehouseTrendRow> rows = new ArrayList<>();
+        for (Long wh : scope) {
+            List<InvStockDailyWhMapper.DayTotal> list = snaps.getOrDefault(wh, List.of());
+            WarehouseTrendRow row = new WarehouseTrendRow();
+            row.setWarehouseId(wh);
+            boolean unspec = wh == null || wh == 0L;
+            if (unspec) {
+                row.setUnspecified(Boolean.TRUE);
+                row.setWarehouseName("未指定仓");
+            } else {
+                BaseWarehouse w = warehouses.get(wh);
+                row.setWarehouseCode(w == null ? null : w.getCode());
+                row.setWarehouseName(w == null ? "仓 " + wh : w.getName());
+            }
+
+            // 逐日取值：有当日快照就用当日，没有就沿用上一次（前向填充）。
+            // snapshotsWh 已把「from 之前每物料最后一条」排在最前，这里先把它当作起始 carry。
+            Map<LocalDate, InvStockDailyWhMapper.DayTotal> byDate = new HashMap<>();
+            BigDecimal qty = BigDecimal.ZERO;
+            BigDecimal qc = BigDecimal.ZERO;
+            BigDecimal blocked = BigDecimal.ZERO;
+            BigDecimal value = BigDecimal.ZERO;
+            for (InvStockDailyWhMapper.DayTotal p : list) {
+                LocalDate pd = p.getStatDate();
+                if (pd == null) continue;
+                byDate.put(pd, p);
+                if (pd.isBefore(start)) {
+                    qty = zero(p.getQuantity());
+                    qc = zero(p.getQcQty());
+                    blocked = zero(p.getBlockedQty());
+                    value = zero(p.getStockValue());
+                }
+            }
+            BigDecimal sumValue = BigDecimal.ZERO;
+            for (LocalDate d = start; !d.isAfter(end); d = d.plusDays(1)) {
+                if (!unspec && unknownDays.contains(d)) {
+                    // 当天整批货的仓分布未知（已整日并入未指定仓），真实仓在这一天就是 0
+                    qty = BigDecimal.ZERO;
+                    qc = BigDecimal.ZERO;
+                    blocked = BigDecimal.ZERO;
+                    value = BigDecimal.ZERO;
+                } else {
+                    InvStockDailyWhMapper.DayTotal p = byDate.get(d);
+                    if (p != null) {
+                        qty = zero(p.getQuantity());
+                        qc = zero(p.getQcQty());
+                        blocked = zero(p.getBlockedQty());
+                        value = zero(p.getStockValue());
+                    }
+                }
+                row.getPoints().add(new WarehouseDayPoint(d, qty, value));
+                sumValue = sumValue.add(value);
+            }
+            row.setEndQty(qty);
+            row.setEndQcQty(qc);
+            row.setEndBlockedQty(blocked);
+            row.setEndValue(value.setScale(4, RoundingMode.HALF_UP));
+            BigDecimal avg = sumValue.divide(BigDecimal.valueOf(periodDays), 4, RoundingMode.HALF_UP);
+            row.setAvgValue(avg);
+            BigDecimal cost = zero(saleCost.get(wh)).setScale(4, RoundingMode.HALF_UP);
+            row.setSaleCost(cost);
+            // 周转天数 = 天数 ÷ 周转次数，周转次数 = 销货成本 ÷ 平均库存；等价于「平均库存 ÷ 销货成本 × 天数」。
+            // 与既有 /reports/inventory-turnover 同口径（M113 初版把乘除写反，真机算出 10121 天）。
+            // 任一侧为 0 时无意义，给 null（不是 0 也不是 ∞）
+            if (avg.signum() > 0 && cost.signum() > 0) {
+                BigDecimal rate = cost.divide(avg, 4, RoundingMode.HALF_UP);
+                if (rate.signum() > 0) {
+                    row.setTurnoverDays(BigDecimal.valueOf(periodDays).divide(rate, 1, RoundingMode.HALF_UP));
+                }
+            }
+            totalEnd = totalEnd.add(value);
+            totalAvg = totalAvg.add(avg);
+            totalCost = totalCost.add(cost);
+            rows.add(row);
+        }
+        for (WarehouseTrendRow row : rows) {
+            row.setSharePercent(totalEnd.signum() > 0
+                    ? row.getEndValue().divide(totalEnd, 4, RoundingMode.HALF_UP)
+                    .multiply(BigDecimal.valueOf(100)).setScale(2, RoundingMode.HALF_UP)
+                    : BigDecimal.ZERO);
+        }
+        // 期末金额降序；「未指定仓」恒排最后（它不是真实仓，不该抢首行）
+        rows.sort(Comparator.comparing((WarehouseTrendRow r) -> Boolean.TRUE.equals(r.getUnspecified()))
+                .thenComparing(WarehouseTrendRow::getEndValue, Comparator.reverseOrder()));
+        resp.setRows(rows);
+        resp.setTotalEndValue(totalEnd.setScale(4, RoundingMode.HALF_UP));
+        resp.setTotalAvgValue(totalAvg.setScale(4, RoundingMode.HALF_UP));
+        resp.setTotalSaleCost(totalCost.setScale(4, RoundingMode.HALF_UP));
+        return resp;
     }
 
     private BigDecimal divide(BigDecimal a, BigDecimal b, int scale) {
