@@ -2383,3 +2383,21 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **批次可用量开放查询（M112，无迁移、无授权改动）**：`GET /api/v1/open/v1/inventory/batches?materialIds=&warehouseId=&onlyAvailable=`（`SCOPE_inventory:read`，物料上限 50、`warehouseId` 必填）返回**批次桶**级明细，供 MES 选批（`yichen-mes/docs/erp-batch-mirror-design.md`）。三条口径：① **刻意不返回 `DEFAULT`**——那是「未按批次管理」的公共桶（每个物料都有、等于把所有物料混进一个桶），返回它会让调用方误以为库存有批次，MES 侧更会建出 `DEFAULT` 幽灵批次；② 默认只回 `quantity > 0` 的桶，`onlyAvailable=false` 才回全量；③ 台账字段（`quantity`/`lockedQty`/`qcQty`/`blockedQty`/`costPrice`）左连 `base_batch` 档案属性（`expiryDate`/`supplierBatchNo`/`inspectionStatus`/`batchStatus`/`sourceType`/`sourceDocNo`，无档案为 null 不报错），Java 侧按 `expiry_date NULLS LAST, batch_no` 做 FEFO 排序。`OpenApiBatchQueryTest` 8 例（含「只落 `DEFAULT` 的物料返回空」「跨租户不可见」）；反向验证：去掉 `ne(batch_no,'DEFAULT')` 只让 `excludesDefaultBucket` 红。真机：MAT-001 `C-…-0001` 14、MAT-002 `C-…-0001` 19，与 `inv_stock` 逐行一致，MAT-002 的 `DEFAULT` 93 **没有**被带出；无 `warehouseId` 回 10001。
 
 **库存日快照细化到仓库维度（M113，V94 + V95，复用 `report:analysis` 权限）**：`inv_stock_daily` 只有「跨仓合计」，回答不了「WH01 和 MES 原料仓各压多少」。新增仓级日快照 `inv_stock_daily_wh`（`tenant_id, warehouse_id, material_id, stat_date` 唯一），`capture`/`backfill` 与物料级**同循环双写**，报表新增 `GET /api/v1/reports/stock/warehouse-trend`（4 指标卡 + 逐仓明细 + 逐日序列）。四条口径：① **有台账行的桶一律写行**（含全 0 行），只写有余额的仓会导致「出清仓」在趋势里凭空消失（真机 54 行里 14 行 `quantity=0`）；② **仓级与物料级同源同判定**——物料级因 `overwrite=false` 跳过时仓级也不写，否则同一天出现「物料级=当时快照、仓级=事后回放」两套数（真机 29 行不符、其中一行仓级 **-9**）；③ **分布未知日真实仓归 0**（该日有未指定仓行且无任何真实仓行），否则同一批货同时算在「真实仓 carry」与「未指定仓当日全量」上，真机期末合计被算成 14,679 而台账只有 9,102；④ 周转天数 = `天数 ÷ (销货成本 ÷ 平均库存)`，与既有 `turnover` 一致（初版写反，真机算出 10,121 天）。V95 存量订正走一次性迁移：先删与物料级不一致的仓级明细，再把差额整日归 `warehouse_id=0`（不编造仓库分布），真机订正后 `wh_rows=142 / wh_unspec=103 / mismatch=0 / 负库存=0`、报表 `totalEndValue` 14679 → **9102.1856**。`StockDailyWarehouseTest` 16 例全绿，反向验证 A–F 六条全部实测见红（B 条要把「前向填充」打成每日归零才会红，只改比较符会假绿）；真机物料级 118 行逐行 0 变动；浏览器回归 `e2e/m113-stock-warehouse.mjs` **20 OK / 0 FAIL**。历史区间真实仓显示 0（仓级从本期起才有数据）已在页面写明，不做比例摊派。
+
+## M114 物料采购批量参数：最小起订量 + 整箱倍数（V96，纯 ERP 侧）
+
+**补的是哪半个缺口**：MES 差距登记（`yichen-mes/docs/requirement-plan-design.md` §9）里「批量取整 / 最小起订量 / 安全库存 / 时间栅栏」四项，安全库存与时间栅栏 M24-D 已做（`md_material.safety_stock` + `mrp_release.fence_days`），只剩批量；而 `base_material` 经 V3/V23/V24/V32/V37/V67 五次扩展后仍没有这两列。
+
+**字段与口径**（对标 SAP `MARC-MINBM` 最小起订量 / `MARC-BSTRF` 整箱倍数）：`min_order_qty`、`order_multiple`，均 `DECIMAL(18,4) NOT NULL DEFAULT 0`，**0 = 不设**（不用 NULL 表达「不设」，避免又一个「null 与 0 语义打架」的坑）。取整顺序定为**先按倍数向上取整、再抬到 MOQ**——`MOQ=500、倍数=300、需求=37` 得 500，若先抬 MOQ 再取整会得 600。这个顺序写进了迁移的列注释与页面 placeholder，MES 下一期（M115）按同一顺序实现。
+
+**只做 ERP 侧**：字段 + 校验（只拦负数，null 放过；**不拦「倍数 < MOQ」**，那是配置习惯不是错误）+ 物料页表单两项 + 导入两列（13 → 15 列）+ 开放接口随实体直出。**不加供应商-物料 info record**（那是 SAP 的 `EINA` 价目/批量维度，中小离散制造一期不需要），**不给采购单加硬校验**（这两个字段是 MRP 的建议依据，不是下单下限）。
+
+**真机实测**：V96 迁移 `Successfully applied 1 migration ... now at version v96`，两列 `nullable=NO default=0`、存量行全 0；`POST` 建 500/300 回体正确；`PUT` 只传名称后两列仍 500/300（部分更新不清空新字段）；`POST minOrderQty=-1` 回 `10001 最小起订量不能为负`；15 列 Excel 导入 `created=1 failed=0`，回读 500/100。
+
+**测试**：`MaterialPurchaseLotTest` 11 例 + 回归 `MasterDataImportTest` 14 / `MaterialSafetyStockTest` 2 / `OperLogTest` 5，共 32 例全绿。反向验证 A–D 四条全部实红：A 去 `NOT NULL DEFAULT 0` → T1；B 注释 `checkLotParams` → T2/T3；C 删 `map` 的 `setOrderMultiple` → T5 红在「倍数落库 0」；D `update` 改全字段覆盖 → T8 红在 `null value in column "min_order_qty"`。
+
+**前端**：两列合成一列「采购批量」（`起订 500 / 整箱 300`，都未设显示 `—`）。两列各 110px 会把「追踪方式」挤出可视区（坑 43/59），合成后 `追踪方式` 右边界 1,585 < 表格右边 1,731。浏览器回归 `e2e/m114-material-lot.mjs` **16 OK / 0 FAIL**（0 pageerror / 0 console.error / 0 个 `code≠0`），含「编辑弹窗回填 500.0000 / 300.0000」「改倍数 300→120 后列表同步」「接口挑出的两条都为 0 的物料该列显示 `—`」。
+
+**开放接口**：`GET /api/v1/open/v1/base/materials` 返回 `OpenPage<BaseMaterial>`（实体直出、无中间 DTO），加字段即对外可见；真机未做签名调用（`app_secret_cipher` 是密文，命令行拿不到明文密钥，只有创建应用那一次返回明文），字段曝露由 `t7OpenApiExposes` 覆盖。
+
+**本轮新教训**：判断反向验证是否「红对了」时，surefire XML 里 `<failure>` 的**断言行号必须与当前源文件对得上**；C 轮第一次看到 `failed=1` 以为是校验报错，实际读到的是上一轮的旧报告（行号 142 ≠ 当时文件 138），新报告里红的是「倍数落库 0」这条取值断言。
