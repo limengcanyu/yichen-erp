@@ -40,6 +40,22 @@ public class BaseMaterial extends BaseEntity {
     private BigDecimal safetyStock;
 
     /**
+     * 最小起订量（M114，对标 SAP MARC-MINBM / Odoo reordering rule 的 min qty）：建议采购量不得低于此值。
+     *
+     * <p>{@code 0} = 不设下限。与 {@link #orderMultiple} 的取整顺序**固定为「先取整、再抬到 MOQ」**——
+     * 抬到 MOQ 之后再取整会越过一个步长（MOQ=500、倍数=300、需求=37：先取整得 500，先抬 MOQ 得 600）。
+     */
+    private BigDecimal minOrderQty;
+
+    /**
+     * 整箱/整托倍数（M114，对标 SAP MARC-BSTRF rounding value）：建议采购量向上取整到该倍数。
+     *
+     * <p>{@code 0} = 不取整。只是「建议依据」，采购单可以填任意数量（紧急小批量、样品单是真实场景），
+     * 不给采购单加硬校验（设计 §3 D6）。
+     */
+    private BigDecimal orderMultiple;
+
+    /**
      * 追踪方式（M65，对标 SAP MARC-XCHPF / MARC-SERNP，Odoo product.template.tracking）：
      * {@code NONE} 不追踪（落 DEFAULT 桶）/ {@code LOT} 按批次（base_batch）/ {@code SERIAL} 按序列号（单件）。
      *

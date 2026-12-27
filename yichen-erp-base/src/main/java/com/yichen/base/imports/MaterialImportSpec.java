@@ -40,6 +40,8 @@ public class MaterialImportSpec implements ImportSpec<BaseMaterial> {
             ImportColumn.money("销售价", "≥0，最多 4 位小数；空 = 0", "2.0000"),
             ImportColumn.money("安全库存", "≥0；空 = 0", "100"),
             ImportColumn.integer("采购提前期", "0~3650 天；空 = 0", "7"),
+            ImportColumn.money("最小起订量", "≥0；空 = 0（不设下限）", "500"),
+            ImportColumn.money("整箱倍数", "≥0；空 = 0（不取整）", "100"),
             ImportColumn.integer("保质期", "0~36500 天；空 = 不按效期管控", "365"),
             ImportColumn.text("追踪方式", false, "不追踪 / 按批次 / 按序列号；空 = 不追踪", "按批次"),
             ImportColumn.text("默认供应商编码", false, "供应商编码，必须已存在于系统", "S-001"),
@@ -94,6 +96,8 @@ public class MaterialImportSpec implements ImportSpec<BaseMaterial> {
         m.setPurchasePrice(ImportChecks.orZero(row.decimal("采购价", 4)));
         m.setSalePrice(ImportChecks.orZero(row.decimal("销售价", 4)));
         m.setSafetyStock(ImportChecks.orZero(row.decimal("安全库存", 4)));
+        m.setMinOrderQty(ImportChecks.orZero(row.decimal("最小起订量", 4)));
+        m.setOrderMultiple(ImportChecks.orZero(row.decimal("整箱倍数", 4)));
         Integer lead = row.integer("采购提前期");
         m.setLeadTimeDays(lead == null ? 0 : lead);
         m.setShelfLifeDays(row.integer("保质期"));
@@ -124,6 +128,8 @@ public class MaterialImportSpec implements ImportSpec<BaseMaterial> {
         ImportChecks.nonNegative(issues, "采购价", m.getPurchasePrice());
         ImportChecks.nonNegative(issues, "销售价", m.getSalePrice());
         ImportChecks.nonNegative(issues, "安全库存", m.getSafetyStock());
+        ImportChecks.nonNegative(issues, "最小起订量", m.getMinOrderQty());
+        ImportChecks.nonNegative(issues, "整箱倍数", m.getOrderMultiple());
         ImportChecks.range(issues, "采购提前期", m.getLeadTimeDays(), 0, 3650);
         ImportChecks.range(issues, "保质期", m.getShelfLifeDays(), 0, 36500);
         return issues;

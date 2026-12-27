@@ -76,6 +76,13 @@ public class MaterialService {
     }
 
     public void update(Long id, BaseMaterial material) {
+        // M114：更新路径单独校验批量参数——不能整体走 checkFields，因为这里刚把 code 置空（第 80 行），
+        // 会把「物料编码不能为空」误报出来。null 一律放过（老前端不带这两个字段，坑 61 家族）。
+        List<String> errors = new ArrayList<>();
+        checkLotParams(material, errors);
+        if (!errors.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, errors.get(0));
+        }
         material.setId(id);
         material.setCode(null); // 编码不允许修改
         materialMapper.updateById(material);
@@ -97,6 +104,9 @@ public class MaterialService {
         if (!StringUtils.hasText(material.getName())) {
             errors.add("物料名称不能为空");
         }
+        // M114：采购批量参数只拦负数（设计 §3 D2）。刻意不拦「倍数 < MOQ」
+        // （500 起订、按 100 的倍数完全合法），也不拦「只设 MOQ 不设倍数」。
+        checkLotParams(material, errors);
         return errors;
     }
 
@@ -105,6 +115,22 @@ public class MaterialService {
         List<String> errors = checkFields(material);
         if (!errors.isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, errors.get(0));
+        }
+    }
+
+    /**
+     * 采购批量参数校验（M114）：只拦负数。
+     *
+     * <p>刻意不拦「倍数 &lt; MOQ」（500 起订、按 100 的倍数完全合法），也不拦「只设 MOQ 不设倍数」；
+     * null 一律放过（导入空单元格、老前端不带字段）。新建走 {@link #checkFields} 收集全部，
+     * 更新走 {@link #update} 取第一条。
+     */
+    private void checkLotParams(BaseMaterial material, List<String> errors) {
+        if (material.getMinOrderQty() != null && material.getMinOrderQty().signum() < 0) {
+            errors.add("最小起订量不能为负");
+        }
+        if (material.getOrderMultiple() != null && material.getOrderMultiple().signum() < 0) {
+            errors.add("整箱倍数不能为负");
         }
     }
 
