@@ -536,6 +536,51 @@ export function stockAging(params: {
   return request.get('/v1/reports/stock/aging', { params })
 }
 
+/* ---------------- M113 按仓库存趋势（仓级日快照） ---------------- */
+
+export interface WarehouseDayPoint {
+  date: string
+  qty?: number
+  value?: number
+}
+
+export interface WarehouseTrendRow {
+  warehouseId?: string
+  warehouseCode?: string
+  warehouseName?: string
+  /** 台账里 warehouse_id 为空/0 的行归这一行，永远排最后 */
+  unspecified?: boolean
+  endQty?: number
+  endQcQty?: number
+  endBlockedQty?: number
+  endValue?: number
+  avgValue?: number
+  saleCost?: number
+  /** 销货成本或平均库存为 0 时无意义，后端给 null（不是 0） */
+  turnoverDays?: number | null
+  sharePercent?: number
+  points?: WarehouseDayPoint[]
+}
+
+export interface WarehouseTrendResponse {
+  from?: string
+  to?: string
+  periodDays?: number
+  backfilled?: number
+  totalEndValue?: number
+  totalAvgValue?: number
+  totalSaleCost?: number
+  rows?: WarehouseTrendRow[]
+}
+
+export function warehouseTrend(params: { from: string; to: string; warehouseIds?: string[] }) {
+  // 逗号串而非 a[]=1&a[]=2：Spring 的 List<Long> 能直接绑定 "1,2"，与本项目其他多选参数一致
+  const { warehouseIds, ...rest } = params
+  return request.get('/v1/reports/stock/warehouse-trend', {
+    params: { ...rest, warehouseIds: warehouseIds && warehouseIds.length ? warehouseIds.join(',') : undefined }
+  })
+}
+
 /** 生产成本月结与在制品对账（M76）：单接口，一次返回期间流动 + 累计流动 + 三科目对账 + 异常 */
 export function productionCostSummary(period?: string) {
   return request.get('/v1/reports/production/cost-summary', { params: { period } })
