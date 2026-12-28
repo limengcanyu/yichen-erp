@@ -74,7 +74,8 @@ class MasterDataImportTest extends PostgresIntegrationTest {
 
     private static final String[] MATERIAL_HEADERS = {
             "物料编码", "物料名称", "分类", "规格型号", "单位", "采购价", "销售价",
-            "安全库存", "采购提前期", "最小起订量", "整箱倍数", "保质期", "追踪方式", "默认供应商编码", "备注"};
+            "安全库存", "采购提前期", "最小起订量", "整箱倍数", "最小生产量", "生产舍入倍数",
+            "保质期", "追踪方式", "默认供应商编码", "备注"};
 
     private static final String[] CUSTOMER_HEADERS = {
             "客户编码", "客户名称", "联系人", "电话", "邮箱", "地址",
@@ -120,9 +121,10 @@ class MasterDataImportTest extends PostgresIntegrationTest {
         ImportResult r = importService.commit(MasterDataImportService.Kind.MATERIAL,
                 xlsx(MATERIAL_HEADERS,
                         new Object[]{"M-IMP-1", "六角螺栓", "标准件", "M8x30", "个",
-                                "1.25001", "2", "100", "7", "500", "100", "365", "按批次", "S-IMP-1", "导入"},
+                                "1.25001", "2", "100", "7", "500", "100", "20", "10",
+                                "365", "按批次", "S-IMP-1", "导入"},
                         new Object[]{"M-IMP-2", "螺母", null, null, null,
-                                null, null, null, null, null, null, null, null, null, null}));
+                                null, null, null, null, null, null, null, null, null, null, null, null}));
 
         assertEquals(2, r.getTotal());
         assertEquals(2, r.getCreated());
@@ -139,6 +141,8 @@ class MasterDataImportTest extends PostgresIntegrationTest {
         assertEquals(7, m1.getLeadTimeDays());
         assertEquals(0, new BigDecimal("500").compareTo(m1.getMinOrderQty()), "M114 最小起订量随导入落库");
         assertEquals(0, new BigDecimal("100").compareTo(m1.getOrderMultiple()), "M114 整箱倍数随导入落库");
+        assertEquals(0, new BigDecimal("20").compareTo(m1.getMinProductionQty()), "M117 最小生产量随导入落库");
+        assertEquals(0, new BigDecimal("10").compareTo(m1.getProductionRounding()), "M117 生产舍入倍数随导入落库");
         assertEquals(365, m1.getShelfLifeDays());
         assertEquals("LOT", m1.getTracking());
         assertEquals(supplier.getId(), m1.getDefaultSupplierId());
@@ -150,6 +154,8 @@ class MasterDataImportTest extends PostgresIntegrationTest {
         assertEquals(0, BigDecimal.ZERO.compareTo(m2.getSafetyStock()), "安全库存空落 0");
         assertEquals(0, BigDecimal.ZERO.compareTo(m2.getMinOrderQty()), "最小起订量空落 0 = 不设下限");
         assertEquals(0, BigDecimal.ZERO.compareTo(m2.getOrderMultiple()), "整箱倍数空落 0 = 不取整");
+        assertEquals(0, BigDecimal.ZERO.compareTo(m2.getMinProductionQty()), "最小生产量空落 0 = 不设下限");
+        assertEquals(0, BigDecimal.ZERO.compareTo(m2.getProductionRounding()), "生产舍入倍数空落 0 = 不取整");
         assertNull(m2.getShelfLifeDays(), "保质期空 = 不按效期管控，落 null");
         assertEquals("NONE", m2.getTracking());
     }
@@ -183,7 +189,7 @@ class MasterDataImportTest extends PostgresIntegrationTest {
     void unknownSupplierCode() {
         ImportResult r = importService.commit(MasterDataImportService.Kind.MATERIAL,
                 xlsx(MATERIAL_HEADERS,
-                        new Object[]{"M-IMP-3", "螺栓", null, null, null, null, null, null, null, null, null, null, null, "S-NOT-EXIST", null}));
+                        new Object[]{"M-IMP-3", "螺栓", null, null, null, null, null, null, null, null, null, null, null, null, null, "S-NOT-EXIST", null}));
 
         assertEquals(1, r.getFailed());
         assertEquals("默认供应商编码", r.getErrors().get(0).column());
@@ -196,7 +202,7 @@ class MasterDataImportTest extends PostgresIntegrationTest {
     void invalidTracking() {
         ImportResult r = importService.commit(MasterDataImportService.Kind.MATERIAL,
                 xlsx(MATERIAL_HEADERS,
-                        new Object[]{"M-IMP-4", "螺栓", null, null, null, null, null, null, null, null, null, null, "按斤", null, null}));
+                        new Object[]{"M-IMP-4", "螺栓", null, null, null, null, null, null, null, null, null, null, null, null, "按斤", null, null}));
 
         assertEquals(1, r.getFailed());
         assertTrue(r.getErrors().get(0).message().contains("按批次"));
@@ -327,22 +333,22 @@ class MasterDataImportTest extends PostgresIntegrationTest {
             Row first = data.getRow(0);
             assertNotNull(first, "数据 sheet 必须从第 1 行就是表头");
             assertEquals("物料编码", first.getCell(0).getStringCellValue());
-            assertEquals(15, first.getLastCellNum(), "15 列与设计 §5.1 一致（M114 加最小起订量/整箱倍数）");
+            assertEquals(17, first.getLastCellNum(), "17 列与设计 §5.1 一致（M114 加采购两参、M117 加生产两参）");
             assertNull(data.getRow(1), "数据 sheet 不放示例行（示例会被人当数据导进来）");
 
             Sheet guide = wb.getSheetAt(1);
             assertEquals("填写说明", guide.getSheetName());
-            // 说明 sheet = 标题 + 2 行 note + 表头 + 15 行说明；从「列名」那行往下数才是数据行
-            assertEquals(15, countRowsAfterGuideHeader(guide));
+            // 说明 sheet = 标题 + 2 行 note + 表头 + 17 行说明；从「列名」那行往下数才是数据行
+            assertEquals(17, countRowsAfterGuideHeader(guide));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
     }
 
     @Test
-    @DisplayName("模板：三张主数据的列数与设计一致（15 / 12 / 8）")
+    @DisplayName("模板：三张主数据的列数与设计一致（17 / 12 / 8）")
     void templateColumnCounts() {
-        assertEquals(15, headerCount(MasterDataImportService.Kind.MATERIAL));
+        assertEquals(17, headerCount(MasterDataImportService.Kind.MATERIAL));
         assertEquals(12, headerCount(MasterDataImportService.Kind.CUSTOMER));
         assertEquals(8, headerCount(MasterDataImportService.Kind.SUPPLIER));
     }

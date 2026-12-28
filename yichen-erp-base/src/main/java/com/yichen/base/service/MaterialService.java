@@ -104,8 +104,9 @@ public class MaterialService {
         if (!StringUtils.hasText(material.getName())) {
             errors.add("物料名称不能为空");
         }
-        // M114：采购批量参数只拦负数（设计 §3 D2）。刻意不拦「倍数 < MOQ」
-        // （500 起订、按 100 的倍数完全合法），也不拦「只设 MOQ 不设倍数」。
+        // M114 / M117：批量参数只拦负数（M114 设计 §3 D2）。刻意不拦「倍数 < MOQ」
+        // （500 起订、按 100 的倍数完全合法），也不拦「只设 MOQ 不设倍数」；
+        // 生产侧同理（最小 60、舍入 10 合法）。
         checkLotParams(material, errors);
         return errors;
     }
@@ -119,11 +120,13 @@ public class MaterialService {
     }
 
     /**
-     * 采购批量参数校验（M114）：只拦负数。
+     * 批量参数校验（M114 采购批量 / M117 生产批量）：只拦负数。
      *
-     * <p>刻意不拦「倍数 &lt; MOQ」（500 起订、按 100 的倍数完全合法），也不拦「只设 MOQ 不设倍数」；
+     * <p>刻意不拦「倍数 &lt; 起订量」（500 起订、按 100 的倍数完全合法），也不拦「只设最小值不设倍数」；
      * null 一律放过（导入空单元格、老前端不带字段）。新建走 {@link #checkFields} 收集全部，
      * 更新走 {@link #update} 取第一条。
+     *
+     * <p>两套参数互不校验：采购起订 500 与生产最小 20 同时存在是正常业务（备件既买也自制的过渡期）。
      */
     private void checkLotParams(BaseMaterial material, List<String> errors) {
         if (material.getMinOrderQty() != null && material.getMinOrderQty().signum() < 0) {
@@ -131,6 +134,12 @@ public class MaterialService {
         }
         if (material.getOrderMultiple() != null && material.getOrderMultiple().signum() < 0) {
             errors.add("整箱倍数不能为负");
+        }
+        if (material.getMinProductionQty() != null && material.getMinProductionQty().signum() < 0) {
+            errors.add("最小生产量不能为负");
+        }
+        if (material.getProductionRounding() != null && material.getProductionRounding().signum() < 0) {
+            errors.add("生产舍入倍数不能为负");
         }
     }
 

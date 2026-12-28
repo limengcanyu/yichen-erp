@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 物料导入声明（M93 设计 §5.1，13 列 / 2 列必填）。
+ * 物料导入声明（M93 设计 §5.1，M117 起 17 列 / 2 列必填）。
  *
  * <p>列名与页面表头<b>同词</b>（坑 178 的推广）：用户从页面抄到表格里不会对不上。
  */
@@ -44,6 +44,8 @@ public class MaterialImportSpec implements ImportSpec<BaseMaterial> {
             ImportColumn.money("整箱倍数", "≥0；空 = 0（不取整）", "100"),
             ImportColumn.integer("保质期", "0~36500 天；空 = 不按效期管控", "365"),
             ImportColumn.text("追踪方式", false, "不追踪 / 按批次 / 按序列号；空 = 不追踪", "按批次"),
+            ImportColumn.money("最小生产量", "≥0；空 = 0（不设下限）", "20"),
+            ImportColumn.money("生产舍入倍数", "≥0；空 = 0（不取整）", "10"),
             ImportColumn.text("默认供应商编码", false, "供应商编码，必须已存在于系统", "S-001"),
             ImportColumn.text("备注", false, "最长 500 字符", ""));
 
@@ -98,6 +100,8 @@ public class MaterialImportSpec implements ImportSpec<BaseMaterial> {
         m.setSafetyStock(ImportChecks.orZero(row.decimal("安全库存", 4)));
         m.setMinOrderQty(ImportChecks.orZero(row.decimal("最小起订量", 4)));
         m.setOrderMultiple(ImportChecks.orZero(row.decimal("整箱倍数", 4)));
+        m.setMinProductionQty(ImportChecks.orZero(row.decimal("最小生产量", 4)));
+        m.setProductionRounding(ImportChecks.orZero(row.decimal("生产舍入倍数", 4)));
         Integer lead = row.integer("采购提前期");
         m.setLeadTimeDays(lead == null ? 0 : lead);
         m.setShelfLifeDays(row.integer("保质期"));
@@ -130,6 +134,8 @@ public class MaterialImportSpec implements ImportSpec<BaseMaterial> {
         ImportChecks.nonNegative(issues, "安全库存", m.getSafetyStock());
         ImportChecks.nonNegative(issues, "最小起订量", m.getMinOrderQty());
         ImportChecks.nonNegative(issues, "整箱倍数", m.getOrderMultiple());
+        ImportChecks.nonNegative(issues, "最小生产量", m.getMinProductionQty());
+        ImportChecks.nonNegative(issues, "生产舍入倍数", m.getProductionRounding());
         ImportChecks.range(issues, "采购提前期", m.getLeadTimeDays(), 0, 3650);
         ImportChecks.range(issues, "保质期", m.getShelfLifeDays(), 0, 36500);
         return issues;

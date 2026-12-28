@@ -43,7 +43,8 @@ class MaterialPurchaseLotTest extends PostgresIntegrationTest {
 
     private static final String[] HEADERS = {
             "物料编码", "物料名称", "分类", "规格型号", "单位", "采购价", "销售价",
-            "安全库存", "采购提前期", "最小起订量", "整箱倍数", "保质期", "追踪方式", "默认供应商编码", "备注"};
+            "安全库存", "采购提前期", "最小起订量", "整箱倍数", "最小生产量", "生产舍入倍数",
+            "保质期", "追踪方式", "默认供应商编码", "备注"};
 
     @Autowired private MaterialService materialService;
     @Autowired private BaseMaterialMapper materialMapper;
@@ -128,11 +129,11 @@ class MaterialPurchaseLotTest extends PostgresIntegrationTest {
     // ------------------------------------------------------------------ T5~T6 导入
 
     @Test
-    @DisplayName("T5 导入 15 列：两列批量参数正确落库")
+    @DisplayName("T5 导入 17 列：四列批量参数正确落库（M117 加生产两参）")
     void t5ImportColumns() {
         ImportResult r = importService.commit(MasterDataImportService.Kind.MATERIAL,
                 xlsx(HEADERS, new Object[]{"M-LOT-101", "导入批量物料", null, null, "个",
-                        null, null, null, null, "500", "100", null, null, null, null}));
+                        null, null, null, null, "500", "100", "20", "10", null, null, null, null}));
 
         assertEquals(1, r.getCreated(), String.valueOf(r.getErrors()));
         assertEquals(0, r.getFailed(), "导入失败：" + r.getErrors());
@@ -140,6 +141,8 @@ class MaterialPurchaseLotTest extends PostgresIntegrationTest {
         BaseMaterial db = byCode("M-LOT-101");
         assertEquals(0, new BigDecimal("500").compareTo(db.getMinOrderQty()));
         assertEquals(0, new BigDecimal("100").compareTo(db.getOrderMultiple()));
+        assertEquals(0, new BigDecimal("20").compareTo(db.getMinProductionQty()));
+        assertEquals(0, new BigDecimal("10").compareTo(db.getProductionRounding()));
     }
 
     @Test
@@ -147,8 +150,8 @@ class MaterialPurchaseLotTest extends PostgresIntegrationTest {
     void t6ImportNegative() {
         ImportResult r = importService.commit(MasterDataImportService.Kind.MATERIAL,
                 xlsx(HEADERS,
-                        new Object[]{"M-LOT-102", "坏行", null, null, "个", null, null, null, null, "500", "-100", null, null, null, null},
-                        new Object[]{"M-LOT-103", "好行", null, null, "个", null, null, null, null, "500", "100", null, null, null, null}));
+                        new Object[]{"M-LOT-102", "坏行", null, null, "个", null, null, null, null, "500", "-100", null, null, null, null, null, null},
+                        new Object[]{"M-LOT-103", "好行", null, null, "个", null, null, null, null, "500", "100", null, null, null, null, null, null}));
 
         // 导入内核是「整份拒绝」（M93 D7）：有一行错就一行都不写，不存在「一半进一半没进」
         assertEquals(1, r.getFailed());
