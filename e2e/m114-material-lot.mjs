@@ -60,7 +60,10 @@ await page.goto(`${BASE}/base/materials`, { waitUntil: 'networkidle' })
 await page.waitForSelector(rows, { timeout: 20000 })
 const headers = await page.locator('.el-table__header th .cell').allTextContents()
 const headText = headers.map(h => h.trim()).filter(Boolean)
-check('表头有「采购批量」一列', headText.includes('采购批量'), headText.join(' | '))
+// M117 后这一列同时承载采购两参与生产两参，列头改成「批量参数」；
+// 断言写成「新列名在 + 旧列名不在」，防止新旧两列并存（坑 177 同款）。
+check('表头有「批量参数」一列且没有旧的「采购批量」',
+  headText.includes('批量参数') && !headText.includes('采购批量'), headText.join(' | '))
 check('不再单列「最小起订量」', !headText.includes('最小起订量'))
 check('不再单列「整箱倍数」', !headText.includes('整箱倍数'))
 // 坑 43/59：定宽列总和不能把最后一列挤出可视区
@@ -145,8 +148,10 @@ const apiToken = login?.data?.token
 const flat = await fetch('http://127.0.0.1:18080/api/v1/base/materials?pageNum=1&pageSize=200', {
   headers: { Authorization: `Bearer ${apiToken}` }
 }).then(r => r.json())
-const zero = (flat?.data?.records || []).find(m => !Number(m.minOrderQty) && !Number(m.orderMultiple) && m.code !== CODE)
-check('接口里存在两条都为 0 的物料（用于验证 — 显示）', !!zero, zero ? zero.code : 'none')
+// M117 后该列展示四项（起订/整箱/最小生产/舍入），只有四项全为 0 才显示「—」
+const zero = (flat?.data?.records || []).find(m => !Number(m.minOrderQty) && !Number(m.orderMultiple)
+  && !Number(m.minProductionQty) && !Number(m.productionRounding) && m.code !== CODE)
+check('接口里存在四项都为 0 的物料（用于验证 — 显示）', !!zero, zero ? zero.code : 'none')
 if (zero) {
   await page.fill('.toolbar input', zero.code)
   await page.click('.toolbar button:has-text("搜索")')
