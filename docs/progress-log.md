@@ -2401,3 +2401,17 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **开放接口**：`GET /api/v1/open/v1/base/materials` 返回 `OpenPage<BaseMaterial>`（实体直出、无中间 DTO），加字段即对外可见；真机未做签名调用（`app_secret_cipher` 是密文，命令行拿不到明文密钥，只有创建应用那一次返回明文），字段曝露由 `t7OpenApiExposes` 覆盖。
 
 **本轮新教训**：判断反向验证是否「红对了」时，surefire XML 里 `<failure>` 的**断言行号必须与当前源文件对得上**；C 轮第一次看到 `failed=1` 以为是校验报错，实际读到的是上一轮的旧报告（行号 142 ≠ 当时文件 138），新报告里红的是「倍数落库 0」这条取值断言。
+
+## M117 物料生产批量参数：最小生产量 + 生产舍入倍数（V97，配合 MES 自制件取整）
+
+**为什么单独两列**：M115 的 `min_order_qty` / `order_multiple` 语义是「供应商起订 / 整箱倍数」，不能兼作产线下限——同一个物料今天自制、明天改采购（增删生效 BOM 会切换 MRP 归类），套用同一对数字会让改一边改坏另一边。本期新增 `min_production_qty`（对标 SAP `MARC-MINLOS`）、`production_rounding`（`MARC-LOSFX`），均 `DECIMAL(18,4) NOT NULL DEFAULT 0`，**0 = 不设**，与 M114 的口径一致（不用 NULL 表达「不设」）。
+
+**取整顺序**：先按舍入倍数向上取整、再抬到最小生产量（与 M115 完全相同的顺序，MES 侧 `MrpPlanServiceImpl` 按 `kind` 分流实现）。顺序在 `最小生产量 / 舍入倍数` 都非 0 时才可见，且**最小生产量必须是舍入倍数的非整数倍才看得出差异**：最小 65 / 舍入 10 / 需求 37 → 正序 40→65 = 65，反序 65→70 = 70。
+
+**改动面**：`V97__material_production_lot.sql`（两列 + 中文 COMMENT，写明对标与「0 = 不设」）；`BaseMaterial` 两字段；`MaterialService#checkLotParams` 由两字段扩到四字段（只拦负数：「最小生产量不能为负」「生产舍入倍数不能为负」，null 放过、不拦「舍入 > 最小」这类配置习惯）；`MaterialImportSpec` 15 → **17 列**（新两列插在「整箱倍数」之后）；前端 `Material.vue` 列头「批量参数」改四项展示（`起订 500 / 整箱 300 / 最小生产 20 / 舍入 10`，都未设显示 `—`）+ 表单两字段 + `emptyForm` 两个 0。
+
+**测试**：新建 `MaterialMakeLotTest` 8 例（默认 0、两字段负数各自 10001、20/10 写入回读 + 分页可见、只配一项合法、`update` 跳 null 不清空 + 显式 0 可写、开放接口非 null 直出、四参并存互不影响）；`MasterDataImportTest` 与 `MaterialPurchaseLotTest` 同步 17 列（表头数组、`getLastCellNum` / 行数 / `headerCount` 三处列数、数据行插两值、`unknownSupplierCode` 与 `invalidTracking` 两行补 `null` 否则列错位报成相邻列）。三类别 8 + 11 + 14 = **33 例全绿**。反向验证两条：去掉 `production_rounding` 的负数校验 → 对应用例红；把 `checkLotParams` 里的四字段判定改成只判采购两字段 → 生产两字段负数用例红。
+
+**真机实测**：V97 `now at version v97`，两列 `numeric(18,4) NOT NULL DEFAULT 0`、存量 19 行全 0；`PUT MAT-001 {minProductionQty:60, productionRounding:10}` 回读 60/10 且采购两参仍 0（部分更新不清空）；`-1` / `-0.5` 分别回 `10001 最小生产量不能为负`、`10001 生产舍入倍数不能为负`；MES `POST /api/v1/base/materials/sync` 回 `updated 2`，镜像侧两列与 ERP 一致。
+
+**导入列数改动的教训**：`MaterialImportSpec` 加列必须同时改四处——表头数组、`getLastCellNum` 断言、`countRowsAfterGuideHeader` / `headerCount`、以及**所有只填部分列的测试数据行**（少一个 `null` 会让后续所有列整体左移一位，报错文案指向的却是相邻的「默认供应商编码」/「保质期」，很容易误判成校验规则坏了）。
