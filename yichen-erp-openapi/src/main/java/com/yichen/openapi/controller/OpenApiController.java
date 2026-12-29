@@ -19,8 +19,10 @@ import com.yichen.openapi.dto.OpenApiTransactionView;
 import com.yichen.openapi.dto.PurchaseInTransitBucketView;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
+import com.yichen.openapi.dto.SubcontractStatusView;
 import com.yichen.openapi.service.OpenApiBatchQueryService;
 import com.yichen.openapi.service.OpenApiQueryService;
+import com.yichen.openapi.service.OpenApiSubcontractService;
 import com.yichen.openapi.service.OpenApiTransactionService;
 import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.sales.entity.SalesOrder;
@@ -47,6 +49,7 @@ public class OpenApiController {
     private final OpenApiQueryService queryService;
     private final OpenApiTransactionService transactionService;
     private final OpenApiBatchQueryService batchQueryService;
+    private final OpenApiSubcontractService subcontractService;
 
     @GetMapping("/ping")
     public Result<Map<String, Object>> ping(Authentication authentication) {
@@ -198,6 +201,18 @@ public class OpenApiController {
             @RequestParam(defaultValue = "") String docNos) {
         List<String> wanted = docNos.isBlank() ? List.of() : List.of(docNos.split(","));
         return Result.ok(queryService.requisitionProgress(wanted));
+    }
+
+    /**
+     * 委外加工单状态回查（M118）：按 MES 工单号批量，最多 20 个，逗号分隔。
+     * MES 下发前查「是否已建单」，收货后查「收了多少」——行上带 receivedQty。
+     */
+    @GetMapping("/purchase/subcontracts")
+    @PreAuthorize("hasAuthority('SCOPE_purchase:read')")
+    public Result<List<SubcontractStatusView>> subcontracts(
+            @RequestParam(defaultValue = "") String externalNos) {
+        List<String> wanted = externalNos.isBlank() ? List.of() : List.of(externalNos.split(","));
+        return Result.ok(subcontractService.status(wanted));
     }
 
     /**

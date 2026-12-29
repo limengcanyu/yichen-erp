@@ -15,6 +15,12 @@ public class SubcontractSaveRequest {
     private Long warehouseId;
     private LocalDate subcontractDate;
     private String remark;
+    /** 外部单号：MES 工单号（M118，开放接口传入；管理端手工开单为空） */
+    private String externalNo;
+    /** 来源类型：MES_WO（M118） */
+    private String sourceType;
+    /** 来源定位：MES 工序序号（M118） */
+    private String sourceRef;
     private List<Item> items = new ArrayList<>();
 
     @Data

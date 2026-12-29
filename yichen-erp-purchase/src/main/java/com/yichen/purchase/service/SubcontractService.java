@@ -153,6 +153,31 @@ public class SubcontractService {
         return buildView(sub);
     }
 
+    /**
+     * 按跨系统业务键查委外单（M118）：MES 工单号 + 工序序号。
+     * 同一工单同一工序只应有一张在途单，找到即返回（供开放接口幂等判定）。
+     */
+    public PurSubcontract findByExternal(String externalNo, String sourceRef) {
+        if (!StringUtils.hasText(externalNo) || !StringUtils.hasText(sourceRef)) {
+            return null;
+        }
+        return subcontractMapper.selectOne(new LambdaQueryWrapper<PurSubcontract>()
+                .eq(PurSubcontract::getExternalNo, externalNo)
+                .eq(PurSubcontract::getSourceRef, sourceRef)
+                .orderByDesc(PurSubcontract::getId)
+                .last("LIMIT 1"));
+    }
+
+    /** 按外部单号批量查委外单（M118 状态回查）：空集合返回空列表 */
+    public List<PurSubcontract> listByExternalNos(List<String> externalNos) {
+        if (externalNos == null || externalNos.isEmpty()) {
+            return List.of();
+        }
+        return subcontractMapper.selectList(new LambdaQueryWrapper<PurSubcontract>()
+                .in(PurSubcontract::getExternalNo, externalNos)
+                .orderByAsc(PurSubcontract::getSourceRef));
+    }
+
     // ------------------------------------------------------------------ 建单 / 改单
 
     @Transactional
@@ -583,6 +608,9 @@ public class SubcontractService {
         view.setRemark(sub.getRemark());
         view.setAuditorId(sub.getAuditorId());
         view.setAuditTime(sub.getAuditTime());
+        view.setExternalNo(sub.getExternalNo());
+        view.setSourceType(sub.getSourceType());
+        view.setSourceRef(sub.getSourceRef());
         view.setSupplierName(supplierName(sub.getSupplierId()));
         view.setWarehouseName(warehouseName(sub.getWarehouseId()));
 
@@ -900,6 +928,9 @@ public class SubcontractService {
         sub.setSubcontractDate(req.getSubcontractDate() != null ? req.getSubcontractDate() : LocalDate.now());
         // 全量替换时必须显式 set，remark 改空不能靠 updateById（坑 61）
         sub.setRemark(req.getRemark());
+        sub.setExternalNo(req.getExternalNo());
+        sub.setSourceType(req.getSourceType());
+        sub.setSourceRef(req.getSourceRef());
         BigDecimal total = BigDecimal.ZERO;
         for (SubcontractSaveRequest.Item item : req.getItems()) {
             total = total.add(nz(item.getQuantity()).multiply(nz(item.getUnitPrice())));

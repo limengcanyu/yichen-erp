@@ -11,9 +11,12 @@ import com.yichen.openapi.dto.SalesPromiseWriteRequest;
 import com.yichen.openapi.dto.SalesPromiseWriteResponse;
 import com.yichen.openapi.dto.StockWriteRequest;
 import com.yichen.openapi.dto.StockWriteResponse;
+import com.yichen.openapi.dto.SubcontractWriteRequest;
+import com.yichen.openapi.dto.SubcontractWriteResponse;
 import com.yichen.openapi.service.OpenApiCostAdjustService;
 import com.yichen.openapi.service.OpenApiQualityReleaseService;
 import com.yichen.openapi.service.OpenApiRequisitionService;
+import com.yichen.openapi.service.OpenApiSubcontractService;
 import com.yichen.openapi.service.OpenApiWriteService;
 import com.yichen.openapi.service.SalesPromiseWriteService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -35,6 +38,7 @@ public class OpenApiWriteController {
     private final OpenApiQualityReleaseService qualityReleaseService;
     private final OpenApiCostAdjustService costAdjustService;
     private final SalesPromiseWriteService salesPromiseService;
+    private final OpenApiSubcontractService subcontractService;
 
     /** MES 工单完工入库 */
     @PostMapping("/inventory/inbound")
@@ -93,6 +97,17 @@ public class OpenApiWriteController {
     public Result<SalesPromiseWriteResponse> salesPromises(@RequestBody SalesPromiseWriteRequest req,
                                                            HttpServletRequest request) {
         return Result.ok(salesPromiseService.write(appKey(request), req, bodyHash(request)));
+    }
+
+    /**
+     * MES 委外工序 → ERP 委外加工单（M118）：一个工单的一个委外工序建一张单，建完即提交。
+     * 业务键 externalNo + sourceRef 与 idempotencyKey 双重幂等，重推不会重复建单。
+     */
+    @PostMapping("/purchase/subcontracts")
+    @PreAuthorize("hasAuthority('SCOPE_purchase:write')")
+    public Result<SubcontractWriteResponse> subcontract(@RequestBody SubcontractWriteRequest req,
+                                                        HttpServletRequest request) {
+        return Result.ok(subcontractService.write(appKey(request), req, bodyHash(request)));
     }
 
     private String appKey(HttpServletRequest request) {

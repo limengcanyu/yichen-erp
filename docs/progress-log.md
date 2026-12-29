@@ -2415,3 +2415,19 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **真机实测**：V97 `now at version v97`，两列 `numeric(18,4) NOT NULL DEFAULT 0`、存量 19 行全 0；`PUT MAT-001 {minProductionQty:60, productionRounding:10}` 回读 60/10 且采购两参仍 0（部分更新不清空）；`-1` / `-0.5` 分别回 `10001 最小生产量不能为负`、`10001 生产舍入倍数不能为负`；MES `POST /api/v1/base/materials/sync` 回 `updated 2`，镜像侧两列与 ERP 一致。
 
 **导入列数改动的教训**：`MaterialImportSpec` 加列必须同时改四处——表头数组、`getLastCellNum` 断言、`countRowsAfterGuideHeader` / `headerCount`、以及**所有只填部分列的测试数据行**（少一个 `null` 会让后续所有列整体左移一位，报错文案指向的却是相邻的「默认供应商编码」/「保质期」，很容易误判成校验规则坏了）。
+
+## M118 委外工序：ERP 委外单开放接口（V98）+ MES 工序委外标记
+
+**为什么从开放接口切入**：委外在 ERP 侧 M25 就已完整（`pur_subcontract` + 发料/收货/退货/关闭全链路），但 `yichen-erp-openapi` 全仓 grep `subcontract` 为零——MES 没法把「某张工单的某道工序要外协」交给 ERP 建单，两系统之间缺桥。MES 侧同样 grep `outsourc/委外/subcontract` 零命中，工序主数据连「是否外协」都没有。本期只做**标记 + 契约**（M119 下发与发料、M120 收货与成本回写），不提前动发料与成本。
+
+**三映射位**：`pur_subcontract` 加 `external_no`（对方单号）、`source_type`（`MES_WO`）、`source_ref`（对方业务键，MES 用工单 id），与 M24-F 请购转单同一套口径——单据保留 externalNo / 幂等键 / 映射位，不新建「MES 委外需求表」。索引 `(tenant_id, external_no, source_ref)`。
+
+**双查重是刻意的**：`idempotencyKey`（请求级，重放回缓存）与业务键 `(externalNo, sourceRef)`（语义级，换键重发仍命中既有单）分别处理两种真实故障：网络重试、客户端重启后重算请求键。真机四条都验过：首建 `SC202612-009 / APPROVED / 158.0`；同键同体 `idempotent=true`；同键不同体 `40001 幂等键已用于不同的请求内容`；新键同业务键回同一张单 `idempotent=true`。
+
+**建单只能 `create` + `submit` 两步**：委外单没有 `createFromSystem`（请购有），所以开放接口不抄请购的「一步直进审批」。而 `submit` 在**没有审批规则时 `started=false` → 直接 `markApproved`**，真机返回 `status=APPROVED` 就是这个原因——客户端不能硬判 `SUBMITTED`，只判「不停在 DRAFT」。
+
+**测试**：新建 `OpenApiSubcontractTest` 12 例全绿（签名走 `X-App-Key`/`X-Timestamp`/`X-Nonce`/`X-Signature`，与 M24-G 请购同一套 filter），反向验证 2 条实红：A 关掉业务键查重 → `sameBizKeyWithNewIdemKeyHitsExisting` 红；D 不调 `submit` → `createSubmitsAndTotals` 红在「不允许停在 DRAFT：DRAFT」。
+
+**真机**：V98 `now at version v98`；`POST /api/v1/open/v1/purchase/subcontracts` 出单；`GET ...?externalNos=SC-E2E-M118-1` 回头 + 明细（`componentCount` 可见）；管理端 `/api/v1/purchase/subcontracts` 列表第 1 行即 `SC202612-009 APPROVED SC-E2E-M118-1 158.0`；非法幂等键 `10001 幂等键不合法（4-128 位字母数字及 _.:-）`。
+
+**本轮新教训（MES 侧同批踩到）**：反向验证把守卫改成 `if (...) { return; // 反向验证 }` 后**后面还有语句 → Java unreachable 编译失败**，`mvn install` 挂了但只看 `tail -3`，于是测试跑旧 jar、验证「假绿」。改判据必须换成 `if (false) { ... }`，并且**改哪个模块就 install 哪个模块**、install 的返回码要看全。

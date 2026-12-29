@@ -32,6 +32,13 @@ public class PurSubcontract extends BaseEntity {
     private LocalDateTime auditTime;
     private String rejectReason;
 
+    /** 外部单号：MES 工单号（WOxxxx）；手工开单为空（M118） */
+    private String externalNo;
+    /** 来源类型：MES_WO（MES 工单工序委外）（M118） */
+    private String sourceType;
+    /** 来源定位：MES 工序序号（如 030），与 externalNo 组成业务键（M118） */
+    private String sourceRef;
+
     /** 列表/详情回填（不落库） */
     @TableField(exist = false)
     private String supplierName;
