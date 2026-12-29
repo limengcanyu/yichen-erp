@@ -34,7 +34,21 @@ public class SubcontractStatusView {
         private BigDecimal quantity;
         private BigDecimal unitPrice;
         private BigDecimal receivedQty;
-        /** 组件数（我方供料项数），MES 侧只做提示，不据此算量 */
+        /** 组件数（我方供料项数） */
         private Integer componentCount;
+        /** 组件明细（M119）：MES 按 materialId 发料，必须知道每项待发量 */
+        private List<Component> components = new ArrayList<>();
+    }
+
+    @Data
+    public static class Component {
+        private Integer lineNo;
+        private Long materialId;
+        private String materialCode;
+        private String materialName;
+        private BigDecimal qtyPerUnit;
+        private BigDecimal requiredQty;
+        private BigDecimal issuedQty;
+        private BigDecimal pendingQty;
     }
 }

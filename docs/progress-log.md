@@ -2431,3 +2431,21 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **真机**：V98 `now at version v98`；`POST /api/v1/open/v1/purchase/subcontracts` 出单；`GET ...?externalNos=SC-E2E-M118-1` 回头 + 明细（`componentCount` 可见）；管理端 `/api/v1/purchase/subcontracts` 列表第 1 行即 `SC202612-009 APPROVED SC-E2E-M118-1 158.0`；非法幂等键 `10001 幂等键不合法（4-128 位字母数字及 _.:-）`。
 
 **本轮新教训（MES 侧同批踩到）**：反向验证把守卫改成 `if (...) { return; // 反向验证 }` 后**后面还有语句 → Java unreachable 编译失败**，`mvn install` 挂了但只看 `tail -3`，于是测试跑旧 jar、验证「假绿」。改判据必须换成 `if (false) { ... }`，并且**改哪个模块就 install 哪个模块**、install 的返回码要看全。
+
+## M119 委外发料：ERP 开放接口按工序发料 + MES 下发与发料（无新迁移）
+
+**为什么这一期只有接口没有迁移**：M118 已把 `pur_subcontract` 的三映射位、组件表（`pur_subcontract_component` 有 `required_qty` / `issued_qty`）、发料单（`pur_subcontract_issue` + `_item`）、`SUBCON_OUT` 台账与 1408 记账全部建好，`SubcontractService.issue` 本来就支持按组件发料。M119 缺的只是「让 MES 能按工序发料」的那层开放契约：查询要能看见组件明细、发料要有按组件定位的写接口。所以 ERP 侧仍是 **V98**。
+
+**查询补组件明细**：`SubcontractStatusView.Item` 加 `List<Component>`（`materialId/materialCode/materialName/qtyPerUnit/requiredQty/issuedQty/pendingQty`），MES 靠 `pendingQty` 算「还能发多少」，不用把 ERP 内部组件 id 带出系统。
+
+**发料写接口**：`POST /open/v1/purchase/subcontracts/{bizNo}/issues`（scope `purchase:write`，**用 bizNo 而不是 externalNo**——写接口的定位键与查询相反，是刻意的不对称，MES 侧必须各用各的），`MAX_ISSUE_LINES=200`，幂等骨架与 M118 建单同构（`sys_open_idempotency` 先插 PROCESSING、成功回写 SUCCESS + responseJson、同键不同体 `40001`、处理中 `40002`）。要求单据 `APPROVED`（`SUBMITTED` 发料回 `30002`）。
+
+**组件匹配按 `materialId`**：不泄漏 ERP 内部组件 id（跨系统的 id 一旦重建单据就会失配）。原设计的「同物料多行 → 要求 `componentLineNo` 精确定位」落地后是**防御死代码**：`SubcontractService.validate` 在建单阶段就禁止「同一成品行下组件物料重复」，发料时不可能同物料多行（`resolveComponent` 已注释）。
+
+**真 bug：回执 `issueNo` 拿到的是最旧那张**。`SubcontractView.issues` 是 `issue_date desc, id desc`，`latestIssueNo` 却取 `get(size-1)`。真机第二次发料（新建 `SCL202612-011`）回执写 `SCL202612-010`，MES 侧 outbox 摘要因此记错单号。修法两条一起做：`SubcontractView` 加 `lastIssueNo`，`SubcontractService.issue` 显式回填本次单号、开放接口优先用它；兜底 `latestIssueNo` 改取 `get(0)`。**「列表取最后一条当最新」必须核对 SQL 排序方向**（同 M40 那条 `HAVING` 与 Java 汇总错位的教训：顺序假设不写在代码里就会漂）。
+
+**测试**：`OpenApiSubcontractIssueTest` **9 → 10 例**全绿（发料成功：`SUBCON_OUT` 仅 1 条、无 `MES_OUT`、库存 −4、成本 40、待发 56；超发 `10001` 不留单；同键重放；同键不同体 `40001`；无组件 `10001`；单不存在 `10004`；`SUBMITTED` 发料 `30002`；建单即拒「同成品行组件重复」；数量 ≤ 0；**新增「连发两次各自回执自己的单号」**）。回归 `OpenApiSubcontractTest` 12 与 `SubcontractTest` 21，三类共 43 例全绿。反向验证实红：把 `latestIssueNo` 改回 `get(size-1)` 并去掉 `lastIssueNo` 优先 → `secondIssueReportsItsOwnDocNo` 红在「两张发料单不能报同一个单号 expected: not equal but was: SCL202612-001」。
+
+**真机实测**（ERP 18080 / MES 18081，两栈重打重启）：MES 下发 → `SC202612-010 APPROVED`，组件待发 10；发料 4 件 → `SCL202612-010 POSTED` 成本 22.4324、库存 108→104、`inv_transaction` 只有 `SUBCON_OUT`（无 `MES_OUT`）、凭证 `PZ20261229-001`（借 1408 22.4324 / 贷 1405 22.4324）；再发 6 件（＝待发）→ `SCL202612-011` 成本 33.6486、凭证 `PZ20261229-002`、库存 104→98、组件待发 0；另建一张 `SC202612-011`（`SCD2026120002`）连发 2 + 3 件 → 回执 `SCL202612-012` / `SCL202612-013`（**互不相同，修复生效**）、待发 5→3→0、库存 98→93、凭证 `-003`/`-004`。超发侧：MES 侧同步拦（见 MES 侧记录），ERP 兜底报 `10001 发料数量超过应发数量（物料 MAT-002 包装纸箱 还可发 6）`。
+
+**本轮教训**：写接口与查询接口的定位键可以不一致（issues 用 bizNo、查询用 externalNo），**这属于契约而不是缺陷**，但两边都必须显式写在文档与注释里，否则下一个接入方一定会把展示号当查询键。

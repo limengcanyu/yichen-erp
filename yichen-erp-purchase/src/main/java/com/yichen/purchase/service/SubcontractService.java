@@ -168,9 +168,18 @@ public class SubcontractService {
                 .last("LIMIT 1"));
     }
 
+    /** 按委外单号查单据（M119 开放发料）：MES 只拿到 bizNo，用这个定位 */
+    public PurSubcontract findByDocNo(String docNo) {
+        if (!StringUtils.hasText(docNo)) {
+            return null;
+        }
+        return subcontractMapper.selectOne(new LambdaQueryWrapper<PurSubcontract>()
+                .eq(PurSubcontract::getDocNo, docNo)
+                .last("LIMIT 1"));
+    }
+
     /** 按外部单号批量查委外单（M118 状态回查）：空集合返回空列表 */
-    public List<PurSubcontract> listByExternalNos(List<String> externalNos) {
-        if (externalNos == null || externalNos.isEmpty()) {
+    public List<PurSubcontract> listByExternalNos(List<String> externalNos) {        if (externalNos == null || externalNos.isEmpty()) {
             return List.of();
         }
         return subcontractMapper.selectList(new LambdaQueryWrapper<PurSubcontract>()
@@ -385,7 +394,10 @@ public class SubcontractService {
             issue.setVoucherId(voucher.getId());
         }
         issueMapper.updateById(issue);
-        return buildView(requireSub(id));
+        SubcontractView view = buildView(requireSub(id));
+        // 本次发料单号显式回填：issues 列表是倒序，调用方拿「最后一条」会取到最旧的一张
+        view.setLastIssueNo(issue.getDocNo());
+        return view;
     }
 
     // ------------------------------------------------------------------ 退料

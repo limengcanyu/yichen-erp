@@ -43,6 +43,14 @@ public class SubcontractView {
     /** 来源定位：MES 工序序号（M118） */
     private String sourceRef;
 
+    /**
+     * 本次操作产生的发料单号（只有 {@code issue(...)} 会填）。
+     * <p>开放平台回执要「本次」的单号，不能从 {@link #issues} 猜——该列表是
+     * 「日期倒序 + id 倒序」，取最后一条拿到的是<b>最旧</b>的那张（真机实测：
+     * 本次新建 SCL202612-011，回执却返回 SCL202612-010）。</p>
+     */
+    private String lastIssueNo;
+
     private List<SubcontractItemView> items = new ArrayList<>();
     private List<SubcontractDocView> issues = new ArrayList<>();
     private List<SubcontractDocView> receipts = new ArrayList<>();
