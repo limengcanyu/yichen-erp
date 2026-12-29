@@ -602,7 +602,10 @@ public class SubcontractService {
             receipt.setPayableId(payable.getId());
         }
         receiptMapper.updateById(receipt);
-        return buildView(requireSub(id));
+        SubcontractView view = buildView(requireSub(id));
+        // 本次收货单号显式回填：receipts 列表倒序，取末条会拿到最旧的一张（与 lastIssueNo 同因）
+        view.setLastReceiptNo(receipt.getDocNo());
+        return view;
     }
 
     // ------------------------------------------------------------------ 视图
@@ -828,6 +831,9 @@ public class SubcontractService {
             doc.setBizDate(head.getReceiptDate());
             doc.setAmount(nz(head.getTotalAmount()));
             doc.setVoucherNo(head.getVoucherNo());
+            // M120：料钱/加工费拆分给开放接口回执用（MES 要展示，不重算）
+            doc.setComponentCostAmount(nz(head.getComponentCostAmount()));
+            doc.setProcessingAmount(nz(head.getProcessingAmount()));
             for (PurSubcontractReceiptItem line : lines) {
                 if (!Objects.equals(line.getReceiptId(), head.getId())) {
                     continue;

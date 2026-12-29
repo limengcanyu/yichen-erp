@@ -2449,3 +2449,23 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **真机实测**（ERP 18080 / MES 18081，两栈重打重启）：MES 下发 → `SC202612-010 APPROVED`，组件待发 10；发料 4 件 → `SCL202612-010 POSTED` 成本 22.4324、库存 108→104、`inv_transaction` 只有 `SUBCON_OUT`（无 `MES_OUT`）、凭证 `PZ20261229-001`（借 1408 22.4324 / 贷 1405 22.4324）；再发 6 件（＝待发）→ `SCL202612-011` 成本 33.6486、凭证 `PZ20261229-002`、库存 104→98、组件待发 0；另建一张 `SC202612-011`（`SCD2026120002`）连发 2 + 3 件 → 回执 `SCL202612-012` / `SCL202612-013`（**互不相同，修复生效**）、待发 5→3→0、库存 98→93、凭证 `-003`/`-004`。超发侧：MES 侧同步拦（见 MES 侧记录），ERP 兜底报 `10001 发料数量超过应发数量（物料 MAT-002 包装纸箱 还可发 6）`。
 
 **本轮教训**：写接口与查询接口的定位键可以不一致（issues 用 bizNo、查询用 externalNo），**这属于契约而不是缺陷**，但两边都必须显式写在文档与注释里，否则下一个接入方一定会把展示号当查询键。
+
+## M120 委外收货与成品成本闭合：收货写接口 + 待收量（无新迁移）
+
+**为什么没有迁移**：M118/M119 已经把 `pur_subcontract` 的成品行、`received_qty` / `received_component_amount`、收货单（`pur_subcontract_receipt` + `_item`）、`SUBCON_IN` 台账、1405/1408/2202 凭证与加工费应付全部建好，`SubcontractService.receive` 本来就完整。M120 缺的只是「让 MES 能收货」的那层开放契约：待收量要能被看见、收货要有写接口。ERP 侧仍是 **V98**。
+
+**待收量**：`SubcontractStatusView.Item` 加 `pendingQty`（`statusOf` 里 `nz(quantity) − receivedQty` 现算，不落库——落库就会和收货事务抢同一个数）。MES 拿它做前置校验、页面拿它决定「收货」按钮是否出现。
+
+**收货写接口**：`POST /open/v1/purchase/subcontracts/{bizNo}/receipts`（scope `purchase:write`），body `{idempotencyKey, receiptDate, lines[{materialId,itemLineNo,quantity,batchNo,serialNos}]}`，回 `{bizNo,externalNo,receiptNo,postedLines,componentCostAmount,processingAmount,totalAmount,itemPending[],idempotent}`。幂等骨架照抄 M119 issues（`sys_open_idempotency` 先插 PROCESSING、成功回写 SUCCESS + responseJson、同键不同体 `40001`、处理中 `40002`），`MAX_RECEIPT_LINES=200`。
+
+**两列展示口径**：`SubcontractDocView` 加 `componentCostAmount` / `processingAmount`，在 `receiptDocs()` 里回填。**金额取单据头权威值，不能用「累计增量倒推」**——末次收货吸尾差，倒推出来的料钱会和回执差几分钱。另：`SubcontractView` 加 `lastReceiptNo` 并在 `receive` 尾部回填，与 M119 的 `lastIssueNo` 同因（`receipts` 列表 `receipt_date desc, id desc`，取末条会拿到最旧一张）。
+
+**测试**：新建 `OpenApiSubcontractReceiptTest` 10 例全绿：T1 收货成功（`SUBCON_IN` 一条、料钱 40 / 加工费 50、凭证三行、应付只加工费、`pendingQty=6`）；T2 分两次 4+6（末次吸尾差 100、合计等于已发组件成本）；T3 超收「还可收 6」；T4 单不存在 `10004`；T5 `SUBMITTED` 收货 `30002`；T6 幂等重放；T7 同键不同体 `40001`；T8 加工费 0 → 凭证两行且不生成应付；T9 数量 ≤ 0 / 空明细 `10001`；T10 物料不在本单 `10001`。反向验证实红：把 `pendingQty` 改成不减 `receivedQty` → T1 红在「`10 − 4` expected 0 but was −1」。回归 `OpenApiSubcontractTest` 12 与 `OpenApiSubcontractIssueTest` 10，三类 32 例全绿。
+
+**夹具踩的两个自身问题（都不是产品缺陷）**：① `orderRequest` 第 5 参类型写成 `String` 直接编译错（改 `BigDecimal`）；② 夹具 `qtyPerUnit` 传 10，导致料钱按订单比例摊成 16 而不是 40 —— 改成 `qtyPerUnit=1` 且 T1 发满 10 件后，料钱才等于 `100 × 4/10 = 40`。**「按比例摊」类断言的夹具必须让「需求量 = 已发量」，否则摊出来的是另一个数**。
+
+**真机实测**（`SC202612-010`，组件 10 件全发）：收 4 → `SCR202612-008`、料钱 22.4324 / 加工费 63.20 / 入库成本 85.6324、凭证 `PZ20261229-005`（借1405 / 贷1408 22.4324 / 贷2202 63.20）、应付 `YF20261229-001` 63.20、`inv_stock` `M-MKL-E2E-1 @ WH-MES-RAW` +4；收 6（末次）→ `SCR202612-009`、料钱 33.6486（吸尾差，合计 56.0810 = 已发组件成本全额）、加工费 94.80、凭证 `PZ20261229-006`、应付 `YF20261229-002` 94.80、库存 10；再收 1 件被 MES 同步拦「还可收 0」。**全程只有一条 `MES_IN` 也没有**——MES 完工时扣减了委外已收（见 MES 侧 AGENTS §25）。
+
+**本轮教训（接口侧）**：同一个委外单据上，查询按 `externalNo`、发料与收货按 `bizNo`，**三个方向各自用各自的定位键**。这不是不一致，而是「外部系统只能引用它自己知道的号」——但每加一个端点都要在文档与注释里写清去向，否则下一位接入方一定把展示号当查询键（M119 已经踩过一次）。
+
+**未收敛（M121）**：`inv_transaction.SUBCON_IN` 的 `source_biz_no` 仍为空（`biz_no` 才是收货单号，M118 起的既有行为）；委外退货 `/returns`（已发未用组件退回）与中间工序委外收货的接口位都只留了切口。

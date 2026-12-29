@@ -21,6 +21,11 @@ public class SubcontractDocView {
     private String docNo;
     private LocalDate bizDate;
     private BigDecimal amount;
+
+    /** 收货单专用（M120）：本次收走的我方供料成本 */
+    private BigDecimal componentCostAmount;
+    /** 收货单专用（M120）：本次加工费 = 数量 × 单价 */
+    private BigDecimal processingAmount;
     private String voucherNo;
     private List<Line> lines = new ArrayList<>();
 

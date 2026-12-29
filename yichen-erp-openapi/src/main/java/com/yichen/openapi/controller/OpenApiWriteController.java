@@ -13,6 +13,8 @@ import com.yichen.openapi.dto.StockWriteRequest;
 import com.yichen.openapi.dto.StockWriteResponse;
 import com.yichen.openapi.dto.SubcontractIssueWriteRequest;
 import com.yichen.openapi.dto.SubcontractIssueWriteResponse;
+import com.yichen.openapi.dto.SubcontractReceiptWriteRequest;
+import com.yichen.openapi.dto.SubcontractReceiptWriteResponse;
 import com.yichen.openapi.dto.SubcontractWriteRequest;
 import com.yichen.openapi.dto.SubcontractWriteResponse;
 import com.yichen.openapi.service.OpenApiCostAdjustService;
@@ -119,6 +121,15 @@ public class OpenApiWriteController {
                                                                   @RequestBody SubcontractIssueWriteRequest req,
                                                                   HttpServletRequest request) {
         return Result.ok(subcontractService.issue(appKey(request), bizNo, req, bodyHash(request)));
+    }
+
+    /** MES 委外收货（M120）：ERP 收货入库为准，MES 完工入库按已收量扣减 */
+    @PostMapping("/purchase/subcontracts/{bizNo}/receipts")
+    @PreAuthorize("hasAuthority('SCOPE_purchase:write')")
+    public Result<SubcontractReceiptWriteResponse> subcontractReceipt(@PathVariable String bizNo,
+                                                                      @RequestBody SubcontractReceiptWriteRequest req,
+                                                                      HttpServletRequest request) {
+        return Result.ok(subcontractService.receive(appKey(request), bizNo, req, bodyHash(request)));
     }
 
     private String appKey(HttpServletRequest request) {

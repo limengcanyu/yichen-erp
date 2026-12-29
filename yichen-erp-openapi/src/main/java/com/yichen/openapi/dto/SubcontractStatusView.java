@@ -34,6 +34,8 @@ public class SubcontractStatusView {
         private BigDecimal quantity;
         private BigDecimal unitPrice;
         private BigDecimal receivedQty;
+        /** 待收量 = quantity − receivedQty（M120）：MES 收货前用它做前置校验 */
+        private BigDecimal pendingQty;
         /** 组件数（我方供料项数） */
         private Integer componentCount;
         /** 组件明细（M119）：MES 按 materialId 发料，必须知道每项待发量 */

@@ -51,6 +51,12 @@ public class SubcontractView {
      */
     private String lastIssueNo;
 
+    /**
+     * 本次操作产生的收货单号（只有 {@code receive(...)} 会填）。
+     * <p>与 {@link #lastIssueNo} 同因：{@code receipts} 列表是倒序，调用方拿「最后一条」会取到最旧的一张。</p>
+     */
+    private String lastReceiptNo;
+
     private List<SubcontractItemView> items = new ArrayList<>();
     private List<SubcontractDocView> issues = new ArrayList<>();
     private List<SubcontractDocView> receipts = new ArrayList<>();

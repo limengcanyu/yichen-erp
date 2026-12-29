@@ -6,14 +6,18 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.openapi.dto.SubcontractIssueWriteRequest;
 import com.yichen.openapi.dto.SubcontractIssueWriteResponse;
+import com.yichen.openapi.dto.SubcontractReceiptWriteRequest;
+import com.yichen.openapi.dto.SubcontractReceiptWriteResponse;
 import com.yichen.openapi.dto.SubcontractStatusView;
 import com.yichen.openapi.dto.SubcontractWriteRequest;
 import com.yichen.openapi.dto.SubcontractWriteResponse;
 import com.yichen.openapi.entity.SysOpenIdempotency;
 import com.yichen.openapi.mapper.SysOpenIdempotencyMapper;
 import com.yichen.purchase.dto.SubcontractComponentView;
+import com.yichen.purchase.dto.SubcontractDocView;
 import com.yichen.purchase.dto.SubcontractIssueRequest;
 import com.yichen.purchase.dto.SubcontractItemView;
+import com.yichen.purchase.dto.SubcontractReceiptRequest;
 import com.yichen.purchase.dto.SubcontractSaveRequest;
 import com.yichen.purchase.dto.SubcontractView;
 import com.yichen.purchase.entity.PurSubcontract;
@@ -48,6 +52,7 @@ public class OpenApiSubcontractService {
 
     public static final String API_SUBCONTRACT = "purchase:subcontract";
     public static final String API_SUBCONTRACT_ISSUE = "purchase:subcontract-issue";
+    public static final String API_SUBCONTRACT_RECEIPT = "purchase:subcontract-receipt";
     public static final String SOURCE_MES_WO = "MES_WO";
 
     private static final Pattern IDEM_PATTERN = Pattern.compile("^[A-Za-z0-9_.:-]{4,128}$");
@@ -318,6 +323,181 @@ public class OpenApiSubcontractService {
         return view.getIssues().get(0).getDocNo();
     }
 
+    /**
+     * M120 委外收货：MES 把外协厂送回的数量交给 ERP 收货。
+     *
+     * <p>三件事都交给 {@code SubcontractService.receive} 做（成品入库 {@code SUBCON_IN}、凭证 1405/1408/2202、
+     * 加工费应付），这里只负责幂等、定位成品行、把权威金额回给 MES。MES 侧不重算成本。</p>
+     */
+    public SubcontractReceiptWriteResponse receive(String appKey, String bizNo,
+                                                   SubcontractReceiptWriteRequest req, String requestHash) {
+        validateReceipt(appKey, bizNo, req, requestHash);
+        SysOpenIdempotency exists = idemMapper.selectOne(new LambdaQueryWrapper<SysOpenIdempotency>()
+                .eq(SysOpenIdempotency::getAppKey, appKey)
+                .eq(SysOpenIdempotency::getIdemKey, req.getIdempotencyKey())
+                .last("LIMIT 1"));
+        if (exists != null) {
+            if (!requestHash.equals(exists.getRequestHash())) {
+                throw new BusinessException(ErrorCode.IDEMPOTENCY_CONFLICT, "幂等键已用于不同的请求内容");
+            }
+            if (SysOpenIdempotencyStatus.SUCCESS.equals(exists.getStatus())) {
+                return cachedReceiptResponse(exists.getResponseJson());
+            }
+            throw new BusinessException(ErrorCode.IDEMPOTENCY_PROCESSING, "相同幂等键请求正在处理中，请稍后重试");
+        }
+
+        PurSubcontract sub = subcontractService.findByDocNo(bizNo);
+        if (sub == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "委外单 " + bizNo + " 不存在");
+        }
+        SubcontractView before = subcontractService.detail(sub.getId());
+
+        SysOpenIdempotency record = new SysOpenIdempotency();
+        record.setAppKey(appKey);
+        record.setIdemKey(req.getIdempotencyKey());
+        record.setApi(API_SUBCONTRACT_RECEIPT);
+        record.setRequestHash(requestHash);
+        record.setStatus(SysOpenIdempotencyStatus.PROCESSING);
+        record.setDocNo(bizNo);
+        record.setRemark("委外收货:" + bizNo + " 行数:" + req.getLines().size());
+        try {
+            idemMapper.insert(record);
+        } catch (DuplicateKeyException e) {
+            throw new BusinessException(ErrorCode.IDEMPOTENCY_PROCESSING, "相同幂等键请求正在处理中，请稍后重试");
+        }
+
+        SubcontractReceiptRequest receiptReq = new SubcontractReceiptRequest();
+        receiptReq.setReceiptDate(req.getReceiptDate());
+        List<SubcontractReceiptRequest.Line> lines = new ArrayList<>();
+        for (SubcontractReceiptWriteRequest.Line line : req.getLines()) {
+            SubcontractItemView item = resolveItem(before, line);
+            SubcontractReceiptRequest.Line receiptLine = new SubcontractReceiptRequest.Line();
+            receiptLine.setItemId(item.getId());
+            receiptLine.setQuantity(line.getQuantity());
+            receiptLine.setBatchNo(line.getBatchNo());
+            receiptLine.setSerialNos(line.getSerialNos());
+            lines.add(receiptLine);
+        }
+        receiptReq.setLines(lines);
+
+        SubcontractView after = subcontractService.receive(sub.getId(), receiptReq);
+        SubcontractDocView receipt = lastDoc(after.getReceipts(), after.getLastReceiptNo());
+
+        SubcontractReceiptWriteResponse response = new SubcontractReceiptWriteResponse();
+        response.setBizNo(after.getDocNo());
+        response.setExternalNo(after.getExternalNo());
+        response.setReceiptNo(receipt == null ? null : receipt.getDocNo());
+        response.setPostedLines(lines.size());
+        // 金额取本次收货单头（ERP 权威计算），不用「累计增量」倒推——收货可能把尾差一次吸掉
+        response.setComponentCostAmount(receipt == null ? BigDecimal.ZERO : nz(receipt.getComponentCostAmount()));
+        response.setProcessingAmount(receipt == null ? BigDecimal.ZERO : nz(receipt.getProcessingAmount()));
+        response.setTotalAmount(receipt == null ? BigDecimal.ZERO : nz(receipt.getAmount()));
+        response.setItemPending(itemPendingOf(after));
+        response.setIdempotent(false);
+
+        try {
+            record.setResponseJson(objectMapper.writeValueAsString(response));
+        } catch (Exception e) {
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "幂等结果序列化失败");
+        }
+        record.setStatus(SysOpenIdempotencyStatus.SUCCESS);
+        idemMapper.updateById(record);
+        return response;
+    }
+
+    /** 成品行定位：按 materialId 匹配；同物料多行时用 itemLineNo 精确定位（本期 MES 只建一行，走不到该分支） */
+    private SubcontractItemView resolveItem(SubcontractView view, SubcontractReceiptWriteRequest.Line line) {
+        List<SubcontractItemView> hits = new ArrayList<>();
+        for (SubcontractItemView item : view.getItems()) {
+            if (!Objects.equals(item.getMaterialId(), line.getMaterialId())) {
+                continue;
+            }
+            if (line.getItemLineNo() != null && item.getLineNo() != null
+                    && !line.getItemLineNo().equals(item.getLineNo())) {
+                continue;
+            }
+            hits.add(item);
+        }
+        if (hits.isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "该委外单没有这个成品行（物料 " + line.getMaterialId() + "）");
+        }
+        if (hits.size() > 1) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "同一物料在该委外单里有 " + hits.size() + " 行，请传 itemLineNo 指定");
+        }
+        return hits.get(0);
+    }
+
+    private List<SubcontractReceiptWriteResponse.ItemPending> itemPendingOf(SubcontractView view) {
+        List<SubcontractReceiptWriteResponse.ItemPending> result = new ArrayList<>();
+        for (SubcontractItemView item : view.getItems()) {
+            SubcontractReceiptWriteResponse.ItemPending pending = new SubcontractReceiptWriteResponse.ItemPending();
+            pending.setMaterialId(item.getMaterialId());
+            pending.setMaterialCode(item.getMaterialCode());
+            pending.setQuantity(nz(item.getQuantity()));
+            pending.setReceivedQty(nz(item.getReceivedQty()));
+            pending.setPendingQty(item.getPendingQty() != null
+                    ? nz(item.getPendingQty()) : nz(item.getQuantity()).subtract(nz(item.getReceivedQty())));
+            result.add(pending);
+        }
+        return result;
+    }
+
+    /** 取本次单号对应那张（漏填时退回列表首条＝最新，列表是倒序） */
+    private SubcontractDocView lastDoc(List<SubcontractDocView> docs, String docNo) {
+        if (docs == null || docs.isEmpty()) {
+            return null;
+        }
+        if (StringUtils.hasText(docNo)) {
+            for (SubcontractDocView doc : docs) {
+                if (docNo.equals(doc.getDocNo())) {
+                    return doc;
+                }
+            }
+        }
+        return docs.get(0);
+    }
+
+    private void validateReceipt(String appKey, String bizNo, SubcontractReceiptWriteRequest req, String requestHash) {
+        if (!StringUtils.hasText(appKey) || !StringUtils.hasText(requestHash)) {
+            throw new BusinessException(ErrorCode.UNAUTHORIZED, "缺少开放平台认证上下文");
+        }
+        if (!StringUtils.hasText(bizNo)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "委外单号不能为空");
+        }
+        if (req == null || !StringUtils.hasText(req.getIdempotencyKey())
+                || !IDEM_PATTERN.matcher(req.getIdempotencyKey()).matches()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "幂等键不合法（4-128 位字母数字及 _.:-）");
+        }
+        if (req.getLines() == null || req.getLines().isEmpty()) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "收货明细不能为空");
+        }
+        if (req.getLines().size() > MAX_ISSUE_LINES) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "一次最多收 " + MAX_ISSUE_LINES + " 行");
+        }
+        for (SubcontractReceiptWriteRequest.Line line : req.getLines()) {
+            if (line.getMaterialId() == null) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "收货明细缺少 materialId");
+            }
+            if (line.getQuantity() == null || line.getQuantity().signum() <= 0) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "收货数量必须大于 0");
+            }
+        }
+    }
+
+    private SubcontractReceiptWriteResponse cachedReceiptResponse(String json) {
+        if (!StringUtils.hasText(json)) {
+            throw new BusinessException(ErrorCode.IDEMPOTENCY_PROCESSING, "幂等记录缺少结果，请稍后重试");
+        }
+        try {
+            SubcontractReceiptWriteResponse cached = objectMapper.readValue(json, SubcontractReceiptWriteResponse.class);
+            cached.setIdempotent(true);
+            return cached;
+        } catch (Exception e) {
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "幂等结果解析失败");
+        }
+    }
+
     private void validateIssue(String appKey, String bizNo, SubcontractIssueWriteRequest req, String requestHash) {
         if (!StringUtils.hasText(appKey) || !StringUtils.hasText(requestHash)) {
             throw new BusinessException(ErrorCode.UNAUTHORIZED, "缺少开放平台认证上下文");
@@ -381,6 +561,7 @@ public class OpenApiSubcontractService {
             item.setQuantity(line.getQuantity());
             item.setUnitPrice(line.getUnitPrice());
             item.setReceivedQty(line.getReceivedQty() == null ? BigDecimal.ZERO : line.getReceivedQty());
+            item.setPendingQty(nz(line.getQuantity()).subtract(item.getReceivedQty()));
             item.setComponentCount(line.getComponents() == null ? 0 : line.getComponents().size());
             List<SubcontractStatusView.Component> components = new ArrayList<>();
             if (line.getComponents() != null) {
