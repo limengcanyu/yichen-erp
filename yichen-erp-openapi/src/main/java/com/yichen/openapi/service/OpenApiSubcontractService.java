@@ -20,6 +20,7 @@ import com.yichen.openapi.mapper.SysOpenIdempotencyMapper;
 import com.yichen.purchase.dto.SubcontractComponentView;
 import com.yichen.purchase.dto.SubcontractDocView;
 import com.yichen.purchase.dto.SubcontractIssueRequest;
+import com.yichen.purchase.dto.SubcontractIssueView;
 import com.yichen.purchase.dto.SubcontractItemView;
 import com.yichen.purchase.dto.SubcontractReceiptRequest;
 import com.yichen.purchase.dto.SubcontractReturnRequest;
@@ -246,6 +247,8 @@ public class OpenApiSubcontractService {
 
         SubcontractIssueRequest issueReq = new SubcontractIssueRequest();
         issueReq.setIssueDate(req.getIssueDate());
+        // M124：把 MES 领料单号带到 ERP 发料单头，回填与对账靠它精确匹配
+        issueReq.setExternalNo(req.getExternalNo());
         List<SubcontractIssueRequest.Line> lines = new ArrayList<>();
         for (SubcontractIssueWriteRequest.Line line : req.getLines()) {
             SubcontractComponentView comp = resolveComponent(before, line);
@@ -269,6 +272,7 @@ public class OpenApiSubcontractService {
         // 委外发料的材料成本：本次出库成本 = 已发料成本累计的增量（ERP 按加权平均结算）
         response.setTotalCostAmount(nz(after.getIssuedAmount()).subtract(nz(before.getIssuedAmount())));
         response.setComponentPending(pendingOf(after, req));
+        response.setLines(issueLinesOf(after, response.getIssueNo()));
         response.setIdempotent(false);
 
         try {
@@ -279,6 +283,51 @@ public class OpenApiSubcontractService {
         record.setStatus(SysOpenIdempotencyStatus.SUCCESS);
         idemMapper.updateById(record);
         return response;
+    }
+
+    /**
+     * 委外发料单明细（M124）：MES 回填成本时按委外单号取「全部发料单 + 行成本」，
+     * 由 MES 用 {@code externalNo} 与自己的领料单号精确匹配——不按物料/数量/日期猜。
+     */
+    public List<SubcontractIssueView> issues(String bizNo) {
+        if (!StringUtils.hasText(bizNo)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "委外单号不能为空");
+        }
+        PurSubcontract sub = subcontractService.findByDocNo(bizNo);
+        if (sub == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "委外单 " + bizNo + " 不存在");
+        }
+        return subcontractService.listIssues(sub.getId());
+    }
+
+    /**
+     * 本次发料的行成本（M124）：按发料单号从发料单行读，不重算金额。
+     *
+     * <p>取不到时返回空列表而不是抛错——库存与凭证已经落账，回执少一段明细不该让整次发料失败
+     * （MES 侧会把它记成「待回填」，由回填接口补）。</p>
+     */
+    private List<SubcontractIssueWriteResponse.IssueLine> issueLinesOf(SubcontractView after, String issueNo) {
+        List<SubcontractIssueWriteResponse.IssueLine> out = new ArrayList<>();
+        if (!StringUtils.hasText(issueNo) || after.getId() == null) {
+            return out;
+        }
+        for (SubcontractIssueView view : subcontractService.listIssues(after.getId())) {
+            if (!issueNo.equals(view.getDocNo())) {
+                continue;
+            }
+            for (SubcontractIssueView.Line line : view.getLines()) {
+                SubcontractIssueWriteResponse.IssueLine lv = new SubcontractIssueWriteResponse.IssueLine();
+                lv.setLineNo(line.getLineNo());
+                lv.setMaterialId(line.getMaterialId());
+                lv.setQuantity(line.getQuantity());
+                lv.setCostAmount(line.getCostAmount());
+                lv.setUnitCost(line.getUnitCost());
+                lv.setBatchNo(line.getBatchNo());
+                out.add(lv);
+            }
+            break;
+        }
+        return out;
     }
 
     /**
@@ -790,6 +839,8 @@ public class OpenApiSubcontractService {
                     component.setQtyPerUnit(comp.getQtyPerUnit());
                     component.setRequiredQty(nz(comp.getRequiredQty()));
                     component.setIssuedQty(nz(comp.getIssuedQty()));
+                    // M124：已发料成本（1408 上挂的金额），MES 用它交叉校验各次发料行成本之和
+                    component.setIssuedAmount(nz(comp.getIssuedAmount()));
                     // M121：可退量直接取 buildView 算好的值（与 returnComponents 校验同一口径，不在这里重算）
                     component.setReturnedQty(nz(comp.getReturnedQty()));
                     component.setReturnableQty(comp.getReturnableQty() != null

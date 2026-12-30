@@ -17,6 +17,8 @@ import java.util.List;
 public class SubcontractIssueWriteRequest {
 
     private String idempotencyKey;
+    /** 对方单号（M124）：MES 领料单号。落 pur_subcontract_issue.external_no，供 MES 按单号回填成本与对账 */
+    private String externalNo;
     private LocalDate issueDate;
     private List<Line> lines = new ArrayList<>();
 

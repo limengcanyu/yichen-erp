@@ -20,6 +20,7 @@ import com.yichen.openapi.dto.PurchaseInTransitBucketView;
 import com.yichen.openapi.dto.PurchaseInTransitView;
 import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.openapi.dto.SubcontractStatusView;
+import com.yichen.purchase.dto.SubcontractIssueView;
 import com.yichen.openapi.service.OpenApiBatchQueryService;
 import com.yichen.openapi.service.OpenApiQueryService;
 import com.yichen.openapi.service.OpenApiSubcontractService;
@@ -213,6 +214,19 @@ public class OpenApiController {
             @RequestParam(defaultValue = "") String externalNos) {
         List<String> wanted = externalNos.isBlank() ? List.of() : List.of(externalNos.split(","));
         return Result.ok(subcontractService.status(wanted));
+    }
+
+    /**
+     * 委外发料单明细（M124）：按委外单号取该单全部发料单 + 行成本。
+     *
+     * <p>MES 回填委外发料成本时用它：每张 ERP 发料单带 {@code externalNo}（MES 领料单号），
+     * 两边按单号精确匹配，不按物料/数量/日期猜。M124 之前的老单 {@code externalNo} 为空，
+     * MES 侧会如实计入「未匹配」。</p>
+     */
+    @GetMapping("/purchase/subcontracts/{bizNo}/issues")
+    @PreAuthorize("hasAuthority('SCOPE_purchase:read')")
+    public Result<List<SubcontractIssueView>> subcontractIssues(@PathVariable String bizNo) {
+        return Result.ok(subcontractService.issues(bizNo));
     }
 
     /**

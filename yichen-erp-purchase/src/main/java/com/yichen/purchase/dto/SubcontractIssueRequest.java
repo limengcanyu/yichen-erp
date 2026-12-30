@@ -12,6 +12,8 @@ import java.util.List;
 public class SubcontractIssueRequest {
 
     private LocalDate issueDate;
+    /** 对方系统单号（M124）：MES 领料单号；直采发料时为空 */
+    private String externalNo;
     private List<Line> lines = new ArrayList<>();
 
     @Data

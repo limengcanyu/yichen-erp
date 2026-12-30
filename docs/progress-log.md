@@ -2509,3 +2509,19 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **对 ERP 设计的溢出结论**：批号桶的「存在性」是跨系统的**前置条件**，不能等出库那一刻才发现。ERP 的 `30001 库存不足` 在语义上同时覆盖「没这个批号」和「量不够」两种，对调用方不友好——所以 MES 侧把「有没有这个批号」前移到建单前批量查一次（`/inventory/batches`），把 `30001` 留给真正的并发抢库存。这里没有改 ERP 的错误码，但记录一条看法：将来若要给开放层加 `30001` 的细分原因（批号不存在 / 批号量不足 / 总量不足），`/inventory/batches` 已经能把「批号不存在」提前判掉。
 
 **MES 的处置**（详见 `yichen-mes/docs/issue-batch-erp-first-design.md` + `yichen-mes/AGENTS.md` §28）：三档可选集合（`BATCHED`/`NO_BUCKET`/`UNKNOWN`）+ 数量判据换 ERP 可用量 + `tr_batch.erp_bucket` 打标 + `VOID` 停用 + `verify-erp` 端点。
+
+## M124 委外发料成本按行回写：ERP 开放行成本回执 + `external_no` 回指（V100，2026-12-30）
+
+**根因是「客户端的取舍被当成了服务端事实」**：MES 侧注释一直写「ERP 只回整单合计、不分行」，于是委外发料整单提交后一行成本都不写（`issued_cost_amount = 0`），缺口台账里 5 条 `ISSUE` 全是委外发料；真机出现「退了比发的还值钱」（发 6 件 `issuedCost=0`、退 2 件 `returnedCost=11.2162`）。核对 ERP 代码后确认：`pur_subcontract_issue_item` **一直有 `cost_amount / unit_cost / batch_no`**，只是写响应没透出、也没读口。**判据：跨系统「对方没有这个数据」的结论，必须落到对方代码或真机响应上，不能信注释。**
+
+**ERP 改动（5 个类 + V100）**：
+- `V100__subcontract_issue_external_no.sql`：`pur_subcontract_issue` 加 `external_no varchar(32)` + **全局唯一**部分索引 `(tenant_id, external_no) WHERE deleted = false AND external_no IS NOT NULL`（不带 `subcontract_id` 维度——一张 MES 领料单永远只属于一个委外单，全局唯一更能防「同单重推落到另一委外单」）。
+- 发料写：`SubcontractIssueRequest` 加 `externalNo`；`SubcontractService#issue` 落库；`SubcontractIssueWriteResponse` 补 `lines[{lineNo,componentId,materialId,materialCode,quantity,costAmount,unitCost,batchNo}]`（**读已落库行成本，零重算**）。
+- 新增读口 `GET /open/v1/purchase/subcontracts/{bizNo}/issues`（`SCOPE_purchase:read`）：返回该委外单下全部发料单 + 行明细，供 MES 历史回填。
+- `SubcontractStatusView.Component` 补 `issuedAmount`（= `issued_component_amount`），让「已发 / 待发」旁边能直接看到已发金额。
+
+**真机验收（2026-12-30）**：V100 执行 success；`GET .../SC202612-010/issues` 返回 6 张发料单、每行 `costAmount/unitCost/batchNo` 齐全（`SCL202612-010` 4 件 22.4324、`011` 6 件 33.6486，`unitCost` 全 5.6081）；`components[].issuedAmount = 33.6486` 与 `requiredQty 6 × qtyPerUnit 1` 交叉一致。**历史 15 张发料单 `external_no` 全为 `null`**——这条事实直接推翻了 MES 侧「按单号回填」的初版方案，MES 改走「同委外单 + 行数量指纹唯一命中」的回退（详见 `yichen-mes/AGENTS.md` §29、`yichen-mes/docs/subcontract-issue-cost-design.md` D8）。
+
+**测试**：`OpenApiSubcontractIssueCostTest` 8 例（行回执与 `cost_amount` 一致 / `externalNo` 落库可回查 / 同 `externalNo` 二次提交被唯一索引或幂等拦下 / 不传 `externalNo` 仍可发料 / `issues` 读口按 `bizNo` 返回行明细 / 无发料单返回空数组 / `issuedAmount` 等于各发料行之和 / 多组件多行回执顺序与请求顺序一致）。
+
+**给开放层的看法**：这次没有新增错误码，但暴露一个模式——「写接口只回汇总、行明细靠读口补」会让调用方要么重算要么漏算。凡「写入产生逐行金额/批次」的场景，写响应就该带 `lines[]`，读口作为对账与历史回填的兜底，两者都要有。

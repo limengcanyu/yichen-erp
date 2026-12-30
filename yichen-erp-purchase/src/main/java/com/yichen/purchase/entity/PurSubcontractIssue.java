@@ -15,6 +15,8 @@ import java.time.LocalDate;
 public class PurSubcontractIssue extends BaseEntity {
 
     private Long subcontractId;
+    /** 对方系统单号（M124）：MES 领料单号，用于成本回填与跨系统对账；直采发料时为空 */
+    private String externalNo;
     private LocalDate issueDate;
     private BigDecimal totalCostAmount;
     private String voucherNo;

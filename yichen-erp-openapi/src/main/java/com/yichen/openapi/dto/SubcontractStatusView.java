@@ -51,6 +51,8 @@ public class SubcontractStatusView {
         private BigDecimal qtyPerUnit;
         private BigDecimal requiredQty;
         private BigDecimal issuedQty;
+        /** 已发料成本（M124）：{@code pur_subcontract_item.issued_component_amount}，1408 上这一行挂的金额 */
+        private BigDecimal issuedAmount;
         /** 已退数量（M121）：委外退货累计退回的组件量 */
         private BigDecimal returnedQty;
         /** 可退数量（M121）：已发 − 已退 − 按收货比例消耗，与退料校验同一口径 */

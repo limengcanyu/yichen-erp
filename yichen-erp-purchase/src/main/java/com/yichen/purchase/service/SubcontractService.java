@@ -24,6 +24,7 @@ import com.yichen.inventory.service.InventoryService;
 import com.yichen.purchase.dto.SubcontractComponentView;
 import com.yichen.purchase.dto.SubcontractDocView;
 import com.yichen.purchase.dto.SubcontractIssueRequest;
+import com.yichen.purchase.dto.SubcontractIssueView;
 import com.yichen.purchase.dto.SubcontractItemView;
 import com.yichen.purchase.dto.SubcontractReceiptRequest;
 import com.yichen.purchase.dto.SubcontractReturnRequest;
@@ -343,6 +344,8 @@ public class SubcontractService {
         PurSubcontractIssue issue = new PurSubcontractIssue();
         issue.setDocNo(nextIssueDocNo());
         issue.setSubcontractId(id);
+        // M124：对方单号落库，是「按 MES 单号回填成本 / 对账」的唯一精确键
+        issue.setExternalNo(StringUtils.hasText(req.getExternalNo()) ? req.getExternalNo().trim() : null);
         issue.setIssueDate(issueDate);
         issue.setStatus("POSTED");
         issue.setTotalCostAmount(BigDecimal.ZERO);
@@ -398,6 +401,77 @@ public class SubcontractService {
         // 本次发料单号显式回填：issues 列表是倒序，调用方拿「最后一条」会取到最旧的一张
         view.setLastIssueNo(issue.getDocNo());
         return view;
+    }
+
+    /**
+     * 委外发料单明细（M124）：头 + 行级成本。
+     *
+     * <p>为什么需要它：MES 发料时只能拿到整单合计（M119 契约），要按行落成本必须知道
+     * 每行的 {@code cost_amount}——这一列 ERP 发料过账时就写好了，之前只是没开放。
+     * 现在按单号取，MES 不用分摊、没有尾差。</p>
+     */
+    public List<SubcontractIssueView> listIssues(Long subcontractId) {
+        List<PurSubcontractIssue> heads = issueMapper.selectList(new LambdaQueryWrapper<PurSubcontractIssue>()
+                .eq(PurSubcontractIssue::getSubcontractId, subcontractId)
+                .orderByAsc(PurSubcontractIssue::getIssueDate)
+                .orderByAsc(PurSubcontractIssue::getId));
+        return assembleIssues(heads);
+    }
+
+    /** 按发料单号查明细（M124）：MES 回填时手里只有「自己那张单」，按对方单号查更直接 */
+    public List<SubcontractIssueView> listIssuesByExternalNo(List<String> externalNos) {
+        if (externalNos == null || externalNos.isEmpty()) {
+            return new ArrayList<>();
+        }
+        List<PurSubcontractIssue> heads = issueMapper.selectList(new LambdaQueryWrapper<PurSubcontractIssue>()
+                .in(PurSubcontractIssue::getExternalNo, externalNos)
+                .orderByAsc(PurSubcontractIssue::getId));
+        return assembleIssues(heads);
+    }
+
+    private List<SubcontractIssueView> assembleIssues(List<PurSubcontractIssue> heads) {
+        List<SubcontractIssueView> out = new ArrayList<>();
+        if (heads.isEmpty()) {
+            return out;
+        }
+        Map<Long, PurSubcontractIssue> byId = heads.stream()
+                .collect(Collectors.toMap(PurSubcontractIssue::getId, h -> h, (a, b) -> a, LinkedHashMap::new));
+        List<PurSubcontractIssueItem> lines = issueItemMapper.selectList(
+                new LambdaQueryWrapper<PurSubcontractIssueItem>()
+                        .in(PurSubcontractIssueItem::getIssueId, byId.keySet())
+                        .orderByAsc(PurSubcontractIssueItem::getLineNo));
+        Map<Long, BaseMaterial> materials = materialMap(
+                lines.stream().map(PurSubcontractIssueItem::getMaterialId).toList(), List.of());
+        Map<Long, List<PurSubcontractIssueItem>> linesByIssue = lines.stream()
+                .collect(Collectors.groupingBy(PurSubcontractIssueItem::getIssueId));
+
+        for (PurSubcontractIssue head : heads) {
+            SubcontractIssueView iv = new SubcontractIssueView();
+            iv.setId(head.getId());
+            iv.setDocNo(head.getDocNo());
+            iv.setExternalNo(head.getExternalNo());
+            iv.setIssueDate(head.getIssueDate());
+            iv.setStatus(head.getStatus());
+            iv.setTotalCostAmount(nz(head.getTotalCostAmount()));
+            iv.setVoucherNo(head.getVoucherNo());
+            for (PurSubcontractIssueItem line : linesByIssue.getOrDefault(head.getId(), List.of())) {
+                SubcontractIssueView.Line lv = new SubcontractIssueView.Line();
+                lv.setLineNo(line.getLineNo());
+                lv.setComponentId(line.getComponentId());
+                lv.setMaterialId(line.getMaterialId());
+                BaseMaterial m = materials.get(line.getMaterialId());
+                if (m != null) {
+                    lv.setMaterialCode(m.getCode());
+                }
+                lv.setQuantity(nz(line.getQuantity()));
+                lv.setCostAmount(nz(line.getCostAmount()));
+                lv.setUnitCost(nz(line.getUnitCost()));
+                lv.setBatchNo(line.getBatchNo());
+                iv.getLines().add(lv);
+            }
+            out.add(iv);
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------ 退料
