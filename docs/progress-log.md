@@ -2489,3 +2489,13 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **真机实测**（`SC202612-015`，成品 6）：发料 `SCL202612-015` POSTED 33.6486（`SUBCON_OUT` −6、借1408/贷1405）；退货 `SCT202612-002` POSTED 11.2162（`SUBCON_RET` +2、借1405/贷1408）；组件 `issued 6 / returned 2`；订单行 `issued 22.4324 / returned 11.2162 / received 22.4324 / received_qty 4`；收货 `SCR202612-013` 料钱 22.4324、加工费 63.20；再退 1 被拦「还可退 0」。旧口径现场 `SC202612-014` 残留 7.4775 挂 `1408`，属真机自造验收数据，**未修补**。
 
 **教训**：「退回来的料钱」既影响成本（`1408` 余额）又影响额度（收货能转出多少），两个用途要用**两个字段**表达；把它们合成一个 `issued` 就会出现「料钱只摊一半、余额还不平」。
+
+## M122 发料死信差额就地撤销：MES 侧本地红冲 + `IGNORED` 第五态（ERP 无改动，2026-12-30）
+
+**ERP 侧零改动**，本条记在 ERP 台账是因为它把 M120/M121 之后的「差额账」彻底清零：真机最后 3 条 `DEAD` 里有 2 条（`MR202612290002` 7 件 / `MR202612290003` 10 件，均 `SUBCONTRACT/SC202612-010`）是**真超发**——另一张单已把该委外单组件发满 10 件并全收（`issued_component_amount 56.0810 / received 10`），所以 ERP 按「还可发 0」拒得没错。这类错单重推永远是「超发」，唯一出路是 MES 侧承认并作废。
+
+**MES 的处置（详见 MES `docs/issue-reverse-local-design.md` + `AGENTS.md` §27）**：① 红冲前先查 `sys_outbox` 里这张单 `MATERIAL_ISSUED` 最新一条，**只有 `SENT` 才推 `MATERIAL_RETURNED`**（否则就是「退回一笔 ERP 从没收到过的料」，委外场景必然再拒成死信）；② 新增 `POST /api/v1/execution/outbox/{id}/revoke-local`，只放开未过账的 `MATERIAL_ISSUED`，本地红冲后事件归档为第五态 `IGNORED`；③ 下游成本缺口台账与对账看板靠 `status='ISSUED'` 自动退出，M106 看板另修一处「`worstEventStatus` 把未知状态 fallback 成 `SENT`」的坑（`diffCount 13→11`、`okCount 33→35`）。
+
+**ERP 侧核对（前后快照一致即证明没有误动账）**：`inv_transaction` **607 行**、`fin_voucher` **632 张**、`SC202612-010` 组件 `issued 56.0810 / received_qty 10 / received_component_amount 56.0810` 全部**撤销前后不变**——17 件差额只从 MES 的「已发」口径消失，ERP 一本账未动。
+
+**仍未清的一条**：`MB202612170002`（`NORMAL/BACKFLUSH`，`MAT-001` 80 件 / `MAT-002` 50 件，`MES` 自造批次 `MAT-001-20261216-9001` 在 ERP 无桶）留在死信台账，按设计归 M123（倒冲批次缺口）处理，本期不动。
