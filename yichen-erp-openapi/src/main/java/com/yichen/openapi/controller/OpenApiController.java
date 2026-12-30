@@ -18,11 +18,13 @@ import com.yichen.openapi.dto.OpenStockSummaryView;
 import com.yichen.openapi.dto.OpenApiTransactionView;
 import com.yichen.openapi.dto.PurchaseInTransitBucketView;
 import com.yichen.openapi.dto.PurchaseInTransitView;
+import com.yichen.openapi.dto.ReceiptBreakdownView;
 import com.yichen.openapi.dto.RequisitionProgressView;
 import com.yichen.openapi.dto.SubcontractStatusView;
 import com.yichen.purchase.dto.SubcontractIssueView;
 import com.yichen.openapi.service.OpenApiBatchQueryService;
 import com.yichen.openapi.service.OpenApiQueryService;
+import com.yichen.openapi.service.OpenApiReceiptBreakdownService;
 import com.yichen.openapi.service.OpenApiSubcontractService;
 import com.yichen.openapi.service.OpenApiTransactionService;
 import com.yichen.purchase.entity.PurchaseOrder;
@@ -51,6 +53,7 @@ public class OpenApiController {
     private final OpenApiTransactionService transactionService;
     private final OpenApiBatchQueryService batchQueryService;
     private final OpenApiSubcontractService subcontractService;
+    private final OpenApiReceiptBreakdownService receiptBreakdownService;
 
     @GetMapping("/ping")
     public Result<Map<String, Object>> ping(Authentication authentication) {
@@ -227,6 +230,26 @@ public class OpenApiController {
     @PreAuthorize("hasAuthority('SCOPE_purchase:read')")
     public Result<List<SubcontractIssueView>> subcontractIssues(@PathVariable String bizNo) {
         return Result.ok(subcontractService.issues(bizNo));
+    }
+
+    /**
+     * 完工入库分项完整性（M125 只读）：MES 用它决定「哪些工单还需要发一次重估」。
+     *
+     * <p>为什么要它：{@code finished_cost_amount} 只是金额口径，「金额对了但流水三列分项全空」
+     * 这批用金额判不出来（真机 71 笔完工入库里 64 笔是这个形态）。补分项不动金额——
+     * ERP 在「目标金额一致（SKIPPED）」分支里同样回填三列，所以 MES 只需把带分项的重估请求发过来。
+     *
+     * <p>scope 用 {@code inventory:read} 而不是新开 {@code production:read}：数据源就是
+     * {@code inv_transaction}，与 {@code /inventory/transactions} 同域；新开 scope 会让已发凭据的
+     * 开放应用（真机 MES 用的那个）直接 403，需要运维改数据才能恢复。
+     */
+    @GetMapping("/production/receipt-breakdowns")
+    @PreAuthorize("hasAuthority('SCOPE_inventory:read')")
+    public Result<List<ReceiptBreakdownView>> receiptBreakdowns(
+            @RequestParam(defaultValue = "") String workOrderNos) {
+        List<String> wanted = workOrderNos.isBlank() ? List.of()
+                : java.util.Arrays.stream(workOrderNos.split(",")).map(String::trim).toList();
+        return Result.ok(receiptBreakdownService.breakdowns(wanted));
     }
 
     /**

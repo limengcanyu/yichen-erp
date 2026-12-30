@@ -2525,3 +2525,30 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **测试**：`OpenApiSubcontractIssueCostTest` 8 例（行回执与 `cost_amount` 一致 / `externalNo` 落库可回查 / 同 `externalNo` 二次提交被唯一索引或幂等拦下 / 不传 `externalNo` 仍可发料 / `issues` 读口按 `bizNo` 返回行明细 / 无发料单返回空数组 / `issuedAmount` 等于各发料行之和 / 多组件多行回执顺序与请求顺序一致）。
 
 **给开放层的看法**：这次没有新增错误码，但暴露一个模式——「写接口只回汇总、行明细靠读口补」会让调用方要么重算要么漏算。凡「写入产生逐行金额/批次」的场景，写响应就该带 `lines[]`，读口作为对账与历史回填的兜底，两者都要有。
+
+## M125 完工入库缺材料分项收口：ERP 只读分项清单（无迁移，2026-12-30）
+
+**为什么 ERP 要出一个端点**：`RECEIPT_UNSPLIT` 长期报「12 月 71 笔完工入库 64 笔缺材料分项 / 5,958.85」。MES 侧只知道「这张工单成品成本是多少」，判不出「ERP 那笔完工入库的三列分项是不是空的」——金额口径与分项完整性是两个维度。MES 若不问清单就只能对全部已完工工单盲发重估（大量 SKIPPED 请求），所以新增只读清单让 MES 只推真正需要的那些。
+
+**接口（D2）**：
+```text
+GET /api/v1/open/v1/production/receipt-breakdowns?workOrderNos=A,B   （单批 ≤ 100）
+  scope: SCOPE_inventory:read
+→ [{ workOrderNo, receiptCount, unsplitCount, unsplitAmount, receiptAmount }]
+```
+- 只认 `trans_type='MES_IN'` + `biz_type='MES_WORK_ORDER'`；`deleted` 由 MyBatis-Plus 自动过滤。
+- 不传 `workOrderNos` 返回空数组（**不扫全库**）；未知工单返回零值行不抛错。
+- **scope 用 `inventory:read` 而不是 `production:read`**：真机开放应用 `ak_b9c280996f3d97e21df52e0c` 的 scopes 是 `base/sales/inventory/purchase`，没有 production；新开 scope 会让已发凭据直接 403。数据本身来自 `inv_transaction`，归库存读权限也更贴切。
+- 「未拆」判据是**三列全 NULL**，不是只判材料列：`WO202612170003` 这类材料为空但人工费用有值的行属于正确形态（测试 N7 锁死）。
+
+**关键认知（写给以后所有「补分项」类需求）**：`InvCostAdjustService` 在「目标金额与已入账一致（SKIPPED）」分支**同样会**回填 `inv_transaction` 三列（141–145 行），正常分摊分支也会（205–209 行）。也就是说「金额已经对了」不等于「没有该做的事」——只要带分项的重估请求到了，ERP 就会把三列补上，且一分钱不动账。
+
+**验收时发现的两个事实**（都写进了 `yichen-mes/docs/receipt-unsplit-close-design.md` §10）：
+1. **判据要按「成品成本」而不是「`cost_amount`」**：ERP 的工单级重估**从不改 `inv_transaction.cost_amount`**（它永远停在完工当时的暂估值），只写 `inv_cost_adjust` 差额单。所以「三列之和 = cost_amount」永远不成立，正确口径是「三列之和 = `cost_amount` 合计 + Σ 该工单已生效差额 = MES `finished_cost_amount`」。
+2. `wipDiff` 保持 −827.9377 不变、`wipGl`/`wipFlow` 同步下移 139.9388——重估既改流水也记凭证，是「没有单边动账」的反向证明。
+
+**测试**：`OpenApiReceiptBreakdownTest` 7 例（有分项 / 无分项 / 多行按行计 / 空入参不扫全库 / 未知工单零行 / 逻辑删除与非该 biz_type 不计 / **材料为空但人工费用非空不算未拆**）。反向验证：把「三列全 NULL」判据改成只判材料列 → 1 failure 红。
+
+**真机**：新端点对 `WO202612180002` 返回 `receiptCount=1 / unsplitCount=1 / unsplitAmount=10.0`；MES 侧据此实跑后 `RECEIPT_UNSPLIT` 由 **64 笔 / 5,958.85 → 57 笔 / 5,913.25**。剩余 57 笔里 9 行属「材料成本本来就算不齐」的 5 张工单（如实 SKIP，不做特例），另 48 笔 `biz_no` 是 `MI*/MR*/COST-BUMP` 等非工单来源的历史流水，不在本端点口径内。
+
+**教训**：只读清单这种「为了让对端少发无效写请求」的端点，永远比「让对端盲发 + 我这边幂等」更划算——真机 18 张工单里只有 11 张需要动，盲发会打出 7 个毫无意义的 SKIPPED 请求，还得靠日志才能分清「谁本来就不该发」。
