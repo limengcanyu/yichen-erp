@@ -118,6 +118,67 @@
       </el-table>
 
       <h3 class="section">
+        在制差异归因
+        <span v-if="breakdown" class="section-actions">
+          <el-tag :type="residualOk ? 'success' : 'danger'" size="small" effect="plain">
+            {{ residualOk ? '三块已配平' : '未配平' }}
+          </el-tag>
+        </span>
+      </h3>
+      <el-alert v-if="breakdown && !residualOk" type="error" show-icon :closable="false"
+        style="margin-bottom: 12px"
+        title="分层没配平：三块加起来对不上账实差额"
+        :description="`已解释 ${money(breakdown.explained)}，账实差额 ${money(view.wipDiff)}，`
+          + `未解释 ${money(breakdown.residual)}。这是分层少算了一类成因（不是账错了），请把本期凭证与流水发给开发。`" />
+      <el-table v-if="breakdown" :data="breakdownRows" border size="small" class="report-table">
+        <el-table-column prop="label" label="成因" width="190" />
+        <el-table-column label="金额" width="128" align="right">
+          <template #default="{ row }">
+            <span :class="diffClass(row.amount)">{{ money(row.amount) }}</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="count" label="笔数" width="104" align="right" />
+        <el-table-column prop="desc" label="怎么来的" min-width="380" show-overflow-tooltip />
+      </el-table>
+      <div v-if="breakdown" class="residual-line">
+        <span>三块合计 <b>{{ money(breakdown.explained) }}</b></span>
+        <span>账实差额 <b :class="diffClass(view.wipDiff)">{{ money(view.wipDiff) }}</b></span>
+        <span>未解释 <b :class="residualOk ? 'ok' : 'danger'">{{ money(breakdown.residual) }}</b></span>
+      </div>
+      <el-collapse v-if="reval && (unpairedFlowRows.length || unpairedVoucherRows.length)" style="margin: 8px 0 4px">
+        <el-collapse-item :title="unpairedFlowTitle" name="flow">
+          <el-table :data="unpairedFlowRows" border size="small" class="report-table">
+            <el-table-column prop="bizNo" label="重估单号 / 工单" min-width="200" show-overflow-tooltip />
+            <el-table-column label="金额" width="128" align="right">
+              <template #default="{ row }">{{ money(row.amount) }}</template>
+            </el-table-column>
+            <el-table-column prop="bizDate" label="日期" width="110" />
+            <el-table-column label="标记" width="120">
+              <template #default="{ row }">
+                <el-tag v-if="row.bulk" type="info" size="small" effect="plain">灌库批次</el-tag>
+                <span v-else class="warn">待核实</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-collapse-item>
+        <el-collapse-item :title="unpairedVoucherTitle" name="voucher">
+          <el-table :data="unpairedVoucherRows" border size="small" class="report-table">
+            <el-table-column prop="bizNo" label="凭证业务单号" min-width="200" show-overflow-tooltip />
+            <el-table-column label="5002 净额" width="128" align="right">
+              <template #default="{ row }">{{ money(row.amount) }}</template>
+            </el-table-column>
+            <el-table-column prop="bizDate" label="日期" width="110" />
+            <el-table-column label="标记" width="120">
+              <template #default="{ row }">
+                <el-tag v-if="row.bulk" type="info" size="small" effect="plain">灌库批次</el-tag>
+                <span v-else class="warn">待核实</span>
+              </template>
+            </el-table-column>
+          </el-table>
+        </el-collapse-item>
+      </el-collapse>
+
+      <h3 class="section">
         5002 差异结转
         <span v-if="canClose" class="section-actions">
           <el-button size="small" :loading="closing" :disabled="!Number(account5002?.actualAmount)"
@@ -221,6 +282,62 @@ function thisMonth() {
 const warnCount = computed(() =>
   (view.value?.anomalies || []).filter((a: any) => a.level === 'WARN').length)
 
+/** M126：账实差额的三块归因（后端保证 explained 恒等于 wipDiff，residual 为 0） */
+const breakdown = computed(() => view.value?.wipDiffBreakdown || null)
+const reval = computed(() => view.value?.revaluationBreakdown || null)
+const residualOk = computed(() => Math.abs(Number(breakdown.value?.residual || 0)) < 0.005)
+const breakdownRows = computed(() => {
+  const b = breakdown.value
+  const r = reval.value
+  if (!b) return []
+  return [
+    {
+      label: '重估凭证比流水多记',
+      amount: b.revaluationVoucherGap,
+      count: r ? `凭证 ${r.unpairedVoucherCount} · 流水 ${r.unpairedFlowCount}` : '-',
+      desc: `重估凭证（COST_ADJUST）贷 5002 的净额 ${money(r?.voucherAmount)}，而流水只有 ${money(r?.flowAmount)}；`
+        + '差额来自历史灌库与逐笔时间差，按既定结论不清洗，下方可看双向未配对明细'
+    },
+    {
+      label: '重估对方科目记到 5001',
+      amount: b.subjectLegacyAmount,
+      count: '-',
+      desc: 'M86 之前重估的对方科目写死 5001（如 CA20261218-006）：本应进 5002 的分类，被记到了生产成本'
+    },
+    {
+      label: '完工拆行镜像',
+      amount: b.receiptSplitMirror,
+      count: `${view.value?.ytdFlow?.receiptUnsplitCount || 0} 笔未拆`,
+      desc: `完工流水的工费段 ${money(view.value?.ytdFlow?.receiptFeeAmount)} − 凭证已拆出到 5002 的 `
+        + `${money(Number(view.value?.ytdFlow?.receiptFeeAmount || 0) - Number(b.receiptSplitMirror))}：`
+        + 'M125 重估是事后回填分项，记账当时凭证已按全额贷 5001，两行「应记」已按凭证还原，此列只作解释'
+    }
+  ]
+})
+const unpairedFlowRows = computed(() => reval.value?.unpairedFlow || [])
+const unpairedVoucherRows = computed(() => reval.value?.unpairedVoucher || [])
+
+/** 折叠标题：两侧的灌库笔数不能相加（相加会被读成「流水有 56 笔」），各自只报自己那侧 */
+const unpairedFlowTitle = computed(() => {
+  const r = reval.value
+  if (!r) return ''
+  const bulk = Number(r.bulkFlowCount || 0)
+  const shown = Number(r.unpairedFlowCount || 0) >= 50 ? '；明细按金额降序只展示前 50 笔' : ''
+  return `重估流水有、凭证没有：${r.unpairedFlowCount} 笔 / ${money(r.unpairedFlowAmount)}`
+    + `（共 ${r.flowCount} 笔 ${money(r.flowAmount)}）`
+    + (bulk ? `，其中 ${bulk} 笔集中在同一分钟内发生，属历史灌库批次（按既定结论不清洗）` : '')
+    + shown
+})
+const unpairedVoucherTitle = computed(() => {
+  const r = reval.value
+  if (!r) return ''
+  const bulk = Number(r.bulkVoucherCount || 0)
+  const shown = Number(r.unpairedVoucherCount || 0) >= 50 ? '；明细按金额降序只展示前 50 张' : ''
+  return `重估凭证有、流水没有：${r.unpairedVoucherCount} 张 / ${money(r.unpairedVoucherAmount)}`
+    + `（共 ${r.voucherCount} 张 ${money(r.voucherAmount)}）`
+    + (bulk ? `，其中 ${bulk} 张集中在同一分钟内发生，属历史灌库批次（按既定结论不清洗）` : '')
+    + shown
+})
 const flowRows = computed(() => {
   const v = view.value
   if (!v) return []
@@ -439,6 +556,9 @@ onMounted(load)
 .ok {
   color: var(--el-color-success);
 }
+.danger {
+  color: var(--el-color-danger);
+}
 .metrics .danger {
   color: var(--el-color-danger);
 }
@@ -461,5 +581,15 @@ onMounted(load)
 }
 .report-table {
   margin-bottom: 8px;
+}
+.residual-line {
+  display: flex;
+  gap: 24px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  background: var(--el-fill-color-light);
+  border-radius: var(--el-border-radius-base);
 }
 </style>

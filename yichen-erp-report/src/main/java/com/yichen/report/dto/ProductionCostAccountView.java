@@ -41,6 +41,15 @@ public class ProductionCostAccountView {
     private BigDecimal closedAmount = BigDecimal.ZERO;
     /** 差额 = 实记 − 应记 − 已订正（已结转只做展示，见 {@link #closedAmount} 说明） */
     private BigDecimal diff = BigDecimal.ZERO;
+    /**
+     * 完工拆行镜像（M126）：凭证整额贷 5001、工费段没拆到 5002 的那一段，已经从本行 {@code should} 里加回，
+     * 所以 {@code diff} 恢复成纯账务差。
+     *
+     * <p>5001 与 5002 两行拿到的是同一个数、符号相反，合计恒为 0 —— 它只解释「为什么两行都虚高一段」，
+     * 不参与 {@code wipDiff}。判据与「减掉凭证已拆」的定义见
+     * {@link ProductionCostWipDiffBreakdownView#getReceiptSplitMirror()}。
+     */
+    private BigDecimal splitMirror = BigDecimal.ZERO;
     /** 归因（差额为 0 时为空） */
     private String cause;
     /** 借方科目 = true（5001/5002/5101 都是借增），页面据此决定方向标签 */

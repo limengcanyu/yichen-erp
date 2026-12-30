@@ -345,4 +345,120 @@ public interface ProductionCostSummaryMapper {
               AND period >= #{fromPeriod} AND period <= #{toPeriod}
             """)
     SumRow selectAllocated(@Param("fromPeriod") String fromPeriod, @Param("toPeriod") String toPeriod);
+
+    // ------------------------------------------------------------ M126：在制差异分层
+
+    /**
+     * 完工流水里「本该拆到 5002」的工费段合计（M126）。
+     *
+     * <p>拆行规则与 {@code ProductionVoucherPoster#materialPart} 同构：材料额取
+     * {@code min(materialCost, |cost|)}（材料额缺失或 ≤0 时整额算材料、工费段为 0），工费段 = {@code |cost| − 材料段}。
+     * 真机 2026-12：57 笔无分项 → 工费段 0；11 笔有分项 {@code 1028.372 − 206.6592 = 821.7128}；
+     * 3 笔材料额大于总额（偏斜）被截到总额 → 0。
+     */
+    @Select("""
+            SELECT COALESCE(SUM(
+                       ABS(COALESCE(cost_amount, 0))
+                       - CASE WHEN COALESCE(material_cost_amount, 0) > 0
+                              THEN LEAST(COALESCE(material_cost_amount, 0), ABS(COALESCE(cost_amount, 0)))
+                              ELSE ABS(COALESCE(cost_amount, 0)) END
+                   ), 0)
+            FROM inv_transaction
+            WHERE deleted = FALSE AND trans_type = 'MES_IN' AND biz_type = 'MES_WORK_ORDER'
+              AND source_biz_no IS NULL
+              AND trans_time < #{to}
+            """)
+    BigDecimal selectReceiptFeeSegment(@Param("to") LocalDateTime to);
+
+    /** 完工凭证已经拆到 5002 的部分（{@code PROD_RECEIPT} 贷 5002），与 {@link #selectReceiptFeeSegment} 相减即镜像差 */
+    @Select("""
+            SELECT COALESCE(SUM(l.credit_amount - l.debit_amount), 0)
+            FROM fin_voucher_line l
+            JOIN fin_voucher v ON v.id = l.voucher_id
+            WHERE v.status = 'POSTED' AND v.deleted = FALSE
+              AND l.subject_code = '5002'
+              AND v.biz_type = 'PROD_RECEIPT'
+              AND v.voucher_date <= #{toDate}
+            """)
+    BigDecimal selectReceiptVarianceCredited(@Param("toDate") LocalDate toDate);
+
+    /** {@code COST_ADJUST} 凭证在某个科目上的借/贷发生额（M126：5002 净额、5001 旧口径） */
+    @Select("""
+            SELECT COALESCE(SUM(l.debit_amount), 0)  AS debit,
+                   COALESCE(SUM(l.credit_amount), 0) AS credit
+            FROM fin_voucher_line l
+            JOIN fin_voucher v ON v.id = l.voucher_id
+            WHERE v.status = 'POSTED' AND v.deleted = FALSE
+              AND l.subject_code = #{code}
+              AND v.biz_type = 'COST_ADJUST'
+              AND v.voucher_date <= #{toDate}
+            """)
+    DebitCreditRow selectCostAdjustDebitCredit(@Param("code") String code, @Param("toDate") LocalDate toDate);
+
+    /** 重估未配对明细行（M126）：流水侧与凭证侧共用 */
+    class RevalRow {
+        private String bizNo;
+        private BigDecimal amount;
+        private LocalDateTime moment;
+
+        public String getBizNo() {
+            return bizNo;
+        }
+
+        public void setBizNo(String bizNo) {
+            this.bizNo = bizNo;
+        }
+
+        public BigDecimal getAmount() {
+            return amount;
+        }
+
+        public void setAmount(BigDecimal amount) {
+            this.amount = amount;
+        }
+
+        public LocalDateTime getMoment() {
+            return moment;
+        }
+
+        public void setMoment(LocalDateTime moment) {
+            this.moment = moment;
+        }
+    }
+
+    /**
+     * 重估流水清单（M126）：只取挂在完工流水上的两类，一笔一行，用于与凭证做金额配平。
+     *
+     * <p>口径与 {@link #selectReceiptRevaluationBefore} 完全一致——配平的两侧必须同源，
+     * 否则「总量差」和「未配对清单」会自相矛盾。
+     */
+    @Select("""
+            SELECT a.biz_no                  AS bizNo,
+                   COALESCE(a.cost_amount, 0) AS amount,
+                   a.trans_time               AS moment
+            FROM inv_transaction a
+            WHERE a.deleted = FALSE AND a.trans_type IN ('COST_ADJ', 'COST_REALIZED')
+              AND a.trans_time < #{to}
+              AND a.biz_id IN (SELECT i.id FROM inv_transaction i
+                               WHERE i.deleted = FALSE AND i.trans_type = 'MES_IN'
+                                 AND i.biz_type = 'MES_WORK_ORDER')
+            ORDER BY a.trans_time, a.biz_no
+            """)
+    List<RevalRow> selectRevalFlowRows(@Param("to") LocalDateTime to);
+
+    /** 重估凭证清单（M126）：一张凭证一行，金额 = 5002 的「贷 − 借」 */
+    @Select("""
+            SELECT v.biz_no                                  AS bizNo,
+                   COALESCE(SUM(l.credit_amount - l.debit_amount), 0) AS amount,
+                   MIN(v.created_time)                       AS moment
+            FROM fin_voucher v
+            JOIN fin_voucher_line l ON l.voucher_id = v.id
+            WHERE v.status = 'POSTED' AND v.deleted = FALSE AND l.deleted = FALSE
+              AND l.subject_code = '5002'
+              AND v.biz_type = 'COST_ADJUST'
+              AND v.voucher_date <= #{toDate}
+            GROUP BY v.biz_no
+            ORDER BY MIN(v.created_time), v.biz_no
+            """)
+    List<RevalRow> selectRevalVoucherRows(@Param("toDate") LocalDate toDate);
 }

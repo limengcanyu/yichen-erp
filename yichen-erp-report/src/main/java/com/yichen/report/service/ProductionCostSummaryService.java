@@ -5,7 +5,10 @@ import com.yichen.common.ErrorCode;
 import com.yichen.report.dto.ProductionCostAccountView;
 import com.yichen.report.dto.ProductionCostAnomalyView;
 import com.yichen.report.dto.ProductionCostFlowView;
+import com.yichen.report.dto.ProductionCostRevalPairRow;
+import com.yichen.report.dto.ProductionCostRevaluationBreakdownView;
 import com.yichen.report.dto.ProductionCostSummaryView;
+import com.yichen.report.dto.ProductionCostWipDiffBreakdownView;
 import com.yichen.report.mapper.ProductionCostSummaryMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -41,6 +44,15 @@ public class ProductionCostSummaryService {
 
     /** 金额比较阈值：按界面显示精度取 0.01（坑 42） */
     private static final BigDecimal EPS = new BigDecimal("0.01");
+
+    /** M126 重估配平容差：5 厘（凭证取整到分、流水按单价×数量算，必有厘级尾差） */
+    private static final BigDecimal PAIR_TOLERANCE = new BigDecimal("0.005");
+
+    /** M126 一分钟内同侧 ≥20 笔未配对 → 判为一次性灌库数据 */
+    private static final int BULK_MIN = 20;
+
+    /** M126 未配对明细最多返回笔数 */
+    private static final int UNPAIRED_LIMIT = 50;
 
     private static final String ANOMALY_WIP_NEGATIVE = "WIP_NEGATIVE";
     private static final String ANOMALY_WIP_MISMATCH = "WIP_MISMATCH";
@@ -98,20 +110,38 @@ public class ProductionCostSummaryService {
         view.setWipDiff(scale(wipGl.subtract(wipFlow)));
 
         List<ProductionCostAccountView> accounts = new ArrayList<>(3);
-        // M86 D8：5001 只承担材料（材料投入 − 完工材料部分），5002 承担工费（分配 − 重估 − 完工工费）。
-        // 不这么改，新的拆行凭证一上线，5001 的「应记」就会比「实记」多出整个工费段而报红。
+        // M126 D1：「完工凭证到底拆没拆」只有凭证知道，所以两行的「应记」按凭证已拆的金额算，
+        // 而不是按流水「该拆多少」算。差别就是拆行镜像——流水带分项但凭证整额贷 5001 时，
+        // 按流水算会让 5001 少记一段贷方、5002 多记一段贷方，两行 diff 各自虚高同一笔（真机 821.7128）。
+        BigDecimal varianceCredited = scale(nvl(mapper.selectReceiptVarianceCredited(toDate)));
+        BigDecimal receiptFeeSegment = scale(nvl(mapper.selectReceiptFeeSegment(to)));
+        BigDecimal splitMirror = scale(receiptFeeSegment.subtract(varianceCredited));
+        // M126：5001 上「重估对方科目写死 5001」的那一截（M86 前存量）。先算好，归因文案和分层共用，
+        // 免得两处各查一次、还容易查成两个不同口径。
+        ProductionCostSummaryMapper.DebitCreditRow legacyRow =
+                mapper.selectCostAdjustDebitCredit(PRODUCTION, toDate);
+        BigDecimal subjectLegacyAmount = scale(nvl(legacyRow == null ? null : legacyRow.getDebit())
+                .subtract(nvl(legacyRow == null ? null : legacyRow.getCredit())));
+        // M86 D8：5001 只承担材料（材料投入 − 完工贷记 5001）、5002 承担工费（分配 − 重估 − 完工贷记 5002）。
+        // 完工贷记两段之和 = 完工总额，所以存货侧一分不动，只是决定两行的「应记」怎么分。
         accounts.add(account(PRODUCTION, nameOf(PRODUCTION, FALLBACK_NAME_PRODUCTION),
-                scale(ytdFlow.getMaterialAmount().subtract(ytdFlow.getReceiptMaterialAmount())),
-                balance5001, toDate, causeFor5001(ytdFlow)));
+                scale(ytdFlow.getMaterialAmount().subtract(ytdFlow.getReceiptAmount()).add(varianceCredited)),
+                balance5001, toDate, causeFor5001(ytdFlow, subjectLegacyAmount), splitMirror));
         accounts.add(account(PRODUCTION_VARIANCE, nameOf(PRODUCTION_VARIANCE, FALLBACK_NAME_VARIANCE),
                 scale(ytdFlow.getAllocatedAmount()
                         .subtract(ytdFlow.getRevaluationAmount())
-                        .subtract(ytdFlow.getReceiptFeeAmount())),
-                balance5002, toDate, causeFor5002(ytdFlow)));
+                        .subtract(varianceCredited)),
+                balance5002, toDate, causeFor5002(ytdFlow), splitMirror));
         accounts.add(account(OVERHEAD, nameOf(OVERHEAD, FALLBACK_NAME_OVERHEAD),
                 scale(ytdFlow.getCollectedAmount().subtract(ytdFlow.getAllocatedAmount())),
-                balance5101, toDate, "本期归集与分配不等：要么还没分配，要么分配金额取自别的归集单"));
+                balance5101, toDate, "本期归集与分配不等：要么还没分配，要么分配金额取自别的归集单",
+                BigDecimal.ZERO));
         view.setAccounts(accounts);
+
+        // M126：把 wipDiff 拆成能指到笔数的三份（重估凭证差 / 5001 上的旧口径 / 拆行镜像），
+        // residual 必须为 0——不为 0 是分层漏了一类，测试要红（设计 §4 D3）
+        view.setWipDiffBreakdown(buildWipDiffBreakdown(view, toDate, splitMirror, subjectLegacyAmount));
+        view.setRevaluationBreakdown(buildRevaluationBreakdown(to, toDate, ytdFlow));
 
         view.setAnomalies(buildAnomalies(view, periodFlow, balance5002));
         return view;
@@ -171,6 +201,164 @@ public class ProductionCostSummaryService {
         flow.setRevaluationAmount(scale(nvl(reval.getAmount())));
         flow.setRevaluationCount(reval.getCnt());
         return flow;
+    }
+
+    // ------------------------------------------------------------ M126：在制差异分层
+
+    /**
+     * 把 {@code wipDiff} 拆成「重估凭证差 / 5001 旧口径 / 拆行镜像」三份（设计 §4 D1–D3）。
+     *
+     * <p>公式：{@code explained = subjectLegacyAmount − revaluationVoucherGap}。
+     * 符号的来历（真机 2026-12 复算）：重估凭证在 5002 上多记贷方 → 5002 实记更负 → {@code wipGl} 更小 →
+     * 对 {@code wipDiff} 的贡献是负；记到 5001 的借方则让 {@code wipGl} 更大 → 贡献为正。
+     * 拆行镜像在 5001 / 5002 上正负互抵，<b>不进入 explained</b>。
+     */
+    private ProductionCostWipDiffBreakdownView buildWipDiffBreakdown(ProductionCostSummaryView view,
+                                                                      LocalDate toDate,
+                                                                      BigDecimal splitMirror,
+                                                                      BigDecimal subjectLegacyAmount) {
+        ProductionCostSummaryMapper.DebitCreditRow variance =
+                mapper.selectCostAdjustDebitCredit(PRODUCTION_VARIANCE, toDate);
+        // 5002 是借增科目、重估记贷方，所以「贷 − 借」就是凭证替流水记下的那一截
+        BigDecimal voucherNet = scale(nvl(variance == null ? null : variance.getCredit())
+                .subtract(nvl(variance == null ? null : variance.getDebit())));
+        BigDecimal flowReval = scale(nvl(view.getYtdFlow().getRevaluationAmount()));
+
+        ProductionCostWipDiffBreakdownView breakdown = new ProductionCostWipDiffBreakdownView();
+        breakdown.setRevaluationVoucherGap(scale(voucherNet.subtract(flowReval)));
+        breakdown.setSubjectLegacyAmount(scale(subjectLegacyAmount));
+        breakdown.setReceiptSplitMirror(scale(splitMirror));
+        breakdown.setExplained(scale(breakdown.getSubjectLegacyAmount()
+                .subtract(breakdown.getRevaluationVoucherGap())));
+        breakdown.setResidual(scale(scale(view.getWipDiff()).subtract(breakdown.getExplained())));
+        return breakdown;
+    }
+
+    /**
+     * 重估三副本里「流水 vs 凭证」的双向未配对清单（设计 §4 D2）。
+     *
+     * <p>为什么不比三个总量：调整单把在库差额记 {@code diff_amount}、已实现差额记 {@code realized_diff_amount}，
+     * 流水只写一条金额载体，三个总量天然不同（真机 {@code 5526.4737 / 7233.7483 / 6278.6106}）。
+     * 而「同一笔重估在流水和凭证上是不是同一个金额」是可以逐笔问的——这才是能处理的差。
+     *
+     * <p>配平用贪心：金额同号且相差 ≤ {@link #PAIR_TOLERANCE} 视为同一笔。真机 335 笔流水配掉 259 对，
+     * 剩 76 笔流水 / 68 张凭证，净值正好等于 {@code voucherFlowGap}。
+     */
+    private ProductionCostRevaluationBreakdownView buildRevaluationBreakdown(LocalDateTime to, LocalDate toDate,
+                                                                             ProductionCostFlowView ytd) {
+        ProductionCostRevaluationBreakdownView view = new ProductionCostRevaluationBreakdownView();
+        List<ProductionCostSummaryMapper.RevalRow> flows = mapper.selectRevalFlowRows(to);
+        List<ProductionCostSummaryMapper.RevalRow> vouchers = mapper.selectRevalVoucherRows(toDate);
+
+        view.setFlowAmount(scale(nvl(ytd.getRevaluationAmount())));
+        view.setFlowCount(ytd.getRevaluationCount());
+        BigDecimal voucherAmount = BigDecimal.ZERO;
+        for (ProductionCostSummaryMapper.RevalRow v : vouchers) {
+            voucherAmount = voucherAmount.add(nvl(v.getAmount()));
+        }
+        view.setVoucherAmount(scale(voucherAmount));
+        view.setVoucherCount(vouchers.size());
+        view.setVoucherFlowGap(scale(view.getVoucherAmount().subtract(view.getFlowAmount())));
+
+        ProductionCostSummaryMapper.DebitCreditRow production =
+                mapper.selectCostAdjustDebitCredit(PRODUCTION, toDate);
+        view.setSubjectLegacyAmount(scale(nvl(production == null ? null : production.getDebit())
+                .subtract(nvl(production == null ? null : production.getCredit()))));
+
+        boolean[] used = new boolean[vouchers.size()];
+        List<ProductionCostSummaryMapper.RevalRow> unpairedFlows = new ArrayList<>();
+        for (ProductionCostSummaryMapper.RevalRow flow : flows) {
+            BigDecimal amount = nvl(flow.getAmount());
+            int hit = -1;
+            for (int i = 0; i < vouchers.size(); i++) {
+                if (used[i]) {
+                    continue;
+                }
+                BigDecimal candidate = nvl(vouchers.get(i).getAmount());
+                if (amount.signum() != candidate.signum()) {
+                    continue;
+                }
+                if (amount.subtract(candidate).abs().compareTo(PAIR_TOLERANCE) <= 0) {
+                    hit = i;
+                    break;
+                }
+            }
+            if (hit >= 0) {
+                used[hit] = true;
+            } else {
+                unpairedFlows.add(flow);
+            }
+        }
+        List<ProductionCostSummaryMapper.RevalRow> unpairedVouchers = new ArrayList<>();
+        for (int i = 0; i < vouchers.size(); i++) {
+            if (!used[i]) {
+                unpairedVouchers.add(vouchers.get(i));
+            }
+        }
+
+        // 「灌库批次」按分钟分桶现算，不写死日期：换库/换月后仍然有效（设计 §4 D2）
+        java.util.Map<LocalDateTime, Integer> flowBuckets = minuteBuckets(unpairedFlows);
+        java.util.Map<LocalDateTime, Integer> voucherBuckets = minuteBuckets(unpairedVouchers);
+
+        view.setUnpairedFlowCount(unpairedFlows.size());
+        view.setUnpairedFlowAmount(scale(sumOf(unpairedFlows)));
+        view.setUnpairedVoucherCount(unpairedVouchers.size());
+        view.setUnpairedVoucherAmount(scale(sumOf(unpairedVouchers)));
+        view.setUnpairedFlow(toPairRows(unpairedFlows, flowBuckets));
+        view.setUnpairedVoucher(toPairRows(unpairedVouchers, voucherBuckets));
+        view.setBulkFlowCount(unpairedFlows.stream()
+                .filter(r -> isBulk(r, flowBuckets)).count());
+        view.setBulkVoucherCount(unpairedVouchers.stream()
+                .filter(r -> isBulk(r, voucherBuckets)).count());
+        return view;
+    }
+
+    /** 未配对明细按「分钟」分桶，用来识别一次性灌库的批次 */
+    private static java.util.Map<LocalDateTime, Integer> minuteBuckets(
+            List<ProductionCostSummaryMapper.RevalRow> rows) {
+        java.util.Map<LocalDateTime, Integer> buckets = new java.util.HashMap<>();
+        for (ProductionCostSummaryMapper.RevalRow row : rows) {
+            LocalDateTime minute = row.getMoment() == null
+                    ? LocalDateTime.MIN : row.getMoment().truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+            buckets.merge(minute, 1, Integer::sum);
+        }
+        return buckets;
+    }
+
+    private static boolean isBulk(ProductionCostSummaryMapper.RevalRow row,
+                                  java.util.Map<LocalDateTime, Integer> buckets) {
+        LocalDateTime minute = row.getMoment() == null
+                ? LocalDateTime.MIN : row.getMoment().truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+        return buckets.getOrDefault(minute, 0) >= BULK_MIN;
+    }
+
+    private static BigDecimal sumOf(List<ProductionCostSummaryMapper.RevalRow> rows) {
+        BigDecimal sum = BigDecimal.ZERO;
+        for (ProductionCostSummaryMapper.RevalRow row : rows) {
+            sum = sum.add(nvl(row.getAmount()));
+        }
+        return sum;
+    }
+
+    /** 未配对明细：按金额绝对值降序取前 {@link #UNPAIRED_LIMIT} 笔（金额大的更可能是真错账） */
+    private static List<ProductionCostRevalPairRow> toPairRows(
+            List<ProductionCostSummaryMapper.RevalRow> rows,
+            java.util.Map<LocalDateTime, Integer> buckets) {
+        List<ProductionCostSummaryMapper.RevalRow> sorted = new ArrayList<>(rows);
+        sorted.sort((a, b) -> nvl(b.getAmount()).abs().compareTo(nvl(a.getAmount()).abs()));
+        List<ProductionCostRevalPairRow> result = new ArrayList<>();
+        for (ProductionCostSummaryMapper.RevalRow row : sorted) {
+            if (result.size() >= UNPAIRED_LIMIT) {
+                break;
+            }
+            ProductionCostRevalPairRow item = new ProductionCostRevalPairRow();
+            item.setBizNo(row.getBizNo());
+            item.setAmount(scale(nvl(row.getAmount())));
+            item.setBizDate(row.getMoment() == null ? null : row.getMoment().toLocalDate());
+            item.setBulk(isBulk(row, buckets));
+            result.add(item);
+        }
+        return result;
     }
 
     private List<ProductionCostAnomalyView> buildAnomalies(ProductionCostSummaryView view,
@@ -238,11 +426,13 @@ public class ProductionCostSummaryService {
     }
 
     private ProductionCostAccountView account(String code, String name, BigDecimal should,
-                                              BigDecimal actual, LocalDate toDate, String causeWhenDiff) {
+                                              BigDecimal actual, LocalDate toDate, String causeWhenDiff,
+                                              BigDecimal splitMirror) {
         ProductionCostAccountView row = new ProductionCostAccountView();
         row.setSubjectCode(code);
         row.setSubjectName(name);
         row.setShouldAmount(should);
+        row.setSplitMirror(scale(splitMirror));
         row.setActualAmount(scale(actual));
         // M86 D8：订正只动凭证侧、不动流水侧，所以「应记」不会跟着变。
         // 把已订正净额从差额里扣掉，订正前后 diff 逐分不变（否则一订正就报红，把「修账」变成「报错」）
@@ -279,7 +469,16 @@ public class ProductionCostSummaryService {
      * <p>真机就是前一类：66 笔 {@code COST_ADJ} 改写了领料与完工流水的 {@code cost_amount}，
      * 而凭证在重估之前已经按旧金额记过账 —— 流水变了、账没变。
      */
-    private String causeFor5001(ProductionCostFlowView ytd) {
+    /**
+     * 5001 的归因。M126 起 5001 的差额会被分层还原成「重估对方科目记到 5001」这一块（真机只剩 7.40），
+     * 文案必须点名它，否则用户按旧文案去查「无分项完工」会查不到任何东西。
+     */
+    private String causeFor5001(ProductionCostFlowView ytd, BigDecimal subjectLegacyAmount) {
+        if (subjectLegacyAmount.signum() != 0) {
+            return "本期差额来自「重估对方科目记到 5001」的旧口径凭证 " + money(subjectLegacyAmount)
+                    + "（M86 之前重估的对方科目写死 5001），明细见下方「在制差异归因」；"
+                    + "完工缺分项的镜像已单列，不再体现为 5001 的差额";
+        }
         if (ytd.getReceiptCount() > 0) {
             return "有直接记进 5001 的凭证没有对应的领料/完工流水（如领料成本重估、手工调整凭证），"
                     + "或有完工流水被重估改写而凭证仍按旧值记账；"
