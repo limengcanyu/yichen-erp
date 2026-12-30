@@ -51,6 +51,10 @@ public class SubcontractStatusView {
         private BigDecimal qtyPerUnit;
         private BigDecimal requiredQty;
         private BigDecimal issuedQty;
+        /** 已退数量（M121）：委外退货累计退回的组件量 */
+        private BigDecimal returnedQty;
+        /** 可退数量（M121）：已发 − 已退 − 按收货比例消耗，与退料校验同一口径 */
+        private BigDecimal returnableQty;
         private BigDecimal pendingQty;
     }
 }

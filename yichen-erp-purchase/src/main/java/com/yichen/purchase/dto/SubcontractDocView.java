@@ -31,6 +31,8 @@ public class SubcontractDocView {
 
     @Data
     public static class Line {
+        /** M121：开放层按行回写成本需要它（MES 的成本台账记在领料行上，只有编码对不上） */
+        private Long materialId;
         private String materialCode;
         private String materialName;
         private String batchNo;

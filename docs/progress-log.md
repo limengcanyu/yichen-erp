@@ -2469,3 +2469,23 @@ M49 交付时列出的三处已确认缺陷，全部修掉并各带回归。
 **本轮教训（接口侧）**：同一个委外单据上，查询按 `externalNo`、发料与收货按 `bizNo`，**三个方向各自用各自的定位键**。这不是不一致，而是「外部系统只能引用它自己知道的号」——但每加一个端点都要在文档与注释里写清去向，否则下一位接入方一定把展示号当查询键（M119 已经踩过一次）。
 
 **未收敛（M121）**：`inv_transaction.SUBCON_IN` 的 `source_biz_no` 仍为空（`biz_no` 才是收货单号，M118 起的既有行为）；委外退货 `/returns`（已发未用组件退回）与中间工序委外收货的接口位都只留了切口。
+
+## M121 委外退料：退货写接口 + 已发/已退两本账（V99，2026-12-30）
+
+**为什么必须加迁移**：M118 建 `pur_subcontract_component` 时只有 `issued_qty` / `transferred_qty`，「退了多少」无处可记；而 M120 的收货摊法 `issued_component_amount × qty / ordered` 在退货后会把料钱只摊 2/3（真机 `SC202612-014`：发 6 退 2 收 4，料钱摊成 14.9549 而不是 22.4324，`1408` 残留 7.4775）。所以 **V99** 给 `pur_subcontract_item` 加 `returned_component_amount`，与 `issued` / `received` 并列成三本账。
+
+**「累计算不回减」的落地**：`reduceItemIssued` 原来是「`issued_component_amount` 直接减掉退货金额」，现在同一个 update 里**同时**做「`issued` 侧减、`returned` 侧增」——组件行的 `issued_qty` 保持「实发累计」这个事实（历史/报价/报表都依赖它），退货是另一个维度，净额算在读取侧。与 M44 销售退货「不回减 `delivered_qty`、另立 `returned_qty`」、M51 采购退货同源。
+
+**收货摊法改口**：分摊基数 `allocatedBase = issued_component_amount + returned_component_amount`，转出上限仍取 `issued_component_amount − transferred_component_amount`。直白说：**退回来的料钱不再算「这笔订单的成本」，但它在发料时确实占用了订单的预付款额度**，所以要进分母、不进转出额度。真机 `SC202612-015` 复验：料钱 22.4324（`1408` 清零）、加工费 63.20、合计 85.6324。
+
+**退货写接口**：`POST /open/v1/purchase/subcontracts/{bizNo}/returns`（scope `purchase:write`），body `{idempotencyKey, returnDate, lines[{materialId, componentLineNo?, quantity, batchNo}]}`，回 `{bizNo, externalNo, returnNo, postedLines, totalCostAmount, lines[], components[{materialId, materialCode, issuedQty, returnedQty, returnableQty}], idempotent}`。单号前缀 **`SCT`**，台账 `SUBCON_RET`，凭证 `借1405/贷1408`，幂等键 `SCS-RET:{MES 退料单号}`。**「还有多少能退」由一个公式定死**：`returnable = issued − consumed − returned`，`consumed = issued × received ÷ ordered`（成品数），全部 4 位 HALF_UP——财务口径认为「已收进仓的那部分已经消耗掉，退不回去」，与车间直觉不同，所以每次超退都要在报错里点名 ERP 单号与「已收货消耗」。
+
+**视图两列**：`SubcontractStatusView.Component` 加 `returnedQty` / `returnableQty`（都是 `statusOf` 现算，不落库，理由同 M120 的 `pendingQty`）；`SubcontractView.lastReturnNo` 与 `SubcontractDocView.Line.materialId` 一并补齐（退料单列表按 `return_date desc, id desc` 取末条）。
+
+**物料标识兜底**：`SubcontractWriteRequest.Item/Component` 加可选 `materialCode`，`resolveMaterialId(id, code, label)` 以 ID 为准、查不到按编码兜底、两者都无则 `10001` 并点名编码。MES 与本 ERP 的 `materialId` 是**两套编号**（M120 已踩），所以开放层必须能接受「只给编码」。
+
+**测试**：新建 `OpenApiSubcontractReturnTest` 11 例（T1 退货成功 / T2 超退点名可退量 / T3 单不存在 / T4 状态守卫 / T5 幂等重放 / T6 同键不同体 / T7 组件不存在 / T8 数量 ≤ 0 / T9 退货后收货料钱摊满（`allocationBase = issued + returned`，`1408` 归零）/ T10 报错文案与视图口径一致 / T11 按编码兜底定位组件）；`OpenApiSubcontractTest` 补 2 例（编码兜底建单、两者都无时 `10001`）共 14 例。反向验证实红后恢复：`reduceItemIssued` 不增 `returned` → T9 红；摊法改回只按 `issued` → T9 红。
+
+**真机实测**（`SC202612-015`，成品 6）：发料 `SCL202612-015` POSTED 33.6486（`SUBCON_OUT` −6、借1408/贷1405）；退货 `SCT202612-002` POSTED 11.2162（`SUBCON_RET` +2、借1405/贷1408）；组件 `issued 6 / returned 2`；订单行 `issued 22.4324 / returned 11.2162 / received 22.4324 / received_qty 4`；收货 `SCR202612-013` 料钱 22.4324、加工费 63.20；再退 1 被拦「还可退 0」。旧口径现场 `SC202612-014` 残留 7.4775 挂 `1408`，属真机自造验收数据，**未修补**。
+
+**教训**：「退回来的料钱」既影响成本（`1408` 余额）又影响额度（收货能转出多少），两个用途要用**两个字段**表达；把它们合成一个 `issued` 就会出现「料钱只摊一半、余额还不平」。

@@ -57,6 +57,12 @@ public class SubcontractView {
      */
     private String lastReceiptNo;
 
+    /**
+     * 本次操作产生的退货单号（只有 {@code returnComponents(...)} 会填）。
+     * <p>M121：{@code returns} 列表同样是倒序，取「最后一条」会拿到最旧的一张。</p>
+     */
+    private String lastReturnNo;
+
     private List<SubcontractItemView> items = new ArrayList<>();
     private List<SubcontractDocView> issues = new ArrayList<>();
     private List<SubcontractDocView> receipts = new ArrayList<>();

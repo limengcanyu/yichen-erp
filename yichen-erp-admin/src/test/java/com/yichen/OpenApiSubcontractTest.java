@@ -98,6 +98,43 @@ class OpenApiSubcontractTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("成品只给编码不给 ID（MES 的物料 ID 与 ERP 不同源）：按编码兜底建成单，落库的是 ERP 的物料")
+    void createResolvesMaterialByCode() {
+        SubcontractWriteRequest req = request("SC-E2E-CODE", "031", "idem-code");
+        // MES 侧真实的物料 ID 是它自己的雪花号，ERP 库里根本没有这颗物料
+        req.getItems().get(0).setMaterialId(999_000_001L);
+        req.getItems().get(0).setMaterialCode("SC-E2E-FG");
+        req.getItems().get(0).getComponents().get(0).setMaterialId(999_000_002L);
+        req.getItems().get(0).getComponents().get(0).setMaterialCode("SC-E2E-CP");
+
+        SubcontractWriteResponse res = service.write(APP_KEY, req, "hash-code");
+
+        assertNotNull(res.getBizNo());
+        Map<String, Object> item = jdbc.queryForMap("SELECT material_id FROM pur_subcontract_item "
+                + "WHERE subcontract_id = (SELECT id FROM pur_subcontract WHERE doc_no = ?)", res.getBizNo());
+        assertEquals(FINISHED, ((Number) item.get("material_id")).longValue(),
+                "成品必须解析成 ERP 自己的物料 ID，否则下游发料/收货全按错 ID 走");
+        Map<String, Object> comp = jdbc.queryForMap("SELECT material_id FROM pur_subcontract_component "
+                + "WHERE subcontract_id = (SELECT id FROM pur_subcontract WHERE doc_no = ?)", res.getBizNo());
+        assertEquals(COMPONENT, ((Number) comp.get("material_id")).longValue());
+    }
+
+    @Test
+    @DisplayName("成品既无有效 ID 也无编码：10001，报错点名成品与传过来的编码")
+    void createWithoutAnyMaterialIdentityRejected() {
+        SubcontractWriteRequest req = request("SC-E2E-NONE", "032", "idem-none");
+        req.getItems().get(0).setMaterialId(999_000_009L);
+        req.getItems().get(0).setMaterialCode("NO-SUCH-CODE");
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> service.write(APP_KEY, req, "hash-none"));
+        assertEquals(ErrorCode.PARAM_ERROR.getCode(), e.getCode());
+        assertTrue(e.getMessage().contains("成品物料不存在"), e.getMessage());
+        assertTrue(e.getMessage().contains("NO-SUCH-CODE"), "报错要带上传过来的编码，否则运维无从下手：" + e.getMessage());
+        assertEquals(0, countByExternal("SC-E2E-NONE"), "解析失败不能落单");
+    }
+
+    @Test
     @DisplayName("同幂等键同内容重放：idempotent=true、单号不变、库里只有一张")
     void sameIdemKeyReplays() {
         SubcontractWriteResponse first = service.write(APP_KEY, request("SC-E2E-2", "030", "idem-2"), "hash-2");

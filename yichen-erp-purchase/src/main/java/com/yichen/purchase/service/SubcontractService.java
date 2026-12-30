@@ -470,7 +470,10 @@ public class SubcontractService {
             ret.setVoucherId(voucher.getId());
         }
         returnMapper.updateById(ret);
-        return buildView(requireSub(id));
+        SubcontractView view = buildView(requireSub(id));
+        // M121：returns 是倒序，调用方按「最后一条」会拿到最旧的一张，必须显式回填本次单号
+        view.setLastReturnNo(ret.getDocNo());
+        return view;
     }
 
     // ------------------------------------------------------------------ 收货
@@ -514,15 +517,19 @@ public class SubcontractService {
             }
 
             BigDecimal issued = nz(parent.getIssuedComponentAmount());
+            BigDecimal returned = nz(parent.getReturnedComponentAmount());
             BigDecimal transferred = nz(parent.getReceivedComponentAmount());
+            // 1408 还能转出多少（退货已经把料钱退出去了，这里只认净余额，不能超转）
             BigDecimal remainingComponent = issued.subtract(transferred);
+            // 分摊基数：按订单数量应摊的总料钱——已退料也是这批成品该摊的料钱，只是退出去过
+            BigDecimal allocatedBase = issued.add(returned);
             boolean lastReceipt = already.add(qty).compareTo(ordered) == 0;
             BigDecimal componentCost;
             if (lastReceipt) {
                 // 最后一次收货吸收尾差：料钱全摊到收回来的成品上（正常损耗自然进成本）
                 componentCost = remainingComponent;
             } else if (ordered.signum() > 0) {
-                componentCost = issued.multiply(qty).divide(ordered, 4, RoundingMode.HALF_UP);
+                componentCost = allocatedBase.multiply(qty).divide(ordered, 4, RoundingMode.HALF_UP);
             } else {
                 componentCost = BigDecimal.ZERO;
             }
@@ -889,6 +896,8 @@ public class SubcontractService {
             l.setMaterialCode(m.getCode());
             l.setMaterialName(m.getName());
         }
+        // M121：开放层要按行回写成本（MES 的 M21-B 成本台账按领料行记账），必须有物料 id
+        l.setMaterialId(materialId);
         l.setBatchNo(batchNo);
         l.setQuantity(nz(qty));
         l.setAmount(nz(amount));
@@ -1092,12 +1101,18 @@ public class SubcontractService {
                 .set(PurSubcontractItem::getUpdatedTime, LocalDateTime.now()));
     }
 
-    /** 退料要减少「可供收货转出的料钱」，否则转出额会超过 1408 实际余额 */
+    /**
+     * 退料要减少「可供收货转出的料钱」（否则转出额会超过 1408 实际余额），
+     * 同时把这笔金额累计到 returned_component_amount——收货摊料钱的分母是订单数量，
+     * 只用净额摊会让「退 2 件后收 4 件」只摊 4/6，剩下的永久挂 1408（M121 真机实测）。
+     */
     private void reduceItemIssued(Long itemId, BigDecimal amount) {
         itemMapper.update(null, new LambdaUpdateWrapper<PurSubcontractItem>()
                 .eq(PurSubcontractItem::getId, itemId)
                 .setSql("issued_component_amount = GREATEST(COALESCE(issued_component_amount, 0) - "
-                        + amount.toPlainString() + ", 0)")
+                        + amount.toPlainString() + ", 0)"
+                        + ", returned_component_amount = COALESCE(returned_component_amount, 0) + "
+                        + amount.toPlainString())
                 .set(PurSubcontractItem::getUpdatedTime, LocalDateTime.now()));
     }
 

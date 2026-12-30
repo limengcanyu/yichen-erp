@@ -30,6 +30,9 @@ public class PurSubcontractItem extends BaseEntity {
     private BigDecimal issuedComponentAmount;
     private BigDecimal receivedComponentAmount;
 
+    /** M121：本行累计已退料金额；分摊基数 = issuedComponentAmount + 本列，转出上限仍按 issued − received */
+    private BigDecimal returnedComponentAmount;
+
     @TableField(exist = false)
     private String materialCode;
     @TableField(exist = false)
