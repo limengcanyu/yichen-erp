@@ -186,17 +186,51 @@
           <el-button v-if="closeState?.alreadyClosed" size="small" type="warning" :loading="closing"
             @click="doRollbackClose">反做结转</el-button>
           <el-button v-else type="primary" size="small" :loading="closing"
-            :disabled="!Number(account5002?.actualAmount)" @click="doClose">确认结转</el-button>
+            :disabled="!Number(account5002?.actualAmount) || !canClickClose" @click="doClose">确认结转</el-button>
         </span>
       </h3>
-      <el-alert v-if="closeState?.alreadyClosed" type="success" show-icon :closable="false"
+      <!-- M127：余额分解 —— 账面 / 理想 / 待清理；待清理非 0 时后端会拒绝结转 -->
+      <div v-if="varianceBreakdown" class="vb-panel">
+        <div class="vb-head">
+          <span>账面余额 <b>{{ money(varianceBreakdown.balance) }}</b></span>
+          <span>理想余额 <b>{{ money(varianceBreakdown.idealBalance) }}</b></span>
+          <span :class="['vb-flag', varianceBreakdown.clean ? 'ok' : 'bad']">
+            待清理 <b>{{ money(varianceBreakdown.contaminatedAmount) }}</b>
+          </span>
+          <span v-if="varianceBreakdown.clean" class="vb-note">余额可信，可直接结转</span>
+          <span v-else class="vb-note bad">余额含非真实差异，直接结转会被后端拒绝</span>
+        </div>
+        <el-table v-if="!varianceBreakdown.clean" :data="varianceRows" border size="small" class="report-table">
+          <el-table-column prop="label" label="成因" width="132" />
+          <el-table-column label="金额" width="118" align="right">
+            <template #default="{ row }">
+              <span :class="row.sign === 'MINUS' ? 'vb-minus' : 'vb-plus'">{{ money(row.amount) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column prop="hint" label="怎么修" min-width="340" show-overflow-tooltip />
+        </el-table>
+        <p v-if="!varianceBreakdown.clean && !unexplainedOk" class="vb-note bad">
+          另有 {{ money(varianceBreakdown.unexplainedAmount) }} 无法归因：本期 5002 上出现了本口径未覆盖的凭证类型，请查该科目的全部分录。
+        </p>
+        <div v-if="!varianceBreakdown.clean" class="vb-force">
+          <el-checkbox v-model="forceAck">我知道这笔差额不是真实差异，仍要带着它结转（会写进结转单留痕）</el-checkbox>
+          <el-input v-if="forceAck" v-model="forceReason" size="small" style="max-width: 420px"
+            placeholder="强制理由（建议写清为什么必须先结）" />
+        </div>
+      </div>
+      <el-alert v-if="closeState?.alreadyClosed" show-icon :closable="false"
         style="margin-bottom: 12px"
+        :type="closeState.forced ? 'warning' : 'success'"
         :title="`本期已结转：${closeState.docNo}（凭证 ${closeState.voucherDate}）`"
         :description="`冲减存货 ${money(closeState.stockAmount)}、进销售成本 ${money(closeState.realizedAmount)}，共 ${closeState.lines?.length || 0} 个完工批次。5002 已摊平，反做会把各批目标成本恢复原值。`" />
       <el-alert v-else-if="Number(account5002?.actualAmount)" type="warning" show-icon :closable="false"
         style="margin-bottom: 12px"
         title="5002 还有余额：完工按暂估价入库、差异一直挂在存货里"
         description="「结转」不是把余额一笔转进销售成本，而是按各批当前成本比例摊回完工入库流水：在库批次改 1405（存货跟着变），已销批次自动进 6401（销售成本）。可先点「结转预演」看清每批调多少。" />
+      <el-alert v-if="closeState?.alreadyClosed && closeState.forced" type="warning" show-icon :closable="false"
+        style="margin-bottom: 12px"
+        :title="`这张结转单是强制结转的：${closeState.forceReason || '未填写原因'}`"
+        description="强制结转意味着当时的 5002 余额含非真实差异，那笔钱已经按批次比例摊进存货与销售成本。反做会把各批目标成本恢复原值，但已摊进成本的部分需另行按凭证调整。" />
       <el-table v-if="previewLines.length" :data="previewLines" border size="small" class="report-table">
         <el-table-column prop="lineNo" label="#" width="56" align="center" />
         <el-table-column prop="workOrderNo" label="工单" width="150" show-overflow-tooltip />
@@ -263,6 +297,14 @@ const account5001 = computed(() => (view.value?.accounts || []).find((a: any) =>
 const fixedAmount = computed(() => Number(account5001.value?.adjustAmount || 0))
 const account5002 = computed(() => (view.value?.accounts || []).find((a: any) => a.subjectCode === '5002'))
 const closeState = ref<CostVarianceCloseView | null>(null)
+/** M127：5002 余额分解（与「在制差异归因」的 breakdown 是两件事，别混用同一个变量名） */
+const varianceBreakdown = computed(() => closeState.value?.balanceBreakdown || null)
+const varianceRows = computed(() => varianceBreakdown.value?.items || [])
+const unexplainedOk = computed(() => Math.abs(Number(varianceBreakdown.value?.unexplainedAmount || 0)) < 0.005)
+/** 余额不干净时「确认结转」灰掉，勾选强制才解锁 */
+const forceAck = ref(false)
+const forceReason = ref('')
+const canClickClose = computed(() => !!varianceBreakdown.value?.clean || forceAck.value)
 const previewLines = computed(() =>
   (closeState.value?.lines || []) as CostVarianceCloseLineView[])
 const splitHint = computed(() => {
@@ -458,6 +500,8 @@ async function doPreview() {
   closing.value = true
   try {
     closeState.value = await previewProductionVarianceClose(period.value)
+    forceAck.value = false
+    forceReason.value = ''
     const v = closeState.value
     ElMessage.success(`预演：${v.lines?.length || 0} 个批次，冲减存货 ${money(v.stockAmount)}、进销售成本 ${money(v.realizedAmount)}`)
   } catch {
@@ -469,12 +513,22 @@ async function doPreview() {
 
 async function doClose() {
   const v = closeState.value
+  const forced = !!varianceBreakdown.value && !varianceBreakdown.value.clean
+  if (forced && !forceAck.value) {
+    ElMessage.warning('5002 余额含非真实差异，需先勾选「仍要带着它结转」')
+    return
+  }
   try {
     await ElMessageBox.confirm(
       `把 ${period.value} 期间 5002 的余额 ${money(account5002.value?.actualAmount)} 按各批当前成本比例摊回完工入库流水。`
       + `预计 ${v?.lines?.length || 0} 个批次：冲减存货 ${money(v?.stockAmount)}、进销售成本 ${money(v?.realizedAmount)}。`
       + '在库批次改存货（资负表存货跟着变）、已销批次进销售成本，5002 因此归零；每一批都会生成一张成本重估单，可整体反做。'
-      + '注意：批次归属按当前库存判断，调拨过的批次会被当作已出库，那部分差异会直接进销售成本。',
+      + '注意：批次归属按当前库存判断，调拨过的批次会被当作已出库，那部分差异会直接进销售成本。'
+      + (forced
+        ? `\n\n【强制结转】5002 余额含待清理 ${money(varianceBreakdown.value?.contaminatedAmount)} 非真实差异`
+          + `（理想余额应为 ${money(varianceBreakdown.value?.idealBalance)}），这笔钱会被一并摊进存货与销售成本，`
+          + '结转单会记下强制标记与理由。建议先按成因表修账再结。'
+        : ''),
       `确认结转 ${period.value}`,
       { type: 'warning', confirmButtonText: '确认结转', cancelButtonText: '取消' })
   } catch {
@@ -482,7 +536,8 @@ async function doClose() {
   }
   closing.value = true
   try {
-    const res = await closeProductionVariance(period.value)
+    const res = await closeProductionVariance(
+      period.value, forced, forced ? (forceReason.value || undefined) : undefined)
     ElMessage.success(`已结转 ${res.lines?.length || 0} 个批次，单据 ${res.docNo || ''}`)
     await load()
   } catch {
@@ -591,5 +646,47 @@ onMounted(load)
   font-size: 13px;
   background: var(--el-fill-color-light);
   border-radius: var(--el-border-radius-base);
+}
+.vb-panel {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: var(--el-border-radius-base);
+}
+.vb-head {
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 13px;
+}
+.vb-flag b {
+  font-variant-numeric: tabular-nums;
+}
+.vb-flag.ok b {
+  color: var(--el-color-success);
+}
+.vb-flag.bad b {
+  color: var(--el-color-danger);
+}
+.vb-note {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.vb-note.bad {
+  color: var(--el-color-danger);
+}
+.vb-plus {
+  color: var(--el-color-success);
+}
+.vb-minus {
+  color: var(--el-color-danger);
+}
+.vb-force {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 8px;
 }
 </style>

@@ -64,6 +64,49 @@ public interface FinVoucherMapper extends BaseMapper<FinVoucher> {
     java.math.BigDecimal selectDebitBalanceUntil(@org.apache.ibatis.annotations.Param("code") String code,
                                                  @org.apache.ibatis.annotations.Param("toDate") java.time.LocalDate toDate);
 
+    /**
+     * 某科目在某个 {@code biz_type} 上的「截至某日累计」借/贷发生额（M127 差异结转口径闸门）。
+     *
+     * <p>口径必须与 {@link #selectDebitBalanceUntil} 一致（含 {@code l.deleted = FALSE}），
+     * 否则「几段之和 == 余额」的恒等式会被一条被逻辑删除的分录打破。
+     */
+    @org.apache.ibatis.annotations.Select("SELECT COALESCE(SUM(COALESCE(l.debit_amount, 0)), 0) AS debit, "
+            + "COALESCE(SUM(COALESCE(l.credit_amount, 0)), 0) AS credit "
+            + "FROM fin_voucher_line l JOIN fin_voucher v ON v.id = l.voucher_id "
+            + "WHERE v.status = 'POSTED' AND v.deleted = FALSE AND l.deleted = FALSE "
+            + "AND l.subject_code = #{code} AND v.biz_type = #{bizType} AND v.voucher_date <= #{toDate}")
+    AmountRow selectSubjectAmountUntil(@org.apache.ibatis.annotations.Param("code") String code,
+                                       @org.apache.ibatis.annotations.Param("bizType") String bizType,
+                                       @org.apache.ibatis.annotations.Param("toDate") java.time.LocalDate toDate);
+
+    /**
+     * 借/贷两列的行对象。
+     *
+     * <p>不用 record 直接接：MyBatis 的构造参数映射要求列顺序与全参构造严格对齐，
+     * 而 {@code MapUnderscoreToCamelCase} 对构造映射不生效，容易在「换个列别名」时静默串列。
+     * 普通 POJO + setter 最稳（与 {@code report} 模块的同类行对象一致）。
+     */
+    class AmountRow {
+        private java.math.BigDecimal debit;
+        private java.math.BigDecimal credit;
+
+        public java.math.BigDecimal getDebit() {
+            return debit;
+        }
+
+        public void setDebit(java.math.BigDecimal debit) {
+            this.debit = debit;
+        }
+
+        public java.math.BigDecimal getCredit() {
+            return credit;
+        }
+
+        public void setCredit(java.math.BigDecimal credit) {
+            this.credit = credit;
+        }
+    }
+
     // ---------------------------------------------------------------- M105 材料成本差异分摊的三个取数
 
     /** 一组科目「截至某日」的累计净额（借 − 贷，只算 POSTED）。M105 用它取期初存货净额。 */

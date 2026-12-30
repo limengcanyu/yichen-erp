@@ -50,6 +50,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>全部走真实链路：完工入库/出库由开放平台写接口产生，5002 余额由手工凭证造，
  * 结转走 {@link CostVarianceCloseService}（内部逐批调 {@link InvCostAdjustService#adjustByInbound}），
  * 断言查 {@code inv_cost_adjust}、{@code fin_voucher_line}、{@code inv_stock}、资负表与月结报表。
+ *
+ * <p><b>为什么每个 close 都带 {@code force=true}</b>：M127 给结转加了余额口径闸门，而本类造 5002 余额用的是
+ * {@code biz_type=VC_TEST} 的手工凭证——那是「生产上不会出现的来源类型」，闸门按设计正是要拦它。
+ * 本类只负责「摊分数学与凭证方向」，口径闸门由 {@code VarianceCloseGateTest} 覆盖，所以这里显式强制。
  */
 class ProductionVarianceCloseTest extends PostgresIntegrationTest {
 
@@ -91,7 +95,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         inbound("WO-VC-1", "1", "1000");
         debitVariance("100");   // 借 5002 / 贷 5001 造借方余额
 
-        CostVarianceCloseView view = closeService.close(PERIOD);
+        CostVarianceCloseView view = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         assertEquals("APPLIED", view.getStatus());
         assertNotNull(view.getDocNo());
         assertTrue(view.getDocNo().startsWith("CG"), view.getDocNo());
@@ -118,7 +122,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         inbound("WO-VC-2", "1", "1000");
         creditVariance("100");  // 借 5001 / 贷 5002 造贷方余额
 
-        CostVarianceCloseView view = closeService.close(PERIOD);
+        CostVarianceCloseView view = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         assertEquals(0, new BigDecimal("-100").compareTo(view.getBalance()), "余额是贷方 100");
         assertEquals(0, new BigDecimal("900").compareTo(view.getLines().get(0).getNewTargetAmount()));
         assertEquals(0, new BigDecimal("-100").compareTo(view.getLines().get(0).getShareAmount()), "冲减为负");
@@ -137,7 +141,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         inbound("WO-VC-3c", "1", "3000");
         debitVariance("100");
 
-        CostVarianceCloseView view = closeService.close(PERIOD);
+        CostVarianceCloseView view = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         Map<String, BigDecimal> byWo = new LinkedHashMap<>();
         view.getLines().forEach(l -> byWo.put(l.getWorkOrderNo(), l.getShareAmount()));
         assertEquals(0, new BigDecimal("14.2857").compareTo(byWo.get("WO-VC-3a")), "100 × 1000/7000");
@@ -156,7 +160,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         outbound("SO-VC-4", "2");
         debitVariance("100");
 
-        CostVarianceCloseView view = closeService.close(PERIOD);
+        CostVarianceCloseView view = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         CostVarianceCloseLineView line = view.getLines().get(0);
         assertEquals(0, new BigDecimal("0").compareTo(view.getStockAmount()), "在手 0 → 不进存货");
         assertEquals(0, new BigDecimal("100").compareTo(view.getRealizedAmount()));
@@ -176,7 +180,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         outbound("SO-VC-5", "1");
         debitVariance("100");
 
-        CostVarianceCloseView view = closeService.close(PERIOD);
+        CostVarianceCloseView view = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         CostVarianceCloseLineView line = view.getLines().get(0);
         assertEquals(0, new BigDecimal("75").compareTo(line.getStockAmount()), "3/4 在库");
         assertEquals(0, new BigDecimal("25").compareTo(line.getRealizedAmount()), "1/4 已销");
@@ -195,7 +199,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         costAdjustService.adjustByWorkOrder("WO-VC-6", new BigDecimal("300"));  // 上调 100 → 贷 5002 100
         debitVariance("50");                                                    // 借 5002 50 → 净 −50
 
-        CostVarianceCloseView view = closeService.close(PERIOD);
+        CostVarianceCloseView view = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         assertEquals(0, new BigDecimal("-50").compareTo(view.getBalance()), "结转前余额来自重估差额的净额");
         assertEquals(0, new BigDecimal("300").compareTo(view.getLines().get(0).getBaseValue()),
                 "起点是「入账 200 + 已生效重估 100」，不是裸 200");
@@ -210,7 +214,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
     @DisplayName("余额为 0：报 30002，且不落表")
     void zeroBalanceRejected() {
         inbound("WO-VC-7", "1", "1000");
-        BusinessException e = assertThrows(BusinessException.class, () -> closeService.close(PERIOD));
+        BusinessException e = assertThrows(BusinessException.class, () -> closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造"));
         assertEquals(ErrorCode.INVALID_DOC_STATUS.getCode(), e.getCode());
         assertTrue(e.getMessage().contains("无余额可结转"), e.getMessage());
         assertEquals(0, count("SELECT count(*) FROM inv_cost_variance_close"));
@@ -222,14 +226,14 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
     void duplicateRejectedAndReclose() {
         inbound("WO-VC-8", "1", "1000");
         debitVariance("100");
-        CostVarianceCloseView first = closeService.close(PERIOD);
+        CostVarianceCloseView first = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
 
-        BusinessException e = assertThrows(BusinessException.class, () -> closeService.close(PERIOD));
+        BusinessException e = assertThrows(BusinessException.class, () -> closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造"));
         assertEquals(ErrorCode.INVALID_DOC_STATUS.getCode(), e.getCode());
         assertTrue(e.getMessage().contains(first.getDocNo()), e.getMessage());
 
         closeService.rollback(PERIOD);
-        CostVarianceCloseView again = closeService.close(PERIOD);
+        CostVarianceCloseView again = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         assertEquals(0, new BigDecimal("100").compareTo(again.getTotalAmount()));
     }
 
@@ -241,7 +245,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         jdbc.update("INSERT INTO fin_period (id, tenant_id, period, status, version, deleted) "
                 + "VALUES (990499, 1, ?, 'CLOSED', 0, FALSE)", PERIOD);
 
-        BusinessException e = assertThrows(BusinessException.class, () -> closeService.close(PERIOD));
+        BusinessException e = assertThrows(BusinessException.class, () -> closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造"));
         assertEquals(ErrorCode.PERIOD_CLOSED.getCode(), e.getCode());
     }
 
@@ -250,7 +254,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
     void voucherDateCappedAtTodayAndPeriodEnd() {
         inbound("WO-VC-10a", "1", "1000");
         debitVariance("100");
-        CostVarianceCloseView current = closeService.close(PERIOD);
+        CostVarianceCloseView current = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         assertEquals(LocalDate.now(), current.getVoucherDate(), "当期未结束 → 落今天");
 
         closeService.rollback(PERIOD);
@@ -265,7 +269,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         jdbc.update("UPDATE fin_voucher SET voucher_date = ? WHERE biz_type = 'COST_ADJUST'",
                 last.atEndOfMonth());
 
-        CostVarianceCloseView previous = closeService.close(last.toString());
+        CostVarianceCloseView previous = closeService.close(last.toString(), true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         assertEquals(last.atEndOfMonth(), previous.getVoucherDate(), "给上月补结落上月最后一天");
         assertEquals(0, new BigDecimal("100").compareTo(previous.getTotalAmount()));
     }
@@ -277,7 +281,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
     void rollbackRestoresEverything() {
         inbound("WO-VC-11", "2", "100");   // 200
         debitVariance("100");
-        CostVarianceCloseView closed = closeService.close(PERIOD);
+        CostVarianceCloseView closed = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         assertEquals(0, new BigDecimal("150").compareTo(unitCost("WO-VC-11")), "结转后单价 (200 + 100) / 2");
 
         CostVarianceCloseView rolled = closeService.rollback(PERIOD);
@@ -301,7 +305,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         inbound("WO-VC-11b", "4", "100");
         outbound("SO-VC-11b", "1");
         debitVariance("100");
-        CostVarianceCloseView closed = closeService.close(PERIOD);
+        CostVarianceCloseView closed = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         CostVarianceCloseLineView line = closed.getLines().get(0);
         assertEquals(0, new BigDecimal("75").compareTo(line.getStockAmount()), "3/4 在库");
         assertEquals(0, new BigDecimal("25").compareTo(line.getRealizedAmount()), "1/4 已销");
@@ -324,7 +328,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         outbound("SO-VC-11c", "2");
         debitVariance("100");
 
-        CostVarianceCloseView closed = closeService.close(PERIOD);
+        CostVarianceCloseView closed = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         assertEquals(0, new BigDecimal("0").compareTo(closed.getStockAmount()), "在手 0 → 不进存货");
         assertEquals(0, new BigDecimal("100").compareTo(closed.getRealizedAmount()));
         // 类型必须是 COST_REALIZED：写成 COST_ADJ 会让「流水回放」把它当成存货增加（M89）
@@ -350,9 +354,9 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         inbound("WO-VC-12a", "1", "1000");
         inbound("WO-VC-12b", "1", "3000");
         debitVariance("400");
-        CostVarianceCloseView first = closeService.close(PERIOD);
+        CostVarianceCloseView first = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         closeService.rollback(PERIOD);
-        CostVarianceCloseView second = closeService.close(PERIOD);
+        CostVarianceCloseView second = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
 
         assertEquals(0, first.getTotalAmount().compareTo(second.getTotalAmount()));
         assertEquals(first.getLines().size(), second.getLines().size());
@@ -371,7 +375,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         inbound("WO-VC-13", "1", "1000");
         creditVariance("10000");
 
-        BusinessException e = assertThrows(BusinessException.class, () -> closeService.close(PERIOD));
+        BusinessException e = assertThrows(BusinessException.class, () -> closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造"));
         assertEquals(ErrorCode.INVALID_DOC_STATUS.getCode(), e.getCode());
         assertTrue(e.getMessage().contains("超过可分摊上限"), e.getMessage());
         assertEquals(0, count("SELECT count(*) FROM inv_cost_variance_close"), "失败不落表");
@@ -385,7 +389,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         inbound("WO-VC-14c", "1", "1000");
         creditVariance("1019.9995");
 
-        CostVarianceCloseView view = closeService.close(PERIOD);
+        CostVarianceCloseView view = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         Map<String, BigDecimal> byWo = new LinkedHashMap<>();
         view.getLines().forEach(l -> byWo.put(l.getWorkOrderNo(), l.getShareAmount()));
         assertEquals(0, new BigDecimal("-9.9999").compareTo(byWo.get("WO-VC-14a")), "触顶：只减到 0.0001");
@@ -407,7 +411,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         creditVariance("100");             // B = −100（贷方）
         BigDecimal before = inventoryOfBalanceSheet();
 
-        CostVarianceCloseView view = closeService.close(PERIOD);
+        CostVarianceCloseView view = closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         BigDecimal after = inventoryOfBalanceSheet();
 
         assertEquals(0, view.getRealizedAmount().compareTo(new BigDecimal("-25")),
@@ -431,7 +435,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         assertEquals(PeriodCloseCheck.Severity.WARN, unclosedCheck.severity(), "WARN 允许填原因放行");
         assertEquals(86, unclosedCheck.order());
 
-        closeService.close(PERIOD);
+        closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
         assertTrue(check().isPassed(), "结转后 5002 归零，检查通过");
     }
 
@@ -446,7 +450,7 @@ class ProductionVarianceCloseTest extends PostgresIntegrationTest {
         assertEquals(0, new BigDecimal("-100").compareTo(beforeRow.getActualAmount()), "结转前实记 = 贷方 100");
         assertEquals(0, BigDecimal.ZERO.compareTo(beforeRow.getClosedAmount()), "还没结转");
 
-        closeService.close(PERIOD);
+        closeService.close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造");
 
         ProductionCostAccountView afterRow = varianceRow(summaryService.summary(PERIOD));
         assertEquals(0, BigDecimal.ZERO.compareTo(afterRow.getActualAmount()), "结转后实记归零");

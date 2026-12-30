@@ -7,6 +7,8 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.CostAdjustVoucherPort;
 import com.yichen.framework.config.TenantContext;
+import com.yichen.inventory.dto.CostVarianceBalanceBreakdownView;
+import com.yichen.inventory.dto.CostVarianceBalanceItemView;
 import com.yichen.inventory.dto.CostVarianceCloseLineView;
 import com.yichen.inventory.dto.CostVarianceCloseRequest;
 import com.yichen.inventory.dto.CostVarianceCloseView;
@@ -27,6 +29,7 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -94,6 +97,9 @@ public class CostVarianceCloseService {
         CostVarianceCloseView view = new CostVarianceCloseView();
         view.setPeriod(p);
         view.setBalance(balanceOf(asOf));
+        view.setBalanceBreakdown(balanceBreakdownOf(asOf, view.getBalance()));
+        view.setForced(existing == null ? null : existing.getForced());
+        view.setForceReason(existing == null ? null : existing.getForceReason());
         view.setCandidateCount(candidates.size());
         view.setCandidateCost(scale(sumBase(candidates)));
         view.setMaxClosable(scale(sumBase(candidates)));
@@ -113,6 +119,21 @@ public class CostVarianceCloseService {
     /** 结转：把 5002 余额摊回批次，逐条重估后 5002 必须归零 */
     @Transactional
     public CostVarianceCloseView close(String period) {
+        return close(period, false, null);
+    }
+
+    /**
+     * 结转（M127 带口径闸门）：账面余额含非差异时默认拒绝，{@code force=true} 才放行并留痕。
+     *
+     * <p>为什么要拦：结转拿的是**账面余额**，而它可能含「重估凭证多记 / 完工未拆行 / 口径订正」
+     * 三块（真机 2026-12 共 −1,095.1853）。把这笔钱按比例摊回存货，等于把错账摊进成本，
+     * 方向还可能相反（真机账面 −195.51 是贷方、结转会冲减存货；而理想口径应留借方 899.68）。
+     *
+     * <p>为什么不「按理想额结转」：理想额是「该留存多少」，不是「该摊多少」。拿它去摊会让 5002
+     * 越来越贷、永远归不了零——归零只能摊账面余额。所以药方是先把账修对，不是改摊多少。
+     */
+    @Transactional
+    public CostVarianceCloseView close(String period, boolean force, String forceReason) {
         YearMonth ym = parsePeriod(period);
         String p = ym.format(PERIOD_FMT);
         if (port().periodClosed(p)) {
@@ -129,6 +150,10 @@ public class CostVarianceCloseService {
         if (balance.abs().compareTo(EPS) < 0) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
                     "5002 截至 " + asOf + " 无余额可结转（当前 " + balance.stripTrailingZeros().toPlainString() + "）");
+        }
+        CostVarianceBalanceBreakdownView breakdown = balanceBreakdownOf(asOf, balance);
+        if (!Boolean.TRUE.equals(breakdown.getClean()) && !force) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, gateMessage(breakdown));
         }
         List<Candidate> candidates = candidates(ym);
         if (candidates.isEmpty()) {
@@ -161,6 +186,12 @@ public class CostVarianceCloseService {
         close.setCandidateCost(scale(candidateCost));
         close.setVoucherDate(asOf);
         close.setStatus(STATUS_APPLIED);
+        if (force && !Boolean.TRUE.equals(breakdown.getClean())) {
+            close.setForced(true);
+            close.setForceReason(trimTo(forceReason == null || forceReason.isBlank()
+                    ? "未填写原因（余额含非差异 " + breakdown.getContaminatedAmount().toPlainString() + "）"
+                    : forceReason, 500));
+        }
         close.setRemark("按完工入库当前成本分摊 5002 余额 " + balance.stripTrailingZeros().toPlainString()
                 + "（在库 " + scale(stockTotal).toPlainString() + " / 已销 " + scale(realizedTotal).toPlainString() + "）");
         closeMapper.insert(close);
@@ -272,7 +303,123 @@ public class CostVarianceCloseService {
         return view(p);
     }
 
-    /** 查某期间的结转单（含明细）；没有则返回仅带余额与试算的空壳视图 */
+    /**
+     * 5002 余额分解（M127，设计 §4 D1）。
+     *
+     * <p>硬等式（真机逐分验证过，容差 {@code CLOSE_TOLERANCE}）：
+     * <pre>
+     * book      = ALLOC_DR − REVAL_VOUCHER_NET_CR − SPLIT_FIX_CR
+     * ideal     = ALLOC_DR − REVAL_FLOW − FEE_SEGMENT
+     * book      = ideal + gap + unsplit + fix
+     *   gap      = REVAL_FLOW − REVAL_VOUCHER_NET_CR       重估凭证比流水多记的贷方
+     *   unsplit  = FEE_SEGMENT − RECEIPT_CREDITED          完工该拆未拆
+     *   fix      = SPLIT_FIX_DEBIT − SPLIT_FIX_CR          口径订正本身造成的偏移
+     * </pre>
+     *
+     * <p><b>残差单列、不许倒挤</b>：{@code unexplained = contaminated − Σitems}。它非 0 说明 5002 上还有
+     * 第五种 {@code biz_type} 在记账（本方法只认这四个），这是诊断信号不是可抹平的量
+     * （AGENTS.md 坑 73 / 220）。
+     */
+    private CostVarianceBalanceBreakdownView balanceBreakdownOf(LocalDate asOf, BigDecimal balance) {
+        BigDecimal allocDebit = subjectAmount("OVERHEAD_ALLOC", asOf, false);
+        BigDecimal revalVoucherNetCr = subjectNetCr("COST_ADJUST", asOf);
+        BigDecimal receiptCredited = subjectNetCr("PROD_RECEIPT", asOf);
+        BigDecimal splitFixNetCr = subjectNetCr("PROD_SPLIT_FIX", asOf);
+
+        LocalDateTime to = asOf.plusDays(1).atStartOfDay();
+        BigDecimal revalFlow = nz(transactionMapper.selectReceiptRevaluationUntil(to));
+        BigDecimal feeSegment = nz(transactionMapper.selectReceiptFeeSegmentUntil(to));
+
+        BigDecimal ideal = scale(allocDebit.subtract(revalFlow).subtract(feeSegment));
+
+        List<CostVarianceBalanceItemView> items = new ArrayList<>();
+        BigDecimal gap = scale(revalFlow.subtract(revalVoucherNetCr));
+        items.add(item(CostVarianceBalanceItemView.REVALUATION_VOUCHER_GAP, "重估凭证多记",
+                gap, "重估已按流水改成本，但凭证按旧口径多记了 5002 贷方；"
+                        + "核对 CA 开头重估凭证的对方科目与金额（不应记 5002 的部分改记 5001）"));
+        BigDecimal unsplit = scale(feeSegment.subtract(receiptCredited));
+        items.add(item(CostVarianceBalanceItemView.RECEIPT_SPLIT_UNSPLIT, "完工该拆未拆",
+                unsplit, "完工入库当时料/工/费分项缺失，凭证整额冲了 5001（不是 5002）；"
+                        + "补分项后用「重估」把这些批次成本改到分项口径"));
+        BigDecimal fix = scale(splitFixNetCr.negate());
+        items.add(item(CostVarianceBalanceItemView.SPLIT_FIX, "口径订正重复计入",
+                fix, "历史完工分项的订正凭证（PROD_SPLIT_FIX）已经把该拆的工费段贷进了 5002，"
+                        + "而理想余额又按当前分项把同一笔算了一次（feeSegment），同一笔钱被算两遍；"
+                        + "查该期订正凭证覆盖的工单是否与「有分项但当时未拆」的那批重合"));
+
+        BigDecimal contaminated = scale(balance.subtract(ideal));
+        BigDecimal itemSum = items.stream()
+                .map(i -> nz(i.getAmount()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        CostVarianceBalanceBreakdownView view = new CostVarianceBalanceBreakdownView();
+        view.setBalance(scale(balance));
+        view.setIdealBalance(ideal);
+        view.setContaminatedAmount(contaminated);
+        view.setUnexplainedAmount(scale(contaminated.subtract(itemSum)));
+        view.setClean(contaminated.abs().compareTo(CLOSE_TOLERANCE) < 0
+                && view.getUnexplainedAmount().abs().compareTo(CLOSE_TOLERANCE) < 0);
+        view.setItems(items);
+        return view;
+    }
+
+    private CostVarianceBalanceItemView item(String code, String label, BigDecimal amount, String hint) {
+        CostVarianceBalanceItemView view = new CostVarianceBalanceItemView();
+        view.setCode(code);
+        view.setLabel(label);
+        view.setAmount(amount);
+        view.setSign(amount.signum() < 0 ? "MINUS" : "PLUS");
+        view.setHint(hint);
+        return view;
+    }
+
+    /** 拦截时给出的说明：三块金额 + 修复入口 + 怎么强制 */
+    private String gateMessage(CostVarianceBalanceBreakdownView b) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("5002 余额 ").append(b.getBalance().toPlainString())
+                .append(" 里含 ").append(b.getContaminatedAmount().toPlainString())
+                .append(" 非真实差异（理想余额应为 ").append(b.getIdealBalance().toPlainString())
+                .append("），直接结转会把错账摊进存货与销售成本，已拒绝。");
+        for (CostVarianceBalanceItemView i : b.getItems()) {
+            if (nz(i.getAmount()).abs().compareTo(CLOSE_TOLERANCE) >= 0) {
+                sb.append("【").append(i.getLabel()).append(" ").append(i.getAmount().toPlainString())
+                        .append("】").append(i.getHint()).append("；");
+            }
+        }
+        if (nz(b.getUnexplainedAmount()).abs().compareTo(CLOSE_TOLERANCE) >= 0) {
+            sb.append("另有 ").append(b.getUnexplainedAmount().toPlainString())
+                    .append(" 无法归因（5002 上存在本口径未覆盖的凭证类型），请查期间内 5002 的全部分录；");
+        }
+        sb.append("先修账再结转；确认要带着这个差额结转，请勾选强制并填写原因。");
+        return sb.toString();
+    }
+
+    /** 某科目某业务类型的累计借方（{@code credit=false}）或净贷方（{@code credit=true}） */
+    private BigDecimal subjectAmount(String bizType, LocalDate asOf, boolean credit) {
+        CostAdjustVoucherPort.SubjectAmount amount = port().subjectAmountUntil(SUBJECT_VARIANCE, bizType, asOf);
+        if (amount == null) {
+            // 缺实现就拒绝结转，而不是当成 0：当 0 会让闸门误判「账是干净的」（AGENTS.md 坑 45 同族）
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR,
+                    "未接入凭证端口 subjectAmountUntil，无法核对 5002 余额口径，结转已中止");
+        }
+        return nz(credit ? amount.credit() : amount.debit());
+    }
+
+    /** 某业务类型在 5002 上的「贷 − 借」（贷方为正） */
+    private BigDecimal subjectNetCr(String bizType, LocalDate asOf) {
+        CostAdjustVoucherPort.SubjectAmount amount = port().subjectAmountUntil(SUBJECT_VARIANCE, bizType, asOf);
+        if (amount == null) {
+            throw new BusinessException(ErrorCode.SYSTEM_ERROR,
+                    "未接入凭证端口 subjectAmountUntil，无法核对 5002 余额口径，结转已中止");
+        }
+        return nz(amount.credit()).subtract(nz(amount.debit()));
+    }
+
+    private static String trimTo(String text, int max) {
+        return text.length() <= max ? text : text.substring(0, max);
+    }
+
+
     public CostVarianceCloseView view(String period) {
         YearMonth ym = parsePeriod(period);
         String p = ym.format(PERIOD_FMT);
@@ -298,6 +445,10 @@ public class CostVarianceCloseService {
         view.setVoucherDate(close.getVoucherDate());
         view.setAlreadyClosed(true);
         view.setPeriodClosed(portOrNull() != null && portOrNull().periodClosed(p));
+        // 落库时的余额是历史快照，当前的分解按「现在」重算：已结转的单子也要能看见当时摊了多少错账
+        view.setBalanceBreakdown(balanceBreakdownOf(voucherDateOf(ym), balanceOf(voucherDateOf(ym))));
+        view.setForced(close.getForced());
+        view.setForceReason(close.getForceReason());
         List<InvCostVarianceCloseLine> lines = linesOf(close.getId());
         view.setLines(lines.stream().map(this::toLineView).toList());
         view.setAdjustDocNos(lines.stream().map(InvCostVarianceCloseLine::getAdjustDocNo)

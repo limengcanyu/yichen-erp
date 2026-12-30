@@ -53,8 +53,27 @@ public class CostAdjustVoucherPoster implements CostAdjustVoucherPort {
         return voucherMapper.selectDebitBalanceUntil(subjectCode, toDate);
     }
 
-    /** M87 守卫：已关账期间不允许再摊差异（重估会往已结的期间塞凭证） */
+    /**
+     * M127 差异结转口径闸门：拆 5002 余额要用「某业务类型的借/贷发生额」。
+     *
+     * <p>口径与 {@link #debitBalanceUntil} 同源（都带 {@code l.deleted = FALSE}），
+     * 否则「几段之和 == 余额」这条恒等式会因为一条被逻辑删除的分录而破。
+     */
     @Override
+    public SubjectAmount subjectAmountUntil(String subjectCode, String bizType, LocalDate toDate) {
+        if (subjectCode == null || bizType == null || toDate == null) {
+            return null;
+        }
+        FinVoucherMapper.AmountRow row = voucherMapper.selectSubjectAmountUntil(subjectCode, bizType, toDate);
+        if (row == null) {
+            return new SubjectAmount(BigDecimal.ZERO, BigDecimal.ZERO);
+        }
+        return new SubjectAmount(
+                row.getDebit() == null ? BigDecimal.ZERO : row.getDebit(),
+                row.getCredit() == null ? BigDecimal.ZERO : row.getCredit());
+    }
+
+    /** M87 守卫：已关账期间不允许再摊差异（重估会往已结的期间塞凭证） */    @Override
     public boolean periodClosed(String period) {
         FinPeriod row = periodService.findByPeriod(period);
         return row != null && "CLOSED".equals(row.getStatus());

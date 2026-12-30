@@ -46,6 +46,28 @@ public interface CostAdjustVoucherPort {
     }
 
     /**
+     * 某科目在某个凭证业务类型上的「截至某日累计」借/贷发生额（M127 差异结转口径闸门）。
+     *
+     * <p>为什么需要它：结转前要判「5002 的账面余额可不可信」，得把余额拆成「分配 / 重估 / 完工贷记 /
+     * 口径订正」四段，而其中三段只有凭证侧知道。inventory 不能直接读 {@code fin_*} 表，
+     * 所以仍走本端口。缺实现时返回 {@code null}，调用方必须**拒绝结转**而不是当成 0 放行。
+     *
+     * <p>口径：只算 {@code POSTED} 且凭证与分录都未逻辑删除的行——与
+     * {@link #debitBalanceUntil} 同源，保证「拆出来的几段之和 == 余额」这条恒等式成立。
+     *
+     * @param subjectCode 科目编码（5002）
+     * @param bizType     凭证业务类型，取 {@code v.biz_type}（如 {@code OVERHEAD_ALLOC}）
+     * @param toDate      截止日（含）
+     */
+    default SubjectAmount subjectAmountUntil(String subjectCode, String bizType, LocalDate toDate) {
+        return null;
+    }
+
+    /** 借/贷发生额（各段独立累加，调用方自己判断哪一边有意义） */
+    record SubjectAmount(BigDecimal debit, BigDecimal credit) {
+    }
+
+    /**
      * @param adjustId      成本重估单 id（凭证 biz_id）
      * @param docNo         重估单号 CA…（凭证 biz_no）
      * @param workOrderNo   MES 工单号

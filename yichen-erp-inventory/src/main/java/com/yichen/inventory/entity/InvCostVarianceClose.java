@@ -32,4 +32,8 @@ public class InvCostVarianceClose extends BaseEntity {
     private BigDecimal candidateCost;
     /** 凭证日期（= min(期末, 今天)，D10） */
     private LocalDate voucherDate;
+    /** M127：余额含非差异（污染）时强制结转的标记；TRUE 表示这张结转单摊过不可信金额 */
+    private Boolean forced;
+    /** M127：强制结转的原因，{@code forced=false} 时为空 */
+    private String forceReason;
 }

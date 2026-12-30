@@ -1981,6 +1981,25 @@ export interface CostVarianceCloseLineView {
   status?: string
 }
 
+/** 5002 余额里的一段「非真实差异」（M127）：每段都要能指到成因与修复入口 */
+export interface CostVarianceBalanceItemView {
+  code: 'RECEIPT_SPLIT_UNSPLIT' | 'REVALUATION_VOUCHER_GAP' | 'SPLIT_FIX'
+  label: string
+  amount: number
+  sign: 'PLUS' | 'MINUS'
+  hint: string
+}
+
+/** 5002 余额分解（M127）：ideal + Σitems + unexplained == balance */
+export interface CostVarianceBalanceBreakdownView {
+  balance: number
+  idealBalance: number
+  contaminatedAmount: number
+  unexplainedAmount: number
+  clean: boolean
+  items: CostVarianceBalanceItemView[]
+}
+
 export interface CostVarianceCloseView {
   period: string
   balance: number
@@ -1997,6 +2016,10 @@ export interface CostVarianceCloseView {
   lines?: CostVarianceCloseLineView[]
   alreadyClosed: boolean
   periodClosed: boolean
+  /** M127：余额分解；余额含非差异时 close 会被拒，需勾选强制 */
+  balanceBreakdown?: CostVarianceBalanceBreakdownView
+  forced?: boolean
+  forceReason?: string
 }
 
 /** 结转预演：只算不落库，返回分摊到各批的明细 */
@@ -2005,9 +2028,10 @@ export function previewProductionVarianceClose(period: string) {
     { period }) as unknown as Promise<CostVarianceCloseView>
 }
 
-export function closeProductionVariance(period: string) {
+/** 结转：余额含非差异时后端会拒绝（30002），force=true 才放行并留痕 */
+export function closeProductionVariance(period: string, force = false, forceReason?: string) {
   return request.post('/v1/finance/production/variance-close',
-    { period }) as unknown as Promise<CostVarianceCloseView>
+    { period, force, forceReason }) as unknown as Promise<CostVarianceCloseView>
 }
 
 export function rollbackProductionVariance(period: string) {

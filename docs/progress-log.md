@@ -2579,3 +2579,37 @@ GET /api/v1/open/v1/production/receipt-breakdowns?workOrderNos=A,B   （单批 �
 **e2e**：`e2e/m126-wip-diff.mjs` 28 断言全绿（含表内金额与接口一致、`residual` 0.00、折叠标题笔数金额、明细列头、`5002 净额`、全程无 `console.error`）。跑的过程里修掉一处文案缺陷：折叠标题把两侧灌库笔数相加显示成「56 笔」，会被读成「流水有 56 笔」——改为两侧各报各的。
 
 **教训（写给以后所有「把一笔净差拆成几块」的报表）**：拆出来的每一块都必须能在流水和凭证两侧同时指到具体单号，否则用户看到的还是「一个数字配一句话」。本轮真正落地的东西不是那三行数字，而是 `unpairedFlow[] / unpairedVoucher[]` 这两张能逐笔核对的清单——净差 835.3377 只是它们的汇总。
+
+## M127 5002 差异结转口径闸门：余额不可信时拒绝结转（V101，2026-12-31）
+
+**背景**：M76 遗留最后一项 `VARIANCE_UNSETTLED = −195.5087`。取证发现它不是「该结转的差异」，而是被污染的数——`close()` 直接拿 `balanceOf(asOf)`（5002 全部账面余额）按批次比例摊回，真机 `preview` 实跑：`balance=−195.5087`、66 批次、`stockAmount=−146.3517`、`realizedAmount=−49.1570`，也就是**现在点确认结转会冲减存货 146.35 + 冲减销售成本 49.16**，而理想口径下 5002 应留**借方 899.6766**（该摊进成本但还没摊），方向与量都相反。
+
+**余额硬等式（真机逐分对上）**
+```text
+book      = ideal + mirror − gap − fix
+−195.5087 = 899.6766 + 821.7128 − 835.3377 − 1081.5604
+污染合计  = book − ideal = −1095.1853
+```
+交叉验证：`ideal + mirror − gap = 886.0517`，正是 M86 口径订正**前**的 5002 实际余额（订正把它从 886.05 搬成 −195.51），证明分解无漏项。
+
+**三块成因（真机，与 D1 输出的 items 逐字一致）**
+| 成因 | 金额 | 来由 |
+|------|------|------|
+| 重估凭证多记（`REVALUATION_VOUCHER_GAP`） | **−835.3377** | 流水 6,278.6106 vs 凭证 7,113.9483 |
+| 完工该拆未拆（`RECEIPT_SPLIT_UNSPLIT`） | **+821.7128** | 11 笔有分项但凭证整额冲 5001 |
+| 口径订正重复计入（`SPLIT_FIX`） | **−1081.5604** | 订正凭证 `DR 1405 / CR 5002` 已补一次，理想口径又按分项算一次 |
+| 残差（`unexplainedAmount`） | **0.0** | 5002 上只有这四类 `biz_type`，口径完备 |
+
+**D1 分解接上 `report` 的口径**：`idealBalance = ALLOC_DR − REVAL_FLOW − FEE_SEGMENT`；`book` 用既有 `balanceOf`；凭证侧四段走新端口 `CostAdjustVoucherPort.subjectAmountUntil(subject, bizType, toDate)`（finance 实现，带 `l.deleted = FALSE`，与 `balanceOf` 同源）。`inventory` 与 `report` 不能互相依赖，两段流水 SQL 各留一份并互指「改一边必须同步改另一边」。**端口缺实现时拒绝结转，不当成 0**——当 0 会让闸门误判「账是干净的」。
+
+**D2 闸门**：`close(period)` 摊批次前先算 D1，`clean=false` 抛 `30002` 并在消息里逐块列金额 + 修复入口 + 「怎么强制」；`force=true` 放行，结转单记 `forced` + `force_reason`（未填原因兜「未填写原因」）。**为什么不按理想额结转**：`idealBalance` 是「该留存多少」不是「该摊多少」，拿它去摊会让 5002 变成 `−195.51 − 899.68 = −1095.19`（更贷）、永远归不了零；归零只能摊账面余额，所以药方是先修账。
+
+**实做中改了两个原始判断**
+1. 硬等式加上残差：`ideal + Σitems + unexplained == balance`。`unexplained` 定义为 `contaminated − Σitems`，非 0 说明还有第五类 `biz_type`——它是诊断信号，不许倒挤进某一块（M126 `residual` 同族）。
+2. `SPLIT_FIX` 的语义订正：设计初稿写「订正只调了存货与 5001、未动 5002」，**真机数据反驳**——`PROD_SPLIT_FIX` 贷 5002 1081.5604，它确实动了 5002。是「同一笔钱在理想与账面各算一遍」导致重复，文案已改为「口径订正重复计入」。
+
+**M87 那 19 例的造数必须改**：它们用 `biz_type=VC_TEST` 的手工凭证造 5002 余额（生产不会出现的来源类型），闸门按设计正是要拦。19 处 `close(PERIOD)` 全部改成 `close(PERIOD, true, "M87 用例：5002 余额由 VC_TEST 手工凭证造")`，类头写明分工：本类测摊分数学与凭证方向，闸门由 `VarianceCloseGateTest` 覆盖。这是闸门的真实行为变化——任何账套只要 5002 上有四类之外的来源，都必须先修账或显式强制。
+
+**测试**：`VarianceCloseGateTest` 7 例（空账 / 干净 60+60 / 重估凭证多记 30 / 未拆 40 且补记后恢复干净 / 订正 −30 / `MANUAL_JE` 残差 −10 / force 落库 + 反做后写自定义原因）。三条反向验证实红：`unsplit` 符号反向 → 用例 4 红；`clean` 拍成恒 true → 5 例红；`unexplained` 拍成恒 0 → 用例 6 恒等式红。回归 10 类成本测试 **138 例全绿**。
+
+**真机验收**：`preview.balanceBreakdown` 输出 `ideal 899.6766 / contaminated −1095.1853 / clean=false / items −835.3377、821.7128、−1081.5604 / unexplained 0`，与 §2 取证逐分一致；`close` 不带 force 返回 `30002` 并完整点名三块；账未动。浏览器回归 `e2e/m127-variance-gate.mjs` 30 断言全绿（三数小字、成因表三行、按钮灰掉 → 勾选解锁 → 预演重置 → 确认框带【强制结转】→ 取消不落单）。

@@ -37,7 +37,8 @@ public class CostVarianceCloseController {
     @PostMapping
     @PreAuthorize("hasAuthority('fin:period')")
     public Result<CostVarianceCloseView> close(@RequestBody CostVarianceCloseRequest request) {
-        return Result.ok(varianceCloseService.close(request.getPeriod()));
+        return Result.ok(varianceCloseService.close(request.getPeriod(),
+                Boolean.TRUE.equals(request.getForce()), request.getForceReason()));
     }
 
     /** 反做：逐批设回原目标，差异自动回到 5002 */

@@ -36,4 +36,9 @@ public class CostVarianceCloseView {
     /** 该期间是否已有一张 APPLIED 的结转单（页面上按钮的禁用依据） */
     private Boolean alreadyClosed;
     private Boolean periodClosed;
+    /** M127：余额分解（账面 / 理想 / 待清理三块）；余额不可信时结转会被拒绝 */
+    private CostVarianceBalanceBreakdownView balanceBreakdown;
+    /** M127：这张结转单是在「余额含非差异」的情况下强制摊的 */
+    private Boolean forced;
+    private String forceReason;
 }
