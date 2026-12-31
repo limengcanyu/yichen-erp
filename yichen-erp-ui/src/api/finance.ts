@@ -1981,21 +1981,31 @@ export interface CostVarianceCloseLineView {
   status?: string
 }
 
-/** 5002 余额里的一段「非真实差异」（M127）：每段都要能指到成因与修复入口 */
+/**
+ * 5002 余额里的一段「账面与理想口径的差」（M127 建，M128 按可修性分级）。
+ *
+ * `severity` 决定它拦不拦结转：`FIXABLE` 是凭证与流水不一致的账错，必须先修；
+ * `ABSORBED` 是工费两种估算不可比（修不了，结转时一并摊掉）。
+ */
 export interface CostVarianceBalanceItemView {
-  code: 'RECEIPT_SPLIT_UNSPLIT' | 'REVALUATION_VOUCHER_GAP' | 'SPLIT_FIX'
+  code: 'REVALUATION_VOUCHER_GAP' | 'SPLIT_ESTIMATE_DIFF'
   label: string
   amount: number
   sign: 'PLUS' | 'MINUS'
+  severity: 'FIXABLE' | 'ABSORBED'
   hint: string
 }
 
-/** 5002 余额分解（M127）：ideal + Σitems + unexplained == balance */
+/** 5002 余额分解：ideal + Σitems + unexplained == balance（M127），M128 起 clean 只看 blockingAmount */
 export interface CostVarianceBalanceBreakdownView {
   balance: number
   idealBalance: number
   contaminatedAmount: number
   unexplainedAmount: number
+  /** M128：需要先修的账错合计（|FIXABLE| + |残差|）——闸门的唯一判据 */
+  blockingAmount: number
+  /** M128：口径差合计，结转会一并摊掉 */
+  absorbedAmount: number
   clean: boolean
   items: CostVarianceBalanceItemView[]
 }

@@ -189,31 +189,44 @@
             :disabled="!Number(account5002?.actualAmount) || !canClickClose" @click="doClose">确认结转</el-button>
         </span>
       </h3>
-      <!-- M127：余额分解 —— 账面 / 理想 / 待清理；待清理非 0 时后端会拒绝结转 -->
+      <!-- M127 余额分解 / M128 按可修性分级：账错必须修，口径差结转时一并摊掉 -->
       <div v-if="varianceBreakdown" class="vb-panel">
         <div class="vb-head">
           <span>账面余额 <b>{{ money(varianceBreakdown.balance) }}</b></span>
           <span>理想余额 <b>{{ money(varianceBreakdown.idealBalance) }}</b></span>
           <span :class="['vb-flag', varianceBreakdown.clean ? 'ok' : 'bad']">
-            待清理 <b>{{ money(varianceBreakdown.contaminatedAmount) }}</b>
+            需先修账 <b>{{ money(varianceBreakdown.blockingAmount) }}</b>
           </span>
-          <span v-if="varianceBreakdown.clean" class="vb-note">余额可信，可直接结转</span>
-          <span v-else class="vb-note bad">余额含非真实差异，直接结转会被后端拒绝</span>
+          <span v-if="varianceBreakdown.clean" class="vb-note">没有账错，可直接结转</span>
+          <span v-else class="vb-note bad">余额含需先修的账错，直接结转会被后端拒绝</span>
         </div>
-        <el-table v-if="!varianceBreakdown.clean" :data="varianceRows" border size="small" class="report-table">
-          <el-table-column prop="label" label="成因" width="132" />
-          <el-table-column label="金额" width="118" align="right">
+        <el-table v-if="hasBreakdownRows" :data="varianceRows" border size="small" class="report-table">
+          <el-table-column prop="label" label="成因" width="150" />
+          <el-table-column label="金额" width="112" align="right">
             <template #default="{ row }">
               <span :class="row.sign === 'MINUS' ? 'vb-minus' : 'vb-plus'">{{ money(row.amount) }}</span>
             </template>
           </el-table-column>
-          <el-table-column prop="hint" label="怎么修" min-width="340" show-overflow-tooltip />
+          <el-table-column label="处置" width="136">
+            <template #default="{ row }">
+              <el-tag :type="row.severity === 'FIXABLE' ? 'danger' : 'info'" size="small">
+                {{ row.severity === 'FIXABLE' ? '需先修账' : '结转时一并摊' }}
+              </el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="hint" label="说明" min-width="320" show-overflow-tooltip />
         </el-table>
+        <p v-if="hasAbsorbed" class="vb-note">
+          另有 {{ money(varianceBreakdown.absorbedAmount) }} 属工费两种估算不可比（订正按全量估、分项只能核实一部分），
+          没有工单明细可切、修不了；结转会把 5002 余额整体摊平，这笔会一并摊掉——这正是结转该做的事，不需要处理。
+        </p>
         <p v-if="!varianceBreakdown.clean && !unexplainedOk" class="vb-note bad">
           另有 {{ money(varianceBreakdown.unexplainedAmount) }} 无法归因：本期 5002 上出现了本口径未覆盖的凭证类型，请查该科目的全部分录。
         </p>
         <div v-if="!varianceBreakdown.clean" class="vb-force">
-          <el-checkbox v-model="forceAck">我知道这笔差额不是真实差异，仍要带着它结转（会写进结转单留痕）</el-checkbox>
+          <el-checkbox v-model="forceAck">
+            我知道还有 {{ money(varianceBreakdown.blockingAmount) }} 的账错没修，仍要带着它结转（会写进结转单留痕）
+          </el-checkbox>
           <el-input v-if="forceAck" v-model="forceReason" size="small" style="max-width: 420px"
             placeholder="强制理由（建议写清为什么必须先结）" />
         </div>
@@ -301,7 +314,12 @@ const closeState = ref<CostVarianceCloseView | null>(null)
 const varianceBreakdown = computed(() => closeState.value?.balanceBreakdown || null)
 const varianceRows = computed(() => varianceBreakdown.value?.items || [])
 const unexplainedOk = computed(() => Math.abs(Number(varianceBreakdown.value?.unexplainedAmount || 0)) < 0.005)
-/** 余额不干净时「确认结转」灰掉，勾选强制才解锁 */
+/** M128：口径差（ABSORBED）不拦结转，但要在页面上说清「它会跟着被摊掉」 */
+const hasAbsorbed = computed(() => Math.abs(Number(varianceBreakdown.value?.absorbedAmount || 0)) >= 0.005)
+/** 有非零项才出成因表：空账时两项都是 0，不该占三行版面 */
+const hasBreakdownRows = computed(() =>
+  (varianceRows.value as any[]).some((r) => Math.abs(Number(r.amount || 0)) >= 0.005))
+/** 余额有需要先修的账错时「确认结转」灰掉，勾选强制才解锁 */
 const forceAck = ref(false)
 const forceReason = ref('')
 const canClickClose = computed(() => !!varianceBreakdown.value?.clean || forceAck.value)
@@ -515,7 +533,7 @@ async function doClose() {
   const v = closeState.value
   const forced = !!varianceBreakdown.value && !varianceBreakdown.value.clean
   if (forced && !forceAck.value) {
-    ElMessage.warning('5002 余额含非真实差异，需先勾选「仍要带着它结转」')
+    ElMessage.warning('5002 余额含需要先修的账错，需先勾选「仍要带着它结转」')
     return
   }
   try {
@@ -525,7 +543,7 @@ async function doClose() {
       + '在库批次改存货（资负表存货跟着变）、已销批次进销售成本，5002 因此归零；每一批都会生成一张成本重估单，可整体反做。'
       + '注意：批次归属按当前库存判断，调拨过的批次会被当作已出库，那部分差异会直接进销售成本。'
       + (forced
-        ? `\n\n【强制结转】5002 余额含待清理 ${money(varianceBreakdown.value?.contaminatedAmount)} 非真实差异`
+        ? `\n\n【强制结转】5002 余额里还有 ${money(varianceBreakdown.value?.blockingAmount)} 的账错没修`
           + `（理想余额应为 ${money(varianceBreakdown.value?.idealBalance)}），这笔钱会被一并摊进存货与销售成本，`
           + '结转单会记下强制标记与理由。建议先按成因表修账再结。'
         : ''),

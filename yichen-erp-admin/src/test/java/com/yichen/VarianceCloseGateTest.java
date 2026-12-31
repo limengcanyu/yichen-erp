@@ -23,11 +23,17 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * 5002 差异结转口径闸门（M127，设计见 {@code docs/variance-close-gate-design.md} §6）。
+ * 5002 差异结转口径闸门（M127 建，M128 按可修性分级）。
  *
- * <p>守的是两条：① 分解硬等式 {@code ideal + Σitems == balance}，任何一块漏算都会让「干净」判断失真；
- * ② 余额含非差异时结转必须被拒（真机 2026-12 的 −195.5087 里含 −1,095.1853 非差异，
- * 直接结转会把这笔钱摊进存货与销售成本，方向还与「该摊进成本」相反）。
+ * <p>守的是三条：
+ * <ol>
+ *   <li>分解硬等式 {@code ideal + Σitems + unexplained == balance}——任何一块漏算都会让「干净」判断失真；</li>
+ *   <li>凭证与流水不一致（{@code FIXABLE}）时结转必须被拒——真机 2026-12 的 −195.5087 里含
+ *       −835.3377 这种钱，直接结转会把存货做小；</li>
+ *   <li><b>只有工费摆放差（{@code ABSORBED}）时结转必须放行</b>——M86 §1.3 已证工费在 5001/5002
+ *       之间怎么摆都改不了存货合计，摊掉它正是 M87 的本意。M127 把它也拦了，等于让任何做过
+ *       分项订正的账套永久无法月结（M128 用例 4/5 就是这条的守卫）。</li>
+ * </ol>
  *
  * <p>造数一律 jdbc 直写：闸门要能识别「凭证有、流水没有」（真机 {@code CA20261218-006}）与
  * 「分项有、凭证整额冲 5001」（M125 回填形态）这类脏形态，走服务层造不出来。
@@ -57,7 +63,7 @@ class VarianceCloseGateTest extends PostgresIntegrationTest {
     // ---------------------------------------------------------------- 干净
 
     @Test
-    @DisplayName("1. 空账：三块全 0、理想余额 0、判为干净，分解硬等式成立")
+    @DisplayName("1. 空账：两项全 0、理想余额 0、判为干净，分解硬等式成立")
     void emptyBooksAreClean() {
         CostVarianceBalanceBreakdownView b = preview().getBalanceBreakdown();
 
@@ -66,8 +72,10 @@ class VarianceCloseGateTest extends PostgresIntegrationTest {
         assertAmount("0", b.getIdealBalance());
         assertAmount("0", b.getContaminatedAmount());
         assertAmount("0", b.getUnexplainedAmount());
+        assertAmount("0", b.getBlockingAmount());
+        assertAmount("0", b.getAbsorbedAmount());
         assertTrue(b.getClean());
-        assertEquals(3, b.getItems().size());
+        assertEquals(2, b.getItems().size(), "M128 起只剩两项：账错 / 口径差（原 unsplit 与 fix 已合并）");
         b.getItems().forEach(i -> assertAmount("0", i.getAmount(), i.getLabel()));
         assertIdentity(b);
     }
@@ -86,14 +94,15 @@ class VarianceCloseGateTest extends PostgresIntegrationTest {
         assertAmount("60", b.getIdealBalance(), "理想 = 100 分配 − 0 重估 − 40 工费段");
         assertAmount("0", b.getContaminatedAmount());
         assertAmount("0", b.getUnexplainedAmount());
-        assertTrue(b.getClean(), "三块全 0 → 干净");
+        assertAmount("0", b.getBlockingAmount());
+        assertTrue(b.getClean(), "两项全 0 → 干净");
         assertIdentity(b);
     }
 
-    // ---------------------------------------------------------------- 三块成因
+    // ---------------------------------------------------------------- 账错（FIXABLE）
 
     @Test
-    @DisplayName("3. 重估凭证比流水多记 30：gap=30、余额比理想更贷，结转被拒绝并点名这一块")
+    @DisplayName("3. 重估凭证比流水多记 30：gap=−30、判为不干净，结转被拒绝并点名这一块")
     void revaluationVoucherGapBlocksClose() {
         overheadAllocation("100");
         receipt("WO-VG-0003", "100", LocalDateTime.now().minusHours(2), "60", "30", "10");
@@ -106,74 +115,110 @@ class VarianceCloseGateTest extends PostgresIntegrationTest {
         assertAmount("30", b.getBalance(), "账面 = 100 分配 − 40 完工 − 30 重估凭证");
         assertAmount("60", b.getIdealBalance(), "理想 = 100 − 0 重估流水 − 40 工费段");
         assertAmount("-30", item(b, CostVarianceBalanceItemView.REVALUATION_VOUCHER_GAP).getAmount());
-        assertAmount("0", item(b, CostVarianceBalanceItemView.RECEIPT_SPLIT_UNSPLIT).getAmount());
+        assertEquals(CostVarianceBalanceItemView.SEVERITY_FIXABLE,
+                item(b, CostVarianceBalanceItemView.REVALUATION_VOUCHER_GAP).getSeverity(),
+                "凭证多记属账错，必须能修");
+        assertAmount("0", item(b, CostVarianceBalanceItemView.SPLIT_ESTIMATE_DIFF).getAmount(),
+                "完工该拆的都拆了，口径差为 0");
         assertAmount("-30", b.getContaminatedAmount(), "余额比理想多 30 贷方");
+        assertAmount("30", b.getBlockingAmount(), "需先修账的金额只有 gap 这一笔");
         assertFalse(b.getClean());
         assertIdentity(b);
 
         BusinessException e = assertThrows(BusinessException.class,
                 () -> closeService.close(PERIOD, false, null));
         assertEquals(ErrorCode.INVALID_DOC_STATUS.getCode(), e.getCode());
-        assertTrue(e.getMessage().contains("重估凭证多记"), e.getMessage());
+        assertTrue(e.getMessage().contains("重估凭证比流水多记"), e.getMessage());
         assertTrue(e.getMessage().contains("30"), e.getMessage());
     }
 
+    // ---------------------------------------------------------------- 口径差（ABSORBED）——M128 语义翻转
+
     @Test
-    @DisplayName("4. 完工分项有、凭证整额冲 5001：unsplit=40，补一张拆行凭证后恢复干净")
-    void unsplitReceiptBlocksUntilCredited() {
+    @DisplayName("4. 完工分项有、凭证整额冲 5001：coverageGap=40 但判为干净，结转必须放行")
+    void unsplitReceiptIsAbsorbedNotBlocking() {
         overheadAllocation("100");
         receipt("WO-VG-0004", "100", LocalDateTime.now().minusHours(2), "60", "30", "10");
+        // M125 回填形态：入库时没带分项，凭证整额冲了 5001，5002 一分未贷
         voucher("PROD_RECEIPT", "WO-VG-0004", "1405:D:100", "5001:C:100");
-
-        CostVarianceBalanceBreakdownView before = preview().getBalanceBreakdown();
-        assertAmount("100", before.getBalance(), "账面没收过 5002");
-        assertAmount("60", before.getIdealBalance(), "理想只该留 60");
-        assertAmount("40", item(before, CostVarianceBalanceItemView.RECEIPT_SPLIT_UNSPLIT).getAmount());
-        assertFalse(before.getClean());
-        assertIdentity(before);
-
-        // 补一张「该拆的那部分」凭证（真机修复方式：补分项后重估，重估凭证贷 5002 40）
-        voucher("PROD_RECEIPT", "WO-VG-0004B", "1405:D:40", "5002:C:40");
-
-        CostVarianceBalanceBreakdownView after = preview().getBalanceBreakdown();
-        assertAmount("60", after.getBalance());
-        assertAmount("0", item(after, CostVarianceBalanceItemView.RECEIPT_SPLIT_UNSPLIT).getAmount());
-        assertTrue(after.getClean(), "补记后应恢复干净");
-        assertIdentity(after);
-    }
-
-    @Test
-    @DisplayName("5. 口径订正只调存货与 5001、未动 5002：fix 记成偏移并拦住结转")
-    void splitFixShowsAsOffset() {
-        overheadAllocation("100");
-        receipt("WO-VG-0005", "100", LocalDateTime.now().minusHours(2), "60", "30", "10");
-        voucher("PROD_RECEIPT", "WO-VG-0005", "1405:D:100", "5001:C:60", "5002:C:40");
-        // M86 口径订正：把完工分项的工费段搬进 5002（真机 PROD_SPLIT_FIX 贷 5002 1081.5604）
-        voucher("PROD_SPLIT_FIX", "PS-VG-0005", "1405:D:30", "5002:C:30");
 
         CostVarianceBalanceBreakdownView b = preview().getBalanceBreakdown();
 
-        assertAmount("30", b.getBalance(), "账面 = 100 − 40 完工 − 30 订正");
-        assertAmount("60", b.getIdealBalance(), "理想 = 100 − 0 重估流水 − 40 工费段");
-        assertAmount("0", item(b, CostVarianceBalanceItemView.REVALUATION_VOUCHER_GAP).getAmount());
-        assertAmount("-30", item(b, CostVarianceBalanceItemView.SPLIT_FIX).getAmount(),
-                "订正贷了 5002、理想口径又按分项算一次，同一笔被计两遍，表现为 −30");
-        assertFalse(b.getClean());
+        assertAmount("100", b.getBalance(), "账面没收过 5002");
+        assertAmount("60", b.getIdealBalance(), "理想只该留 60");
+        assertAmount("40", item(b, CostVarianceBalanceItemView.SPLIT_ESTIMATE_DIFF).getAmount(),
+                "该贷 5002 的工费 40 一分没贷");
+        assertEquals(CostVarianceBalanceItemView.SEVERITY_ABSORBED,
+                item(b, CostVarianceBalanceItemView.SPLIT_ESTIMATE_DIFF).getSeverity(),
+                "工费摆放差只影响科目分布，不构成存货被错记 → 不该拦");
+        assertAmount("0", b.getBlockingAmount(), "没有账错，需先修的金额为 0");
+        assertAmount("40", b.getAbsorbedAmount(), "结转会一并摊掉的量");
+        assertTrue(b.getClean(), "只有工费摆放差 → 干净，可以结");
+        assertIdentity(b);
+
+        // M128 语义翻转：这里必须能结，不是抛 30002
+        CostVarianceCloseView view = closeService.close(PERIOD, false, null);
+        assertEquals("APPLIED", view.getStatus());
+        assertFalse(view.getForced(), "不需要强制——它本来就该结");
+        assertAmount("0", closeService.preview(PERIOD).getBalanceBreakdown().getBalance(),
+                "结完 5002 归零");
+    }
+
+    @Test
+    @DisplayName("5. 完工分项 40 只补订正 30：coverageGap=+10（还该贷 10），仍判为干净")
+    void partialSplitFixStillClosable() {
+        overheadAllocation("100");
+        receipt("WO-VG-0005", "100", LocalDateTime.now().minusHours(2), "60", "30", "10");
+        voucher("PROD_RECEIPT", "WO-VG-0005", "1405:D:100", "5001:C:100");
+        // 订正只补了 30（真机 PROD_SPLIT_FIX 贷 5002 1081.5604 是「按全量估算」的粗订正）
+        voucher("PROD_SPLIT_FIX", "PS-VG-0005", "5001:D:30", "5002:C:30");
+
+        CostVarianceBalanceBreakdownView b = preview().getBalanceBreakdown();
+
+        assertAmount("70", b.getBalance(), "账面 = 100 分配 − 30 订正");
+        assertAmount("10", item(b, CostVarianceBalanceItemView.SPLIT_ESTIMATE_DIFF).getAmount(),
+                "该贷 40、已贷 30 → 还该贷 10");
+        assertAmount("0", b.getBlockingAmount());
+        assertTrue(b.getClean());
         assertIdentity(b);
     }
 
     @Test
-    @DisplayName("6. 5002 上出现本口径未覆盖的业务类型：残差单列，不许倒挤成某一项")
+    @DisplayName("6. 完工分项 40、订正补了 50（超覆盖 10）：coverageGap=−10，仍判为干净")
+    void overSplitFixStillClosable() {
+        overheadAllocation("100");
+        receipt("WO-VG-0006", "100", LocalDateTime.now().minusHours(2), "60", "30", "10");
+        voucher("PROD_RECEIPT", "WO-VG-0006", "1405:D:100", "5001:C:100");
+        // 真机形态：订正按「完工总额 − 领料额」全量估算，可能比「按分项能核实」的多
+        voucher("PROD_SPLIT_FIX", "PS-VG-0006", "5001:D:50", "5002:C:50");
+
+        CostVarianceBalanceBreakdownView b = preview().getBalanceBreakdown();
+
+        assertAmount("50", b.getBalance(), "账面 = 100 分配 − 50 订正");
+        assertAmount("60", b.getIdealBalance(), "理想 = 100 − 40 工费段");
+        assertAmount("-10", item(b, CostVarianceBalanceItemView.SPLIT_ESTIMATE_DIFF).getAmount(),
+                "该贷 40、实贷 50 → 超覆盖 10");
+        assertEquals("MINUS", item(b, CostVarianceBalanceItemView.SPLIT_ESTIMATE_DIFF).getSign());
+        assertAmount("0", b.getBlockingAmount());
+        assertTrue(b.getClean(), "符号相反也同样放行——方向不是判据，可修性才是");
+        assertIdentity(b);
+    }
+
+    // ---------------------------------------------------------------- 残差
+
+    @Test
+    @DisplayName("7. 5002 上出现本口径未覆盖的业务类型：残差单列且拦结转，不许倒挤成某一项")
     void unexplainedBusinessTypeIsReportedSeparately() {
         overheadAllocation("100");
-        voucher("MANUAL_JE", "MJ-VG-0006", "5001:D:10", "5002:C:10");
+        voucher("MANUAL_JE", "MJ-VG-0007", "5001:D:10", "5002:C:10");
 
         CostVarianceBalanceBreakdownView b = preview().getBalanceBreakdown();
 
         assertAmount("90", b.getBalance());
         assertAmount("100", b.getIdealBalance(), "理想里只有分配那 100");
         assertAmount("-10", b.getContaminatedAmount());
-        assertAmount("-10", b.getUnexplainedAmount(), "三块都归 0，差额必须是残差而不是被摊进某一块");
+        assertAmount("-10", b.getUnexplainedAmount(), "两项都归 0，差额必须是残差而不是被摊进某一项");
+        assertAmount("10", b.getBlockingAmount(), "残差也是账错，必须拦");
         assertFalse(b.getClean());
         assertIdentity(b);
 
@@ -185,12 +230,12 @@ class VarianceCloseGateTest extends PostgresIntegrationTest {
     // ---------------------------------------------------------------- 强制放行
 
     @Test
-    @DisplayName("7. 强制结转：force=true 放行并落 forced + 原因，未填原因时兜默认文案")
+    @DisplayName("8. 强制结转：force=true 放行并落 forced + 原因，未填原因时兜默认文案")
     void forceClosesAndLeavesTrace() {
         overheadAllocation("100");
-        receipt("WO-VG-0007", "100", LocalDateTime.now().minusHours(2), "60", "30", "10");
-        voucher("PROD_RECEIPT", "WO-VG-0007", "1405:D:100", "5001:C:60", "5002:C:40");
-        voucher("COST_ADJUST", "CA-VG-0007", "1405:D:30", "5002:C:30");
+        receipt("WO-VG-0008", "100", LocalDateTime.now().minusHours(2), "60", "30", "10");
+        voucher("PROD_RECEIPT", "WO-VG-0008", "1405:D:100", "5001:C:60", "5002:C:40");
+        voucher("COST_ADJUST", "CA-VG-0008", "1405:D:30", "5002:C:30");
 
         CostVarianceCloseView view = closeService.close(PERIOD, true, null);
 
@@ -311,7 +356,7 @@ class VarianceCloseGateTest extends PostgresIntegrationTest {
      * 硬等式：{@code ideal + Σitems + unexplained == balance}。
      *
      * <p>残差必须参与等式——它存在的意义就是「剩下的没归因到」，把它排除在外就等于假设
-     * 「5002 上只会有这四类凭证」，那个假设一旦不成立，等式就会静默失真（M126 residual 同款）。
+     * 「5002 上只会有这几类凭证」，那个假设一旦不成立，等式就会静默失真（M126 residual 同款）。
      */
     private static void assertIdentity(CostVarianceBalanceBreakdownView b) {
         BigDecimal sum = b.getItems().stream()
@@ -324,6 +369,21 @@ class VarianceCloseGateTest extends PostgresIntegrationTest {
                 "contaminated 必须等于 balance − ideal");
         assertEquals(0, sum.add(b.getUnexplainedAmount()).compareTo(b.getContaminatedAmount()),
                 "Σitems + unexplained 必须等于 contaminated");
+        // blocking 只累加 FIXABLE 项与残差；absorbed 只累加 ABSORBED 项
+        BigDecimal fixable = b.getItems().stream()
+                .filter(i -> CostVarianceBalanceItemView.SEVERITY_FIXABLE.equals(i.getSeverity()))
+                .map(i -> i.getAmount().abs())
+                .reduce(b.getUnexplainedAmount().abs(), BigDecimal::add);
+        BigDecimal absorbed = b.getItems().stream()
+                .filter(i -> CostVarianceBalanceItemView.SEVERITY_ABSORBED.equals(i.getSeverity()))
+                .map(CostVarianceBalanceItemView::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        assertEquals(0, fixable.compareTo(b.getBlockingAmount()), "blockingAmount 必须是 FIXABLE + 残差");
+        assertEquals(0, absorbed.compareTo(b.getAbsorbedAmount()), "absorbedAmount 必须是 ABSORBED 之和");
+        assertEquals(0, b.getItems().stream()
+                        .filter(i -> i.getSeverity() == null || i.getSeverity().isBlank())
+                        .count(),
+                "每一项都必须标 severity，否则前端不知道该不该显示「需要先修」");
     }
 
     private static String subjectName(String code) {

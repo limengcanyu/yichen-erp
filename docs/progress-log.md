@@ -2612,4 +2612,37 @@ book      = ideal + mirror − gap − fix
 
 **测试**：`VarianceCloseGateTest` 7 例（空账 / 干净 60+60 / 重估凭证多记 30 / 未拆 40 且补记后恢复干净 / 订正 −30 / `MANUAL_JE` 残差 −10 / force 落库 + 反做后写自定义原因）。三条反向验证实红：`unsplit` 符号反向 → 用例 4 红；`clean` 拍成恒 true → 5 例红；`unexplained` 拍成恒 0 → 用例 6 恒等式红。回归 10 类成本测试 **138 例全绿**。
 
-**真机验收**：`preview.balanceBreakdown` 输出 `ideal 899.6766 / contaminated −1095.1853 / clean=false / items −835.3377、821.7128、−1081.5604 / unexplained 0`，与 §2 取证逐分一致；`close` 不带 force 返回 `30002` 并完整点名三块；账未动。浏览器回归 `e2e/m127-variance-gate.mjs` 30 断言全绿（三数小字、成因表三行、按钮灰掉 → 勾选解锁 → 预演重置 → 确认框带【强制结转】→ 取消不落单）。
+**真机验收**：`preview.balanceBreakdown` 输出 `ideal 899.6766 / contaminated −1095.1853 / clean=false / items −835.3377、821.7128、−1081.5604 / unexplained 0`，与 §2 取证逐分一致；`close` 不带 force 返回 `30002` 并完整点名三块；账未动。浏览器回归 `e2e/m127-variance-gate.mjs` 30 断言全绿（三数小字、成因表三行、按钮灰掉 → 勾选解锁 → 预演重置 → 确认框带【强制结转】→ 取消不落单）。**该脚本已被 M128 的 `e2e/m128-variance-regroup.mjs` 取代并删除**：M128 改了判据（`clean` 不再等于「余额=理想」），脚本里「成因表 3 行 / 完工该拆未拆 / 口径订正重复计入 / 待清理」这些断言描述的行为已不存在，留着只会永久红。
+
+## M128 5002 余额分解去重与闸门分级：只拦账错，口径差不拦（无迁移，2026-12-31）
+
+**背景**：M127 的自查风险表里有两条线索——①「`SPLIT_FIX` 与完工拆行确实重叠计一次」；② §6 用例 4/5 把「未拆 40」与「订正 −30」当两条独立用例，其实它们是同一枚硬币的两面（一个说「没贷」，一个说「贷了」），同时列入污染并相加 = 同一笔工费算两遍。顺着查下去发现 M127 的 `clean` 判据本身是错的：它问「余额是否等于理想」，于是**只有工费摆放差的账套永久无法月结**，给出的修法（「查订正凭证覆盖的工单是否与那批重合」）也不可执行——订正凭证没有工单明细。
+
+**真机取证（三块结论，逐分验证）**
+1. **完工凭证至今没有一笔拆过行**：`PROD_RECEIPT` 最近 8 张全是 `DR 1405 全额 / CR 5001 全额`（600.7720 / 1501.93 / 200 / 19.2 …）。拆行代码（M86 `ProductionVoucherPoster`）是**在的**，入口也只对 `PROD_RECEIPT` 传 `materialCostAmount`——没拆是因为**入库当时 MES 没带分项**，分项是 M125 事后 stamp 到流水上的，凭证那一刻已生成。
+2. `feeSegment`（按流水当前分项）= **821.7128**，14 笔带分项流水逐笔复核全部对上（12-27 `WO202612170003` cost 600.772 / material 112.162 → 488.61）。
+3. `splitFixNetCr`（订正）= **1081.5604**，按「完工总额 − 领料总额」估，覆盖全部完工（含 65 笔无分项）。两者差 **259.8476** 不是「订正多搬」，而是**两种估算对象不同**（订正估全量、`feeSegment` 只能核实子集）。
+
+**关键财务判断（M128 的立论）**：M86 §1.3 已证资负表存货行 = `1405 + 5001 + 5002 + 5101`，工费在这几个科目之间怎么摆**都改不了合计**。所以「完工没拆行」不构成存货被错记，只是科目摆法；真正构成存货被错记的只有「凭证 ≠ 流水」（`REVALUATION_VOUCHER_GAP`）。据此把三项重组为**账错（FIXABLE，可修）/ 口径差（ABSORBED，该摊）**两类，闸门只拦账错。
+
+**统一后的口径（真机逐分对上）**
+```text
+ideal         = alloc − revalFlow − feeSegment           = 899.6766
+splitCredited = receiptCredited + splitFixNetCr           = 0 + 1081.5604
+coverageGap   = feeSegment − splitCredited                = −259.8476   (ABSORBED)
+gap           = revalFlow − revalVoucherNetCr             = −835.3377   (FIXABLE)
+contaminated  = balance − ideal                           = −1095.1853
+unexplained   = contaminated − (gap + coverageGap)        = 0
+blocking      = |FIXABLE| + |unexplained|                 = 835.3377    ← 闸门唯一判据
+absorbed      = Σ ABSORBED                                = −259.8476
+clean         = blocking < 0.01 → false（因 gap 未修）
+```
+硬等式 `ideal + Σitems + unexplained == balance` 仍成立。
+
+**行为变化（最需要注意）**：`clean` 从「余额 = 理想」改成「没有需先修的账错」。于是「完工该拆未拆 / 订正与分项各估一遍」这类**只有科目摆放差、不影响存货合计**的情形，以前必被拦、现在放行且 `close()` 真能成功。真机 2026-12 仍被拦，但拦的理由只剩一条 835.3377（重估凭证多记）。
+
+**DTO / 前端**：`CostVarianceBalanceItemView` 加 `severity`（`FIXABLE` / `ABSORBED`），两个旧 code 合并为 `SPLIT_ESTIMATE_DIFF`；`CostVarianceBalanceBreakdownView` 加 `blockingAmount` / `absorbedAmount`。页面三数小字第三项换成「需先修账 `blockingAmount`」，成因表加「处置」列（`el-tag` danger/info = 需先修账 / 结转时一并摊），说明列从「怎么修」改名「说明」（ABSORBED 项没有修法），并补一段 absorbed 说明。
+
+**测试**：`VarianceCloseGateTest` 重写 8 例，最关键的守卫是用例 4——**未拆 40 → `coverageGap=+40`、ABSORBED、`blocking=0`、`clean=true` 且 `close()` 真成功、结完 balance=0**（M127 下这条是「必拦」，语义翻转）。`assertIdentity` 新增三条：`blocking = FIXABLE + 残差`、`absorbed = ABSORBED 之和`、每项 `severity` 必须非空。三条反向验证实红：`coverageGap` 符号写反 → 用例 4/5/6 红；`blocking` 去掉 severity 过滤 → 用例 4/5/6 红；`unexplained` 恒 0 → 用例 7 红。成本类回归 **139 例全绿**。
+
+**真机验真**：`preview.balanceBreakdown` = `balance −195.5087 / ideal 899.6766 / contaminated −1095.1853 / blocking 835.3377 / absorbed −259.8476 / clean false / items 2 项（FIXABLE、ABSORBED）/ 残差 0`，与设计 §6 逐分一致；`close` 不带 force 返回 `30002`，消息**只点名一条成因** + 一句「另有 −259.85 属口径差、不需要处理」；`inv_cost_variance_close` 未新增（仍只有 2 张历史 `REVERSED`）。浏览器回归 `e2e/m128-variance-regroup.mjs` **39 断言全绿**（三数、2 行成因、tag 完整不裁、absorbed 说明、勾选解锁、预演重置、确认框带 blockingAmount）。

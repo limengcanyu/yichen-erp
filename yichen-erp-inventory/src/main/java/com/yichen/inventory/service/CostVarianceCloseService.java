@@ -189,7 +189,7 @@ public class CostVarianceCloseService {
         if (force && !Boolean.TRUE.equals(breakdown.getClean())) {
             close.setForced(true);
             close.setForceReason(trimTo(forceReason == null || forceReason.isBlank()
-                    ? "未填写原因（余额含非差异 " + breakdown.getContaminatedAmount().toPlainString() + "）"
+                    ? "未填写原因（余额含需先修账错 " + nz(breakdown.getBlockingAmount()).toPlainString() + "）"
                     : forceReason, 500));
         }
         close.setRemark("按完工入库当前成本分摊 5002 余额 " + balance.stripTrailingZeros().toPlainString()
@@ -304,21 +304,30 @@ public class CostVarianceCloseService {
     }
 
     /**
-     * 5002 余额分解（M127，设计 §4 D1）。
+     * 5002 余额分解（M127 设计 §4 D1，M128 按可修性分级）。
      *
      * <p>硬等式（真机逐分验证过，容差 {@code CLOSE_TOLERANCE}）：
      * <pre>
-     * book      = ALLOC_DR − REVAL_VOUCHER_NET_CR − SPLIT_FIX_CR
      * ideal     = ALLOC_DR − REVAL_FLOW − FEE_SEGMENT
-     * book      = ideal + gap + unsplit + fix
-     *   gap      = REVAL_FLOW − REVAL_VOUCHER_NET_CR       重估凭证比流水多记的贷方
-     *   unsplit  = FEE_SEGMENT − RECEIPT_CREDITED          完工该拆未拆
-     *   fix      = SPLIT_FIX_DEBIT − SPLIT_FIX_CR          口径订正本身造成的偏移
+     * book      = ideal + gap + coverageGap + unexplained
+     *   gap          = REVAL_FLOW − REVAL_VOUCHER_NET_CR               凭证与流水不一致（账错）
+     *   coverageGap  = FEE_SEGMENT − (RECEIPT_CREDITED + SPLIT_FIX_CR) 工费两种估算不可比（口径差）
      * </pre>
      *
+     * <p><b>M128 把 M127 的 unsplit 与 fix 合并成 coverageGap</b>：M127 把「完工该拆未拆」与
+     * 「订正已经贷了」同时列进污染并相加，等于把同一笔工费算两遍（真机 +821.7128 与 −1081.5604
+     * 是同一枚硬币的两面）。合并后真机 −259.8476，正是「订正按全量估算 1081.5604、按分项只能
+     * 核实 821.7128」的差额（{@code docs/variance-breakdown-regroup-design.md} §2.3）。
+     *
+     * <p><b>两类差的性质不同，混在一起会拦死能结的账</b>：
+     * <ul>
+     *   <li>{@code gap} 是凭证多记了没有业务对应的贷方，结转会把存货做小 → {@code FIXABLE}，必须拦；</li>
+     *   <li>{@code coverageGap} 是工费在 5001/5002 之间怎么摆的问题，M86 §1.3 已证存货合计不变，
+     *       且订正没有工单明细可切、修不了 → {@code ABSORBED}，摊掉它正是 M87 的本意，不拦。</li>
+     * </ul>
+     *
      * <p><b>残差单列、不许倒挤</b>：{@code unexplained = contaminated − Σitems}。它非 0 说明 5002 上还有
-     * 第五种 {@code biz_type} 在记账（本方法只认这四个），这是诊断信号不是可抹平的量
-     * （AGENTS.md 坑 73 / 220）。
+     * 本方法未认的 {@code biz_type} 在记账，这是诊断信号不是可抹平的量（AGENTS.md 坑 73 / 220）。
      */
     private CostVarianceBalanceBreakdownView balanceBreakdownOf(LocalDate asOf, BigDecimal balance) {
         BigDecimal allocDebit = subjectAmount("OVERHEAD_ALLOC", asOf, false);
@@ -334,53 +343,71 @@ public class CostVarianceCloseService {
 
         List<CostVarianceBalanceItemView> items = new ArrayList<>();
         BigDecimal gap = scale(revalFlow.subtract(revalVoucherNetCr));
-        items.add(item(CostVarianceBalanceItemView.REVALUATION_VOUCHER_GAP, "重估凭证多记",
-                gap, "重估已按流水改成本，但凭证按旧口径多记了 5002 贷方；"
+        items.add(item(CostVarianceBalanceItemView.REVALUATION_VOUCHER_GAP, "重估凭证比流水多记",
+                gap, CostVarianceBalanceItemView.SEVERITY_FIXABLE,
+                "重估已按流水改成本，但凭证按旧口径多记了 5002 贷方；"
                         + "核对 CA 开头重估凭证的对方科目与金额（不应记 5002 的部分改记 5001）"));
-        BigDecimal unsplit = scale(feeSegment.subtract(receiptCredited));
-        items.add(item(CostVarianceBalanceItemView.RECEIPT_SPLIT_UNSPLIT, "完工该拆未拆",
-                unsplit, "完工入库当时料/工/费分项缺失，凭证整额冲了 5001（不是 5002）；"
-                        + "补分项后用「重估」把这些批次成本改到分项口径"));
-        BigDecimal fix = scale(splitFixNetCr.negate());
-        items.add(item(CostVarianceBalanceItemView.SPLIT_FIX, "口径订正重复计入",
-                fix, "历史完工分项的订正凭证（PROD_SPLIT_FIX）已经把该拆的工费段贷进了 5002，"
-                        + "而理想余额又按当前分项把同一笔算了一次（feeSegment），同一笔钱被算两遍；"
-                        + "查该期订正凭证覆盖的工单是否与「有分项但当时未拆」的那批重合"));
+        // 完工凭证自己拆的（PROD_RECEIPT）+ M86 订正补的（PROD_SPLIT_FIX）都是「已经贷进 5002 的工费」
+        BigDecimal splitCredited = scale(receiptCredited.add(splitFixNetCr));
+        BigDecimal coverageGap = scale(feeSegment.subtract(splitCredited));
+        items.add(item(CostVarianceBalanceItemView.SPLIT_ESTIMATE_DIFF, "工费两种估算不可比",
+                coverageGap, CostVarianceBalanceItemView.SEVERITY_ABSORBED,
+                "已贷进 5002 的工费合计 " + splitCredited.toPlainString()
+                        + "（完工凭证自己拆的 " + receiptCredited.toPlainString()
+                        + " + 订正补的 " + splitFixNetCr.toPlainString()
+                        + "），按分项能核实的是 " + feeSegment.toPlainString()
+                        + "：差额属两种估算对象不同，修不了，结转时一并摊掉"));
 
         BigDecimal contaminated = scale(balance.subtract(ideal));
         BigDecimal itemSum = items.stream()
                 .map(i -> nz(i.getAmount()))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal unexplained = scale(contaminated.subtract(itemSum));
+
+        // 只有 FIXABLE 项与残差拦结转；ABSORBED 项是「该摊掉的差异」本身
+        BigDecimal blocking = scale(items.stream()
+                .filter(i -> CostVarianceBalanceItemView.SEVERITY_FIXABLE.equals(i.getSeverity()))
+                .map(i -> nz(i.getAmount()).abs())
+                .reduce(unexplained.abs(), BigDecimal::add));
+        BigDecimal absorbed = scale(items.stream()
+                .filter(i -> CostVarianceBalanceItemView.SEVERITY_ABSORBED.equals(i.getSeverity()))
+                .map(i -> nz(i.getAmount()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add));
 
         CostVarianceBalanceBreakdownView view = new CostVarianceBalanceBreakdownView();
         view.setBalance(scale(balance));
         view.setIdealBalance(ideal);
         view.setContaminatedAmount(contaminated);
-        view.setUnexplainedAmount(scale(contaminated.subtract(itemSum)));
-        view.setClean(contaminated.abs().compareTo(CLOSE_TOLERANCE) < 0
-                && view.getUnexplainedAmount().abs().compareTo(CLOSE_TOLERANCE) < 0);
+        view.setUnexplainedAmount(unexplained);
+        view.setBlockingAmount(blocking);
+        view.setAbsorbedAmount(absorbed);
+        view.setClean(blocking.compareTo(CLOSE_TOLERANCE) < 0);
         view.setItems(items);
         return view;
     }
 
-    private CostVarianceBalanceItemView item(String code, String label, BigDecimal amount, String hint) {
+    private CostVarianceBalanceItemView item(String code, String label, BigDecimal amount,
+                                             String severity, String hint) {
         CostVarianceBalanceItemView view = new CostVarianceBalanceItemView();
         view.setCode(code);
         view.setLabel(label);
         view.setAmount(amount);
         view.setSign(amount.signum() < 0 ? "MINUS" : "PLUS");
+        view.setSeverity(severity);
         view.setHint(hint);
         return view;
     }
 
-    /** 拦截时给出的说明：三块金额 + 修复入口 + 怎么强制 */
+    /** 拦截时给出的说明：只点名「需要先修的账错」+ 说明口径差为什么会一并摊掉 */
     private String gateMessage(CostVarianceBalanceBreakdownView b) {
         StringBuilder sb = new StringBuilder();
         sb.append("5002 余额 ").append(b.getBalance().toPlainString())
-                .append(" 里含 ").append(b.getContaminatedAmount().toPlainString())
-                .append(" 非真实差异（理想余额应为 ").append(b.getIdealBalance().toPlainString())
-                .append("），直接结转会把错账摊进存货与销售成本，已拒绝。");
+                .append(" 里有 ").append(nz(b.getBlockingAmount()).toPlainString())
+                .append(" 需要先修的账错，直接结转会把它固化进存货与销售成本，已拒绝。");
         for (CostVarianceBalanceItemView i : b.getItems()) {
+            if (!CostVarianceBalanceItemView.SEVERITY_FIXABLE.equals(i.getSeverity())) {
+                continue;
+            }
             if (nz(i.getAmount()).abs().compareTo(CLOSE_TOLERANCE) >= 0) {
                 sb.append("【").append(i.getLabel()).append(" ").append(i.getAmount().toPlainString())
                         .append("】").append(i.getHint()).append("；");
@@ -390,7 +417,13 @@ public class CostVarianceCloseService {
             sb.append("另有 ").append(b.getUnexplainedAmount().toPlainString())
                     .append(" 无法归因（5002 上存在本口径未覆盖的凭证类型），请查期间内 5002 的全部分录；");
         }
-        sb.append("先修账再结转；确认要带着这个差额结转，请勾选强制并填写原因。");
+        BigDecimal absorbed = nz(b.getAbsorbedAmount());
+        if (absorbed.abs().compareTo(CLOSE_TOLERANCE) >= 0) {
+            sb.append("另有 ").append(absorbed.toPlainString())
+                    .append(" 属工费估算口径差（两种估算对象不同，没有工单明细可切），不需要处理，")
+                    .append("修完账后结转会把它一并摊掉。");
+        }
+        sb.append("先修账再结转；确认要带着这些账错结转，请勾选强制并填写原因。");
         return sb.toString();
     }
 
