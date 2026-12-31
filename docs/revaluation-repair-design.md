@@ -291,8 +291,14 @@ blocking     = 0.0000  <  0.01  →  clean = true  →  结转放行（不需要
 | `preview.balanceBreakdown` | `balance −315.3087 / ideal −55.4611 / contaminated −259.8476 / unexplained 0 / blocking 0 / clean true`，`REVALUATION_VOUCHER_GAP` 归零、`SPLIT_ESTIMATE_DIFF −259.8476 ABSORBED` |
 | 浏览器回归 | `e2e/m129-revaluation-repair.mjs` **27 断言全绿**（三数与接口逐一相等、「两侧已平」绿标、补账按钮自动隐藏、闸门 clean） |
 
-> 唯一没做的是第 5/6 条（真跑 `POST /variance-close` 结掉 2026-12）：它属于 M127 的结转链路，
-> 会新增 300+ 张重估单，且是「改账」动作，等用户明确要月结时再执行。闸门已 `clean=true`，能过。
+**第 5/6 条补测（同日执行）**：`POST /variance-close`（`{"period":"2026-12"}`，不带 force）成功——
+`CG202612-003`、`status=APPLIED`、`forced=false`、66 个批次（`stockAmount −236.8512 / realizedAmount −78.4575 /
+totalAmount 315.3087`）、新增 66 张重估单与 145 行凭证（`借 5002 315.3106 / 贷 1405 236.8531 / 贷 6401 78.4575`），
+5002 从 −315.3087 摊到 **−0.0019**（归零）。
+
+**但这次结转同时暴露了写路径问题**：结完再查 `reconcile` 立刻报 `missingRealizedFlows = 13 张 / −18.5461`
+（`CA20261231-001/003/004/025/029/035/038/040/053/055/056/057/058`）——`adjustOne` 仍然只写 `COST_ADJ`（在手那半），
+「已实现」那半截永远没有流水载体。M129 补的是历史症状，病根在写路径，见 `docs/revaluation-writepath-design.md`（M130）。
 
 ## §7 风险
 
