@@ -2672,3 +2672,21 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归**：`e2e/m129-revaluation-repair.mjs` 27 断言全绿（面板三数与接口逐一相等、「两侧已平」绿标在场、红标与补账按钮自动隐藏、闸门 `clean=true`、`SPLIT_ESTIMATE_DIFF` 仍标 ABSORBED），截图 `e2e/m129-01-reconcile.png`。
 
 **未做**：真跑 `POST /variance-close` 结掉 2026-12（属 M127 结转链路，会新增 300+ 张重估单，等用户要月结时再执行；闸门已 `clean=true`）。
+
+## M130 重估写路径补齐已实现流水
+
+**背景**：M129 补完历史缺口后真跑了一次 2026-12 结转，3 分钟内又冒出 13 张 / −18.5461 缺口（`CA20261231-001/003/004/025/029/035/038/040/053/055/056/057/058`），形态与刚修的 71 张一模一样。逐单取证：凭证记的是 `diff + realized` 全额（对），流水只有 `COST_ADJ` 那半截（`adjustOne` 只走 `adjustCost` 写在手部分），「已实现」只落在单据字段 `realized_diff_amount` 上——**每结一次账就长一批缺口**，靠补账永远追不上。设计见 `docs/revaluation-writepath-design.md`。
+
+**代码改动**（D1 + D3；D2 只是语义确认不改代码）
+- `InvCostAdjustService.adjustOne`：`adjustMapper.insert` 之后、凭证之前，`realizedDiff ≠ 0` 时补一条 `COST_REALIZED`（`biz_id` = 完工入库流水 id、`biz_no` = 重估单号、`quantity/balance_qty = 0`、`trans_time` 取单据日期而非 now）
+- `InvCostAdjustService.effectiveAdjustments`：删掉「按 `biz_no = 工单号` 选流水 + 用单据 `realized_diff_amount` 打补丁」两处拼数，改成「先取该工单 `MES_IN` 流水 id → 按 `biz_id` 汇总 `COST_ADJ + COST_REALIZED`」，与 `CostVarianceCloseService` / `OverheadService` 两份副本口径统一（M129 补的流水 `biz_no` 是单号，按工单号筛根本选不到）
+
+**测试**：`CostRealizedFlowTest` 16 例全绿（用例 9 改名 `partiallyShippedWritesBothParts` 断言两笔同挂一条入库流水、新增 9b 三列相等、9c 全在库不写 0 金额、9d 连续两次重估不双算）。三条反向验证实红：① 去掉 D1 插入 → 9/9b/9d 3 红；② 补丁与流水并存 → 9d 红（45 → 37.5）；③ `biz_id` 不跳两层 → 3 红。成本类回归 11 类 153 例全绿（CostAdjust 16 / ProductionVarianceClose 19 / VarianceCloseGate 8 / RevaluationRepair 13 / ReceiptCostSplit 19 / InventoryCostLedger 14 / ProductionCostSummary 17 / WipDiffAttribution 7 / OverheadAllocation 19 / WorkOrderCost 9 / ProductionVoucher 12）。
+
+**真机验收（2026-12-31）**
+- 补存量：`repair-flows` → `repaired 13 / −18.5461`、`skipped 71`、`failed 0`；`reconcile` 三列全 6918.4377、两残差 0、三缺口 0、`repairable=false`
+- 验写路径：`rollback`（`CG202612-003` → REVERSED）→ 用含 D1 的 jar 重跑 `close`（`CG202612-004` APPLIED、66 批、`stockAmount −236.8512 / realizedAmount −78.4575 / totalAmount 315.3087`）→ `reconcile` 单量 402 → 534、三列仍全 **6918.4377**、缺口仍 **0** —— **写路径不再长缺口**
+- `preview`：`balance 0.0019`（结转后剩厘级尾差）、`status APPLIED`、`candidateCount 66`、`totalAmount 0`、`forced` 未触发
+- 备份：`/tmp/m130-backup.sql`（补账前四表 937 KB）、`/tmp/m130-postrepair.sql`（补账后四表 942 KB）
+
+**未做**：前端无改动；`e2e/m129-revaluation-repair.mjs` 未复跑（结转后 `balance` 已从 −315.3087 变 0.0019，脚本里几条数字断言需按新口径改，留给下一轮统一处理）。

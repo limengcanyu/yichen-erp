@@ -140,6 +140,18 @@ realizedDiff.signum() != 0 时：
 > 这与 M130 无关，不必为了验 ④ 去反做结转。要验反做就单独跑 `POST …/variance-close/rollback`
 > 再结回来（会再产生 66 张重估单，同样受 D1 保护）。
 
+### §6.1 2026-12-31 实测（全达成）
+
+| 判据 | 实测 |
+|---|---|
+| ① 存量 13 张补齐 | `repair-flows` → `repaired 13 / −18.5461`，`skipped 71`，`failed 0` |
+| ② reconcile 三列相等 | `402 / 6918.4377 / 6918.4377 / 6918.4377`，`flowResidual 0 / voucherResidual 0 / identityHolds true`，三缺口全 0，`repairable false` |
+| ③ 新写入不再长缺口 | `rollback`（`CG202612-003` → `REVERSED`）后**用含 D1 的 jar** 重跑 `close` → `CG202612-004 APPLIED`、66 批、`stockAmount −236.8512 / realizedAmount −78.4575 / totalAmount 315.3087`；`reconcile` 单量 402 → **534**、三列仍全 **6918.4377**、三缺口仍 **0**、`repairable false` |
+| ④ preview 闸门 | `balance 0.0019`（结转后剩厘级尾差）、`status APPLIED`、`candidateCount 66`、`totalAmount 0` |
+
+③ 是本次的核心判据：**同一套结转跑两遍（反做 + 重结），第二轮 66 张单全部自带 `COST_REALIZED`，缺口不再从 0 长出来**。
+备份：`/tmp/m130-backup.sql`（补账前四表 937 KB）、`/tmp/m130-postrepair.sql`（补账后四表 942 KB）。
+
 ## §7 风险
 
 | 风险 | 处置 |

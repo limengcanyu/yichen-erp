@@ -220,17 +220,81 @@ class CostRealizedFlowTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("9. 批次部分发出：仍走 adjustOne，流水是 COST_ADJ（只记在库差额）")
-    void partiallyShippedStillCostAdjust() {
+    @DisplayName("9. M130：批次部分发出走 adjustOne，必须落**两笔**流水（在库 COST_ADJ + 已销 COST_REALIZED）")
+    void partiallyShippedWritesBothParts() {
         inbound("CR-IN-9", "4", "10", null, "WO-CR-0009");   // 40
         outbound("CR-OUT-9", "1", null);                      // 在手 3
         adjust("WO-CR-0009", "80");                           // 目标 80，差 +40
 
         List<Map<String, Object>> flows = adjustFlows(MATERIAL);
-        assertEquals(1, flows.size(), "只有一条重估流水：" + flows);
-        assertEquals("COST_ADJ", flows.get(0).get("trans_type"), "在库差额仍走 COST_ADJ");
-        assertAmount("30", (BigDecimal) flows.get(0).get("cost_amount"), "在手 3/4 × 40 = 30");
+        assertEquals(2, flows.size(), "M130 前只有 COST_ADJ（已销那半截永不落流水，每结一次账长一批缺口）："
+                + flows);
+        Map<String, BigDecimal> amounts = flows.stream().collect(Collectors.toMap(
+                f -> (String) f.get("trans_type"), f -> nz((BigDecimal) f.get("cost_amount"))));
+        assertAmount("30", amounts.get("COST_ADJ"), "在手 3/4 × 40 = 30");
+        assertAmount("10", amounts.get("COST_REALIZED"), "已销 1/4 × 40 = 10（此前只写在单据字段上）");
+        // biz_id 都指向同一条入库流水；biz_no 一个是工单号（adjustCost 写的）、一个是重估单号
+        Set<Object> bizIds = flows.stream().map(f -> f.get("biz_id")).collect(Collectors.toSet());
+        assertEquals(1, bizIds.size(), "两笔流水必须挂在同一条入库流水上：" + flows);
+        String realizedBizNo = (String) flows.stream()
+                .filter(f -> "COST_REALIZED".equals(f.get("trans_type")))
+                .findFirst().orElseThrow().get("biz_no");
+        assertTrue(realizedBizNo.startsWith("CA"), "已实现流水的 biz_no 必须是重估单号（M129 对照认这个），实际 "
+                + realizedBizNo);
         assertAmount("60", stockAmount(MATERIAL), "40 − 出库 1 件按旧价 10 + 在库差额 30 = 60（3 件 × 新价 20）");
+    }
+
+    @Test
+    @DisplayName("9b. M130：部分出库单三列必须相等（单据应记 = Σ流水 = 凭证 5002 净额）")
+    void partialDocFlowMatchesVoucher() {
+        inbound("CR-IN-9B", "4", "10", null, "WO-CR-009B");
+        outbound("CR-OUT-9B", "1", null);
+        adjust("WO-CR-009B", "80");
+
+        BigDecimal expected = jdbc.queryForObject("SELECT diff_amount + realized_diff_amount"
+                + " FROM inv_cost_adjust WHERE work_order_no = 'WO-CR-009B'", BigDecimal.class);
+        BigDecimal flowSum = jdbc.queryForObject("SELECT COALESCE(SUM(cost_amount),0) FROM inv_transaction"
+                + " WHERE trans_type IN ('COST_ADJ','COST_REALIZED') AND biz_id ="
+                + " (SELECT id FROM inv_transaction WHERE biz_no = 'WO-CR-009B' AND trans_type = 'MES_IN')",
+                BigDecimal.class);
+        BigDecimal voucherNet = jdbc.queryForObject("SELECT COALESCE(SUM(credit_amount - debit_amount),0)"
+                + " FROM fin_voucher_line WHERE subject_code = '5002' AND voucher_id IN"
+                + " (SELECT id FROM fin_voucher WHERE biz_type = 'COST_ADJUST' AND biz_no LIKE 'CA%')",
+                BigDecimal.class);
+        assertAmount("40", expected, "单据应记：在库 30 + 已销 10");
+        assertAmount("40", flowSum, "流水两侧相加必须等于单据应记（漏一笔就是真机 −18.5461 那类缺口）");
+        assertAmount("40", voucherNet, "凭证 5002 净贷 40（这个口径本来就是对的，改的只是流水侧）");
+    }
+
+    @Test
+    @DisplayName("9c. M130：全部在库（realizedQty = 0）只写 COST_ADJ，不落 0 金额的 COST_REALIZED")
+    void fullyInStockWritesOnlyCostAdj() {
+        inbound("CR-IN-9C", "4", "10", null, "WO-CR-009C");
+        adjust("WO-CR-009C", "80");
+
+        List<Map<String, Object>> flows = adjustFlows(MATERIAL);
+        assertEquals(1, flows.size(), "没有已销部分就不该有 COST_REALIZED：" + flows);
+        assertEquals("COST_ADJ", flows.get(0).get("trans_type"));
+        assertAmount("40", (BigDecimal) flows.get(0).get("cost_amount"), "4/4 × 40");
+    }
+
+    @Test
+    @DisplayName("9d. M130：部分出库单连续两次重估不双算（生效差额单一来源：流水）")
+    void repeatedRevalueOnPartialDocCountsOnce() {
+        inbound("CR-IN-9D", "4", "10", null, "WO-CR-009D");
+        outbound("CR-OUT-9D", "1", null);
+        adjust("WO-CR-009D", "80");    // +40
+        adjust("WO-CR-009D", "100");   // 当前生效 80 → 再 +20
+
+        BigDecimal diffSum = jdbc.queryForObject("SELECT COALESCE(SUM(diff_amount),0) FROM inv_cost_adjust"
+                + " WHERE work_order_no = 'WO-CR-009D'", BigDecimal.class);
+        BigDecimal realizedSum = jdbc.queryForObject("SELECT COALESCE(SUM(realized_diff_amount),0)"
+                + " FROM inv_cost_adjust WHERE work_order_no = 'WO-CR-009D'", BigDecimal.class);
+        assertAmount("45", diffSum, "两次在库差额 30 + 15");
+        assertAmount("15", realizedSum, "两次已实现差额 10 + 5");
+        assertEquals(0, new BigDecimal("60").compareTo(diffSum.add(realizedSum)),
+                "累计生效差额必须正好是 100 − 40 = 60；多算一次 realized 就会变成 75（补丁与流水并存的双算）");
+        assertAmount("75", stockAmount(MATERIAL), "在手 3 件 × 新价 25 = 75");
     }
 
     @Test

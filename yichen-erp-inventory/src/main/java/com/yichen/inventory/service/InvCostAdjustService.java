@@ -519,6 +519,30 @@ public class InvCostAdjustService {
                       + " 件差 " + realizedDiff.stripTrailingZeros().toPlainString() : "")
                 + "）");
         adjustMapper.insert(entity);
+        // M130：把「已实现」那半截也落成流水。此前它只写在单据字段上，凭证记的是
+        // diff + realized 全额，流水只有 adjustCost 写的那笔在手差额 → 每跑一次结转就造一批
+        // 「漏已实现流水」的缺口（真机 2026-12 结转后新长 13 张 −18.5461，M129 补的 71 张同源）。
+        // biz_id 必须指向**完工入库流水**（闸门 SQL 认这个，AGENTS 坑 228）；
+        // biz_no 用本单重估单号（M129 对照按「biz_no = 重估单号」判这条已实现流水是否已落）。
+        if (realizedDiff.signum() != 0) {
+            InvTransaction realizedFlow = new InvTransaction();
+            realizedFlow.setMaterialId(inbound.getMaterialId());
+            realizedFlow.setWarehouseId(inbound.getWarehouseId());
+            realizedFlow.setBatchNo(batch);
+            realizedFlow.setTransType("COST_REALIZED");
+            realizedFlow.setBizType("MES_WORK_ORDER");
+            realizedFlow.setBizId(inbound.getId());
+            realizedFlow.setBizNo(docNo);
+            realizedFlow.setQuantity(BigDecimal.ZERO);
+            realizedFlow.setCostAmount(realizedDiff);
+            realizedFlow.setBalanceQty(BigDecimal.ZERO);
+            realizedFlow.setStockStatus(InventoryService.STATUS_UNRESTRICTED);
+            // 单据日期，不用 now()：给历史期间补重估时 now() 会把差额落到当月（坑 77 同源）
+            realizedFlow.setTransTime(voucherDate == null
+                    ? java.time.LocalDateTime.now() : voucherDate.atStartOfDay());
+            realizedFlow.setRemark("已出库部分的重估差额：差额进销售成本（重估单 " + docNo + "）");
+            transactionMapper.insert(realizedFlow);
+        }
         // 存货与总账对齐：失败即整单回滚（宁可让 MES 重估失败，也不留「存货动了、总账没动」）
         CostAdjustVoucherPort voucherPort = voucherPortProvider.getIfAvailable();
         if (voucherPort != null) {
@@ -552,34 +576,40 @@ public class InvCostAdjustService {
      * （它压根没有「调整自己的流水」以外要记录的关系），{@code adjustOne} 会回写。
      * 所以补的集合 = 「{@code trans_id} 非空的重估单」的 {@code realized_diff_amount}。
      */
+    /**
+     * 该工单每条入库流水上已生效的重估差额累计，key = 入库流水 id。
+     *
+     * <p><b>M130：改成纯流水口径</b>——先取该工单的完工入库流水 id，再按 {@code biz_id} 汇总
+     * {@code COST_ADJ} + {@code COST_REALIZED}。此前按 {@code biz_no = 工单号} 选流水，再拿
+     * 「{@code trans_id} 非空 + {@code realized_diff_amount ≠ 0}」的单据补 realized 那半截，
+     * 两处拼数：① 与仓库里另两份副本（{@code CostVarianceCloseService} / {@code OverheadService}）
+     * 口径不一致；② M129 补的流水 {@code biz_no} 是重估单号（不是工单号），按工单号筛根本选不到；
+     * ③ 补丁本身在「写路径已补流水」之后会双算。现在唯一来源就是流水。
+     */
     private Map<Long, BigDecimal> effectiveAdjustments(String workOrderNo) {
         Map<Long, BigDecimal> map = new HashMap<>();
-        List<InvTransaction> adjs = transactionMapper.selectList(new LambdaQueryWrapper<InvTransaction>()
-                .eq(InvTransaction::getBizType, "MES_WORK_ORDER")
-                .eq(InvTransaction::getBizNo, workOrderNo)
-                .in(InvTransaction::getTransType, "COST_ADJ", "COST_REALIZED"));
-        Map<Long, Long> flowToInbound = new HashMap<>();
-        for (InvTransaction adj : adjs) {
-            if (adj.getBizId() == null) {
-                continue;
-            }
-            map.merge(adj.getBizId(), nz(adj.getCostAmount()), BigDecimal::add);
-            flowToInbound.put(adj.getId(), adj.getBizId());
+        if (workOrderNo == null || workOrderNo.isBlank()) {
+            return map;
         }
-        List<InvCostAdjust> realized = adjustMapper.selectList(new LambdaQueryWrapper<InvCostAdjust>()
-                .eq(InvCostAdjust::getWorkOrderNo, workOrderNo == null ? null : workOrderNo.trim())
-                .isNotNull(InvCostAdjust::getTransId)
-                .ne(InvCostAdjust::getRealizedDiffAmount, BigDecimal.ZERO));
-        for (InvCostAdjust adj : realized) {
-            Long inbound = flowToInbound.get(adj.getTransId());
-            if (inbound == null) {
-                continue;
+        List<Long> inboundIds = transactionMapper.selectList(new LambdaQueryWrapper<InvTransaction>()
+                        .select(InvTransaction::getId)
+                        .eq(InvTransaction::getTransType, "MES_IN")
+                        .eq(InvTransaction::getBizType, "MES_WORK_ORDER")
+                        .eq(InvTransaction::getBizNo, workOrderNo.trim()))
+                .stream().map(InvTransaction::getId).toList();
+        if (inboundIds.isEmpty()) {
+            return map;
+        }
+        List<InvTransaction> adjs = transactionMapper.selectList(new LambdaQueryWrapper<InvTransaction>()
+                .in(InvTransaction::getTransType, "COST_ADJ", "COST_REALIZED")
+                .in(InvTransaction::getBizId, inboundIds));
+        for (InvTransaction adj : adjs) {
+            if (adj.getBizId() != null) {
+                map.merge(adj.getBizId(), nz(adj.getCostAmount()), BigDecimal::add);
             }
-            map.merge(inbound, nz(adj.getRealizedDiffAmount()), BigDecimal::add);
         }
         return map;
     }
-
     /** 按 id 取单据（管理端详情） */
     public InvCostAdjust get(Long id) {
         InvCostAdjust entity = adjustMapper.selectById(id);
