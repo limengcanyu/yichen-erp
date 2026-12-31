@@ -230,6 +230,55 @@
           <el-input v-if="forceAck" v-model="forceReason" size="small" style="max-width: 420px"
             placeholder="强制理由（建议写清为什么必须先结）" />
         </div>
+
+        <!-- M129：重估两侧对照。闸门说「重估凭证与流水不一致」时，这里指出具体是哪几张单、缺哪一边 -->
+        <div v-if="reconcileState" class="rv-panel">
+          <div class="rv-head">
+            <span class="rv-title">重估两侧对照</span>
+            <span>单应记 <b>{{ money(reconcileState.expectedAmount) }}</b></span>
+            <span>流水已落 <b>{{ money(reconcileState.flowAmount) }}</b></span>
+            <span>凭证 5002 <b>{{ money(reconcileState.voucherAmount) }}</b></span>
+            <span v-if="reconcileState.repairable" class="rv-flag bad">
+              可补 {{ reconcileTotalGap }}
+            </span>
+            <span v-else-if="reconcileState.identityHolds" class="rv-flag ok">两侧已平</span>
+            <span v-else class="rv-flag bad">两侧不平，需人工核账</span>
+          </div>
+          <p class="rv-note">{{ reconcileState.message }}</p>
+          <el-table v-if="reconcileState.rows.length" :data="reconcileState.rows" border size="small"
+            class="report-table" max-height="260">
+            <el-table-column prop="docNo" label="重估单号" width="152" show-overflow-tooltip />
+            <el-table-column prop="workOrderNo" label="工单" width="140" show-overflow-tooltip />
+            <el-table-column label="在库差额" width="104" align="right">
+              <template #default="{ row }">{{ money(row.inStockAmount) }}</template>
+            </el-table-column>
+            <el-table-column label="已实现" width="100" align="right">
+              <template #default="{ row }">{{ money(row.realizedAmount) }}</template>
+            </el-table-column>
+            <el-table-column label="应记合计" width="104" align="right">
+              <template #default="{ row }">{{ money(row.expectedAmount) }}</template>
+            </el-table-column>
+            <el-table-column label="凭证净额" width="104" align="right">
+              <template #default="{ row }">
+                {{ row.voucherNetCr === null || row.voucherNetCr === undefined ? '无凭证' : money(row.voucherNetCr) }}
+              </template>
+            </el-table-column>
+            <el-table-column label="缺口" min-width="220">
+              <template #default="{ row }">
+                <el-tag v-for="t in row.gapTypes" :key="t" size="small" style="margin-right: 4px"
+                  :type="gapTagType(t)">{{ gapLabel(t) }}</el-tag>
+              </template>
+            </el-table-column>
+          </el-table>
+          <div v-if="reconcileState.repairable" class="rv-actions">
+            <el-button size="small" :loading="repairing" @click="doRepairFlows">
+              补已实现流水（{{ reconcileState.missingRealizedFlows.docCount }} 张）
+            </el-button>
+            <el-button size="small" type="primary" :loading="repairing" @click="doRepairVouchers">
+              补/订正凭证（{{ reconcileState.missingVouchers.docCount + reconcileState.wrongCounterSubject.docCount }} 张）
+            </el-button>
+          </div>
+        </div>
       </div>
       <el-alert v-if="closeState?.alreadyClosed" show-icon :closable="false"
         style="margin-bottom: 12px"
@@ -290,10 +339,13 @@ import { money } from '@/utils/format'
 import { productionCostSummary } from '@/api/report'
 import {
   closeProductionVariance, fixProductionReceiptSplit, getProductionVarianceClose,
-  previewProductionVarianceClose, rollbackProductionReceiptSplit, rollbackProductionVariance
+  getRevaluationReconcile, previewProductionVarianceClose, repairRevaluationFlows,
+  repairRevaluationVouchers, rollbackProductionReceiptSplit, rollbackProductionVariance
 } from '@/api/finance'
 import { useUserStore } from '@/store/user'
-import type { CostVarianceCloseLineView, CostVarianceCloseView } from '@/api/finance'
+import type {
+  CostVarianceCloseLineView, CostVarianceCloseView, RevaluationReconcileView
+} from '@/api/finance'
 
 const period = ref<string>(thisMonth())
 const loading = ref(false)
@@ -310,6 +362,18 @@ const account5001 = computed(() => (view.value?.accounts || []).find((a: any) =>
 const fixedAmount = computed(() => Number(account5001.value?.adjustAmount || 0))
 const account5002 = computed(() => (view.value?.accounts || []).find((a: any) => a.subjectCode === '5002'))
 const closeState = ref<CostVarianceCloseView | null>(null)
+/** M129：重估两侧对照（凭证与流水是不是同一件事，逐单看得见） */
+const reconcileState = ref<RevaluationReconcileView | null>(null)
+const repairing = ref(false)
+/** 三类缺口合起来的「可补金额」：漏流水 + 缺凭证 − 对方科目差（后者是负数，减就是加） */
+const reconcileTotalGap = computed(() => {
+  const r = reconcileState.value
+  if (!r) return ''
+  const total = Number(r.missingRealizedFlows?.amount || 0)
+    - Number(r.missingVouchers?.amount || 0)
+    + Number(r.wrongCounterSubject?.amount || 0)
+  return money(total)
+})
 /** M127：5002 余额分解（与「在制差异归因」的 breakdown 是两件事，别混用同一个变量名） */
 const varianceBreakdown = computed(() => closeState.value?.balanceBreakdown || null)
 const varianceRows = computed(() => varianceBreakdown.value?.items || [])
@@ -517,6 +581,8 @@ async function doRollback() {
 async function doPreview() {
   closing.value = true
   try {
+    // 闸门说「重估不一致」时，必须能立刻看到是哪几张单：预演与对照一起拉，别让用户再点一次
+    reconcileState.value = await getRevaluationReconcile(period.value)
     closeState.value = await previewProductionVarianceClose(period.value)
     forceAck.value = false
     forceReason.value = ''
@@ -562,6 +628,78 @@ async function doClose() {
     // 结转失败（如批次成本已被压到 0、分摊额与凭证净额不一致）由统一提示弹给用户，页面保持原状
   } finally {
     closing.value = false
+  }
+}
+
+/** 缺口类型 → 中文标签（后端 code 变化必须同步，README「三副本」同源） */
+function gapLabel(code: string) {
+  if (code === 'MISSING_REALIZED_FLOW') return '漏记已实现流水'
+  if (code === 'MISSING_VOUCHER') return '缺凭证'
+  if (code === 'WRONG_COUNTER_SUBJECT') return '对方科目记错'
+  return code
+}
+
+function gapTagType(code: string) {
+  return code === 'MISSING_REALIZED_FLOW' ? 'warning' : 'danger'
+}
+
+/** 动作一：补已实现流水（幂等；重复点只会全是「跳过已存在」） */
+async function doRepairFlows() {
+  const s = reconcileState.value
+  if (!s) return
+  try {
+    await ElMessageBox.confirm(
+      `给 ${s.missingRealizedFlows.docCount} 张「部分出库」单补记 COST_REALIZED 流水，合计 ${money(s.missingRealizedFlows.amount)}。`
+      + '只写流水、不动凭证、不改台账金额；流水日期取单据日期（不是今天），幂等可重复执行。',
+      '补已实现流水', { type: 'warning' })
+  } catch {
+    return
+  }
+  repairing.value = true
+  try {
+    const r = await repairRevaluationFlows(period.value)
+    ElMessage.success(r.message)
+    await refreshReconcile(period.value)
+    await load()
+  } catch {
+    // 提示已由 request.ts 统一弹
+  } finally {
+    repairing.value = false
+  }
+}
+
+/** 动作二：补缺凭证 + 补「对方科目订正」凭证（原凭证保留不动） */
+async function doRepairVouchers() {
+  const s = reconcileState.value
+  if (!s) return
+  try {
+    await ElMessageBox.confirm(
+      `缺凭证 ${s.missingVouchers.docCount} 张（${money(s.missingVouchers.amount)}）会按单应记补一张重估凭证；`
+      + `对方科目记错 ${s.wrongCounterSubject.docCount} 张（${money(s.wrongCounterSubject.amount)}）会另补一张「借 5002 / 贷 5001」的订正凭证，`
+      + '原凭证保留不动（审计要留痕），订正凭证以 -FIX 后缀区分。',
+      '补/订正凭证', { type: 'warning' })
+  } catch {
+    return
+  }
+  repairing.value = true
+  try {
+    const r = await repairRevaluationVouchers(period.value)
+    ElMessage.success(r.message)
+    await refreshReconcile(period.value)
+    await load()
+  } catch {
+    // 提示已由 request.ts 统一弹
+  } finally {
+    repairing.value = false
+  }
+}
+
+/** 单独刷对照：补账后明细清单要跟着变，不能只刷主报表 */
+async function refreshReconcile(p: string) {
+  try {
+    reconcileState.value = await getRevaluationReconcile(p)
+  } catch {
+    reconcileState.value = null
   }
 }
 
@@ -705,6 +843,43 @@ onMounted(load)
   gap: 12px;
   flex-wrap: wrap;
   align-items: center;
+  margin-top: 8px;
+}
+/* M129 重估两侧对照：与「余额分解」同族但单独成块——一个说余额怎么来的，一个说凭证与流水逐单对不对 */
+.rv-panel {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--el-border-color-light);
+}
+.rv-head {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 13px;
+}
+.rv-title {
+  font-weight: 600;
+}
+.rv-flag b,
+.rv-head b {
+  font-variant-numeric: tabular-nums;
+}
+.rv-flag.ok b {
+  color: var(--el-color-success);
+}
+.rv-flag.bad b {
+  color: var(--el-color-danger);
+}
+.rv-note {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin: 6px 0 8px;
+}
+.rv-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
   margin-top: 8px;
 }
 </style>

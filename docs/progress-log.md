@@ -2646,3 +2646,29 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **测试**：`VarianceCloseGateTest` 重写 8 例，最关键的守卫是用例 4——**未拆 40 → `coverageGap=+40`、ABSORBED、`blocking=0`、`clean=true` 且 `close()` 真成功、结完 balance=0**（M127 下这条是「必拦」，语义翻转）。`assertIdentity` 新增三条：`blocking = FIXABLE + 残差`、`absorbed = ABSORBED 之和`、每项 `severity` 必须非空。三条反向验证实红：`coverageGap` 符号写反 → 用例 4/5/6 红；`blocking` 去掉 severity 过滤 → 用例 4/5/6 红；`unexplained` 恒 0 → 用例 7 红。成本类回归 **139 例全绿**。
 
 **真机验真**：`preview.balanceBreakdown` = `balance −195.5087 / ideal 899.6766 / contaminated −1095.1853 / blocking 835.3377 / absorbed −259.8476 / clean false / items 2 项（FIXABLE、ABSORBED）/ 残差 0`，与设计 §6 逐分一致；`close` 不带 force 返回 `30002`，消息**只点名一条成因** + 一句「另有 −259.85 属口径差、不需要处理」；`inv_cost_variance_close` 未新增（仍只有 2 张历史 `REVERSED`）。浏览器回归 `e2e/m128-variance-regroup.mjs` **39 断言全绿**（三数、2 行成因、tag 完整不裁、absorbed 说明、勾选解锁、预演重置、确认框带 blockingAmount）。
+
+## M129 重估两侧补账（流水 + 凭证）
+
+**背景**：M128 留下 `REVALUATION_VOUCHER_GAP = −835.3377`（`FIXABLE`）拦着 2026-12 月结，而 M128 给的修法（「凭证按旧口径多记，核对对方科目」）照着做不出来。真机逐层取证后结论翻转：**凭证侧 327 张逐张与单应记相等（0 张不等）**，真正的缺口在两类「载体没落库」——① 部分出库单的 `realized_diff_amount` 只写在单上、没写 `COST_REALIZED` 流水（71 张 955.1377）；② 8 张单缺凭证或把对方科目记成 5001（119.80）。闭合：`835.3377 = 955.1377 − 127.2000 + 7.4000`。设计见 `docs/revaluation-repair-design.md`。
+
+**后端**（inventory + finance + common）
+- `GET /api/v1/finance/production/revaluation/reconcile?period=` —— 只读对照：`expectedAmount / flowAmount / voucherAmount` 三列 + `missingRealizedFlows / missingVouchers / wrongCounterSubject` 三个缺口桶 + 两个独立残差 + 逐单明细（`gapTypes` 可多项）
+- `POST …/repair-flows` —— 给「部分出库」单补 `COST_REALIZED` 流水（金额取单上已实现、`trans_time` 取**单据日期**、`biz_no` = 重估单号作幂等键）
+- `POST …/repair-vouchers` —— 一个端点两类：缺凭证的补一张，对方科目记错的**不动原凭证**、补一张 `-FIX` 订正凭证（`bizId = -adjustId`）
+- `CostAdjustVoucherPort` 新增三个 default 方法（`subjectNetByBizNo` / `bizNosWithVoucher` / `postCounterSubjectFix`），`FinVoucherMapper` 加两条 `@Select`，`CostAdjustVoucherPort` 的分组键把 `%-FIX` 归并回原单号
+
+**四个真机/测试里暴露的问题（都已修）**
+1. 三类缺口不能 `if/elif` 互斥——`CA20261218-006` 同时缺流水 + 记错科目，选一个就漏一个；改成三类独立判定 + `gapTypes` 列表
+2. 恒等式不能合成一条——「缺凭证」那 7 张的流水其实已落，合成一条会被重复扣掉 127.20；改成 `flowResidual` / `voucherResidual` 两条独立残差
+3. 订正凭证的钱必须归到原单头上——`-FIX` 按 `biz_no` 分组会算成另一张单，补完永远判「记错」；`selectSubjectNetByBizNo` 的分组键去掉 `-FIX` 后缀
+4. **`biz_id` 要跳两层**：`inv_cost_adjust.trans_id` 指向本单那笔 `COST_ADJ` 流水，入库流水 id 在它的 `biz_id` 上。第一版直接把 `trans_id` 当 `biz_id`，真机补完 `flow` 仍是 6278.6106；修成 `resolveReceiptFlowId()` 跳两层后 `flow = 7233.7483`。**测试夹具原本写成单跳（把 `trans_id` 直接写入库流水 id），所以 13 例全绿没发现**——夹具已改成真机两跳形状，用例 11 现在真的守这条
+
+**前端**：`ProductionCost.vue` 5002 差异块内新增 `.rv-panel`（单应记 / 流水已落 / 凭证 5002 三数 + 绿标「两侧已平」/ 红标「可补 X」+ 逐单缺口明细 + 两个补账按钮），`doPreview` 顺带拉对照；`finance.ts` 加 5 个 interface + 3 个函数。
+
+**测试**：`RevaluationRepairTest` 13 例全绿（jdbc 直写四种脏形态；夹具两跳）。四条反向验证实红：① `missingRealizedFlows` 去掉 `diff≠0` → 用例 10 红；② 幂等判据改成按金额 → 用例 9 红；③ `repair-vouchers` 不判「已有含 5002 行凭证」→ 用例 13 红；④ `biz_id` 退回单跳 → 用例 11 + 8 红（`expected 882003 but was 940001`、`流水 22 → 12.5`）。回归 `VarianceCloseGateTest(8) / ProductionVarianceCloseTest(19) / WipDiffAttributionTest(7)` 34 例全绿。
+
+**真机验收（2026-12，逐分吻合）**：`repair-flows` `repaired=71 / 955.1377`（复跑 71 skip）；`repair-vouchers` `repaired=8 / 119.8`（含 `CA20261218-006-FIX` 借 5001 7.4 / 贷 5002 7.4，327 张 skip、`CA20261218-007` 0 金额跳过）；`reconcile` 三列全 7233.7483、两残差 0、三缺口全 0、`repairable=false`；`preview` `balance −315.3087 / ideal −55.4611 / contaminated −259.8476 / unexplained 0 / blocking 0 / clean true`。执行前 `pg_dump` 四表到 `/tmp/m129-backup.sql`（812 KB）。
+
+**浏览器回归**：`e2e/m129-revaluation-repair.mjs` 27 断言全绿（面板三数与接口逐一相等、「两侧已平」绿标在场、红标与补账按钮自动隐藏、闸门 `clean=true`、`SPLIT_ESTIMATE_DIFF` 仍标 ABSORBED），截图 `e2e/m129-01-reconcile.png`。
+
+**未做**：真跑 `POST /variance-close` 结掉 2026-12（属 M127 结转链路，会新增 300+ 张重估单，等用户要月结时再执行；闸门已 `clean=true`）。

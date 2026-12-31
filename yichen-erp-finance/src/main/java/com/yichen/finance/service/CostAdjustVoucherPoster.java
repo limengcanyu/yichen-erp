@@ -79,6 +79,77 @@ public class CostAdjustVoucherPoster implements CostAdjustVoucherPort {
         return row != null && "CLOSED".equals(row.getStatus());
     }
 
+    /**
+     * M129 重估两侧对照：按凭证单号取 5002 净额（贷 − 借）。
+     * <p>口径与 {@link #subjectAmountUntil} 同源，保证「逐单净额之和 == 总额」。
+     */
+    @Override
+    public java.util.Map<String, BigDecimal> subjectNetByBizNo(String subjectCode, String bizType,
+                                                               LocalDate toDate) {
+        if (subjectCode == null || bizType == null || toDate == null) {
+            return java.util.Map.of();
+        }
+        java.util.Map<String, BigDecimal> map = new java.util.LinkedHashMap<>();
+        for (FinVoucherMapper.BizNoNetRow row : voucherMapper.selectSubjectNetByBizNo(subjectCode, bizType, toDate)) {
+            if (row.getBizNo() != null) {
+                map.put(row.getBizNo(), row.getNet() == null ? BigDecimal.ZERO : row.getNet());
+            }
+        }
+        return map;
+    }
+
+    /** M129：某业务类型下已有凭证的单号（不限科目），用来区分「缺凭证」与「记到别的科目」 */
+    @Override
+    public java.util.Set<String> bizNosWithVoucher(String bizType, LocalDate toDate) {
+        if (bizType == null || toDate == null) {
+            return java.util.Set.of();
+        }
+        return new java.util.LinkedHashSet<>(voucherMapper.selectBizNosWithVoucher(bizType, toDate));
+    }
+
+    /**
+     * M129 对方科目订正：{@code 借 5002 / 贷 5001}。
+     *
+     * <p>只用于「单应记 −7.40、凭证写成借 5001」这类历史旧口径错。原凭证保留不动。
+     * 幂等靠 {@code biz_id = -adjustId}（正单用正 id，订正用负 id，不会撞 {@code uk_fin_voucher_biz}）。
+     */
+    @Override
+    public void postCounterSubjectFix(Long adjustId, String docNo, BigDecimal amount, LocalDate voucherDate) {
+        BigDecimal amt = nz(amount);
+        if (adjustId == null || docNo == null || amt.signum() == 0) {
+            return;
+        }
+        BigDecimal abs = amt.abs();
+        String summary = "成本重估对方科目订正-" + docNo;
+        List<VoucherPostRequest.Line> lines = new ArrayList<>();
+        // 单应记为负（成本下调）→ 该借 5002；为正（上调）→ 该贷 5002、借 5001
+        VoucherPostRequest.Line variance = new VoucherPostRequest.Line();
+        variance.setSubjectCode(VARIANCE);
+        variance.setSummary(summary);
+        VoucherPostRequest.Line production = new VoucherPostRequest.Line();
+        production.setSubjectCode("5001");
+        production.setSummary(summary);
+        if (amt.signum() < 0) {
+            variance.setDebitAmount(abs);
+            production.setCreditAmount(abs);
+        } else {
+            variance.setCreditAmount(abs);
+            production.setDebitAmount(abs);
+        }
+        lines.add(variance);
+        lines.add(production);
+
+        VoucherPostRequest req = new VoucherPostRequest();
+        req.setBizType(BIZ_TYPE);
+        req.setBizId(-adjustId);
+        req.setBizNo(docNo + "-FIX");
+        req.setVoucherDate(voucherDate);
+        req.setRemark("M129 重估对方科目订正：原凭证把 5002 记到 5001（" + docNo + "，"
+                + amt.stripTrailingZeros().toPlainString() + "）");
+        req.setLines(lines);
+        financeService.post(req);
+    }
+
     @Override
     public void postCostAdjust(CostAdjustVoucher voucher) {
         BigDecimal stockDiff = nz(voucher.stockDiff());

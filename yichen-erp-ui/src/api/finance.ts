@@ -2054,6 +2054,95 @@ export function getProductionVarianceClose(period: string) {
     { params: { period } }) as unknown as Promise<CostVarianceCloseView>
 }
 
+/**
+ * 成本重估两侧对照（M129）：单应记 / 流水已落 / 凭证 5002 净额 + 三类缺口清单。
+ *
+ * 回答「闸门报 835.34 的缺口到底在哪几张单上」。凭证是对的（真机 327 张逐张相等），
+ * 缺的是流水这一侧的载体——所以修法是补流水与补凭证，不是改凭证。
+ */
+export interface RevaluationGapBucket {
+  code: string
+  label: string
+  docCount: number
+  amount: number
+  docNos: string[]
+  truncated: boolean
+}
+
+export interface RevaluationGapRow {
+  docNo: string
+  workOrderNo?: string
+  bizDate?: string
+  inStockAmount: number
+  realizedAmount: number
+  expectedAmount: number
+  /** 该单凭证 5002 净贷；无凭证为 null */
+  voucherNetCr?: number | null
+  /** 一张单可能同时缺两样（真机 CA20261218-006：漏流水 + 对方科目记成 5001） */
+  gapTypes: string[]
+  gapAmount: number
+}
+
+export interface RevaluationReconcileView {
+  period: string
+  from: string
+  to: string
+  docCount: number
+  inStockAmount: number
+  realizedAmount: number
+  expectedAmount: number
+  flowAmount: number
+  voucherAmount: number
+  missingRealizedFlows: RevaluationGapBucket
+  missingVouchers: RevaluationGapBucket
+  wrongCounterSubject: RevaluationGapBucket
+  /** 流水侧残差 = 应记 − 流水 − 漏记流水，应为 0 */
+  flowResidual: number
+  /** 凭证侧残差 = 应记 − 凭证 − 缺凭证 − 对方科目差，应为 0 */
+  voucherResidual: number
+  identityHolds: boolean
+  repairable: boolean
+  message: string
+  rows: RevaluationGapRow[]
+}
+
+export interface RevaluationRepairItem {
+  docNo: string
+  action: 'FLOW_REALIZED' | 'VOUCHER' | 'COUNTER_SUBJECT_FIX'
+  result: 'CREATED' | 'SKIPPED_EXISTS' | 'SKIPPED_ZERO' | 'FAILED'
+  amount: number
+  voucherDocNo?: string
+  reason?: string
+}
+
+export interface RevaluationRepairResult {
+  period: string
+  repaired: number
+  skipped: number
+  skippedZeroAmount: number
+  failed: number
+  repairedAmount: number
+  message: string
+  items: RevaluationRepairItem[]
+}
+
+export function getRevaluationReconcile(period: string) {
+  return request.get('/v1/finance/production/revaluation/reconcile',
+    { params: { period } }) as unknown as Promise<RevaluationReconcileView>
+}
+
+/** 动作一：补「部分出库」单的已实现差额流水（幂等，可重复执行） */
+export function repairRevaluationFlows(period: string) {
+  return request.post('/v1/finance/production/revaluation/repair-flows',
+    { period }) as unknown as Promise<RevaluationRepairResult>
+}
+
+/** 动作二：补缺凭证 + 补「对方科目订正」凭证（原凭证保留不动） */
+export function repairRevaluationVouchers(period: string) {
+  return request.post('/v1/finance/production/revaluation/repair-vouchers',
+    { period }) as unknown as Promise<RevaluationRepairResult>
+}
+
 // ------------------------------------------------------------ 付款批（M101）
 
 /** 付款排程候选行：一张未结应付 */
