@@ -20,6 +20,36 @@ public class PromiseAttainmentView {
     /** 临期判定窗口（天），默认 3 */
     private int dueSoonDays;
 
+    /**
+     * 基准：{@code REQUEST} 客户要求日（{@code delivery_date}）/ {@code COMMIT} 我方承诺日（{@code promised_date}）。
+     *
+     * <p>两个基准回答的是两个问题，达成率不是同一个数：客户要求日是「客户期望哪天到」，
+     * 我方承诺日是「我们答应了哪天交完」。行业口径（APICS / SAP SD / Oracle OM）两者并存、按需切换。
+     */
+    private String basis;
+    /** 维度：{@code NONE}（总览）/ {@code CUSTOMER} / {@code MATERIAL} / {@code SALESMAN} */
+    private String dimension;
+    /** 维度聚合行；{@code dimension = NONE} 时为空列表 */
+    private List<PromiseBasisRow> rows;
+
+    /**
+     * 未填基准日的行数（M141）：按「客户要求日落在本期、但我方承诺日为空」统计。
+     *
+     * <p>这些行<b>不进达成率分母</b>——没有基准日就没有「准时」可言。单列出来是为了把
+     * 「承诺在系统里没留痕」这个数据质量问题摆到台面上，而不是让它表现为「承诺行数很少」。
+     */
+    private int missingBasisLines;
+    /** 未填基准日行的金额合计 */
+    private BigDecimal missingBasisAmount;
+
+    /**
+     * 随订单 CLOSED 而终止的未发完行数（M141）。
+     *
+     * <p>关闭是「主动放弃履行」，算进达成率会把主动放弃判成违约，进逾期清单又会永远清不掉，
+     * 所以既不入分母也不进清单，单列提示。
+     */
+    private int closedUnfinishedLines;
+
     /** 区间内承诺行总数（含已结案、未结案、数据异常三类） */
     private int promisedLines;
 

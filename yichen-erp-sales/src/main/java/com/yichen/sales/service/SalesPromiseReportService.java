@@ -2,6 +2,7 @@ package com.yichen.sales.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.core.toolkit.support.SFunction;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yichen.base.entity.BaseCustomer;
 import com.yichen.base.entity.BaseMaterial;
@@ -9,7 +10,9 @@ import com.yichen.base.mapper.BaseCustomerMapper;
 import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.common.spi.UserDisplayPort;
 import com.yichen.sales.dto.PromiseAttainmentView;
+import com.yichen.sales.dto.PromiseBasisRow;
 import com.yichen.sales.dto.PromiseLineView;
 import com.yichen.sales.entity.SalesDelivery;
 import com.yichen.sales.entity.SalesDeliveryItem;
@@ -20,6 +23,7 @@ import com.yichen.sales.mapper.SalesDeliveryMapper;
 import com.yichen.sales.mapper.SalesOrderItemMapper;
 import com.yichen.sales.mapper.SalesOrderMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -32,6 +36,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -52,6 +57,7 @@ import java.util.Set;
 public class SalesPromiseReportService {
 
     private static final String STATUS_APPROVED = "APPROVED";
+    private static final String STATUS_CLOSED = "CLOSED";
     private static final int DEFAULT_DUE_SOON_DAYS = 3;
     private static final int MAX_DUE_SOON_DAYS = 30;
     /** in 列表分片大小：id 集合可能上千，一次拼太长的 SQL 反而慢 */
@@ -62,6 +68,17 @@ public class SalesPromiseReportService {
     public static final String LINE_OPEN = "OPEN";
     public static final String LINE_ALL = "ALL";
 
+    /** 基准：客户要求日（{@code sales_order_item.delivery_date}，客户下单时要求的到货日） */
+    public static final String BASIS_REQUEST = "REQUEST";
+    /** 基准：我方承诺日（{@code sales_order_item.promised_date}，M28 由 MES 交期承诺回写） */
+    public static final String BASIS_COMMIT = "COMMIT";
+
+    public static final String DIM_NONE = "NONE";
+    public static final String DIM_CUSTOMER = "CUSTOMER";
+    public static final String DIM_MATERIAL = "MATERIAL";
+    public static final String DIM_SALESMAN = "SALESMAN";
+    private static final String NULL_KEY = "__NULL__";
+
     private final SalesOrderMapper orderMapper;
     private final SalesOrderItemMapper itemMapper;
     private final SalesDeliveryMapper deliveryMapper;
@@ -69,25 +86,83 @@ public class SalesPromiseReportService {
     private final BaseCustomerMapper customerMapper;
     private final BaseMaterialMapper materialMapper;
 
+    /**
+     * 用户显示名（业务员维度）。多实现时用 {@code orderedStream} 择一，
+     * <b>不能用 {@code getIfAvailable()}</b>——两个实现都在就抛 {@code NoUniqueBeanDefinitionException}（AGENTS 坑 53）。
+     */
+    private final ObjectProvider<UserDisplayPort> userPortProvider;
+
     // ---------------- 达成率 ----------------
 
     /**
      * 区间按 <b>承诺日</b> 归集（不是出库日）：承诺归属哪个月就由哪个月负责，
      * 否则把承诺往后拖一拖，逾期就「跑到下个月」，本月达成率凭空变好。
+     *
+     * <p>该重载保持原有语义（{@code COMMIT} 基准 + 无维度），供既有调用方与测试使用（M141 向后兼容）。
      */
     public PromiseAttainmentView attainment(LocalDate from, LocalDate to) {
+        return attainment(from, to, null, null, null);
+    }
+
+    /**
+     * 履约达成率（M141）：双基准 + 三维度。
+     *
+     * @param basis     {@code REQUEST} 客户要求日（{@code delivery_date}）/ {@code COMMIT} 我方承诺日（{@code promised_date}）；
+     *                  不传按 {@code COMMIT}（保持既有契约，页面默认选 {@code REQUEST}）
+     * @param dimension {@code NONE} / {@code CUSTOMER} / {@code MATERIAL} / {@code SALESMAN}
+     * @param keyword   按订单号 / 客户名 / 物料编码名过滤；<b>过滤同时收窄合计</b>（本表不与外部账对账，AGENTS 坑 258）
+     */
+    public PromiseAttainmentView attainment(LocalDate from, LocalDate to,
+                                            String basis, String dimension, String keyword) {
         LocalDate start = from != null ? from : LocalDate.now().minusDays(23);
         LocalDate end = to != null ? to : LocalDate.now().plusDays(7);
         if (start.isAfter(end)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "开始日期不能晚于结束日期");
         }
+        String base = normalizeBasis(basis);
+        String dim = normalizeDimension(dimension);
         LocalDate today = LocalDate.now();
         int dueSoonDays = DEFAULT_DUE_SOON_DAYS;
 
-        List<SalesOrderItem> promised = itemMapper.selectList(new LambdaQueryWrapper<SalesOrderItem>()
-                .isNotNull(SalesOrderItem::getPromisedDate)
-                .between(SalesOrderItem::getPromisedDate, start, end));
-        List<PromiseRow> rows = toRows(promised, dueSoonDays, today);
+        // 区间归集列跟着基准走：REQUEST 按客户要求日、COMMIT 按我方承诺日
+        SFunction<SalesOrderItem, LocalDate> basisColumn = basisColumn(base);
+        List<SalesOrderItem> candidates = itemMapper.selectList(new LambdaQueryWrapper<SalesOrderItem>()
+                .isNotNull(basisColumn)
+                .between(basisColumn, start, end));
+        List<PromiseRow> rows = toRows(candidates, dueSoonDays, today, base);
+
+        // 未填基准日：按「客户要求日落在本期、但我方承诺日为空」统计（COMMIT 基准才有意义）
+        //
+        // 必须与达成率分母同口径（只算 APPROVED 订单行）：只按区间条件查会连草稿/已提交的订单行一起算进去，
+        // 真机实测 52 行 vs 正确 28 行——多出来的 24 行全是还没提交的草稿，它们本来就不该有任何履约结论。
+        int missingBasisLines = 0;
+        BigDecimal missingBasisAmount = BigDecimal.ZERO;
+        if (BASIS_COMMIT.equals(base)) {
+            List<SalesOrderItem> missingRaw = itemMapper.selectList(new LambdaQueryWrapper<SalesOrderItem>()
+                    .isNotNull(SalesOrderItem::getDeliveryDate)
+                    .between(SalesOrderItem::getDeliveryDate, start, end)
+                    .isNull(SalesOrderItem::getPromisedDate));
+            if (!missingRaw.isEmpty()) {
+                Set<Long> missingOrderIds = new LinkedHashSet<>();
+                for (SalesOrderItem item : missingRaw) {
+                    missingOrderIds.add(item.getOrderId());
+                }
+                Map<Long, SalesOrder> missingOrders = approvedOrders(missingOrderIds);
+                for (SalesOrderItem item : missingRaw) {
+                    if (!missingOrders.containsKey(item.getOrderId())) {
+                        continue;
+                    }
+                    missingBasisLines++;
+                    missingBasisAmount = missingBasisAmount.add(nullSafe(item.getAmount()));
+                }
+            }
+        }
+
+        // 随订单关闭而终止的未发完行：既不入分母（主动放弃≠违约）也不进逾期清单（否则永远清不掉）
+        int closedUnfinishedLines = countClosedUnfinished(basisColumn, start, end);
+
+        // 关键字过滤在累加之前生效：合计跟着收窄（D9）
+        List<PromiseRow> kept = filterRows(rows, keyword);
 
         int promisedLines = 0;
         int closedLines = 0;
@@ -103,9 +178,15 @@ public class SalesPromiseReportService {
         int bucket2 = 0;
         int bucket3 = 0;
 
-        for (PromiseRow row : rows) {
+        for (PromiseRow row : kept) {
             promisedLines++;
             SalesOrderItem item = row.item();
+            LocalDate baseDate = row.basisDate();
+            if (baseDate == null) {
+                // 选行时已按基准列过滤（isNotNull），走到这里说明取列口径不一致，不能静默当按期
+                noDeliveryDateLines++;
+                continue;
+            }
             if (isDelivered(item)) {
                 if (row.lastDeliveryDate() == null) {
                     // 已交付却查不到 APPROVED 出库单：既不进分母也不当按期，单列让页面提示
@@ -113,7 +194,7 @@ public class SalesPromiseReportService {
                     continue;
                 }
                 closedLines++;
-                int late = lateDays(row.lastDeliveryDate(), item.getPromisedDate());
+                int late = lateDays(row.lastDeliveryDate(), baseDate);
                 if (late <= 0) {
                     onTimeLines++;
                 } else {
@@ -130,7 +211,7 @@ public class SalesPromiseReportService {
                 }
             } else {
                 openLines++;
-                int remain = (int) ChronoUnit.DAYS.between(today, item.getPromisedDate());
+                int remain = (int) ChronoUnit.DAYS.between(today, baseDate);
                 if (remain < 0) {
                     openOverdueLines++;
                 } else if (remain <= dueSoonDays) {
@@ -143,6 +224,14 @@ public class SalesPromiseReportService {
         view.setFrom(start);
         view.setTo(end);
         view.setDueSoonDays(dueSoonDays);
+        view.setBasis(base);
+        view.setDimension(dim);
+        view.setRows(DIM_NONE.equals(dim)
+                ? new ArrayList<>()
+                : aggregate(kept, dim, dueSoonDays, today));
+        view.setMissingBasisLines(missingBasisLines);
+        view.setMissingBasisAmount(missingBasisAmount.setScale(4, RoundingMode.HALF_UP));
+        view.setClosedUnfinishedLines(closedUnfinishedLines);
         view.setPromisedLines(promisedLines);
         view.setClosedLines(closedLines);
         view.setOnTimeLines(onTimeLines);
@@ -173,24 +262,39 @@ public class SalesPromiseReportService {
      * 未结案的承诺行天然是少数（承诺日已过还没发 / N 天内到期 / 还早），量级远小于订单行全表。
      */
     public IPage<PromiseLineView> lines(String status, Integer dueSoonDays, long pageNum, long pageSize, String keyword) {
+        return lines(status, dueSoonDays, pageNum, pageSize, keyword, null);
+    }
+
+    /**
+     * 未结案的承诺行清单。**只回未交完的行**：已结案的行归达成率，混进来会让人以为「已发的还在追」。
+     *
+     * <p>分页在内存里做：先按 SQL 条件收窄（基准日 + 未交完），再过滤订单状态与关键字。
+     * 未结案的承诺行天然是少数（基准日已过还没发 / N 天内到期 / 还早），量级远小于订单行全表。
+     *
+     * <p>{@code basis} 决定「逾期几天」从哪天算起（M141）：客户要求日 vs 我方承诺日。
+     */
+    public IPage<PromiseLineView> lines(String status, Integer dueSoonDays, long pageNum, long pageSize,
+                                       String keyword, String basis) {
         LocalDate today = LocalDate.now();
         int days = normalizeDueSoonDays(dueSoonDays);
         String target = normalizeLineStatus(status);
+        String base = normalizeBasis(basis);
+        SFunction<SalesOrderItem, LocalDate> basisColumn = basisColumn(base);
 
         LambdaQueryWrapper<SalesOrderItem> wrapper = new LambdaQueryWrapper<SalesOrderItem>()
-                .isNotNull(SalesOrderItem::getPromisedDate)
+                .isNotNull(basisColumn)
                 .apply("COALESCE(delivered_qty, 0) < quantity");
         switch (target) {
-            case LINE_OVERDUE -> wrapper.lt(SalesOrderItem::getPromisedDate, today);
-            case LINE_DUE_SOON -> wrapper.between(SalesOrderItem::getPromisedDate, today, today.plusDays(days));
-            case LINE_OPEN -> wrapper.gt(SalesOrderItem::getPromisedDate, today.plusDays(days));
+            case LINE_OVERDUE -> wrapper.lt(basisColumn, today);
+            case LINE_DUE_SOON -> wrapper.between(basisColumn, today, today.plusDays(days));
+            case LINE_OPEN -> wrapper.gt(basisColumn, today.plusDays(days));
             default -> {
-                // ALL：不限承诺日
+                // ALL：不限基准日
             }
         }
-        wrapper.orderByAsc(SalesOrderItem::getPromisedDate).orderByAsc(SalesOrderItem::getId);
+        wrapper.orderByAsc(basisColumn).orderByAsc(SalesOrderItem::getId);
 
-        List<PromiseRow> rows = toRows(itemMapper.selectList(wrapper), days, today);
+        List<PromiseRow> rows = toRows(itemMapper.selectList(wrapper), days, today, base);
         List<PromiseLineView> views = toLineViews(rows);
         if (StringUtils.hasText(keyword)) {
             String kw = keyword.trim().toLowerCase();
@@ -249,7 +353,7 @@ public class SalesPromiseReportService {
      * <p>订单状态在内存里过滤而不是 join（见类注释）。{@code CLOSED} 是主动放弃履行，
      * 算进达成率会把「主动放弃」判成「违约」，所以这里只认 {@code APPROVED}。
      */
-    private List<PromiseRow> toRows(List<SalesOrderItem> items, int dueSoonDays, LocalDate today) {
+    private List<PromiseRow> toRows(List<SalesOrderItem> items, int dueSoonDays, LocalDate today, String basis) {
         if (items == null || items.isEmpty()) {
             return Collections.emptyList();
         }
@@ -269,12 +373,16 @@ public class SalesPromiseReportService {
         List<PromiseRow> rows = new ArrayList<>(kept.size());
         for (SalesOrderItem item : kept) {
             LocalDate last = lastDelivery.get(item.getId());
+            LocalDate baseDate = basisDate(item, basis);
             String status = null;
             int overdueDays = 0;
             if (isDelivered(item)) {
-                overdueDays = last == null ? 0 : Math.max(lateDays(last, item.getPromisedDate()), 0);
+                overdueDays = last == null ? 0 : Math.max(lateDays(last, baseDate), 0);
+            } else if (baseDate == null) {
+                // 未填基准日：没有「哪天该交完」就无法判逾期，不给状态（单列计数由调用方负责）
+                status = null;
             } else {
-                int remain = (int) ChronoUnit.DAYS.between(today, item.getPromisedDate());
+                int remain = (int) ChronoUnit.DAYS.between(today, baseDate);
                 if (remain < 0) {
                     status = LINE_OVERDUE;
                     overdueDays = -remain;
@@ -284,7 +392,7 @@ public class SalesPromiseReportService {
                     status = LINE_OPEN;
                 }
             }
-            rows.add(new PromiseRow(orders.get(item.getOrderId()), item, last, status, overdueDays));
+            rows.add(new PromiseRow(orders.get(item.getOrderId()), item, baseDate, last, status, overdueDays));
         }
         return rows;
     }
@@ -303,18 +411,8 @@ public class SalesPromiseReportService {
                 materialIds.add(row.item().getMaterialId());
             }
         }
-        Map<Long, BaseCustomer> customers = new HashMap<>();
-        for (List<Long> chunk : chunks(customerIds)) {
-            for (BaseCustomer customer : customerMapper.selectBatchIds(chunk)) {
-                customers.put(customer.getId(), customer);
-            }
-        }
-        Map<Long, BaseMaterial> materials = new HashMap<>();
-        for (List<Long> chunk : chunks(materialIds)) {
-            for (BaseMaterial material : materialMapper.selectBatchIds(chunk)) {
-                materials.put(material.getId(), material);
-            }
-        }
+        Map<Long, BaseCustomer> customers = loadCustomers(customerIds);
+        Map<Long, BaseMaterial> materials = loadMaterials(materialIds);
 
         List<PromiseLineView> views = new ArrayList<>(rows.size());
         for (PromiseRow row : rows) {
@@ -463,6 +561,259 @@ public class SalesPromiseReportService {
         return source != null && source.toLowerCase().contains(lowerKeyword);
     }
 
+    // ---------------- 内部：基准与维度（M141） ----------------
+
+    private String normalizeBasis(String basis) {
+        if (!StringUtils.hasText(basis)) {
+            // 接口默认保持既有语义（承诺日）；页面默认显式传 REQUEST
+            return BASIS_COMMIT;
+        }
+        String value = basis.trim().toUpperCase();
+        if (!BASIS_REQUEST.equals(value) && !BASIS_COMMIT.equals(value)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "基准只支持 REQUEST / COMMIT");
+        }
+        return value;
+    }
+
+    private String normalizeDimension(String dimension) {
+        if (!StringUtils.hasText(dimension)) {
+            return DIM_NONE;
+        }
+        String value = dimension.trim().toUpperCase();
+        if (!DIM_NONE.equals(value) && !DIM_CUSTOMER.equals(value)
+                && !DIM_MATERIAL.equals(value) && !DIM_SALESMAN.equals(value)) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR,
+                    "维度只支持 NONE / CUSTOMER / MATERIAL / SALESMAN");
+        }
+        return value;
+    }
+
+    private SFunction<SalesOrderItem, LocalDate> basisColumn(String basis) {
+        return BASIS_REQUEST.equals(basis)
+                ? SalesOrderItem::getDeliveryDate
+                : SalesOrderItem::getPromisedDate;
+    }
+
+    /** 基准日取列值；未填返回 null（调用方必须判空，不能拿 null 参与比较） */
+    private LocalDate basisDate(SalesOrderItem item, String basis) {
+        return BASIS_REQUEST.equals(basis) ? item.getDeliveryDate() : item.getPromisedDate();
+    }
+
+    /**
+     * 关键字过滤（订单号 / 客户名 / 物料编码名），**在累加之前生效**——合计跟着收窄（AGENTS 坑 258）。
+     *
+     * <p>与 {@code lines} 的关键字口径一致，避免同一页面上方表格和下方清单筛出不同批次。
+     */
+    private List<PromiseRow> filterRows(List<PromiseRow> rows, String keyword) {
+        if (!StringUtils.hasText(keyword) || rows.isEmpty()) {
+            return rows;
+        }
+        String kw = keyword.trim().toLowerCase();
+        Set<Long> customerIds = new LinkedHashSet<>();
+        Set<Long> materialIds = new LinkedHashSet<>();
+        for (PromiseRow row : rows) {
+            if (row.order().getCustomerId() != null) {
+                customerIds.add(row.order().getCustomerId());
+            }
+            if (row.item().getMaterialId() != null) {
+                materialIds.add(row.item().getMaterialId());
+            }
+        }
+        Map<Long, BaseCustomer> customers = loadCustomers(customerIds);
+        Map<Long, BaseMaterial> materials = loadMaterials(materialIds);
+
+        List<PromiseRow> kept = new ArrayList<>();
+        for (PromiseRow row : rows) {
+            BaseCustomer customer = customers.get(row.order().getCustomerId());
+            BaseMaterial material = materials.get(row.item().getMaterialId());
+            if (containsIgnoreCase(row.order().getDocNo(), kw)
+                    || containsIgnoreCase(customer == null ? null : customer.getCode(), kw)
+                    || containsIgnoreCase(customer == null ? null : customer.getName(), kw)
+                    || containsIgnoreCase(material == null ? null : material.getCode(), kw)
+                    || containsIgnoreCase(material == null ? null : material.getName(), kw)) {
+                kept.add(row);
+            }
+        }
+        return kept;
+    }
+
+    /**
+     * 按维度聚合（M141）。**各维度之和必须等于总览**：漏掉 null 键组会让两处对不上，
+     * 所以未指定客户 / 未指派业务员都单独成行（{@code __NULL__}）而不是丢掉。
+     */
+    private List<PromiseBasisRow> aggregate(List<PromiseRow> rows, String dimension,
+                                            int dueSoonDays, LocalDate today) {
+        if (rows.isEmpty()) {
+            return new ArrayList<>();
+        }
+        Map<String, PromiseBasisRow> grouped = new LinkedHashMap<>();
+        Map<String, Integer> lateTotals = new HashMap<>();
+        Map<String, Long> ids = new HashMap<>();
+
+        for (PromiseRow row : rows) {
+            Long id = dimensionId(row, dimension);
+            String key = id == null ? NULL_KEY : String.valueOf(id);
+            ids.put(key, id);
+            PromiseBasisRow agg = grouped.computeIfAbsent(key, k -> new PromiseBasisRow());
+            agg.setLines(agg.getLines() + 1);
+            LocalDate last = row.lastDeliveryDate();
+            LocalDate baseDate = row.basisDate();
+            if (isDelivered(row.item())) {
+                if (last == null || baseDate == null) {
+                    continue;
+                }
+                agg.setClosedLines(agg.getClosedLines() + 1);
+                int late = lateDays(last, baseDate);
+                if (late <= 0) {
+                    agg.setOnTimeLines(agg.getOnTimeLines() + 1);
+                } else {
+                    agg.setLateLines(agg.getLateLines() + 1);
+                    lateTotals.merge(key, late, Integer::sum);
+                }
+            } else {
+                if (baseDate == null) {
+                    continue;
+                }
+                int remain = (int) ChronoUnit.DAYS.between(today, baseDate);
+                if (remain < 0) {
+                    agg.setOpenOverdueLines(agg.getOpenOverdueLines() + 1);
+                } else if (remain <= dueSoonDays) {
+                    agg.setOpenDueSoonLines(agg.getOpenDueSoonLines() + 1);
+                }
+            }
+        }
+
+        fillDimensionNames(grouped, ids, dimension);
+
+        List<PromiseBasisRow> result = new ArrayList<>(grouped.size());
+        for (Map.Entry<String, PromiseBasisRow> entry : grouped.entrySet()) {
+            PromiseBasisRow agg = entry.getValue();
+            agg.setDimKey(entry.getKey());
+            int closed = agg.getClosedLines();
+            agg.setAttainmentRate(closed == 0 ? null
+                    : BigDecimal.valueOf(agg.getOnTimeLines()).divide(BigDecimal.valueOf(closed), 4, RoundingMode.HALF_UP));
+            int totalLate = lateTotals.getOrDefault(entry.getKey(), 0);
+            agg.setAvgLateDays(agg.getLateLines() == 0 ? null
+                    : BigDecimal.valueOf(totalLate).divide(BigDecimal.valueOf(agg.getLateLines()), 1, RoundingMode.HALF_UP));
+            result.add(agg);
+        }
+        // 行数降序：问题最大的排前面（同数按 dimKey 稳定排序）
+        result.sort((a, b) -> a.getLines() != b.getLines()
+                ? Integer.compare(b.getLines(), a.getLines())
+                : a.getDimKey().compareTo(b.getDimKey()));
+        return result;
+    }
+
+    private Long dimensionId(PromiseRow row, String dimension) {
+        return switch (dimension) {
+            case DIM_CUSTOMER -> row.order().getCustomerId();
+            case DIM_MATERIAL -> row.item().getMaterialId();
+            default -> row.order().getSalesmanId();
+        };
+    }
+
+    /**
+     * 维度名称回填。
+     *
+     * <p>业务员取<b>订单头签单人</b>{@code sales_order.salesman_id}，与 M140 销售毛利取
+     * {@code fin_receivable.salesman_id} <b>刻意相反</b>：履约发生在订单阶段，一分未发的逾期行
+     * 根本没有应收，用应收会把最该被追责的人全变成「未指派」。
+     */
+    private void fillDimensionNames(Map<String, PromiseBasisRow> grouped, Map<String, Long> ids, String dimension) {
+        if (grouped.isEmpty()) {
+            return;
+        }
+        Set<Long> present = new LinkedHashSet<>();
+        for (Long id : ids.values()) {
+            if (id != null) {
+                present.add(id);
+            }
+        }
+        if (DIM_CUSTOMER.equals(dimension)) {
+            Map<Long, BaseCustomer> customers = loadCustomers(present);
+            for (Map.Entry<String, PromiseBasisRow> entry : grouped.entrySet()) {
+                BaseCustomer customer = customers.get(ids.get(entry.getKey()));
+                entry.getValue().setDimCode(customer == null ? null : customer.getCode());
+                entry.getValue().setDimName(customer == null ? "未指定客户" : customer.getName());
+            }
+        } else if (DIM_MATERIAL.equals(dimension)) {
+            Map<Long, BaseMaterial> materials = loadMaterials(present);
+            for (Map.Entry<String, PromiseBasisRow> entry : grouped.entrySet()) {
+                BaseMaterial material = materials.get(ids.get(entry.getKey()));
+                entry.getValue().setDimCode(material == null ? null : material.getCode());
+                entry.getValue().setDimName(material == null ? "未指定物料" : material.getName());
+            }
+        } else {
+            Map<Long, String> names = new HashMap<>();
+            if (!present.isEmpty()) {
+                UserDisplayPort port = userPortProvider.orderedStream().findFirst().orElse(null);
+                if (port != null) {
+                    names = port.displayNames(present);
+                }
+            }
+            for (Map.Entry<String, PromiseBasisRow> entry : grouped.entrySet()) {
+                String name = names.get(ids.get(entry.getKey()));
+                entry.getValue().setDimName(name == null ? "未指派业务员" : name);
+            }
+        }
+    }
+
+    /** 随订单 CLOSED 终止的未发完行数：只统计，不进任何分母/清单 */
+    private int countClosedUnfinished(SFunction<SalesOrderItem, LocalDate> basisColumn,
+                                      LocalDate start, LocalDate end) {
+        List<SalesOrderItem> unfinished = itemMapper.selectList(new LambdaQueryWrapper<SalesOrderItem>()
+                .isNotNull(basisColumn)
+                .between(basisColumn, start, end)
+                .apply("COALESCE(delivered_qty, 0) < quantity"));
+        if (unfinished.isEmpty()) {
+            return 0;
+        }
+        Set<Long> orderIds = new LinkedHashSet<>();
+        for (SalesOrderItem item : unfinished) {
+            orderIds.add(item.getOrderId());
+        }
+        Set<Long> closedIds = new HashSet<>();
+        for (List<Long> chunk : chunks(orderIds)) {
+            for (SalesOrder order : orderMapper.selectList(new LambdaQueryWrapper<SalesOrder>()
+                    .select(SalesOrder::getId)
+                    .in(SalesOrder::getId, chunk)
+                    .eq(SalesOrder::getStatus, STATUS_CLOSED))) {
+                closedIds.add(order.getId());
+            }
+        }
+        int count = 0;
+        for (SalesOrderItem item : unfinished) {
+            if (closedIds.contains(item.getOrderId())) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private Map<Long, BaseCustomer> loadCustomers(Collection<Long> ids) {
+        Map<Long, BaseCustomer> map = new HashMap<>();
+        for (List<Long> chunk : chunks(ids)) {
+            for (BaseCustomer customer : customerMapper.selectBatchIds(chunk)) {
+                map.put(customer.getId(), customer);
+            }
+        }
+        return map;
+    }
+
+    private Map<Long, BaseMaterial> loadMaterials(Collection<Long> ids) {
+        Map<Long, BaseMaterial> map = new HashMap<>();
+        for (List<Long> chunk : chunks(ids)) {
+            for (BaseMaterial material : materialMapper.selectBatchIds(chunk)) {
+                map.put(material.getId(), material);
+            }
+        }
+        return map;
+    }
+
+    private BigDecimal nullSafe(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
     private List<List<Long>> chunks(Collection<Long> ids) {
         List<List<Long>> result = new ArrayList<>();
         if (ids == null || ids.isEmpty()) {
@@ -485,8 +836,13 @@ public class SalesPromiseReportService {
         return result;
     }
 
-    /** 一行承诺行的组装结果（未结案行的 status 才有值） */
-    private record PromiseRow(SalesOrder order, SalesOrderItem item,
+    /**
+     * 一行承诺行的组装结果（未结案行的 status 才有值）。
+     *
+     * <p>{@code basisDate} <b>在这里算一次、随行携带</b>，不在判定处再算一次：选行时按基准列过滤、
+     * 判定时又各自取一遍列，会让「取哪一列」这件事散落两处，改一处漏一处就是 NPE 或口径分叉。
+     */
+    private record PromiseRow(SalesOrder order, SalesOrderItem item, LocalDate basisDate,
                               LocalDate lastDeliveryDate, String status, int overdueDays) {
     }
 }
