@@ -3019,3 +3019,35 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **顺带修的可读性**：业务员未分派行首列原来只有一个「—」，分不清「没人」还是「没数据」→ `nameOf` 返回「未分派」，测试与 e2e 各加一条断言。
 
 **文档**：设计 §4.2 按实现重写（DTO 三件、两条不 UNION 的理由、模块依赖边界）+ §7 补完整实测（7.1 测试 / 7.2 反向 / 7.3 真机四维度 / 7.4 NPE 缺陷 / 7.5 合计口径修正 / 7.6 缺成本造数 / 7.7 e2e 与反证）；`AGENTS.md` 追加坑 257（`Map.of` 的 `get(null)` 抛 NPE）与 258（报表合计跟不跟筛选），§7 换成 M140 交付段；`.gitignore` 加 `e2e/m140/`。
+
+## M141 销售履约分析：客户要求日达成 + 三维度（无迁移，2027-01-01）
+
+**为什么做**：M29 早有「承诺达成率」（`GET /api/v1/sales/promises/attainment` + `PromiseBoard.vue` + `SalesPromiseAttainmentTest` 14 例），但它只筛 `isNotNull(promised_date)`——真机 `sales_order_item` 75 行里**只有 10 行有承诺日（13%）**，另外 65 行客户真金白银下的单在系统里没有任何履约评价；`delivery_date`（客户要求日，75/75 全有值）一直躺在表里没人用；而且没有维度，答不了「哪个客户 / 物料 / 业务员老迟到」。按坑 62 的判据（口径不完整就地改对，不新建第二张表并存），M141 **就地扩展这张看板**。
+
+**口径（D1~D10）**
+- D1 一个入口两基准：`basis=REQUEST`（客户要求日，默认在页面）/ `COMMIT`（我方承诺日，默认在接口）。接口不带 `basis` 仍按 COMMIT —— 既有 14 例测试与订单页「承诺状态」筛选一行不改；页面显式传 REQUEST（覆盖率 100%，客户实际感受到的口径）
+- D2 判定沿用 M29「**最后一批**出库日」不改：销售承诺的语义是「哪天能交完」，与 M137 供应商侧「首批」刻意相反，两边各有理由，本轮不动
+- D3 分母 = 有基准日 + 已交完 + 能查到 APPROVED 出库日；分母 0 → `attainmentRate = null`（页面 `—`）
+- D4 未填基准日单列 `missingBasisLines` / `missingBasisAmount`，**不进分母**，把「承诺没留痕」摆到台面上
+- D5 三维度 `CUSTOMER / MATERIAL / SALESMAN`；业务员取 `sales_order.salesman_id`（订单头签单人），**与 M140 取 `fin_receivable.salesman_id` 刻意相反**：履约发生在订单阶段，一分未发的逾期行根本没有应收，用应收会把该追责的人全变成「未指派」（真机 37 行）
+- D6 关键字匹配订单号 / 客户 code+name / 物料 code+name，先过滤再累加
+- D7 维度行按 `lines` 降序
+- D8 `CLOSED` 未发完的行单列 `closedUnfinishedLines`，既不进分母也不进逾期清单（否则永远清不掉）
+- D9 合计跟筛选（坑 64 / 258）：本表不与外部账对账
+- D10 不做评分、不做退货率、不加权限码与菜单（页面 `/sales/promises` 与侧栏入口 M29 既有）
+
+**后端（`yichen-erp-sales`，无迁移）**：`SalesPromiseReportService` 加 `attainment(from,to,basis,dimension,keyword)` 三参重载（旧 `attainment(from,to)` 保留并委托）+ `lines(...)` 的 `basis` 重载；常量 `BASIS_REQUEST/BASIS_COMMIT/DIM_*/NULL_KEY/STATUS_CLOSED`；`basisColumn` 拼选行条件、`normalizeBasis`/`normalizeDimension` 白名单硬校验、`filterRows`、`aggregate`、`dimensionId`、`fillDimensionNames`（客户/物料/业务员一次批量回填）、`countClosedUnfinished`、`nullSafe`；`PromiseRow` record 增 `basisDate` 字段（坑 259）；`toRows` 加 basis 参数；新建 `PromiseBasisRow` DTO；`PromiseAttainmentView` 加 `basis/dimension/rows/missingBasisLines/missingBasisAmount/closedUnfinishedLines`；业务员名走 `ObjectProvider<UserDisplayPort>` + `orderedStream().findFirst()`（坑 53，不用 `getIfAvailable()`）。Controller 两个端点加 `basis`/`dimension`/`keyword`。
+
+**测试**：新建 `SalesFulfillmentTest` **16 例全绿**（双基准各自的分母/按期/晚交天数、未填基准日单列且草稿不算、三维度之和等于总览、CLOSED 未发完单列、退货不回减已交量、关键字收窄、分母 0 返 null 等）；回归 `SalesPromiseAttainmentTest` 14 例 + `SalesPromiseWriteTest` 13 例全绿（向后兼容成立）。三条反向验证实测变红后恢复：把 `basisColumn` 与 `basisDate` 都恒取 `promised_date` → 4 失败 + 1 错误；`filterRows` 失效 → `keywordNarrowsTotals` 红（1 vs 2）；页面 `basis` 初值改 COMMIT → e2e 11/5。
+
+**前端（`yichen-erp-ui`）**：`api/sales.ts` 加 `PromiseBasisRow` 与参数扩展；`PromiseBoard.vue` 顶部加基准 radio（默认客户要求日）+ 维度 `el-select`（总览/客户/物料/业务员）+ `.basis-hint` 口径提示，指标卡 label 随基准变（「履约行数」/「承诺行数」），维度表 8 列（定宽合计 630 + 弹性 200，未超表体 1125），新增「未填承诺日」「随关闭终止」两条 alert，清单文案「承诺逾期未发/承诺临期」改「逾期未交/临期」，剩余天数走 `basisDateOf(row)`，导出文件名带基准。`vue-tsc --noEmit` 0 错。
+
+**真机验收（18080，Flyway 仍 v105，区间 2026-12-01 ~ 2027-01-01）**：两基准与手写 SQL 逐项一致 —— REQUEST **38 行 / 27 已结案 / 26 按期 / 1 晚交（均 3 天）/ 96.30% / 逾期未交 11 / 缺基准日 0 / 随关闭终止 1**；COMMIT **8 行 / 2 已结案 / 1 按期 / 1 晚交 / 50.00% / 逾期未交 6 / 缺基准日 28 行 2000.38 万 / 随关闭终止 0**。三维度（CUSTOMER 5 行、MATERIAL 10 行、SALESMAN 2 行：未指派 37 + 李四 1）的「行数 / 已结案 / 按期 / 逾期未交」四项之和均等于总览。
+
+**真机抓到的两个缺陷（本里程碑主要价值）**
+1. **未填基准日统计漏了「只算 APPROVED」**：首版只写三条件，真机跑出 52 行 / 20,012,475.001，而 SQL 按 APPROVED 口径只有 28 行——多出的 24 行全是未提交草稿。查出后走一次 `approvedOrders(...)` 过滤，金额修正为 20,003,838.0；测试补「同条件草稿行」并把缺口仍断言为 1（坑 260）。
+2. **基准日在「选行」与「判定」两处各取一次**：反向验证只改 `basisDate` 恒取承诺日就触发 `NullPointerException: temporal`。修法是 `PromiseRow` 携带 `basisDate`，在 `toRows` 算一次、主循环与聚合都用它，并对 null 显式 `continue`（计入 `noDeliveryDateLines`，坑 259）。
+
+**浏览器回归 `e2e/m141-sales-fulfillment.mjs` 16 通过 / 0 失败**：侧栏入口 → 两基准指标卡逐项等于接口 → 页面默认「客户要求日」 → 三维度切换后行数与接口一致 → 两条 alert 文案 → 逾期清单剩余天数按基准日算 → 导出文件名带基准 → 无 pageerror / 无 code≠0。首跑 8/7，修两处后 16/0：① 脚本写死区间 `2026-12-01~2027-01-01` 打接口，而页面默认区间是「今天−23 ~ 今天+7」（页面 33 vs 接口 38）→ 改为**先从页面两个日期 input 读实际区间**；② 维度断言时基准还停在上一步的「承诺日」（页面 3 行 vs REQUEST 5 行）→ 先切回客户要求日。**反证**：把页面 `basis` 初值改 COMMIT → 11/5，恢复后 16/0。
+
+**文档**：`docs/sales-fulfillment-design.md`（§1 现状证据 75/75 vs 10/75、§2 对标 APICS/SCOR + SAP SD + Oracle OM + 用友金蝶、§3 D1~D10、§4 影响面、§5 判据 12 条、§6 反向验证计划、§7 实测七小节、§8 与 M29 的关系；D5 已按实现修正——维度行去掉 missingBasis 列、注明 `customer_id` NOT NULL 故 `__NULL__` 属防御）；`AGENTS.md` 追加坑 259（同一语义只算一次随行携带）、260（未填字段统计必须与分母同口径），§7 换成 M141 交付段；`.gitignore` 加 `e2e/m141/`。
