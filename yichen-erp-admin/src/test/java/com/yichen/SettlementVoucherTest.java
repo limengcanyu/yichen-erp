@@ -195,7 +195,9 @@ class SettlementVoucherTest extends PostgresIntegrationTest {
     @DisplayName("期间已关账时核销：30004，且结算金额未变、无流水、无凭证（整笔回滚）")
     void closedPeriodBlocksSettle() {
         FinReceivable ar = receivable("80");
-        periodService.close(CURRENT_PERIOD, "测试关账");
+        // 同上：用例只验证已关账期间禁止核销，未结应收会让坏账准备检查出 WARN，需放行关账
+        periodService.close(CURRENT_PERIOD, "测试关账", true,
+                "测试放行：本用例只验证已关账期间的拦截，不为关账清单造数");
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> arapService.settle("RECEIVE", ar.getId(), settleReq("80", "BANK", TODAY)));

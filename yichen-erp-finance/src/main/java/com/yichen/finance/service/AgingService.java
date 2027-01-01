@@ -98,8 +98,20 @@ public class AgingService {
     @Transactional(readOnly = true)
     public AgingSummary summary(String type, LocalDate asOf, String basis, Long partnerId,
                                 String keyword, BigDecimal minOutstanding, Boolean onlyOverdue) {
+        return summary(type, asOf, basis, partnerId, keyword, minOutstanding, onlyOverdue, true);
+    }
+
+    /**
+     * @param checkFuture 是否拒绝「截止日晚于今天」。**入口（账龄页面、对账单）为 true**；
+     *                    关账检查要问的正是「本月最后一天够不够」，期末日必然晚于今天，
+     *                    复用同一入口就会永远 failed + 异常被清单捕获 → 事务被标 rollback-only
+     *                    （AGENTS 坑 70：入口层规则被别的服务复用就成硬伤）
+     */
+    public AgingSummary summary(String type, LocalDate asOf, String basis, Long partnerId,
+                                String keyword, BigDecimal minOutstanding, Boolean onlyOverdue,
+                                boolean checkFuture) {
         String t = normalizeType(type);
-        LocalDate day = normalizeAsOf(asOf);
+        LocalDate day = normalizeAsOf(asOf, checkFuture);
         String b = normalizeBasis(basis);
 
         List<Long> keywordIds = null;
@@ -156,7 +168,7 @@ public class AgingService {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "请指定往来单位");
         }
         String t = normalizeType(type);
-        LocalDate day = normalizeAsOf(asOf);
+        LocalDate day = normalizeAsOf(asOf, true);
         String b = normalizeBasis(basis);
 
         List<AgingDetailRow> out = new ArrayList<>();
@@ -198,7 +210,7 @@ public class AgingService {
     @Transactional(readOnly = true)
     public AgingSalesmanSummary bySalesman(LocalDate asOf, String basis, String keyword,
                                            BigDecimal minOutstanding, Boolean onlyOverdue) {
-        LocalDate day = normalizeAsOf(asOf);
+        LocalDate day = normalizeAsOf(asOf, true);
         String b = normalizeBasis(basis);
 
         // 关键字走 sys_user（按业务员），不是往来单位目录——两者不能共用那一段代码
@@ -514,9 +526,9 @@ public class AgingService {
         return b;
     }
 
-    private static LocalDate normalizeAsOf(LocalDate asOf) {
+    private static LocalDate normalizeAsOf(LocalDate asOf, boolean checkFuture) {
         LocalDate day = asOf != null ? asOf : LocalDate.now();
-        if (day.isAfter(LocalDate.now())) {
+        if (checkFuture && day.isAfter(LocalDate.now())) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "截止日不能晚于今天");
         }
         return day;

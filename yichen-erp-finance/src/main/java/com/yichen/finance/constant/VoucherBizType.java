@@ -117,7 +117,19 @@ public enum VoucherBizType {
      * {@code FinanceService.post} 的幂等键 {@code bizType + bizId} 会把结转那张凭证原样返回，
      * 反向凭证发不出去（AGENTS 坑 206，M104 作废时刚踩过）。
      */
-    PRICE_DIFF_ALLOC_REVERSAL("材料成本差异分摊反做");
+    PRICE_DIFF_ALLOC_REVERSAL("材料成本差异分摊反做"),
+    /**
+     * M142 应收坏账准备计提：账龄四档金额 × 比例算目标准备，与 1231 余额的差额补提（借 6702/贷 1231）
+     * 或冲回（反向）。单独立码而不是复用 {@link #INVENTORY_IMPAIRMENT}——存货跌价与应收坏账是两个对象、
+     * 两套取数，明细账上必须一眼分得清。
+     */
+    BAD_DEBT_PROVISION("坏账准备计提"),
+    /**
+     * M142 计提作废红冲。<b>不能复用 {@link #BAD_DEBT_PROVISION}</b>：bizId 是同一张计提单，
+     * {@code FinanceService.post} 的幂等键 {@code bizType + bizId} 会把计提那张凭证原样返回，
+     * 反向凭证发不出去（AGENTS 坑 206）。
+     */
+    BAD_DEBT_PROVISION_REVERSAL("坏账准备计提作废");
 
     private final String label;
 

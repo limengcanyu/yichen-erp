@@ -58,7 +58,10 @@ public class BalanceSheetService {
             new RowDef(ASSET, CURRENT, "货币资金", List.of("1001", "1002", "1012"), false),
             new RowDef(ASSET, CURRENT, "交易性金融资产", List.of("1101"), false),
             new RowDef(ASSET, CURRENT, "应收票据", List.of("1121"), false),
-            new RowDef(ASSET, CURRENT, "应收账款", List.of("1122"), false),
+            // 1231 坏账准备（M142）：应收账款的备抵科目，贷方余额在 subjectBalance 里是负数，与 1122 相加即
+            // 应收账款净额——与「存货」行含 1471、「固定资产」行含 1602 完全同款，不写特判。
+            // 会计准则要求应收按净额列示；单开一行「减：坏账准备」会让资产合计虚高、还要用户自己做减法。
+            new RowDef(ASSET, CURRENT, "应收账款", List.of("1122", "1231"), false),
             new RowDef(ASSET, CURRENT, "预付账款", List.of("1123"), false),
             new RowDef(ASSET, CURRENT, "其他应收款", List.of("1221"), false),
             // 存货含在制品与车间费用：5001/5002/5101 的 category 虽是 EXPENSE（借增），

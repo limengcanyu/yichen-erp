@@ -177,7 +177,9 @@ class BillReceivableTest extends PostgresIntegrationTest {
     @DisplayName("T7 收票日落在已关账期间：30004，票据与应收都不变（同事务）")
     void closedPeriodRollsBackEverything() {
         FinReceivable ar = receivable("1000");
-        periodService.close(CURRENT_PERIOD, "测试关账");
+        // 本用例只关心「已关账期间被拒 + 整笔回滚」，不但应收未结 → 坏账准备/存货跌价等例外要放行关账
+        periodService.close(CURRENT_PERIOD, "测试关账", true,
+                "测试放行：本用例只验证已关账期间的拦截，不为关账清单造数");
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> billService.create(billReq(ar, "1000")));

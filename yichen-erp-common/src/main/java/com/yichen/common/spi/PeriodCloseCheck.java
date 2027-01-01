@@ -58,6 +58,13 @@ public interface PeriodCloseCheck {
      */
     String PRICE_DIFF_UNALLOCATED = "PRICE_DIFF_UNALLOCATED";
 
+    /**
+     * 截至期末应收账款有余额、但 1231 坏账准备余额与「按期末账龄重算的目标准备」不一致，且本期无有效计提单（M142）。
+     * 与 {@link #IMPAIRMENT_NOT_PROVISIONED} 分工：那一项管存货跌价（1471），这一项管应收（1231），
+     * 两个备抵科目、两套取数，不能合并。
+     */
+    String BAD_DEBT_NOT_PROVISIONED = "BAD_DEBT_NOT_PROVISIONED";
+
     /** 系统应有的检查项全集：缺了要显性告诉用户（「全绿」不能是假的） */
     List<String> ALL_CODES = List.of(
             VOUCHER_UNBALANCED,
@@ -71,7 +78,8 @@ public interface PeriodCloseCheck {
             OVERHEAD_UNALLOCATED,
             IMPAIRMENT_NOT_PROVISIONED,
             PROD_VARIANCE_UNCLOSED,
-            PRICE_DIFF_UNALLOCATED);
+            PRICE_DIFF_UNALLOCATED,
+            BAD_DEBT_NOT_PROVISIONED);
 
     /** 严重级：BLOCK 硬拦（必须修好才能关账）/ WARN 可放行（必须填原因） */
     enum Severity {
