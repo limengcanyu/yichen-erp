@@ -311,6 +311,19 @@ public class FinPeriodService {
                 .last("LIMIT 1"));
     }
 
+    /**
+     * 已关账期间集合（一次查询，供「批量补历史账」类场景在循环外判一次）。
+     * <p>逐单调 {@link #requireOpen} 会为每个模板项查一次库；生产族一张单出两张凭证，
+     * 批量补几十张就是上百次查询。需要「先判能不能落原期间」的地方用这个集合自己判。</p>
+     */
+    public Set<String> closedPeriods() {
+        return periodMapper.selectList(new LambdaQueryWrapper<FinPeriod>()
+                        .eq(FinPeriod::getStatus, "CLOSED")).stream()
+                .map(FinPeriod::getPeriod)
+                .filter(java.util.Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
     private YearMonth parsePeriod(String period) {
         if (!StringUtils.hasText(period)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "期间不能为空");

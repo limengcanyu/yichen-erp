@@ -35,6 +35,9 @@ public class StockGapRebookResult {
     /** 补记金额合计（带符号，与缺口 diff 同向） */
     private BigDecimal repairedAmount = BigDecimal.ZERO;
 
+    /** 其中因原期间已关账而记入当期的张数（M133）；0 表示全部按原业务日期落账 */
+    private long carriedForward;
+
     private String message;
 
     private List<Item> items = new ArrayList<>();
@@ -50,5 +53,9 @@ public class StockGapRebookResult {
         /** 新建的凭证号 */
         private String voucherDocNo;
         private String reason;
+        /** 跨期落账的原期间（如 2026-12）；null 表示按原业务日期落账（M133） */
+        private String carriedFrom;
+        /** 跨期后实际落账的期间（如 2027-01）；null 同上 */
+        private String carriedTo;
     }
 }

@@ -315,10 +315,11 @@ public class VoucherGapService {
             Set<String> types = row.getBizType() == null || row.getBizId() == null
                     ? Set.of()
                     : transTypes.getOrDefault(row.getBizType() + "#" + row.getBizId(), Set.of());
-            row.setRepairable(StockGapRebookService.isRepairable(row, types));
+            // 先带出重记账凭证号，再判可修：isRepairable 要看「是否已跨期修过」（M133）
             if (StringUtils.hasText(row.getBizNo())) {
                 row.setRebookedVoucherNo(rebookedByPrefix.get(row.getBizNo()));
             }
+            row.setRepairable(StockGapRebookService.isRepairable(row, types));
         }
     }
 

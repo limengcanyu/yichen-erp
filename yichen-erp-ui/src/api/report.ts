@@ -387,6 +387,10 @@ export interface StockGapRebookItem {
   amount?: number
   voucherDocNo?: string | null
   reason?: string | null
+  /** 跨期落账的原期间（M133，如 2026-12）；null 表示按原业务日期落账 */
+  carriedFrom?: string | null
+  /** 跨期后实际落账的期间（如 2027-01） */
+  carriedTo?: string | null
 }
 
 export interface StockGapRebookResult {
@@ -397,6 +401,8 @@ export interface StockGapRebookResult {
   skippedZeroAmount?: number
   failed?: number
   repairedAmount?: number
+  /** 其中因原期间已关账而记入当期的张数（M133） */
+  carriedForward?: number
   message?: string
   items?: StockGapRebookItem[]
 }

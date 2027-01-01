@@ -412,6 +412,9 @@
           :closable="true" show-icon style="margin-bottom: 12px" @close="rebookResult = null">
           <div v-for="item in rebookResult.items || []" :key="(item.docNo || '') + (item.result || '')" class="hint">
             {{ item.docNo }} · {{ rebookResultName(item.result) }}
+            <span v-if="item.carriedFrom" class="carried-tag">
+              跨期：原 {{ item.carriedFrom }} 已关账 → 记入 {{ item.carriedTo }}
+            </span>
             <span v-if="item.voucherDocNo"> · 新凭证 {{ item.voucherDocNo }}</span>
             <span v-if="item.reason"> · {{ item.reason }}</span>
           </div>
@@ -796,7 +799,8 @@ async function rebookAll() {
   }
   await ElMessageBox.confirm(
     `将对 ${docs.length} 张单重记账：凭证已作废的照抄原凭证重出，缺凭证的按业务族模板重出。` +
-    `原作废凭证保留作废记录、库存不动。是否继续？`, '批量重记账', { type: 'warning' })
+    `原作废凭证保留作废记录、库存不动。原期间已关账的单会自动记入当期，并在凭证备注里写明原期间与原单号。` +
+    `是否继续？`, '批量重记账', { type: 'warning' })
   rebookLoading.value = true
   try {
     const result = await stockGapRebook({
@@ -922,4 +926,5 @@ onMounted(async () => {
 .danger { color: #f56c6c; }
 .note { margin-top: 12px; color: #909399; font-size: 12px; line-height: 1.7; }
 .hint { margin-left: auto; color: #909399; font-size: 12px; }
+.carried-tag { color: #e6a23c; }
 </style>

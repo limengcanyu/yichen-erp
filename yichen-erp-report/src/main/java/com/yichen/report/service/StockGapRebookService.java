@@ -9,6 +9,7 @@ import com.yichen.finance.entity.FinVoucherLine;
 import com.yichen.finance.mapper.FinVoucherLineMapper;
 import com.yichen.finance.mapper.FinVoucherMapper;
 import com.yichen.finance.service.FinanceService;
+import com.yichen.finance.service.FinPeriodService;
 import com.yichen.inventory.entity.InvTransaction;
 import com.yichen.inventory.mapper.InvTransactionMapper;
 import com.yichen.report.dto.StockGapRebookRequest;
@@ -154,6 +155,7 @@ public class StockGapRebookService {
     private final FinVoucherMapper voucherMapper;
     private final FinVoucherLineMapper lineMapper;
     private final FinanceService financeService;
+    private final FinPeriodService periodService;
 
     public static VoucherTemplate fixed(String voucherBizType, String transType,
                                         String debitSubject, String creditSubject) {
@@ -206,6 +208,13 @@ public class StockGapRebookService {
                 || nz(row.getInvAmount()).abs().compareTo(TOLERANCE) < 0) {
             return false;
         }
+        // 已跨期重记账过：凭证落在 asOf 之后，这个时点本来就没凭证（M133 真机实证）。
+        // 不认这条会让历史时点台账一直标「可修」，点下去也只是幂等跳过。
+        // VOIDED 不受此限：重记账凭证后来又作废，凭证载体确实又缺了，必须允许再修。
+        if (VoucherGapService.MISSING.equals(row.getStatus())
+                && StringUtils.hasText(row.getRebookedVoucherNo())) {
+            return false;
+        }
         // VOIDED 照抄不挑族；MISSING 必须（族 + 流水类型）组合已登记，否则点下去只能失败
         return VoucherGapService.VOIDED.equals(row.getStatus())
                 || hasTemplate(row.getFamily(), transTypes);
@@ -220,6 +229,10 @@ public class StockGapRebookService {
             }
             if (nz(row.getInvAmount()).abs().compareTo(TOLERANCE) < 0) {
                 return "库存流水金额为 0，不需要凭证";
+            }
+            if (VoucherGapService.MISSING.equals(status) && StringUtils.hasText(row.getRebookedVoucherNo())) {
+                return "已重记账过（凭证 " + row.getRebookedVoucherNo() + " 记在截止日之后），"
+                        + "该时点本来就没有凭证；要让该时点有账请反关账后按原日期重记";
             }
             if (VoucherGapService.MISSING.equals(status)) {
                 String family = row.getFamily();
@@ -253,6 +266,9 @@ public class StockGapRebookService {
         VoucherGapResponse gap = voucherGapService.reconcile(asOf, null, SCAN_LIMIT);
         List<VoucherGapRow> rows = gap.getRows() == null ? List.of() : gap.getRows();
 
+        // 已关账期间一次取回：逐单调 requireOpen 会在「生产族一张单两张凭证」时翻倍查库（设计 §3 D2）
+        Set<String> closed = periodService.closedPeriods();
+
         // 点名但不在「可修」两类里的单号：如实说明修不了，不要静默跳过
         Map<String, VoucherGapRow> known = new LinkedHashMap<>();
         for (VoucherGapRow row : rows) {
@@ -281,7 +297,7 @@ public class StockGapRebookService {
             if (!want.isEmpty() && !want.contains(docNo)) {
                 continue;
             }
-            result.getItems().addAll(rebookOne(row));
+            result.getItems().addAll(rebookOne(row, closed));
         }
 
         tally(result);
@@ -296,9 +312,9 @@ public class StockGapRebookService {
         return transTypes(flowsOf(row));
     }
 
-    private List<StockGapRebookResult.Item> rebookOne(VoucherGapRow row) {
+    private List<StockGapRebookResult.Item> rebookOne(VoucherGapRow row, Set<String> closed) {
         if (VoucherGapService.VOIDED.equals(row.getStatus())) {
-            return List.of(rebookVoided(row));
+            return List.of(rebookVoided(row, closed));
         }
         String docNo = row.getBizNo();
         List<InvTransaction> flows = flowsOf(row);
@@ -311,14 +327,14 @@ public class StockGapRebookService {
 
         List<StockGapRebookResult.Item> items = new ArrayList<>(templates.size());
         for (VoucherTemplate template : templates) {
-            items.add(rebookWithTemplate(row, template, flows));
+            items.add(rebookWithTemplate(row, template, flows, closed));
         }
         return items;
     }
 
     /** MISSING：按一条模板出一张凭证（生产族两条模板 = 两张凭证） */
     private StockGapRebookResult.Item rebookWithTemplate(VoucherGapRow row, VoucherTemplate template,
-                                                        List<InvTransaction> flows) {
+                                                        List<InvTransaction> flows, Set<String> closed) {
         String docNo = row.getBizNo();
         String rebookBizNo = rebookBizNo(docNo);
 
@@ -368,14 +384,26 @@ public class StockGapRebookService {
         req.setBizType(template.voucherBizType());
         req.setBizId(row.getBizId());
         req.setBizNo(rebookBizNo);
-        // 业务发生日，不是今天：补历史期间的账不能落到当期（坑 77 同源）
-        req.setVoucherDate(occurred == null ? LocalDate.now() : occurred.toLocalDate());
+        // 业务发生日，不是今天：补历史期间的账不能落到当期（坑 77 同源）；
+        // 但原期间已关账时不能硬落（post 会整单拒绝），改记当期并留痕（M133 设计 §3 D1）
+        Carried carried;
+        try {
+            carried = carried(occurred == null ? LocalDate.now() : occurred.toLocalDate(), closed);
+        } catch (BusinessException e) {
+            return item(docNo, row.getStatus(), RESULT_FAILED, amount, null, e.getMessage());
+        }
+        req.setVoucherDate(carried.date());
         req.setLines(List.of(debitLine, creditLine));
-        req.setRemark("重记账：该单库存已动但凭证缺失（M132 " + row.getFamilyName() + "）");
+        req.setRemark("重记账：该单库存已动但凭证缺失（M132 " + row.getFamilyName() + "）"
+                + carriedNote(carried, docNo));
 
         try {
             FinVoucher created = financeService.post(req);
-            return item(docNo, row.getStatus(), RESULT_CREATED, amount, created.getDocNo(), req.getRemark());
+            StockGapRebookResult.Item done = item(docNo, row.getStatus(), RESULT_CREATED, amount,
+                    created.getDocNo(), req.getRemark());
+            done.setCarriedFrom(carried.from());
+            done.setCarriedTo(carried.to());
+            return done;
         } catch (RuntimeException e) {
             log.warn("M132 重记账失败 {}（{}）：{}", docNo, template.voucherBizType(), e.getMessage());
             return item(docNo, row.getStatus(), RESULT_FAILED, amount, null, e.getMessage());
@@ -383,7 +411,7 @@ public class StockGapRebookService {
     }
 
     /** VOIDED：照抄原 VOID 凭证的分录（单张，M131 原样保留） */
-    private StockGapRebookResult.Item rebookVoided(VoucherGapRow row) {
+    private StockGapRebookResult.Item rebookVoided(VoucherGapRow row, Set<String> closed) {
         String docNo = row.getBizNo();
         BigDecimal invAmount = nz(row.getInvAmount()).abs().setScale(4, RoundingMode.HALF_UP);
         String rebookBizNo = rebookBizNo(docNo);
@@ -405,17 +433,26 @@ public class StockGapRebookService {
 
         VoucherPostRequest req;
         FinVoucher tombstoned = null;
+        Carried carried = null;
         try {
-            req = buildFromVoidVoucher(row, rebookBizNo);
+            FinVoucher original = originalOf(row);
+            // 作废凭证的日期往往比缺凭证更早，撞已关账的概率更高（M133 设计 §3 D5）
+            carried = carried(original.getVoucherDate(), closed);
+            req = buildFromVoidVoucher(row, rebookBizNo, original);
+            req.setVoucherDate(carried.date());
+            req.setRemark(req.getRemark() + carriedNote(carried, docNo));
             // 腾坑必须在 post 之前：唯一索引挡的是「同一 (族, biz_id) 已有凭证」
-            tombstoned = tombstone(originalOf(row));
+            tombstoned = tombstone(original);
         } catch (BusinessException e) {
             return item(docNo, row.getStatus(), RESULT_FAILED, nz(row.getInvAmount()), null, e.getMessage());
         }
         try {
             FinVoucher created = financeService.post(req);
-            return item(docNo, row.getStatus(), RESULT_CREATED, nz(row.getInvAmount()),
-                    created.getDocNo(), req.getRemark());
+            StockGapRebookResult.Item done = item(docNo, row.getStatus(), RESULT_CREATED,
+                    nz(row.getInvAmount()), created.getDocNo(), req.getRemark());
+            done.setCarriedFrom(carried.from());
+            done.setCarriedTo(carried.to());
+            return done;
         } catch (RuntimeException e) {
             // 墓碑要挪回来，否则下一次重记账找不到原作废凭证，这张单就永久修不了了
             if (tombstoned != null) {
@@ -423,6 +460,48 @@ public class StockGapRebookService {
             }
             log.warn("M131 重记账失败 {}：{}", docNo, e.getMessage());
             return item(docNo, row.getStatus(), RESULT_FAILED, nz(row.getInvAmount()), null, e.getMessage());
+        }
+    }
+
+    /**
+     * 落账日期：原期间未关账 → 用原日期；原期间已关账 → 记入当期（M133，{@code docs/stock-gap-rebook-carry-forward-design.md} §3 D1）。
+     *
+     * <p>为什么必须跨期：{@code FinanceService.post} 对非期末结转类凭证一律 {@code requireOpen(voucherDate)}，
+     * 而重记账用的 biz_type 都不在豁免名单里。原期间一关，历史缺口每张都只能返回
+     * 「期间 X 已关账」——用户唯一的出路变成反关账整个月，代价与金额完全不成比例。
+     * 跨期记当期是准则允许的做法（前期漏记计入本期），溯源靠凭证备注与原单号。</p>
+     *
+     * <p>为什么不落「原期间期末」或别的历史日：落到任何<b>已经出过报表</b>的月份，等于偷偷改历史，
+     * 报表口径会静默漂移。落今天则只影响当期。</p>
+     */
+    private Carried carried(LocalDate original, Set<String> closed) {
+        LocalDate today = LocalDate.now();
+        LocalDate base = original == null ? today : original;
+        String from = FinPeriodService.periodOf(base);
+        if (!closed.contains(from)) {
+            return new Carried(base, null, null);
+        }
+        String to = FinPeriodService.periodOf(today);
+        if (closed.contains(to)) {
+            // 当期也关了：账期被整体冻结或误操作，这里不替用户做决定
+            throw new BusinessException(ErrorCode.PERIOD_CLOSED,
+                    "原期间 " + from + " 与当期 " + to + " 均已关账，请先反关账 " + to + " 再重记账");
+        }
+        return new Carried(today, from, to);
+    }
+
+    /** 跨期说明拼进凭证备注：审计要能从当期凭证反查到原期间与原单号 */
+    private static String carriedNote(Carried carried, String docNo) {
+        if (!carried.crossed()) {
+            return "";
+        }
+        return "；原期间 " + carried.from() + " 已关账，跨期记入 " + carried.to() + "（原单号 " + docNo + "）";
+    }
+
+    /** @param from 原期间（未跨期时 null） @param to 落账期间（未跨期时 null） */
+    private record Carried(LocalDate date, String from, String to) {
+        boolean crossed() {
+            return from != null;
         }
     }
 
@@ -522,9 +601,8 @@ public class StockGapRebookService {
         return original;
     }
 
-    /** VOIDED：照抄原 VOID 凭证的分录（科目 / 借贷 / 摘要逐行搬），不重算金额 */
-    private VoucherPostRequest buildFromVoidVoucher(VoucherGapRow row, String rebookBizNo) {
-        FinVoucher original = originalOf(row);
+    /** VOIDED：照抄原 VOID 凭证的分录（科目 / 借贷 / 摘要逐行搬），不重算金额；日期由调用方按跨期口径给 */
+    private VoucherPostRequest buildFromVoidVoucher(VoucherGapRow row, String rebookBizNo, FinVoucher original) {
         List<FinVoucherLine> originalLines = lineMapper.selectList(new LambdaQueryWrapper<FinVoucherLine>()
                 .eq(FinVoucherLine::getVoucherId, original.getId())
                 .orderByAsc(FinVoucherLine::getLineNo));
@@ -547,7 +625,6 @@ public class StockGapRebookService {
         // 落回原单据名下账才能被台账算进这张单（见类注释「腾坑」）
         req.setBizId(row.getBizId());
         req.setBizNo(rebookBizNo);
-        req.setVoucherDate(original.getVoucherDate());
         req.setLines(lines);
         req.setRemark("重记账：原凭证 " + original.getDocNo() + " 已作废，库存与单据仍在（M131）");
         return req;
@@ -558,11 +635,15 @@ public class StockGapRebookService {
         long skipped = 0;
         long zero = 0;
         long failed = 0;
+        long carriedForward = 0;
         BigDecimal amount = BigDecimal.ZERO;
         for (StockGapRebookResult.Item item : result.getItems()) {
             if (RESULT_CREATED.equals(item.getResult())) {
                 repaired++;
                 amount = amount.add(nz(item.getAmount()));
+                if (item.getCarriedFrom() != null) {
+                    carriedForward++;
+                }
             } else if (RESULT_SKIPPED.equals(item.getResult())) {
                 skipped++;
             } else if (RESULT_SKIPPED_ZERO.equals(item.getResult())) {
@@ -577,9 +658,13 @@ public class StockGapRebookService {
         result.setFailed(failed);
         result.setRequested(repaired + skipped + zero + failed);
         result.setRepairedAmount(amount);
+        result.setCarriedForward(carriedForward);
         result.setMessage("重记账 " + repaired + " 张凭证（合计 "
-                + amount.setScale(2, RoundingMode.HALF_UP).toPlainString() + "），跳过 " + skipped
-                + " 张已存在、" + zero + " 张 0 金额，" + failed + " 张失败");
+                + amount.setScale(2, RoundingMode.HALF_UP).toPlainString() + "）"
+                + (carriedForward > 0
+                        ? "，其中 " + carriedForward + " 张因原期间已关账记入当期 " + FinPeriodService.periodOf(LocalDate.now())
+                        : "")
+                + "，跳过 " + skipped + " 张已存在、" + zero + " 张 0 金额，" + failed + " 张失败");
     }
 
     private static StockGapRebookResult.Item item(String docNo, String action, String result,
