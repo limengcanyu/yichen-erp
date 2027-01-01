@@ -3051,3 +3051,36 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归 `e2e/m141-sales-fulfillment.mjs` 16 通过 / 0 失败**：侧栏入口 → 两基准指标卡逐项等于接口 → 页面默认「客户要求日」 → 三维度切换后行数与接口一致 → 两条 alert 文案 → 逾期清单剩余天数按基准日算 → 导出文件名带基准 → 无 pageerror / 无 code≠0。首跑 8/7，修两处后 16/0：① 脚本写死区间 `2026-12-01~2027-01-01` 打接口，而页面默认区间是「今天−23 ~ 今天+7」（页面 33 vs 接口 38）→ 改为**先从页面两个日期 input 读实际区间**；② 维度断言时基准还停在上一步的「承诺日」（页面 3 行 vs REQUEST 5 行）→ 先切回客户要求日。**反证**：把页面 `basis` 初值改 COMMIT → 11/5，恢复后 16/0。
 
 **文档**：`docs/sales-fulfillment-design.md`（§1 现状证据 75/75 vs 10/75、§2 对标 APICS/SCOR + SAP SD + Oracle OM + 用友金蝶、§3 D1~D10、§4 影响面、§5 判据 12 条、§6 反向验证计划、§7 实测七小节、§8 与 M29 的关系；D5 已按实现修正——维度行去掉 missingBasis 列、注明 `customer_id` NOT NULL 故 `__NULL__` 属防御）；`AGENTS.md` 追加坑 259（同一语义只算一次随行携带）、260（未填字段统计必须与分母同口径），§7 换成 M141 交付段；`.gitignore` 加 `e2e/m141/`。
+
+## M142 应收坏账准备：账龄法计提 + 资负表备抵列示（V106，2027-01-01）
+
+**为什么做**：整块能力缺失。勘察真机发现三处空白：① `fin_account` 里 12 开头科目只有 `1221 其他应收款`，**`1231 坏账准备`根本不存在**；② 资负表「应收账款」行只定义 `List.of("1122")`，是总额列示、不体现可收回金额；③ `fin_voucher` 里 `biz_type ILIKE '%IMPAIR%'` 只有 2 张且全是 M73 存货跌价，关账清单 12 项里 `IMPAIRMENT_NOT_PROVISIONED` 也只管存货。中小企业年底要做应收坏账估计，此前只能手工录凭证，且账龄一滚动就对不上。真机账龄数据现成：21 张未结应收 2570 元（0~30 `18/2418`、31~60 `3/152`）。
+
+**口径（D1~D14，设计见 `docs/bad-debt-provision-design.md`）**
+- D1 四档 `0-30/31-60/61-90/90+` **直接调 `AgingService`**，不自己写 SQL（坑 62）；档位边界含上界，30 落 0~30、31 落 31~60
+- D2 计提基础 = 未结金额 `outstanding`（不是开票金额）
+- D3 目标准备 = Σ(档金额 × 档比例)，默认 `1%/5%/20%/50%`；**常量不建配置表**，页面可改并随单快照落库
+- D4 **按目标余额与 1231 现有余额的差额**补提/冲回（不按本期新增），`±0.005` 不出凭证
+- D5 凭证两行、金额取 abs（坑 35：每条分录必须有且仅有一个正数金额）；D6 冲回/红冲换 `bizType`（坑 206）
+- D7 凭证日期 = 期末 `asOf`，期间必须未关账；**未来基准日在入口直接拒 10001**（不 cap，cap 会悄悄改落账日期）
+- D8 单据落四档金额 + 四档比例快照（账龄会滚，历史单据必须是当时的数）；D9 同期间一张有效单靠部分唯一索引（坑 25）
+- D10 资负表「应收账款」行改 `List.of("1122","1231")`：备抵贷方在 `subjectBalance` 里是负数，直接相加即净额（与 1471/1602 同款，不写特判）
+- D11 关账检查 `BAD_DEBT_NOT_PROVISIONED`（WARN，order 88），**判据用「余额 vs 目标」而不是「有没有单据」**，容差 0.01（坑 42）
+- D12 间接法不新增 `cash_flow_category` 映射（1231 是备抵，不进经营活动调节）；D13 一期不做坏账核销；D14 权限 `fin:baddebts` / `fin:baddebts:post`，菜单三处同改（坑 49）
+
+**后端（`yichen-erp-finance` + `common` + 迁移 V106）**：新建 `FinBadDebtProvision` 实体（8 个金额/比例字段带 `@TableField` 列名注解，坑 261）+ `FinBadDebtProvisionMapper.selectMaxDocNoIncludeDeleted`（坑 17）+ `BadDebtBucketRow` / `BadDebtPreviewView` / `BadDebtDocView` 三个 DTO + `BadDebtProvisionService`（`preview/generate/reverse/list/detail`，另开 `targetAmountAt` / `provisionBalanceAt` / `outstandingAt` / `findActive` 供关账检查复用）+ `BadDebtNotProvisionedCheck` + `BadDebtProvisionController`（五端点，前缀 `BP`）。`VoucherBizType` 加 `BAD_DEBT_PROVISION` / `BAD_DEBT_PROVISION_REVERSAL`（都不进 `CARRIER_BIZ_TYPES`，作废走单据自己的 `reverse()`）；`BalanceSheetService` 应收账款行加 1231；`PeriodCloseCheck` 加常量与 `ALL_CODES`（现 13 项）。V106 建表 + `1231` 科目种子（动态取号）+ 两个权限 + 角色 1 授权 + 两个唯一索引，菜单挂 `fin:manage` 下 sort_no 68。
+
+**测试**：新建 `BadDebtProvisionTest` **18 例全绿**（四档取数、含上界分档、补提、只补差额、冲回、差 0.004 不出凭证、同期第二张拒、关账拒、作废红冲+可重提、重复作废、未来基准日拒、比例越界、无应收无准备、应收全收回冲回全部、资负表净额、比例快照、关账清单、**T18 当期关账检查必须算出结论**）；`ChartOfAccountsTest` 科目数 52→53、资产 20→21（坑 74）。关账/账龄/报表相关 **18 类 238 例全绿**。
+
+**前端（`yichen-erp-ui`）**：`api/finance.ts` 加 `BadDebtBucket/Rates/Preview/Doc` 四类型与 5 个方法；新建 `views/finance/BadDebt.vue`（基准日 + 四档表格可改比例 + 4 个指标卡 + blockers/notes 两条 alert + 历史表 + 抽屉快照）；`router/index.ts` 与 `views/layout/Index.vue` 两处加菜单。`vue-tsc --noEmit` 0 错。
+
+**真机验收（18080，Flyway v105→v106）**：预演 `2026-12-31` = 未结 `2570.00`、目标 `2418×1% + 152×5% = 31.78`、1231 余额 0、差额 +31.78 → `PROVISION`；生成 `BP20270101-002` → 凭证 `PZ20270101-016` 借 `6702` 31.78 / 贷 `1231` 31.78；资负表应收账款 `10238.22 = 10270.00 − 31.78` 且 `balanced=true`；作废 `BP20270101-001` 红冲 `PZ20270101-015`（借 1231 / 贷 6702）后 1231 净额归 0、预演回到 `generatable=true`，重提恢复 −31.78；关账清单 `2026-12` 该项 passed、`2027-01` 该项能算出「应提 151.30 / 实际 31.78 / 差 −119.52」（账龄右移自洽）。
+
+**真机抓到的缺陷（本里程碑主要价值）**
+1. **入口规则被关账检查复用 → 当期关账全部 `UnexpectedRollback`**：首版把「基准日不能晚于今天」写进 `compute()`，而关账检查复用 `targetAmountAt`，期末日必然晚于今天，于是该项永远 `failed + error`；异常被清单捕获后事务被标 `rollback-only`，`SettlementReversalTest` / `BillReceivableTest` / `BillPayableTest` / `ProductionVoucherTest` / `SettlementVoucherTest` 集体报 `Transaction rolled back because it has been marked as rollback-only`。修法：`compute(asOf,rates,checkFuture)` + `AgingService.summary(...,checkFuture)` 双重重载（入口 true、检查 false），T18 锁死。**这是坑 70 的第二次复现**。
+2. **新增一条 WARN 会连带所有「造了未结应收又关账」的既有用例**：修完后 `BillReceivableTest` / `SettlementVoucherTest` 按设计变成「WARN 需放行」，显式传 `force=true + 原因` 并写明理由；另三例应收已结清自然通过。
+3. **前端比例回显取错对象**：`BadDebtDocView` 的比例在 `rows` 里、实体顶层没有 `rate*`，首版读 `doc.rate0To30` 得到 `undefined→0`，表现「切基准日后目标准备变 0」。改读 `doc.rows`（同族坑 58）。
+
+**浏览器回归 `e2e/m142-bad-debt.mjs` 29 通过 / 0 失败**：侧栏入口 → 页面进入 → 基准日默认上月末且真正传给接口 → 四档都保留行且档位名来自后端 → 有有效单时指标卡等于**单据快照**、比例输入锁定、页面说明「要重提请先作废」 → 切到无单据基准日后比例可改且目标准备 = 接口 `39.38`（第二档 152×10%=15.20 同步变化）→ 历史表两行（已计提 + 已作废）→ 抽屉四档快照 → **反证：未来基准日必须 10001** → 无 pageerror / 无 code≠0。首跑 19/4，四处失败全部是页面/断言口径问题（指标卡在有单据时应比单据、比例输入该锁定、改比例在锁定时无效、`rows` 取比例），修复后 29/0。
+
+**文档**：`docs/bad-debt-provision-design.md`（§9 实测三小节：数据链路表、三处偏差、页面守卫行为）；`AGENTS.md` 追加坑 261/262 并把 §7 换成 M142 段；`.gitignore` 加 `e2e/m142/`。
