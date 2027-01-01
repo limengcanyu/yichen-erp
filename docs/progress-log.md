@@ -2793,3 +2793,30 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归**：新增 `e2e/m133-carry-forward.mjs`（**自造数、自清理、可重复跑**：造 2026-11 缺口 → force 关账 → 页面点「一键重记账」→ 断言结果条含「其中 1 张因原期间已关账记入当期 2027-01」「跨期：原 2026-11 已关账 → 记入 2027-01」「PZ…」→ 台账转「已修过不可再修」→ 清理并反关账 → 缺口归零）**14 断言全绿、0 异常**；`e2e/m131-stock-gap-rebook.mjs` 同步复跑 **14 断言全绿**（页面没被带坏）。
 
 **文档**：设计文档新增 §8（先造缺口再关账会被拦、五条真机实测、可修判据补丁、反向验证），`AGENTS.md` 追加坑 236/237。
+
+## M134 缺口重记账：多行族补凭证（2027-01-01）
+
+**起因**：M132 把「科目摆法唯一确定」的族补到 8 族 9 项，把两个多行族（销售退货四行、委外收货三行）刻意排除，理由写在 `NOT_REGISTERED` 里。回头核实：这两个族的**科目其实唯一确定**（照既有 poster 抄即可），卡住的只是「金额从哪来」——流水侧只有一个带符号金额，拆不出退货的收入冲减与委外收货的组件/加工费。而这两组金额**单据上早就落库了**（`sales_return.total_cost/total_amount`、`pur_subcontract_receipt.component_cost_amount/processing_amount/total_amount`）。补完覆盖 **10 族 11 项**，「可修」第一次覆盖全部真业务族。
+
+设计见 `docs/stock-gap-rebook-multiline-design.md`（含 §8 真机实证与两处修正）。
+
+**代码改动**
+- `StockGapRebookService`：新增 `Side` / `DocField` / `DocLine` / `DocLinesTemplate` 与 `DOC_TEMPLATES`（两条：销售退货 借1405/贷6401 + 借6001/贷1122；委外收货 借1405 合计 / 贷1408 组件 / 贷2202 加工费）；`matchDocLines` / `hasDocLines`；`rebookOne` 增加多行分支；新增 `rebookDocLines`（幂等 → 单据存在 → 状态在允许集合 → **单据主金额与流水净额差 ≤1 分** → 0 金额行不加 → 借贷自平校验 → `carried` 定日期 → post）；`NOT_REGISTERED` 删两条
+- `report/mapper/GapDocAmountMapper`（新建）：`@Select` 直查两张单据表的金额与状态。**report 不能依赖 sales/purchase**（AGENTS §3 依赖方向），用 SQL 只读取值
+- `report/support/VoucherBizFamily`：补 `PURCHASE_SUBCONTRACT_RECEIPT` 中文名「委外收货」（此前台账显示族码）
+- `isRepairable` / `whyNotRepairable`：认多行模板；「族没登记」与「流水类型没覆盖」文案区分开
+
+**测试**：新建 `StockGapRebookMultiLineTest` **6 例**（四行/收入 0 只出两行/金额不一致拒绝/未审核拒绝/三行/加工费 0 只出两行）。反向验证实红：把模板压成两行 → **用例 1/5/6 三例红**，2/3/4 保持绿。既有 `StockGapRebookTemplateTest` 的「刻意不登记」守卫被正当推翻，改写为 `docLinesFamiliesRegisteredButNeedDoc`（只造流水不造单据 → `failed 2` + 原因含「查不到」，锁住「不凭空补」）。六类回归 **43 例 → 修正后全绿**。
+
+**真机验收（2027-01-01，五条判据全过）**
+- 备份 `/tmp/m134-before.sql`（`sales_return` + `pur_subcontract_receipt`，4.4 KB）→ 重打 jar → 重启 18080
+- ① 造 `M134V-SR-1`（APPROVED，cost 100/amount 300）+ `SALE_RET` 流水 → 台账族名「销售退货」、`repairable=true`
+- ② 造 `M134V-VR-1`（POSTED，350/150/500）+ `SUBCON_IN` 流水 → `repairable=true`
+- ③ 一次 rebook → `repaired 2 / failed 0`：`PZ20270101-011` 三行 **1405 借 500 / 1408 贷 350 / 2202 贷 150**（日期 2026-12-18）；`PZ20270101-012` 四行 **1405 借 100 / 6401 贷 100 / 6001 借 300 / 1122 贷 300**（日期 2026-12-20）
+- ④ `M134V-SR-2`（单据 cost 改 999、流水仍 100）→ `FAILED` 并同时点出 999 与 100，不落凭证
+- ⑤ 幂等重放 → `repaired 0 / skipped 2`；再验跨期：金额改回 → force 关账 2026-12 → `PZ20270101-013` 四行、日期 2027-01-01、`carriedForward 1`、备注带原期间
+- ⑥ 清理 3 凭证 + 11 分录 + 3 流水 + 3 单据 → 反关账 2026-12 回 `OPEN` → 台账 `docCount 220 / reconciled=true`，与执行前逐字一致
+
+**浏览器回归**：新增 `e2e/m134-multiline-rebook.mjs` **18 断言全绿、0 异常**；`e2e/m133-carry-forward.mjs`（14）与 `e2e/m131-stock-gap-rebook.mjs`（14）复跑全绿。顺带修掉两个脚本的 id 精度隐患（19 位 id 走 JS 数字字面量会被舍入成 `…000`，M134 脚本因此两条流水撞主键），全部改字符串常量。
+
+**文档**：设计文档补 §8（两处设计修正、五条实测、反向验证、连带修正的既有用例、e2e），`AGENTS.md` 追加坑 238（e2e 里 19 位 id 必须字符串）/ 239（多行模板的核对字段必须两侧都有）。

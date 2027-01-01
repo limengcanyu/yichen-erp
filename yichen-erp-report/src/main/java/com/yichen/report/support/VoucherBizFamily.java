@@ -59,6 +59,7 @@ public final class VoucherBizFamily {
         LABELS.put("PURCHASE_RETURN", "采购退货");
         LABELS.put("SALES_DELIVERY", "销售出库");
         LABELS.put("SALES_RETURN", "销售退货");
+        LABELS.put("PURCHASE_SUBCONTRACT_RECEIPT", "委外收货");
         LABELS.put("INV_CHECK", "库存盘点");
         LABELS.put("MANUAL_ADJUST", "库存修正");
         LABELS.put("COST_ADJUST", "成本重估");

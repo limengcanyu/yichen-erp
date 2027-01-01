@@ -200,26 +200,32 @@ class StockGapRebookTemplateTest extends PostgresIntegrationTest {
         assertAmounts(rebookedVoucher(returnDoc, "PURCHASE_SUBCONTRACT_RETURN"), "1405", "1408", "30");
     }
 
-    // ---------------------------------------------------------------- 刻意不登记
+    // ---------------------------------------------------------------- 多行族与刻意不登记
 
+    /**
+     * M134 起销售退货/委外收货<b>已登记</b>多行模板（原先被刻意排除）。这个用例改成锁住两件事：
+     * ① 两族的流水类型都能命中模板；② <b>单据查不到时不能凭空补</b>——模板在、单据不在，仍是失败而不是瞎补一张。
+     */
     @Test
-    @DisplayName("8 多行族拒绝修：销售退货四行、委外收货三行都不给按钮，点名时报原因")
-    void notRegisteredFamiliesStayUnrepairable() {
+    @DisplayName("8 多行族已登记；单据查不到时不凭空补，成本重估仍刻意不登记")
+    void docLinesFamiliesRegisteredButNeedDoc() {
         String saleRet = "M132-SR-1";
         String subconIn = "M132-SC-3";
         flow("SALE_RET", "SALES_RETURN", 881180L, saleRet, "2", "50");
         flow("SUBCON_IN", "PURCHASE_SUBCONTRACT_RECEIPT", 881181L, subconIn, "1", "80");
 
-        assertFalse(row(saleRet).getRepairable(), "销售退货要四行，两行模板会漏收入侧");
-        assertFalse(row(subconIn).getRepairable(), "委外收货要三行，流水侧拿不到组件/加工费拆分");
+        assertTrue(StockGapRebookService.hasDocLines("SALES_RETURN"), "销售退货的四行口径已登记（M134）");
+        assertTrue(StockGapRebookService.hasDocLines("PURCHASE_SUBCONTRACT_RECEIPT"), "委外收货三行已登记（M134）");
+        assertFalse(StockGapRebookService.hasDocLines("COST_ADJUST"), "成本重估仍刻意不登记（走重估页补账）");
+        assertFalse(StockGapRebookService.hasTemplate("COST_ADJUST", Set.of("COST_ADJ")), "两行模板也不该收成本重估");
 
+        // 本用例没造单据（只有流水）：给按钮但在重记账时拒绝，不能拿流水金额硬拼一张多行凭证
+        assertTrue(row(saleRet).getRepairable(), "模板登记后应给出修复入口");
         StockGapRebookResult result = rebook(List.of(saleRet, subconIn));
-        assertEquals(0L, result.getRepaired());
-        assertEquals(2L, result.getSkipped(), "点名请求要如实回「修不了」而不是静默跳过");
-        assertTrue(result.getItems().stream().anyMatch(i -> i.getReason() != null
-                && i.getReason().contains("四行")), result.getItems().toString());
-        assertTrue(result.getItems().stream().anyMatch(i -> i.getReason() != null
-                && i.getReason().contains("三行")), result.getItems().toString());
+        assertEquals(0L, result.getRepaired(), "没有单据就不该落凭证：" + result.getItems());
+        assertEquals(2L, result.getFailed());
+        assertTrue(result.getItems().stream().allMatch(i -> i.getReason() != null
+                && i.getReason().contains("查不到")), result.getItems().toString());
     }
 
     @Test

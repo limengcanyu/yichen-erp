@@ -17,10 +17,11 @@ const ROUTE = '/report/inventory-cost'
 const AS_OF = '2026-12-31'
 const PERIOD = '2026-11'
 const DOC_NO = 'M133E-1'
-const BIZ_ID = 9133000000000000201
-const TX_ID = 9133000000000000201
-const MATERIAL_ID = 2128703411397332993
-const WAREHOUSE_ID = 1
+// 19 位 id 一律用字符串：JS 数字字面量超过 2^53 会被舍入成 …000，脚本写的 id 就不再是设计的 id（坑 238）
+const BIZ_ID = '9133000000000000201'
+const TX_ID = '9133000000000000201'
+const MATERIAL_ID = '2128703411397332993'
+const WAREHOUSE_ID = '1'
 
 const psql = (sql) => execSync(
   'docker exec -i yichen-postgres psql -U yichen -d yichen_erp -v ON_ERROR_STOP=1 -q',
@@ -40,8 +41,8 @@ const near = (a, b, eps = 0.01) => Math.abs(num(a) - num(b)) <= eps
 // ---------------------------------------------------------------- 造数（脚本自清理）
 const cleanup = () => {
   try {
-    psql(`DELETE FROM fin_voucher_line WHERE voucher_id IN (SELECT id FROM fin_voucher WHERE biz_id BETWEEN ${BIZ_ID - 50} AND ${BIZ_ID + 50})`)
-    psql(`DELETE FROM fin_voucher WHERE biz_id BETWEEN ${BIZ_ID - 50} AND ${BIZ_ID + 50}`)
+    psql(`DELETE FROM fin_voucher_line WHERE voucher_id IN (SELECT id FROM fin_voucher WHERE biz_id IN (${BIZ_ID}, -${BIZ_ID}))`)
+    psql(`DELETE FROM fin_voucher WHERE biz_id IN (${BIZ_ID}, -${BIZ_ID})`)
     psql(`DELETE FROM inv_transaction WHERE id = ${TX_ID}`)
     console.log('[clean] 造数已删（凭证/分录/流水）')
   } catch (e) {
