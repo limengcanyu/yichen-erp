@@ -2900,3 +2900,28 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归 `e2e/m136-price-agreement.mjs` 15 断言全绿、0 pageerror**：侧栏入口 → 建协议 → 重叠被拒且弹窗保留 → 订单页自动带 2.5（价源「协议价」）→ 手改 3.1（价源「手工」）→ psql 复核 `MANUAL/3.1/2.5` → 停用后回落 4.0000（价源「参考进价」）→ 清理归零。
 
 **文档**：设计 §5 反向验证与 §6 实测记录据实改写；`AGENTS.md` 追加坑 243/244/245；`.gitignore` 加 `e2e/m136/`；本段。
+
+## M137 供应商绩效评分卡（交付准时率 + 价格偏差 + 退货率）
+
+**设计**：`docs/supplier-performance-design.md`（12 条决策 D1~D12）。核查确认采购侧完全没有「准时/绩效」口径（`grep '准时|otd|绩效|scorecard|deliveryRate'` 在 purchase/report/迁移/前端 0 命中）。真机数据决定口径：`purchase_order_item` 85 行只有 18 行（21%）填了承诺交期，因此「无交期行单列不进分母」是硬需求。
+
+**后端（`yichen-erp-report`，无迁移、无新权限）**
+- 新 `SupplierPerformanceService`：期间入库聚合 → 首次入库日回查全部入库 → 一行只判一次（LATE / PARTIAL_LATE / 准时）→ 价格偏差（订单行快照优先，为空回查协议表，都无则单列）→ 退货按金额 → 评分（`产出 40/价格 30/退货 30`，缺维度按剩余权重归一）→ 汇总与排序
+- 4 个 DTO：`SupplierLateRow / SupplierDeviationRow / SupplierPerformanceRow / SupplierPerformanceResponse`；明细带物料编码与名称（出口字段，坑 249）
+- 新 `SupplierPerformanceController`：`GET /api/v1/reports/supplier-performance?from&to&supplierId`，权限复用 `report:analysis`
+- 复用 purchase 的 6 个 mapper/实体（`AnalysisService` 已是同款跨模块写法）
+
+**测试 `SupplierPerformanceTest` 13 例（13/13 绿，25s）**：准时 / 逾期 / 拆批只判一次 / 收不齐但交期已过 / 无交期不进分母 / 未收单列 / 价格偏差 / 快照优先 / 无协议单列 / 退货率 / 缺维度归一 / 样本不足 / 区间守卫。
+开发期修掉 4 个真实缺陷（已写进设计 §5 与 AGENTS 坑 246~249）：`rate()` 当比率用算出 `−0.95`（新增 `share()`）、`@RequiredArgsConstructor` + `final` 集合跨请求污染（改方法局部）、`headMap.isEmpty()` 短路抹掉 `openRows`、明细物料未回填。
+反向验证实测三条全红：去「一行只判一次」→ `两批到货只算一行 expected: <1> but was: <2>`；去掉 PARTIAL_LATE 分支 → 用例 4 红；恢复「无入库直接返回空表」→ `结果里没有供应商 885401`。恢复后 13/13 绿。
+
+**前端**
+- `api/report.ts` 追加 M137 段（4 个类型 + `supplierPerformance`）
+- 新页面 `views/report/SupplierPerformance.vue`：区间 + 快捷（本月/本季/近90天）+ 供应商筛选；5 张汇总卡（整体准时率/退货率/无交期行/未收行/样本不足家数）；9 列表格（合并「交付行数」「三维得分」两列控总宽 1070px，坑 59）；行内「归一」标签与「样本不足」标签；下钻抽屉两张明细表
+- 路由 `router/index.ts` + 侧栏 `views/layout/Index.vue` 两处补齐（坑 49，图标 `Medal`）；`npx vue-tsc --noEmit` 通过
+
+**真机验收（2027-01-01，18080 + 15432）**：造 6 单 + 6 入库 + 1 协议（10）+ 1 退货（15）→ `dueRows=4 onTimeRows=2 lateRows=2 onTimeRate=0.5`、`noDueRows=1 openRows=1 partialLateRows=1`、`deviationRate=0.0263 / priceScore=94.7`、`returnRate=0.0385 / returnScore=80.8`、`50.0-94.7-80.8 → 72.6 / C`；明细 `PO-M137T-2 5 天 LATE`、`PO-M137T-4 5 天 PARTIAL_LATE`、`PR-M137T-1 11→10 = 10% AGREEMENT_TABLE`；`to=2027-03-01` 被 cap 到 `2027-01-01`；起始晚于截止 `10001`；未知供应商空表；清理后计数归 0。详见设计 §6.1。
+
+**浏览器回归 `e2e/m137-supplier-performance.mjs` 20 断言全绿、0 pageerror**：侧栏入口 → 首屏带 `from/to`（坑 68）→ 全局口径汇总 → 筛选单行 → 行内六项数字 → 抽屉两条逾期 + 偏差（含物料、11→10、「协议表」）→ 「本月」右端点 = 今天。脚本自造数、自清理。
+
+**文档**：设计 §5 改写为实测（含 4 个缺陷复盘）、新增 §6.1 实测记录；`AGENTS.md` 追加坑 246~249；`.gitignore` 加 `e2e/m137/`；本段。

@@ -705,3 +705,83 @@ export function applyLedgerReconcile(reconcileId: string, lineIds?: string[]) {
 export function rollbackLedgerReconcile(reconcileId: string) {
   return request.post(`/v1/inventory/ledger-reconcile/${reconcileId}/rollback`, {})
 }
+
+// ---------------------------------------------------------------- 供应商绩效（M137）
+
+/** 逾期交付明细：一行订单只出一条（首批准时/逾期为准，设计 D5） */
+export interface SupplierLateItem {
+  orderDocNo?: string
+  materialCode?: string
+  materialName?: string
+  dueDate?: string
+  firstReceiveDate?: string
+  daysLate?: number
+  quantity?: number
+  receivedQty?: number
+  /** LATE = 首批就晚；PARTIAL_LATE = 首批准时但至今收不齐且交期已过 */
+  reason?: 'LATE' | 'PARTIAL_LATE'
+}
+
+/** 价格偏差明细：只有偏差绝对值 ≥ 阈值才下发，避免几十条 0.03% 噪声 */
+export interface SupplierDeviationItem {
+  receiveDocNo?: string
+  receiveDate?: string
+  materialCode?: string
+  materialName?: string
+  quantity?: number
+  price?: number
+  agreementPrice?: number
+  deviationRate?: number
+  /** AGREEMENT_SNAPSHOT = 下单时的协议价快照；AGREEMENT_TABLE = 快照为空，回查协议表 */
+  baseSource?: 'AGREEMENT_SNAPSHOT' | 'AGREEMENT_TABLE'
+}
+
+export interface SupplierPerformanceRow {
+  supplierId?: string
+  supplierCode?: string
+  supplierName?: string
+  dueRows?: number
+  onTimeRows?: number
+  lateRows?: number
+  onTimeRate?: number | null
+  noDueRows?: number
+  openRows?: number
+  partialLateRows?: number
+  comparedRows?: number
+  noAgreementRows?: number
+  deviationRate?: number | null
+  actualAmount?: number
+  baseAmount?: number
+  receiptAmount?: number
+  returnAmount?: number
+  returnRate?: number | null
+  deliveryScore?: number | null
+  priceScore?: number | null
+  returnScore?: number | null
+  totalScore?: number | null
+  grade?: string
+  missingDims?: string[]
+  sampleWarning?: boolean
+  lateItems?: SupplierLateItem[]
+  deviationItems?: SupplierDeviationItem[]
+}
+
+export interface SupplierPerformanceResponse {
+  from?: string
+  to?: string
+  days?: number
+  rows?: SupplierPerformanceRow[]
+  supplierCount?: number
+  totalReceiptAmount?: number
+  totalReturnAmount?: number
+  overallOnTimeRate?: number | null
+  overallReturnRate?: number | null
+  totalNoDueRows?: number
+  totalOpenRows?: number
+  sampleWarningCount?: number
+}
+
+/** 供应商绩效评分卡：交付准时率 + 价格偏差 + 退货率，实时算、不落库 */
+export function supplierPerformance(params: { from?: string; to?: string; supplierId?: string }) {
+  return request.get('/v1/reports/supplier-performance', { params })
+}
