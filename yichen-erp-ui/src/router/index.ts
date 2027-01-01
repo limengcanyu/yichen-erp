@@ -79,6 +79,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'report/stock-aging', component: () => import('@/views/report/StockAging.vue'), meta: { title: '库龄分析', permission: 'report:analysis', desc: '按 FIFO 分层估算存货库龄与呆滞，含六档分布与台账对账差额' } },
       { path: 'report/stock-warehouse', component: () => import('@/views/report/StockWarehouse.vue'), meta: { title: '按仓库存趋势', permission: 'report:analysis', desc: '仓级日快照汇总：期末金额、区间平均库存、按仓销货成本与周转天数' } },
       { path: 'report/production-cost', component: () => import('@/views/report/ProductionCost.vue'), meta: { title: '生产成本月结', permission: 'report:analysis', desc: '生产成本流动与在制品对账：总账/流水两个口径 + 5001/5002/5101 三科目应记实记与归因' } },
+      { path: 'report/sales-gross-margin', component: () => import('@/views/report/SalesGrossMargin.vue'), meta: { title: '销售毛利', permission: 'report:analysis', desc: '按客户 / 物料 / 业务员 / 价格来源看已实现毛利：收入取出库行、成本取行成本，缺成本单列' } },
       { path: 'report/supplier-performance', component: () => import('@/views/report/SupplierPerformance.vue'), meta: { title: '供应商绩效', permission: 'report:analysis', desc: '供应商绩效评分卡：交付准时率 + 价格偏差率 + 退货率，三个维度各自的「没数据」都单列出来，不假装成表现好' } },
     ]
   }

@@ -785,3 +785,54 @@ export interface SupplierPerformanceResponse {
 export function supplierPerformance(params: { from?: string; to?: string; supplierId?: string }) {
   return request.get('/v1/reports/supplier-performance', { params })
 }
+
+// ---------------------------------------------------------------- M140 销售毛利分析
+
+export interface SalesGrossMarginRow {
+  dimension?: string
+  dimKey?: string
+  dimCode?: string | null
+  dimName?: string | null
+  lineCount?: number
+  qty?: number
+  revenue?: number
+  cost?: number
+  grossAmount?: number
+  /** 毛利率（%）；分母 ≤ 0 时为 null，页面显示 —，不是 0.00 */
+  grossMarginRate?: number | null
+  costMissingLines?: number
+  costMissingRevenue?: number
+  unassignedLines?: number
+  zeroRevenueLines?: number
+}
+
+export interface SalesGrossMarginResponse {
+  from?: string
+  to?: string
+  dimension?: string
+  keyword?: string | null
+  rows?: SalesGrossMarginRow[]
+  lineCount?: number
+  totalQty?: number
+  totalRevenue?: number
+  totalCost?: number
+  totalGrossAmount?: number
+  totalGrossMarginRate?: number | null
+  costMissingLines?: number
+  costMissingRevenue?: number
+  unassignedLines?: number
+  unassignedRevenue?: number
+  zeroRevenueLines?: number
+  truncated?: boolean
+  scannedLines?: number
+}
+
+/** 销售毛利分析：按出库行算已实现毛利（不含期末成本调整），四个维度实时聚合、不落库 */
+export function salesGrossMargin(params: {
+  from?: string
+  to?: string
+  dimension?: string
+  keyword?: string
+}) {
+  return request.get('/v1/reports/sales-gross-margin', { params })
+}

@@ -347,6 +347,7 @@ const menus: MenuNode[] = [
   { path: '/report/stock-aging', title: '库龄分析', icon: Clock, permission: 'report:analysis', keywords: 'klfx stock aging 库龄 呆滞 慢动销 fifo 分层 老化', group: 'overview' },
   { path: '/report/stock-warehouse', title: '按仓库存趋势', icon: DataBoard, permission: 'report:analysis', keywords: 'ackcqs warehouse trend 按仓 仓库 快照 趋势 周转 期末 平均库存', group: 'overview' },
   { path: '/report/production-cost', title: '生产成本月结', icon: Money, permission: 'report:analysis', keywords: 'sccbyj production cost 在制 wip 月结 5001 5002 5101 归集 分配', group: 'overview' },
+  { path: '/report/sales-gross-margin', title: '销售毛利', icon: TrendCharts, permission: 'report:analysis', keywords: 'xsmll gross margin 毛利 毛利额 毛利率 客户 物料 业务员 价格来源 协议价 赚', group: 'overview' },
   { path: '/report/supplier-performance', title: '供应商绩效', icon: Medal, permission: 'report:analysis', keywords: 'gysjx supplier scorecard 绩效 准时率 otd 交付 偏差 退货率 评分 评分卡', group: 'overview' },
   {
     path: '/base', title: '基础资料', icon: Goods, permission: 'biz:base', keywords: 'jczl base', group: 'biz',

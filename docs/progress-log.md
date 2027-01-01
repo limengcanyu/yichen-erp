@@ -2981,3 +2981,41 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归 `e2e/m139-customer-admission.mjs` 17 断言全绿、0 pageerror、0 失败响应**：列表初始态 → **操作列按钮是「暂停发货」且整行不含「暂停采购」**（防共用组件串台）→ 操作列不折行（单元格 30px）→ 暂停弹框空原因被拦 → 双标签并存（启用 + 暂停发货）→ tooltip 带原因与日期 → 落库 `true|欠款催收中，暂停发货` → 销售订单页下拉标注 + `.admission-warn` 提示 → 恢复后标签消失、落库 `false|NULL|NULL|NULL` → 停用后只剩「启用」→ 启用复原 → 编辑弹窗整行回填提交后准入列不被带改。**反证**：临时去掉 `block-label` prop，脚本 5 通过 / 2 红（标签回落「暂停采购」），还原后 17/0。
 
 **文档**：设计 §7 补完整实测（17 例判据表 / 三条反向 / 真机九组 / e2e 17 断言 + 反证 + 两处踩点）；`AGENTS.md` 追加坑 254（主数据无详情端点 → 405 被报 10005）、255（共用组件业务词要参数化）、256（验收造数走业务反向路径收口），§7 换成 M139 交付段；`.gitignore` 加 `e2e/m139/`。
+
+## M140 销售毛利分析：四维度已实现毛利（无迁移，2027-01-01）
+
+**为什么做**：`sales_delivery_item` 一行上并排放着收入 `amount` 与成本 `cost_amount`（V53 起 M44 回写），但全仓唯一读取点是 `SalesReturnService.resolveItemCost`——系统从没把两者相减。`report` 模块 9 张报表里没有一张回答「这单 / 这个客户 / 这个物料 / 这个业务员赚了多少」；采购侧有 `/reports/purchase-price`，销售侧没有对称物。
+
+**口径**
+- D1 基底只算**已审核出库行**（收入确认点 = 出库审核 `贷 6001 / 借 6401`）；订单行是承诺价，未发货没有收入
+- D2 成本三段取值：`cost_amount` 有值直接用 → NULL 按同单据同物料 `SALE_OUT` 流水兜底 → 仍查不到保持 NULL
+- D3 退货按原出库行**对称冲减**（数量/金额/成本取负），维度跟原出库单走（客户、业务员、价格来源）
+- D4 归期按 `delivery_date` / `return_date`，不按 `created_time`
+- D5 业务员取 `fin_receivable.salesman_id`（M84 D4「报表唯一口径」），NULL = 未分派单列，不回填
+- D6 成本缺失**单列不伪装**：`costMissingLines` / `costMissingRevenue` + 页面黄条；静默按 0 会算出 100% 毛利
+- D7 分母 ≤ 0 → `grossMarginRate = null`，页面显示 `—`
+- D8 不含期末成本调整，页面固定说明，**不与利润表做对账**（不硬凑差额）
+- D9 权限复用 `report:analysis`，但菜单必须 `router/index.ts` + `views/layout/Index.vue` 两处同改
+- D10 不做导出 / 订单预期毛利 / 图表 / 负毛利告警
+- D11 **合计跟筛选**（`keyword` 在累加前生效），与坑 41 的存货估值刻意相反——本表不与总账对账
+- D12 行数上限 `MAX_LINES=50000`，超限给 `truncated=true` + 空 rows，宁可不给结论也不给半份数据
+
+**后端（`yichen-erp-report`，无迁移）**：`SalesGrossMarginLine` / `Row` / `Response` 三个 DTO + `SalesGrossMarginMapper`（`outboundLines` 含 COALESCE 兜底子查询、`returnLines` 取负，**两条 `@Select` 不 UNION**——驱动表不同，UNION 里拦截器容易只补到第一张表的租户条件）+ `SalesGrossMarginService`（日期 cap 今天、维度白名单硬校验、行数上限、聚合、比率 null、`nameOf` 显式判空）+ `SalesGrossMarginController`（`GET /reports/sales-gross-margin`，`@PreAuthorize("hasAuthority('report:analysis')")`）。客户/物料/业务员名一律 SQL 里 join（`report` 不依赖 sales、system 模块）。
+
+**测试**：`SalesGrossMarginTest` **18 例全绿**（63.5s，Testcontainers `postgres:18-alpine`）。三条反向验证实测变红后恢复：去掉 `status='APPROVED'` 过滤 → 2 红（草稿出库 0→1、草稿退货 400→320）；退货成本改成 `0 AS cost` → 1 红（480→600）；缺成本分支不计数 → 1 红（1→0）。**反向验证要的是断言失败不是异常**：第一版写成 `if (false)` 得到 NPE，换成等价写法才有干净的 failure。
+
+**前端（`yichen-erp-ui`）**：`api/report.ts` 加 `salesGrossMargin()`；新建 `views/report/SalesGrossMargin.vue`（不可关闭口径说明条 + 4 汇总卡（缺成本转黄）+ truncated 红条 / 缺成本黄条 / 未分派提示 + 8 列明细表（定宽合计 934px，表体约 1125px）+ 毛利率 null 显示「—」+ 负毛利标红 + `quick()` 显式把区间传给 `load(next)` 避开坑 68）；`router/index.ts` 与 `views/layout/Index.vue` 两处加菜单（`icon: TrendCharts`、`group: 'overview'`，不新增权限码）。`vue-tsc --noEmit` 0 错。
+
+**真机验收（18080，Flyway 仍 v105）**：同区间（2026-10-03 ~ 2027-01-01）接口与手写 SQL 逐客户完全一致——CUS-AN 4 行 960/200.6523、CUS-E2E 17 行 2558/962、CUS-INV 4 行 200/84、CUS-RL 1 行 160/2000（毛利 −1840）、CUST-001 8 行 282/162.7213，合计 **34 行 280 件 4160 / 3409.3736 / 750.6264 / 18.04%**；MATERIAL 7 行、SALESMAN 3 行（未分派 28 行 4008 元）、PRICE_SOURCE 2 行三项合计均对齐。
+
+**真机抓到的缺陷（本里程碑唯一）**：点「按价格来源」返回 `10005`，日志 `NullPointerException: Cannot invoke "Object.hashCode()" because "pk" is null`——`Map.of(...)` 的 `get(null)` 会抛 NPE（不可变 Map 不接受 null 键），而 31 行历史出库行的 `price_source` 正是 NULL（V102 之前没这列）。修 `nameOf` 显式判空 → 「未记录」，补测试 `nullPriceSourceGroupedAsUnrecorded` 后才复跑。**教训：维度枚举必须逐个在真机上点一遍，测试造数全带值就抓不到。**
+
+**合计口径的就地修正**：初版按坑 41 写成「合计全量」，真机 `?keyword=E2E` 返回 1 行 2558 而合计 4160，用户看到会先怀疑系统坏了。按坑 64 改为合计跟筛选（`kw` 在累加前生效），`scannedLines` 仍取全量；页面表尾文案同步改。测试 `keywordFiltersRowsAndTotals` 锁死（1500/600/900/60%）。
+
+**缺成本与 0 元的真机验证（造数，验完即删）**：当期真实数据缺成本恰为 0，判据 6 未被覆盖 → 直插一组「未进账」数据（不审核、无流水、无凭证）：`cost_amount IS NULL` 且无 `SALE_OUT` 流水的行 → `costMissingLines=1` / `costMissingRevenue=1000`、该行毛利 100%；0 元行 → `zeroRevenueLines=1` 且 `grossMarginRate=null`。验完 DELETE 四张表，复核残留 0（单据/行/流水/凭证），接口回到基线。
+
+**浏览器回归 `e2e/m140-sales-gross-margin.mjs` 30 通过 / 0 失败**：侧栏入口（坑 49）→ 口径说明不可关 → 4 汇总卡逐项等于接口 → 8 列表头 → 末列「缺成本」未被挤出（表 1531 / 末列右缘 1195）→ 负毛利标红（与正行颜色比对，不写死 rgb）→ 物料 7 行首行 SN-TEST-01 → **价格来源 0 错误且出现「未记录」**（真机 NPE 回归点）→ 业务员含「未分派」+ 提示条 → 关键字 E2E 后 1 行且合计 2558（≠ 全量 4160）→ 重置 → 无 pageerror / 无 code≠0。**反证**：注释掉 `Index.vue` 的「销售毛利」菜单项 → 29/1（侧栏入口红），恢复后 30/0。
+
+**顺带修的可读性**：业务员未分派行首列原来只有一个「—」，分不清「没人」还是「没数据」→ `nameOf` 返回「未分派」，测试与 e2e 各加一条断言。
+
+**文档**：设计 §4.2 按实现重写（DTO 三件、两条不 UNION 的理由、模块依赖边界）+ §7 补完整实测（7.1 测试 / 7.2 反向 / 7.3 真机四维度 / 7.4 NPE 缺陷 / 7.5 合计口径修正 / 7.6 缺成本造数 / 7.7 e2e 与反证）；`AGENTS.md` 追加坑 257（`Map.of` 的 `get(null)` 抛 NPE）与 258（报表合计跟不跟筛选），§7 换成 M140 交付段；`.gitignore` 加 `e2e/m140/`。
