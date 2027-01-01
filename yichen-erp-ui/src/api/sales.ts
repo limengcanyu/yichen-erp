@@ -59,10 +59,35 @@ export interface LateBucket {
   lines: number
 }
 
+export interface PromiseBasisRow {
+  dimKey: string
+  dimCode?: string | null
+  dimName?: string
+  lines: number
+  closedLines: number
+  onTimeLines: number
+  lateLines: number
+  attainmentRate?: number | null
+  avgLateDays?: number | null
+  openOverdueLines: number
+  openDueSoonLines: number
+}
+
 export interface PromiseAttainment {
   from?: string
   to?: string
   dueSoonDays?: number
+  /** REQUEST 客户要求日 / COMMIT 我方承诺日（M141） */
+  basis?: 'REQUEST' | 'COMMIT'
+  /** NONE / CUSTOMER / MATERIAL / SALESMAN（M141） */
+  dimension?: 'NONE' | 'CUSTOMER' | 'MATERIAL' | 'SALESMAN'
+  /** 维度聚合行；dimension = NONE 时为空数组 */
+  rows?: PromiseBasisRow[]
+  /** 未填基准日的行数（COMMIT 基准下即「承诺没留痕」的行） */
+  missingBasisLines?: number
+  missingBasisAmount?: number
+  /** 随订单关闭而终止的未发完行数 */
+  closedUnfinishedLines?: number
   promisedLines?: number
   closedLines?: number
   onTimeLines?: number
@@ -99,18 +124,26 @@ export interface PromiseLine {
   overdueDays?: number
 }
 
-/** 达成率汇总：区间按承诺日归集 */
-export function promiseAttainment(params: { from?: string; to?: string }) {
+/** 履约达成率汇总：区间按所选基准日归集（M29 承诺日 / M141 双基准） */
+export function promiseAttainment(params: {
+  from?: string
+  to?: string
+  /** 不传按 COMMIT（既有契约）；页面默认显式传 REQUEST */
+  basis?: 'REQUEST' | 'COMMIT'
+  dimension?: 'NONE' | 'CUSTOMER' | 'MATERIAL' | 'SALESMAN'
+  keyword?: string
+}) {
   return request.get('/v1/sales/promises/attainment', { params })
 }
 
-/** 承诺行清单（只回未结案的行） */
+/** 承诺行清单（只回未结案的行），逾期天数按所选基准算 */
 export function promiseLines(params: {
   status: string
   dueSoonDays?: number
   pageNum: number
   pageSize: number
   keyword?: string
+  basis?: 'REQUEST' | 'COMMIT'
 }) {
   return request.get('/v1/sales/promises/lines', { params })
 }
