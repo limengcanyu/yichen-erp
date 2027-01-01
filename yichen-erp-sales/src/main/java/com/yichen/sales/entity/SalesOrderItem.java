@@ -29,4 +29,19 @@ public class SalesOrderItem extends BaseEntity {
      */
     private LocalDate promisedDate;
     private String rowStatus;
+
+    /**
+     * 价格来源（M135）：{@code AGREEMENT} 协议价 / {@code MATERIAL} 物料参考价 /
+     * {@code MANUAL} 手工录入 / {@code NONE} 无价。历史行为 {@code NULL}。
+     */
+    private String priceSource;
+
+    /** 命中的客户价格协议行 id（仅 {@code AGREEMENT}） */
+    private Long agreementId;
+
+    /**
+     * 协议价快照（M135）：即使本行手工改价，也留下当时命中的协议价，
+     * 事后能回答「这单为什么没按协议价」（设计 D6）。
+     */
+    private BigDecimal agreementPrice;
 }

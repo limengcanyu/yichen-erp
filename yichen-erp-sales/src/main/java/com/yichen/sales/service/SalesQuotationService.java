@@ -11,6 +11,7 @@ import com.yichen.base.entity.BaseCustomer;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.mapper.BaseCustomerMapper;
 import com.yichen.base.mapper.BaseMaterialMapper;
+import com.yichen.sales.dto.PriceQuoteView;
 import com.yichen.sales.dto.QuotationConvertRequest;
 import com.yichen.sales.dto.QuotationConvertResponse;
 import com.yichen.sales.dto.QuotationRequest;
@@ -73,6 +74,9 @@ public class SalesQuotationService {
     private final BaseMaterialMapper materialMapper;
     private final ApprovalEngine approvalEngine;
 
+    /** 取价器（M135）：协议 > 物料参考价 > 无；报价单取的是**折扣前基价** */
+    private final PriceResolver priceResolver;
+
     public IPage<SalesQuotation> page(long pageNum, long pageSize, String keyword, String status,
                                       Boolean onlyOpen, Boolean onlyExpired, Long customerId) {
         LambdaQueryWrapper<SalesQuotation> wrapper = new LambdaQueryWrapper<>();
@@ -120,7 +124,8 @@ public class SalesQuotationService {
         quotation.setDocNo(generateDocNo());
         quotationMapper.insert(quotation);
 
-        BigDecimal total = saveItems(quotation.getId(), req.getItems(), quotation.getQuotationDate());
+        BigDecimal total = saveItems(quotation.getId(), req.getItems(), quotation.getQuotationDate(),
+                quotation.getCustomerId());
         quotation.setTotalAmount(total);
         quotationMapper.updateById(quotation);
         return quotation;
@@ -144,7 +149,8 @@ public class SalesQuotationService {
 
         itemMapper.delete(new LambdaQueryWrapper<SalesQuotationItem>()
                 .eq(SalesQuotationItem::getQuotationId, id));
-        BigDecimal total = saveItems(id, req.getItems(), quotation.getQuotationDate());
+        BigDecimal total = saveItems(id, req.getItems(), quotation.getQuotationDate(),
+                quotation.getCustomerId());
         quotation.setTotalAmount(total);
         quotationMapper.updateById(quotation);
         // 可空字段显式 set：清空语义靠这里落地（坑 16）。
@@ -385,12 +391,18 @@ public class SalesQuotationService {
      * 保存明细并返回合计。折扣在这里就折成单价——落库后金额不再重算（金额必须物化，设计 Q11）。
      *
      * @param quotationDate 报价日期，行交期留空时兜底为它（与订单「行交期空取订单日期」同口径）
+     * @param customerId    客户 id（M135 取价用；为空则只能回落物料参考价）
      */
-    private BigDecimal saveItems(Long quotationId, List<QuotationRequest.Item> items, LocalDate quotationDate) {
+    private BigDecimal saveItems(Long quotationId, List<QuotationRequest.Item> items, LocalDate quotationDate,
+                                Long customerId) {
         BigDecimal total = BigDecimal.ZERO;
         for (QuotationRequest.Item req : items) {
             BigDecimal rate = req.getDiscountRate() == null ? BigDecimal.ZERO : req.getDiscountRate();
-            BigDecimal price = req.getPrice() == null ? BigDecimal.ZERO : req.getPrice();
+            // M135 取价：请求没给价才走协议/参考价（这里取的是**折扣前基价**，设计 D8）
+            PriceQuoteView quote = priceResolver.resolve(customerId, req.getMaterialId(),
+                    req.getQuantity(), quotationDate);
+            boolean manual = req.getPrice() != null;
+            BigDecimal price = manual ? req.getPrice() : quote.getPrice();
             // unitPrice = price × (100 - rate) / 100，4 位 HALF_UP
             BigDecimal unitPrice = price.multiply(HUNDRED.subtract(rate))
                     .divide(HUNDRED, 4, RoundingMode.HALF_UP);
@@ -401,6 +413,10 @@ public class SalesQuotationService {
             item.setMaterialId(req.getMaterialId());
             item.setQuantity(req.getQuantity());
             item.setPrice(price);
+            item.setPriceSource(manual ? PriceQuoteView.MANUAL : quote.getSource());
+            item.setAgreementId(PriceQuoteView.AGREEMENT.equals(quote.getSource())
+                    ? quote.getAgreementId() : null);
+            item.setAgreementPrice(quote.getAgreementPrice());
             item.setDiscountRate(rate);
             item.setUnitPrice(unitPrice);
             item.setAmount(amount);
@@ -461,7 +477,9 @@ public class SalesQuotationService {
             if (item.getQuantity() == null || item.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "明细数量必须大于 0");
             }
-            if (item.getPrice() == null || item.getPrice().compareTo(BigDecimal.ZERO) < 0) {
+            // 单价可空（M135）：空 = 基价由 PriceResolver 取（协议 > 物料参考价 > 无）；
+            // 与订单同口径，只有「显式填了负数」才是参数错误
+            if (item.getPrice() != null && item.getPrice().compareTo(BigDecimal.ZERO) < 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "明细单价不能为负数");
             }
             BigDecimal rate = item.getDiscountRate();

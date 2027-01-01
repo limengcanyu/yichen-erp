@@ -13,6 +13,7 @@ import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.ApprovalBizType;
 import com.yichen.workflow.service.ApprovalEngine;
+import com.yichen.sales.dto.PriceQuoteView;
 import com.yichen.sales.dto.SalesOrderRequest;
 import com.yichen.sales.dto.SalesOrderResponse;
 import com.yichen.sales.entity.SalesOrder;
@@ -54,6 +55,9 @@ public class SalesOrderService {
     private final SalesPromiseReportService promiseReportService;
     private final ApprovalEngine approvalEngine;
     private final SalesCreditService creditService;
+
+    /** 取价器（M135）：协议 > 物料参考价 > 无 */
+    private final PriceResolver priceResolver;
 
     /** 用户档案（M84 回填签单人姓名 + 校验签单人存在）。多实现保护见坑 53。 */
     private final ObjectProvider<UserDisplayPort> userPortProvider;
@@ -439,7 +443,9 @@ public class SalesOrderService {
             if (item.getQuantity() == null || item.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "明细数量必须大于 0");
             }
-            if (item.getPrice() == null || item.getPrice().compareTo(BigDecimal.ZERO) < 0) {
+            // 单价可空（M135）：空 = 由 PriceResolver 取价（协议 > 物料参考价 > 无）。
+            // 只有「显式填了负数」才是参数错误——不能让「没填」被当成 -0 拦下来
+            if (item.getPrice() != null && item.getPrice().compareTo(BigDecimal.ZERO) < 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "明细单价不能为负数");
             }
             if (!seen.add(item.getMaterialId())) {
@@ -457,8 +463,18 @@ public class SalesOrderService {
             item.setOrderId(orderId);
             item.setMaterialId(req.getMaterialId());
             item.setQuantity(req.getQuantity());
-            item.setPrice(req.getPrice());
-            item.setAmount(req.getQuantity().multiply(req.getPrice()));
+            // M135 取价：请求没给价才走协议/参考价；给了就按手工价，但协议价快照照留（设计 D6）
+            PriceQuoteView quote = priceResolver.resolve(
+                    head != null ? head.getCustomerId() : null,
+                    req.getMaterialId(),
+                    req.getQuantity(),
+                    head != null ? head.getOrderDate() : null);
+            boolean manual = req.getPrice() != null;
+            item.setPrice(manual ? req.getPrice() : quote.getPrice());
+            item.setPriceSource(manual ? PriceQuoteView.MANUAL : quote.getSource());
+            item.setAgreementId(PriceQuoteView.AGREEMENT.equals(quote.getSource()) ? quote.getAgreementId() : null);
+            item.setAgreementPrice(quote.getAgreementPrice());
+            item.setAmount(item.getQuantity().multiply(item.getPrice()));
             item.setDeliveredQty(BigDecimal.ZERO);
             // 行交期留空 = 取订单日期：MRP 必须每行都有需求日，空值会让需求在某次查询里凭空消失
             item.setDeliveryDate(req.getDeliveryDate() != null ? req.getDeliveryDate()

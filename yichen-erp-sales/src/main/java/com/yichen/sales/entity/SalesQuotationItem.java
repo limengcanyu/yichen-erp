@@ -31,4 +31,16 @@ public class SalesQuotationItem extends BaseEntity {
     private BigDecimal amount;
     /** 预计交期，转单继承为订单行交期 */
     private LocalDate deliveryDate;
+
+    /**
+     * 价格来源（M135）：口径同 {@link SalesOrderItem#getPriceSource()}。
+     * <b>此处 {@link #price} 是折扣前基价</b>，协议价填的也是基价（设计 D8）。
+     */
+    private String priceSource;
+
+    /** 命中的客户价格协议行 id（仅 AGREEMENT） */
+    private Long agreementId;
+
+    /** 协议价快照（M135）：供事后追溯，不参与金额计算 */
+    private BigDecimal agreementPrice;
 }
