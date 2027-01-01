@@ -2925,3 +2925,31 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归 `e2e/m137-supplier-performance.mjs` 20 断言全绿、0 pageerror**：侧栏入口 → 首屏带 `from/to`（坑 68）→ 全局口径汇总 → 筛选单行 → 行内六项数字 → 抽屉两条逾期 + 偏差（含物料、11→10、「协议表」）→ 「本月」右端点 = 今天。脚本自造数、自清理。
 
 **文档**：设计 §5 改写为实测（含 4 个缺陷复盘）、新增 §6.1 实测记录；`AGENTS.md` 追加坑 246~249；`.gitignore` 加 `e2e/m137/`；本段。
+
+## M138 供应商准入门禁（停用生效 + 暂停采购，V104，2027-01-01）
+
+**为什么做**：采购侧四处报错写着「供应商不存在**或未启用**」，代码却清一色 `selectById(id) == null`——`base_supplier.status` 从建表起没被任何业务读过，供应商连「停用」按钮都不存在（`SupplierService` 的 `setStatus` 只在 create / 导入里硬写 `ENABLED`）。用户要停掉一个不合格供应商，只有「删档案」这一条路，而删档案会让历史单据失去主数据。
+
+**口径（D1~D12）**：两层准入，`status=DISABLED` → `30007`（整档停用）、`blocked=true` → `30008`（暂停采购，必填原因 1~200 字）；两层正交，同时命中先报停用。拦截点只在**新建采购单据**（采购订单 / 报价单 / 价格协议 / 委外单；请购转单经 `purchaseOrderService.create` 天然受控），submit / approve / 收货 / 退货**一律放行**（存量履行不能因整改被卡死）。查不到供应商仍 `10001`（与坑 65 相反，这里没有供应商根本成不了单）。**不做**：M137 绩效分自动联动拦截、自动到期、暂停历史表、分级黑名单。
+
+**后端**
+- `V104__supplier_admission.sql`：`base_supplier` 加 `blocked / block_reason / blocked_at / blocked_by` + 5 条 `COMMENT`；`sys_permission` 加 `base:supplier:status`（BUTTON，parent 取 `biz:base`，动态取号 → 真机落地 `id=215`）+ ADMIN 幂等授权
+- `ErrorCode` +`SUPPLIER_DISABLED(30007)` / `SUPPLIER_BLOCKED(30008)`；`BaseSupplier` +4 字段
+- `SupplierService`：`requirePurchasable / block / unblock / disable / enable / changeStatus / currentUserId`；`update` 把准入六列一律清 null 再落库（坑 251 的后门）
+- `BaseSupplierController`：`POST /{id}/block|unblock|disable|enable`，全部 `base:supplier:status`
+- purchase 四处改调 `requirePurchasable`（`PurchaseOrderService` / `PurchaseQuotationService` / `PurchasePriceAgreementService` / `SubcontractService`）；`PurchaseRequisitionService` 的重复校验删除（反向验证证明它被 PO 服务兜住，坑 253）
+
+**测试**：`SupplierAdmissionTest` **14 例全绿**（约 38~45s）。三条反向验证实测变红后恢复：删 `status` 分支 1 红、`unblock` 改回 `updateById` 1 红（坑 61 教科书）、删 `blocked` 分支 **7 红**（五个入口 + 重复暂停 + 正交）。回归两批 **131 例全绿**：`PurchasePriceAgreement/PurchaseQuotation/PurchaseRequisition/PurchaseReturn/CoreBusinessFlow` 79 例，`Subcontract/OpenApiSubcontract/CreditLimit/ZeroPriceDelivery` 52 例。踩点：`purchase_order_item` / `purchase_receive_item` 没有 `line_no` 列，测试排序改 `ORDER BY id`。
+
+**前端**
+- `api/base.ts`：`BaseData` +4 字段；`supplierApi` 由 `makeApi` 改为「通用 CRUD + block/unblock/disable/enable 四动作」
+- `BaseList.vue`：新增 `extraActions`（按行 `visible`、可选 `confirm`、`perm` 门控、`rowLocked` 去重）；操作列宽度按「当前页最多同时出现几个动作」算（140 + n×72，坑 59）；状态列宽度 90→150，并在「启用/停用」后追加红色「暂停采购」标签（tooltip 带原因与日期）
+- `views/base/Supplier.vue`：挂暂停（`ElMessageBox.prompt` 必填原因）/ 恢复（确认后清空）/ 停用 / 启用四个动作
+- `views/purchase/PurchaseOrder.vue`、`PriceAgreement.vue`：供应商下拉标「（已停用）/（已暂停采购）」，选中不可采购供应商时出一行红字「保存会被拒绝」
+- `npx vue-tsc --noEmit` 0 错
+
+**真机验收（2027-01-01，18080 跑 M138 jar + 15432）**：Flyway `now at version v104`；11 条判据实测——空原因 `10001`、暂停落库（原因/时间/操作人齐全）、暂停后建 PO `30008`、恢复后四列全 `NULL` 且建单成功、停用后 `30007`、停用+暂停同时命中报 `30007`、编辑档案带 `status=ENABLED&blocked=true` 返回 `code=0` 但档案仍是 `DISABLED/false`（后门实测失效）、未知供应商 `10001`；判据 8 另做实证：暂停 `SUP-001` 前后 M137 绩效报表同样 4 行、该供应商仍在，验后已恢复（`blocked=f`）。造数（`M138-T1` 与草稿单）已逻辑删除。
+
+**浏览器回归 `e2e/m138-supplier-admission.mjs` 16 断言全绿、0 pageerror、0 失败响应**：两档标签初始态 → 操作列三按钮不折行（单元格 30px）→ 暂停弹框空原因被 `inputValidator` 拦 → 双标签并存 → tooltip 带原因与日期 → 落库 `true|来料连续不合格，待整改` → 采购订单页下拉标注 + `.admission-warn` 提示 → 恢复后标签消失、落库 `false|NULL|NULL` → 停用后只剩「启用」→ 启用复原 → 编辑弹窗整行回填提交后准入字段不被带改。脚本自造数、自清理。踩点：行内文本断言会被同名按钮骗（要限定 `.el-tag`，坑 252）。
+
+**文档**：设计 §4 改「4 处直连入口 + 请购经 PO」、§5 指向 §7、§6 写成实测（三条反向 + 第 4 条「不红」的结论）、新增 §7 真机与 e2e 实测记录；`AGENTS.md` 追加坑 250~253 与本段；`.gitignore` 加 `e2e/m138/`。

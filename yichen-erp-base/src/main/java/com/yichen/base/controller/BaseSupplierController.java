@@ -57,6 +57,44 @@ public class BaseSupplierController {
         return Result.ok();
     }
 
+    // ---------------------------------------------------------------- 准入（M138）
+
+    /** 暂停采购：原因必填；暂停后不能新建任何采购单据（错误码 30008） */
+    @PostMapping("/{id}/block")
+    @PreAuthorize("hasAuthority('base:supplier:status')")
+    public Result<Void> block(@PathVariable Long id, @RequestBody(required = false) BlockRequest req) {
+        supplierService.block(id, req == null ? null : req.reason());
+        return Result.ok();
+    }
+
+    /** 恢复采购：清空暂停标记、原因、时间、操作人 */
+    @PostMapping("/{id}/unblock")
+    @PreAuthorize("hasAuthority('base:supplier:status')")
+    public Result<Void> unblock(@PathVariable Long id) {
+        supplierService.unblock(id);
+        return Result.ok();
+    }
+
+    /** 停用档案：停用后不能用于采购单据（错误码 30007） */
+    @PostMapping("/{id}/disable")
+    @PreAuthorize("hasAuthority('base:supplier:status')")
+    public Result<Void> disable(@PathVariable Long id) {
+        supplierService.disable(id);
+        return Result.ok();
+    }
+
+    /** 启用档案：只取消停用，不影响「暂停采购」标记（两者正交） */
+    @PostMapping("/{id}/enable")
+    @PreAuthorize("hasAuthority('base:supplier:status')")
+    public Result<Void> enable(@PathVariable Long id) {
+        supplierService.enable(id);
+        return Result.ok();
+    }
+
+    /** 暂停采购请求体（M138）；原因由服务层校验非空与长度 */
+    public record BlockRequest(String reason) {
+    }
+
     /** 下载导入模板（M93）：两个 sheet，数据 sheet 只有表头 */
     @GetMapping("/import-template")
     @PreAuthorize("hasAuthority('base:supplier:import')")

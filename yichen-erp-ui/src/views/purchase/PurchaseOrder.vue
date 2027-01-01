@@ -152,8 +152,10 @@
               <el-form-item label="供应商" required>
                 <el-select v-model="form.supplierId" placeholder="选择供应商" filterable style="width: 100%"
                            @change="onSupplierChanged">
-                  <el-option v-for="s in suppliers" :key="s.id" :label="`${s.code} - ${s.name}`" :value="s.id!" />
+                  <!-- M138：停用/暂停采购的供应商仍可被选中（历史单据要能编辑），但要当场提示 -->
+                  <el-option v-for="s in suppliers" :key="s.id" :label="supplierLabel(s)" :value="s.id!" />
                 </el-select>
+                <div v-if="admissionWarning" class="admission-warn">{{ admissionWarning }}</div>
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -362,6 +364,21 @@ const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = u
 })
 
 const suppliers = ref<BaseData[]>([])
+
+/** 供应商下拉文案：停用 / 暂停采购都在选项上标出来（M138） */
+function supplierLabel(s: BaseData) {
+  const mark = s.status !== 'ENABLED' ? '（已停用）' : (s.blocked ? '（已暂停采购）' : '')
+  return `${s.code} - ${s.name}${mark}`
+}
+
+/** 选中不可采购的供应商时提前告知：后端保存会拒（30007 / 30008），别让用户填完整张单才撞 */
+const admissionWarning = computed(() => {
+  const s = suppliers.value.find(x => x.id === form.value.supplierId)
+  if (!s) return ''
+  if (s.status !== 'ENABLED') return `供应商「${s.name}」已停用，保存会被拒绝：请先在供应商档案启用。`
+  if (s.blocked) return `供应商「${s.name}」已暂停采购${s.blockReason ? `（原因：${s.blockReason}）` : ''}，保存会被拒绝：请先在该档案恢复采购。`
+  return ''
+})
 const materials = ref<BaseData[]>([])
 const supplierNameMap = computed(() =>
   Object.fromEntries(suppliers.value.map(s => [s.id!, s.name as string])))
@@ -609,6 +626,13 @@ function onSizeChange(size: number) {
 </script>
 
 <style scoped>
+/* 选中不可采购供应商时的一行提示（M138）：用行内小字而不是 alert，避免把表单项撑高 */
+.admission-warn {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--el-color-danger);
+}
 /* 单价下方的价源小字（M136）：证明这个价是「取来的」还是「人填的」，比单独一列更省宽度 */
 .src-tag {
   margin-top: 2px;

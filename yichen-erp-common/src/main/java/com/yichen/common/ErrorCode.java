@@ -30,6 +30,8 @@ public enum ErrorCode {
     PERIOD_CLOSED(30004, "会计期间已关账，禁止记账或冲销"),
     CREDIT_LIMIT_EXCEEDED(30005, "客户信用额度不足"),
     SERIAL_FROZEN(30006, "序列号已冻结，不能出库"),
+    SUPPLIER_DISABLED(30007, "供应商已停用"),
+    SUPPLIER_BLOCKED(30008, "供应商已暂停采购"),
 
     IDEMPOTENCY_CONFLICT(40001, "幂等键重复且请求内容不一致"),
     IDEMPOTENCY_PROCESSING(40002, "相同幂等键请求正在处理中");

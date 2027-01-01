@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yichen.base.service.SupplierService;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseSupplier;
 import com.yichen.base.mapper.BaseMaterialMapper;
@@ -82,6 +83,8 @@ public class PurchaseQuotationService {
     private final PurchaseQuotationItemMapper itemMapper;
     private final PurchaseOrderService orderService;
     private final BaseSupplierMapper supplierMapper;
+    /** 供应商准入（M138） */
+    private final SupplierService supplierService;
     private final BaseMaterialMapper materialMapper;
     private final ApprovalEngine approvalEngine;
 
@@ -596,10 +599,8 @@ public class PurchaseQuotationService {
         if (req.getSupplierId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商不能为空");
         }
-        BaseSupplier supplier = supplierMapper.selectById(req.getSupplierId());
-        if (supplier == null) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商不存在或未启用");
-        }
+        // M138 准入：报价单同样是「向该供应商采购」的入口
+        supplierService.requirePurchasable(req.getSupplierId());
         Integer days = req.getPaymentDays();
         if (days != null && (days < 0 || days > 365)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "账期天数必须在 0~365 之间");

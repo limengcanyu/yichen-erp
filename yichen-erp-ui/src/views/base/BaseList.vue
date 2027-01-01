@@ -42,16 +42,32 @@
           {{ col.formatter?.(row[col.prop], row) }}
         </template>
       </el-table-column>
-      <el-table-column prop="status" label="状态" width="90">
+      <el-table-column prop="status" :label="extraActions?.length ? '状态/准入' : '状态'" :width="extraActions?.length ? 150 : 90">
         <template #default="{ row }">
           <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'">
             {{ row.status === 'ENABLED' ? '启用' : '停用' }}
           </el-tag>
+          <!-- M138 暂停采购：只标红，不改「启用/停用」那一格的状态语义（两者正交） -->
+          <el-tooltip
+            v-if="row.blocked"
+            :content="`暂停采购：${row.blockReason || '未填写'}${row.blockedAt ? '（' + String(row.blockedAt).slice(0, 10) + '）' : ''}`"
+            placement="top"
+          >
+            <el-tag type="danger" effect="plain" style="margin-left: 6px">暂停采购</el-tag>
+          </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="140" fixed="right">
+      <el-table-column label="操作" :width="actionWidth" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+          <el-button
+            v-for="a in visibleActions(row)"
+            :key="a.key"
+            link
+            :type="a.type || 'primary'"
+            :loading="isBusy(a.key + ':' + row.id)"
+            @click="runExtra(a, row)"
+          >{{ a.label }}</el-button>
           <el-button link type="danger" :loading="isBusy('delete:' + row.id)" @click="handleDelete(row)">删除</el-button>
         </template>
       </el-table-column>
@@ -279,6 +295,23 @@ interface BatchField {
   hint?: string
 }
 
+/**
+ * 操作列上的额外动作（M138）：默认只有「编辑 / 删除」，传了就追加在两者之间。
+ *
+ * <p>`visible` 按行决定是否出现（如「暂停采购」只在未暂停时显示），
+ * `confirm` 传了就先弹一句确认——写主数据状态的动作不要一点就生效。
+ */
+interface ExtraAction {
+  key: string
+  label: string
+  type?: string
+  /** 权限码；不传 = 谁都能点（只读类动作） */
+  perm?: string
+  visible?: (row: any) => boolean
+  confirm?: (row: any) => string
+  handler: (row: any) => Promise<any>
+}
+
 const props = defineProps<{
   api: {
     list: any
@@ -302,6 +335,8 @@ const props = defineProps<{
   batchFields?: BatchField[]
   /** 批量变更的权限码（M94） */
   batchPerm?: string
+  /** 操作列额外动作；不传就只有「编辑 / 删除」（M138） */
+  extraActions?: ExtraAction[]
 }>()
 
 const userStore = useUserStore()
@@ -310,6 +345,40 @@ const canImport = computed(() => !!props.importPerm && !!props.api.importExcel
 const canBatch = computed(() => !!props.batchPerm && !!props.api.batchUpdate
   && (props.batchFields?.length ?? 0) > 0
   && userStore.hasPermission(props.batchPerm))
+
+/**
+ * 操作列宽度：默认 140（编辑 + 删除两个按钮）；每多一个动作加 72px（坑 59：定宽列要算总和）。
+ * 按「当前页最多一行同时出现几个动作」算，而不是按传入总数——互为反动作的两两成对
+ * （暂停/恢复、停用/启用）同时只会出现一个，按总数算会白占两格。
+ */
+const actionWidth = computed(() => {
+  const list = props.extraActions || []
+  if (!list.length) return 140
+  let max = 0
+  for (const r of records.value) max = Math.max(max, visibleActions(r).length)
+  return 140 + Math.max(max, 1) * 72
+})
+
+/** 有权限且该行可见的动作；「编辑」左边的按钮顺序按传入顺序 */
+function visibleActions(row: any): ExtraAction[] {
+  return (props.extraActions || []).filter(a =>
+    (!a.perm || userStore.hasPermission(a.perm)) && (!a.visible || a.visible(row)))
+}
+
+async function runExtra(action: ExtraAction, row: any) {
+  if (action.confirm) {
+    try {
+      await ElMessageBox.confirm(action.confirm(row), '提示', { type: 'warning' })
+    } catch {
+      return
+    }
+  }
+  await rowLocked<any>(action.key, async (r: any) => {
+    await action.handler(r)
+    ElMessage.success('操作成功')
+    await load(pageNum.value)
+  })(row)
+}
 
 const records = ref<BaseData[]>([])
 const total = ref(0)

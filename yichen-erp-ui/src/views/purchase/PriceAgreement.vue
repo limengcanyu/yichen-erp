@@ -79,8 +79,10 @@
       <el-form :model="form" label-width="110px">
         <el-form-item label="供应商" required>
           <el-select v-model="form.supplierId" placeholder="选择供应商" filterable style="width: 100%">
-            <el-option v-for="s in suppliers" :key="s.id" :label="`${s.code} - ${s.name}`" :value="s.id!" />
+            <!-- M138：停用 / 暂停采购的供应商仍可选中（存量协议要能编辑），但要当场提示 -->
+            <el-option v-for="s in suppliers" :key="s.id" :label="supplierLabel(s)" :value="s.id!" />
           </el-select>
+          <div v-if="admissionWarning" class="admission-warn">{{ admissionWarning }}</div>
         </el-form-item>
         <el-form-item label="物料" required>
           <el-select v-model="form.materialId" placeholder="选择物料" filterable style="width: 100%">
@@ -109,7 +111,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { useUserStore } from '@/store/user'
@@ -127,6 +129,21 @@ function hasPerm(code?: string) {
 
 const records = ref<SupplierPriceAgreement[]>([])
 const suppliers = ref<BaseData[]>([])
+
+/** 供应商下拉文案：停用 / 暂停采购都在选项上标出来（M138） */
+function supplierLabel(s: BaseData) {
+  const mark = s.status !== 'ENABLED' ? '（已停用）' : (s.blocked ? '（已暂停采购）' : '')
+  return `${s.code} - ${s.name}${mark}`
+}
+
+/** 选中不可采购的供应商时提前告知：后端保存会拒（30007 / 30008） */
+const admissionWarning = computed(() => {
+  const s = suppliers.value.find(x => x.id === form.value.supplierId)
+  if (!s) return ''
+  if (s.status !== 'ENABLED') return `供应商「${s.name}」已停用，保存会被拒绝：请先在供应商档案启用。`
+  if (s.blocked) return `供应商「${s.name}」已暂停采购${s.blockReason ? `（原因：${s.blockReason}）` : ''}，保存会被拒绝：请先在该档案恢复采购。`
+  return ''
+})
 const materials = ref<BaseData[]>([])
 const loading = ref(false)
 const saving = ref(false)
@@ -225,6 +242,13 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+/* 选中不可采购供应商时的一行提示（M138） */
+.admission-warn {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--el-color-danger);
+}
 .toolbar {
   display: flex;
   align-items: center;

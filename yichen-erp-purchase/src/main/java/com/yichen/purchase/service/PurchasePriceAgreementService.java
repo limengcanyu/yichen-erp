@@ -3,6 +3,7 @@ package com.yichen.purchase.service;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yichen.base.service.SupplierService;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseSupplier;
 import com.yichen.base.mapper.BaseMaterialMapper;
@@ -64,6 +65,8 @@ public class PurchasePriceAgreementService {
 
     private final PurchasePriceAgreementMapper agreementMapper;
     private final BaseSupplierMapper supplierMapper;
+    /** 供应商准入（M138） */
+    private final SupplierService supplierService;
     private final BaseMaterialMapper materialMapper;
     private final PurchaseReceiveItemMapper receiveItemMapper;
     private final PurchaseReceiveMapper receiveMapper;
@@ -187,10 +190,8 @@ public class PurchasePriceAgreementService {
         if (req.getMaterialId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "物料不能为空");
         }
-        BaseSupplier supplier = supplierMapper.selectById(req.getSupplierId());
-        if (supplier == null) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商不存在: " + req.getSupplierId());
-        }
+        // M138 准入：给停用/暂停的供应商谈新价没有意义
+        supplierService.requirePurchasable(req.getSupplierId());
         BaseMaterial material = materialMapper.selectById(req.getMaterialId());
         if (material == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "物料不存在: " + req.getMaterialId());

@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yichen.base.service.SupplierService;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.entity.BaseSupplier;
 import com.yichen.base.entity.BaseWarehouse;
@@ -120,6 +121,8 @@ public class SubcontractService {
     private final PurSubcontractReturnMapper returnMapper;
     private final PurSubcontractReturnItemMapper returnItemMapper;
     private final BaseSupplierMapper supplierMapper;
+    /** 供应商准入（M138） */
+    private final SupplierService supplierService;
     private final BaseWarehouseMapper warehouseMapper;
     private final PaymentTerms paymentTerms;
     private final BaseMaterialMapper materialMapper;
@@ -982,9 +985,11 @@ public class SubcontractService {
     // ------------------------------------------------------------------ 内部
 
     private void validate(SubcontractSaveRequest req) {
-        if (req.getSupplierId() == null || supplierMapper.selectById(req.getSupplierId()) == null) {
+        if (req.getSupplierId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商不能为空且必须存在");
         }
+        // M138 准入：委外单也是「向该供应商采购」，开放接口建单同样走这里
+        supplierService.requirePurchasable(req.getSupplierId());
         if (req.getWarehouseId() == null || warehouseMapper.selectById(req.getWarehouseId()) == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "仓库不能为空且必须存在");
         }

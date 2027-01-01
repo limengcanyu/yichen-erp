@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.yichen.base.service.SupplierService;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.mapper.BaseMaterialMapper;
 import com.yichen.common.BusinessException;
@@ -64,6 +65,8 @@ public class PurchaseOrderService {
     private final PurchaseOrderItemMapper itemMapper;
     private final BaseMaterialMapper materialMapper;
     private final com.yichen.base.mapper.BaseSupplierMapper supplierMapper;
+    /** 供应商准入（M138）：停用/暂停采购校验 */
+    private final SupplierService supplierService;
     /** 采购取价（M136）：协议 > 物料参考进价 > 无 */
     private final PurchasePriceResolver priceResolver;
     private final PurchaseReceiveMapper receiveMapper;
@@ -538,9 +541,8 @@ public class PurchaseOrderService {
         if (req.getSupplierId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商不能为空");
         }
-        if (supplierMapper.selectById(req.getSupplierId()) == null) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商不存在或未启用");
-        }
+        // M138 准入：停用/暂停采购在这里挡（错误码 30007/30008），不只是「在不在」
+        supplierService.requirePurchasable(req.getSupplierId());
         validatePaymentDays(req.getPaymentDays());
         if (req.getItems() == null || req.getItems().isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "采购明细不能为空");

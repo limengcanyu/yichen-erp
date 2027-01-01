@@ -29,6 +29,13 @@ export interface BaseData {
   /** 只读展示：业务员姓名（后端回填，不落库） */
   salesmanName?: string
   status?: string
+  /** 暂停采购（M138）：仅采购维度冻结，档案仍可查询；与 status 正交 */
+  blocked?: boolean
+  /** 暂停原因：暂停时必填，恢复后为 null */
+  blockReason?: string | null
+  blockedAt?: string | null
+  /** 只读展示：暂停操作人 id（雪花，字符串） */
+  blockedBy?: string | null
   remark?: string
 }
 
@@ -68,7 +75,24 @@ export const customerApi = {
   batchUpdate: customerBatchUpdate
 }
 
-export const supplierApi = makeApi('suppliers', '供应商')
+/**
+ * 供应商 API = 通用 CRUD + 准入开关（M138）。
+ *
+ * <p>四个动作共用一个权限码 `base:supplier:status`：能停用就能恢复，
+ * 不出现「点得下去但恢复不了」的半开权限。
+ */
+export const supplierApi = {
+  ...makeApi('suppliers', '供应商'),
+  /** 暂停采购：原因必填（后端 1~200 字校验），暂停后不能新建任何采购单据 */
+  block: (id: string | number, reason: string) =>
+    request.post(`/v1/base/suppliers/${id}/block`, { reason }),
+  /** 恢复采购：清空暂停标记、原因、时间与操作人 */
+  unblock: (id: string | number) => request.post(`/v1/base/suppliers/${id}/unblock`),
+  /** 停用档案：整档停用，之后不能用于采购单据（错误码 30007） */
+  disable: (id: string | number) => request.post(`/v1/base/suppliers/${id}/disable`),
+  /** 启用档案：只取消停用，不影响「暂停采购」标记 */
+  enable: (id: string | number) => request.post(`/v1/base/suppliers/${id}/enable`)
+}
 
 /** 批量变更结果（M94，与后端 CustomerBatchUpdateResult 同构） */
 export interface BatchUpdateResult {

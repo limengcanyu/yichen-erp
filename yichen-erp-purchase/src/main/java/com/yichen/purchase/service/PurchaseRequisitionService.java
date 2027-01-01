@@ -6,7 +6,6 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yichen.base.entity.BaseMaterial;
 import com.yichen.base.mapper.BaseMaterialMapper;
-import com.yichen.base.mapper.BaseSupplierMapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
 import com.yichen.common.spi.ApprovalBizType;
@@ -64,7 +63,6 @@ public class PurchaseRequisitionService {
     private final PurchaseRequisitionMapper requisitionMapper;
     private final PurchaseRequisitionItemMapper itemMapper;
     private final BaseMaterialMapper materialMapper;
-    private final BaseSupplierMapper supplierMapper;
     private final PurchaseOrderService purchaseOrderService;
     private final ApprovalEngine approvalEngine;
 
@@ -453,9 +451,7 @@ public class PurchaseRequisitionService {
         if (supplierId == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "转采购订单必须指定供应商");
         }
-        if (supplierMapper.selectById(supplierId) == null) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商不存在或未启用");
-        }
+        // M138 准入由 purchaseOrderService.create(...) 统一把关（转单最终就是建一张采购订单，不重复校验）
         PurchaseOrderRequest orderReq = new PurchaseOrderRequest();
         orderReq.setSupplierId(supplierId);
         orderReq.setOrderDate(LocalDate.now());
