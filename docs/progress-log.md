@@ -3084,3 +3084,33 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归 `e2e/m142-bad-debt.mjs` 29 通过 / 0 失败**：侧栏入口 → 页面进入 → 基准日默认上月末且真正传给接口 → 四档都保留行且档位名来自后端 → 有有效单时指标卡等于**单据快照**、比例输入锁定、页面说明「要重提请先作废」 → 切到无单据基准日后比例可改且目标准备 = 接口 `39.38`（第二档 152×10%=15.20 同步变化）→ 历史表两行（已计提 + 已作废）→ 抽屉四档快照 → **反证：未来基准日必须 10001** → 无 pageerror / 无 code≠0。首跑 19/4，四处失败全部是页面/断言口径问题（指标卡在有单据时应比单据、比例输入该锁定、改比例在锁定时无效、`rows` 取比例），修复后 29/0。
 
 **文档**：`docs/bad-debt-provision-design.md`（§9 实测三小节：数据链路表、三处偏差、页面守卫行为）；`AGENTS.md` 追加坑 261/262 并把 §7 换成 M142 段；`.gitignore` 加 `e2e/m142/`。
+
+## M143 资金计划：未来现金头寸预测（V107，2027-01-01）
+
+**为什么做**：所有「未来要收/要付」的数据都在库里，但没有一处按时间轴摆在一起——`CashFlow.vue` 回答的是「过去这个期间的钱怎么流动」，未来头寸一张没有（全仓 `grep -i "forecast|资金计划|资金预测"` 零命中）。真机证据：现金合计 `2893.10`，而 `2027-01-20` 有单张应付 **60000**、未来 30 天应收才 1908——**不看这张表没人知道 1 月 20 日要筹 5.7 万**。债务侧还分散在 `fin_payable` / `fin_bill_payable` / `fin_prepayment` 三处，各算各的。
+
+**口径（D1~D12，设计见 `docs/cash-forecast-design.md`）**
+- D1 起点余额走总账：`fin_account.is_cash = true` 的科目经 `FinanceService.subjectBalance(asOf)` 汇总（真机 1001 −80 + 1002 2973.10 = **2893.10**）；不用银行对账单（只覆盖已导入期间）
+- D2 **七个桶 + 一个单列**：`OVERDUE / 0-7 / 8-14 / 15-30 / 31-60 / 61-90 / 90+`，外加 `NO_DUE` 单列不并入；前 30 天拆两周粒度（§8 拍板结论），桶边界含上界
+- D3/D5 应收应付只认 `status IN ('OPEN','PARTIAL')`，金额 `amount − settled_amount`（已结清的钱本来就在起点余额里，再算一次就是双算）
+- D4 应收票据只认 `RECEIVED`（`COLLECTED`/`DISCOUNTED`/`ENDORSED` 钱已到账或已转成付款）；D6 应付票据只认 `ISSUED`，**`DISHONORED` 必须排除**——拒付票据已通过 `dishonor_payable_id` 生成了新的应付行，票据侧再算一次同一笔钱出现两遍
+- D7 已预付未核销（真机 2 笔 176.00）只进 `notes`/`prepaidOpen`，**不进流出**（钱已经付出去，再算就是虚增）；D8 只覆盖已成立的债权债务，工资/房租/税金不进（猜出来的支出会让整张表失去可信度）
+- D9 逾期默认计入累计 + `includeOverdue` 开关（逾期 ≠ 收不回；与账龄表口径一致，避免两个页面两个数）；**不做回收率加权**（样本不够、数字无法解释）
+- D10 `position[i] = opening + Σ net[0..i]`（**累计必须加起点**），`position < 0` 的桶进 `gaps[]`（含桶名、缺口、最早到期日）；D11 不建快照表（建了就要跟随结算/票据动作重算），迁移只加权限 + 菜单；D12 `fin:cashforecast` 单权限（页面只读，无 `:post`）
+
+**后端（`yichen-erp-finance` + 迁移 V107）**：新建 `CashForecastBucket` / `CashForecastItem` / `CashForecastView`（内含 `CashAccountRow`、`CashGap`）三个 DTO + `CashForecastService`（`forecast(asOf,includeOverdue,days)` / `static bucketOf(dueDate,asOf)` / `requireNotBeforeBooks`，客户供应商名走 `ObjectProvider<PartnerDirectory>` + `orderedStream()` 择一，坑 53）+ `CashForecastController`（单端点 `GET /api/v1/finance/cash-forecast`，`days` 默认 90、上限 3650，明细上限 2000 笔）。`V107` 只插一条 MENU 权限（`fin:cashforecast`，挂 `fin:manage`，sort_no 70）并授权角色 1，动态取号（坑 48/56），无建表。
+
+**测试**：`CashForecastTest` **16 例全绿**（分档边界 0/7/8/14/15/30/31/60/61/90/91/昨天、起点只含 `is_cash`、`amount − settled`、`SETTLED` 排除、票据状态白名单两侧、拒付不双算、`NO_DUE` 单列不累计、累计含起点与缺口、`includeOverdue=false` 桶仍列金额但不进累计、预付只提示、`days` 只截明细不动汇总、早于账套 10001、零未结不计、汇总自洽 `positionEnd = opening + Σ 计入桶净额`、方向与名称回填）。受影响回归 **19 类 264 例全绿**（坏账/账龄/票据/结算/期初/关账/资负表/付款批）。
+
+**前端（`yichen-erp-ui`）**：`api/finance.ts` 加 5 个类型 + `forecastCash`；新建 `views/finance/CashForecast.vue`（基准日默认今天 + 含逾期开关 + 明细范围选择 + 4 张指标卡 + 缺口红条 + 8 行桶表 + 起点余额构成 + 口径提示 + 逐笔明细可按类型/关键字筛）；`router/index.ts` 与 `views/layout/Index.vue` 两处加菜单（坑 49 三处同改）。`vue-tsc --noEmit` 0 错。
+
+**真机验收（18080，Flyway v106→v107）**：起点 `2893.10`；逐桶与独立 SQL 重算**逐项相等**——逾期 `662/300 → 累计 3255.10`、0~7 `150/105 → 3300.10`、8~14 `610/1329.5 → 2580.60`、15~30 `1148/60160 → −56431.40`（1/20 那笔 60000 就在这一桶）、31~60 `100/208 → −56539.40`、61~90 `0/442.4 → −56981.80`、90+ 全 0、`NO_DUE` 30 不计入；汇总流入 2670、流出 62544.9、**期末 −56981.80**，`gaps[]` 4 条。`includeOverdue=false` → 期末 −57343.80 且逾期行显示「不计入」；`days=7` → 明细 54→12 笔、`truncated=true`、**汇总一个数都没变**；`asOf=2026-01-01` → `10001 预测基准日不能早于账套最早业务日期 2026-09-01`。
+
+**抓到的问题（本里程碑主要价值）**
+1. **两层冗余保护叠在一起时，反掉一层不会红**：原计划的反向验证 R3 是「去掉 `status IN ('OPEN','PARTIAL')` → `settledReceivableExcluded` 红」，实测**不红**——因为「未结金额 > 0 才计」这第二层把 `SETTLED` 行（`amount − settled = 0`）挡住了。改成针对「零金额保护」才红（`zeroOpenRowIgnored`）。**反向验证必须打真正生效的那一层，否则会得到一条永远绿的假验证。**
+2. **恢复源码后没重装模块 → 批量回归假红**：恢复 `CashForecastService` 后直接跑批量，`admin` 测试用的还是本地仓库里那个故意改坏的 jar，`zeroOpenRowIgnored` 单跑绿、批量红，看起来像坑 50 的并发污染。重新 `mvn install -pl yichen-erp-finance` 后 16/16 全绿。
+3. **`reload()` 只有 `try/finally` 没有 `catch` → 早于账套的基准日把页面打出 unhandledrejection**：e2e 只报一条 `pageerror: Object`（坑 242 的同款形态）。修法是显式 `catch` 并注明「提示由 `request.ts` 拦截器统一给，页面不再弹第二遍」。
+
+**浏览器回归 `e2e/m143-cash-forecast.mjs` 28 通过 / 0 失败**：侧栏入口 → 页面进入 → 基准日默认今天**且真的传给接口**（坑 68）→ 桶表 8 行且桶名来自后端 → 首行流入流出与接口一致 → 末行「无到期日/不计入」→ 4 张卡片与接口一致 → 缺口红条点名桶与最早到期日 → 关「含逾期」后卡片跟着变且逾期行显示「不计入」→ 明细范围切 30 天只少明细、汇总不动 → 类型筛选只剩「未结应付」→ **反证：早于账套的基准日 10001 且页面弹原因** → 无 pageerror / 除反证外无 code≠0。
+
+**文档**：`docs/cash-forecast-design.md`（状态改「已交付」、D2 改七档、D7 数字更正、§4 测试实测数、§6 反向验证改成实测表并记两条教训、§8 四项拍板结论、新增 §9 真机逐桶对账与三处偏差说明）；`AGENTS.md` 追加坑 263/264 并把 §7 换成 M143 段；`.gitignore` 加 `e2e/m143/`。
