@@ -41,6 +41,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'inventory/opening', component: () => import('@/views/inventory/Opening.vue'), meta: { title: '库存期初', permission: 'inv:opening', desc: '启用期间开始前的库存数量与成本（不出凭证）' } },
       { path: 'sales/quotations', component: () => import('@/views/sales/Quotation.vue'), meta: { title: '销售报价单', permission: 'sales:quotation', desc: '报价的有效期管理、审批与转销售订单' } },
       { path: 'sales/orders', component: () => import('@/views/sales/SalesOrder.vue'), meta: { title: '销售订单', permission: 'sales:order', desc: '销售订单的创建、审批与履约' } },
+      { path: 'sales/price-agreements', component: () => import('@/views/sales/PriceAgreement.vue'), meta: { title: '客户价格协议', permission: 'sales:price', desc: '客户-物料的协议价（数量阶梯 + 生效区间），开单自动带价并记录价格来源' } },
       { path: 'sales/promises', component: () => import('@/views/sales/PromiseBoard.vue'), meta: { title: '承诺履约', permission: 'sales:order', desc: '销售承诺达成率与承诺日逾期/临期预警' } },
       { path: 'sales/credit', component: () => import('@/views/sales/CreditLimit.vue'), meta: { title: '客户信用', permission: 'sales:credit', desc: '按客户看额度占用、敞口与逾期，超限自动拦截下单与出库' } },
       { path: 'sales/credit-release', component: () => import('@/views/sales/CreditRelease.vue'), meta: { title: '信用放行', permission: 'sales:credit-release', desc: '超额订单的单张放行单：审批通过且未过期时豁免额度，逾期照拦' } },

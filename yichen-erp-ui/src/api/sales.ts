@@ -500,3 +500,73 @@ export function closeCreditRelease(id: string, reason: string) {
 export function deleteCreditRelease(id: string) {
   return request.delete(`/v1/sales/credit-releases/${id}`)
 }
+
+// ---------------- 客户价格协议（M135） ----------------
+
+export interface PriceAgreement {
+  id?: string
+  customerId?: string
+  customerName?: string
+  materialId?: string
+  materialCode?: string
+  materialName?: string
+  /** 本档数量下界（含），上界由下一档隐式封顶 */
+  minQty?: number
+  price?: number
+  validFrom?: string
+  validTo?: string
+  /** ENABLED / DISABLED */
+  status?: string
+  remark?: string
+  updatedTime?: string
+}
+
+export function listPriceAgreements(params: {
+  pageNum: number
+  pageSize: number
+  keyword?: string
+  customerId?: string
+  materialId?: string
+  status?: string
+}) {
+  return request.get('/v1/sales/price-agreements', { params })
+}
+
+export function getPriceAgreement(id: string) {
+  return request.get(`/v1/sales/price-agreements/${id}`)
+}
+
+export function savePriceAgreement(data: Partial<PriceAgreement>, id?: string) {
+  return id
+    ? request.put(`/v1/sales/price-agreements/${id}`, data)
+    : request.post('/v1/sales/price-agreements', data)
+}
+
+export function setPriceAgreementStatus(id: string, status: 'ENABLED' | 'DISABLED') {
+  return request.post(`/v1/sales/price-agreements/${id}/status`, null, { params: { status } })
+}
+
+export function deletePriceAgreement(id: string) {
+  return request.delete(`/v1/sales/price-agreements/${id}`)
+}
+
+/** 取价结果：AGREEMENT 协议价 / MATERIAL 物料参考价 / NONE 无价 */
+export interface PriceQuote {
+  price: number
+  source: 'AGREEMENT' | 'MATERIAL' | 'NONE'
+  agreementId?: string
+  agreementPrice?: number
+  minQty?: number
+  validFrom?: string
+  validTo?: string
+  materialPrice?: number
+}
+
+export function quotePrice(params: {
+  customerId?: string
+  materialId?: string
+  quantity?: number
+  date?: string
+}) {
+  return request.get('/v1/sales/price-agreements/quote', { params })
+}

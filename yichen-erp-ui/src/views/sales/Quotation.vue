@@ -171,19 +171,21 @@
             <el-table-column type="index" label="#" width="46" align="center" />
             <el-table-column label="物料" min-width="192">
               <template #default="{ row }">
-                <el-select v-model="row.materialId" placeholder="选择物料" filterable @change="row.price = defaultPrice(row.materialId)">
+                <el-select v-model="row.materialId" placeholder="选择物料" filterable @change="onMaterialPicked(row)">
                   <el-option v-for="m in materials" :key="m.id" :label="`${m.code} - ${m.name}`" :value="m.id!" />
                 </el-select>
               </template>
             </el-table-column>
             <el-table-column label="数量" width="100">
               <template #default="{ row }">
-                <el-input-number v-model="row.quantity" :min="0.0001" :precision="4" :controls="false" style="width: 100%" />
+                <el-input-number v-model="row.quantity" :min="0.0001" :precision="4" :controls="false"
+                                 style="width: 100%" @change="onQuantityChanged(row)" />
               </template>
             </el-table-column>
             <el-table-column label="原价" width="120">
               <template #default="{ row }">
-                <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false" style="width: 100%" />
+                <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false"
+                                 style="width: 100%" @change="markManual(row)" />
               </template>
             </el-table-column>
             <el-table-column label="折扣%" width="102">
@@ -194,6 +196,14 @@
             <el-table-column label="折后单价" width="104" align="right">
               <template #default="{ row }">
                 <span class="muted">{{ rowUnitPrice(row).toFixed(4) }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="来源" width="86" align="center">
+              <template #default="{ row }">
+                <el-tag v-if="row.priceSource === 'AGREEMENT'" size="small" type="success" effect="plain">协议价</el-tag>
+                <el-tag v-else-if="row.priceSource === 'MATERIAL'" size="small" type="info" effect="plain">参考价</el-tag>
+                <el-tag v-else-if="row.priceSource === 'MANUAL'" size="small" type="warning" effect="plain">手工</el-tag>
+                <span v-else class="muted">—</span>
               </template>
             </el-table-column>
             <el-table-column label="交期" width="148">
@@ -327,7 +337,7 @@ import {
   submitQuotation, approveQuotation, rejectQuotation, reopenQuotation, closeQuotation, convertQuotation,
   type SalesQuotation, type QuotationItem, type QuotationDetail
 } from '@/api/quotation'
-import { checkCredit, type CreditCheckResult } from '@/api/sales'
+import { checkCredit, quotePrice, type CreditCheckResult, type PriceQuote } from '@/api/sales'
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
 import { money } from '@/utils/format'
@@ -362,8 +372,6 @@ const customerMap = computed(() =>
   Object.fromEntries(customers.value.map(c => [c.id!, c.name as string])))
 const materialNameMap = computed(() =>
   Object.fromEntries(materials.value.map(m => [m.id!, `${m.code} - ${m.name}`])))
-const priceMap = computed(() =>
-  Object.fromEntries(materials.value.map(m => [m.id!, Number(m.salePrice || 0)])))
 
 const formVisible = ref(false)
 const saving = ref(false)
@@ -425,8 +433,42 @@ async function refreshCredit() {
 
 watch([() => form.value.customerId, formTotal, formVisible], refreshCredit)
 
-function defaultPrice(materialId?: number) {
-  return materialId ? (priceMap.value[materialId] || 0) : 0
+/**
+ * 取价（M135）：一律走后端 quotePrice；报价单取到的是**折扣前基价**，折扣仍由销售单独录入。
+ * <p>已手工改过价的行不再回填（商务决定不能被数量变动抹掉）。</p>
+ */
+async function refillPrice(row: QuotationItem) {
+  if (!row.materialId || (row as any).priceTouched) return
+  // 竞态按行维护：多行同时取价时，全局计数会让先发的响应被判过期
+  const seq = ((row as any).__priceSeq = ((row as any).__priceSeq || 0) + 1)
+  try {
+    const q = (await quotePrice({
+      customerId: form.value.customerId ? String(form.value.customerId) : undefined,
+      materialId: String(row.materialId),
+      quantity: row.quantity,
+      date: form.value.quotationDate
+    })) as unknown as PriceQuote
+    if (seq !== (row as any).__priceSeq) return
+    row.price = Number(q.price || 0)
+    ;(row as any).priceSource = q.source
+    ;(row as any).agreementPrice = q.agreementPrice
+  } catch {
+    /* 请求拦截器已统一提示；取不到价时保留原价 */
+  }
+}
+
+function onMaterialPicked(row: QuotationItem) {
+  ;(row as any).priceTouched = false
+  refillPrice(row)
+}
+
+function onQuantityChanged(row: QuotationItem) {
+  refillPrice(row)
+}
+
+function markManual(row: QuotationItem) {
+  ;(row as any).priceTouched = true
+  ;(row as any).priceSource = 'MANUAL'
 }
 
 /** 已转单/已关闭是终态：不显示关闭按钮（否则点了必然被后端拒一次） */
@@ -504,7 +546,8 @@ function addItem() {
 function openCreate() {
   form.value = {
     customerId: undefined, quotationDate: today(), validUntil: undefined, paymentDays: undefined, remark: '',
-    items: [{ materialId: undefined, quantity: 1, price: 0, discountRate: 0, deliveryDate: today() }]
+    items: [{ materialId: undefined, quantity: 1, price: 0, discountRate: 0, deliveryDate: today(),
+      priceTouched: false, priceSource: undefined } as any]
   }
   formVisible.value = true
 }
@@ -516,10 +559,20 @@ async function openEdit(row: SalesQuotation) {
     items: (resp.items || []).map((it: any) => ({
       materialId: it.materialId, quantity: Number(it.quantity), price: Number(it.price),
       discountRate: Number(it.discountRate || 0),
-      deliveryDate: it.deliveryDate || resp.quotation.quotationDate, remark: it.remark
+      deliveryDate: it.deliveryDate || resp.quotation.quotationDate, remark: it.remark,
+      // 已有行的基价是商务事实：按手工价处理，改数量时不被自动覆盖
+      priceTouched: true, priceSource: it.priceSource, agreementPrice: it.agreementPrice
     }))
   }
   formVisible.value = true
+}
+
+/** 提交载荷：自动取价的行不带 price（后端取价并记来源），手工改过的带实际基价 */
+function toPayloadItem(it: any) {
+  return {
+    ...it,
+    price: it.priceTouched ? Number(it.price) : undefined
+  }
 }
 
 async function save() {
@@ -535,10 +588,11 @@ async function save() {
   }
   saving.value = true
   try {
+    const payloadItems = items.map(toPayloadItem)
     if (form.value.id) {
-      await updateQuotation(form.value.id, { ...form.value, items })
+      await updateQuotation(form.value.id, { ...form.value, items: payloadItems })
     } else {
-      await createQuotation({ ...form.value, items })
+      await createQuotation({ ...form.value, items: payloadItems })
     }
     ElMessage.success('保存成功')
     formVisible.value = false

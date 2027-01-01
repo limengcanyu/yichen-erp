@@ -217,19 +217,21 @@
             <el-table-column type="index" label="#" width="46" align="center" />
             <el-table-column label="物料" min-width="220">
               <template #default="{ row }">
-                <el-select v-model="row.materialId" placeholder="选择物料" filterable @change="row.price = defaultPrice(row.materialId)">
+                <el-select v-model="row.materialId" placeholder="选择物料" filterable @change="onMaterialPicked(row)">
                   <el-option v-for="m in materials" :key="m.id" :label="`${m.code} - ${m.name}`" :value="m.id!" />
                 </el-select>
               </template>
             </el-table-column>
             <el-table-column label="数量" width="140">
               <template #default="{ row }">
-                <el-input-number v-model="row.quantity" :min="0.0001" :precision="4" :controls="false" style="width: 100%" />
+                <el-input-number v-model="row.quantity" :min="0.0001" :precision="4" :controls="false"
+                                 style="width: 100%" @change="onQuantityChanged(row)" />
               </template>
             </el-table-column>
             <el-table-column label="单价" width="140">
               <template #default="{ row }">
-                <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false" style="width: 100%" />
+                <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false"
+                                 style="width: 100%" @change="markManual(row)" />
               </template>
             </el-table-column>
             <el-table-column label="交期" width="150">
@@ -240,6 +242,14 @@
             </el-table-column>
             <el-table-column label="金额" width="120" align="right" class-name="amount">
               <template #default="{ row }">¥ {{ $money((row.quantity || 0) * (row.price || 0)) }}</template>
+            </el-table-column>
+            <el-table-column label="来源" width="88" align="center">
+              <template #default="{ row }">
+                <el-tag v-if="row.priceSource === 'AGREEMENT'" size="small" type="success" effect="plain">协议价</el-tag>
+                <el-tag v-else-if="row.priceSource === 'MATERIAL'" size="small" type="info" effect="plain">参考价</el-tag>
+                <el-tag v-else-if="row.priceSource === 'MANUAL'" size="small" type="warning" effect="plain">手工</el-tag>
+                <span v-else class="muted">—</span>
+              </template>
             </el-table-column>
             <el-table-column label="操作" width="62" align="center">
               <template #default="{ $index }">
@@ -351,7 +361,8 @@ import { userOptions, type UserOption } from '@/api/user'
 import {
   listSalesOrders, getSalesOrder, createSalesOrder, updateSalesOrder, deleteSalesOrder,
   submitSalesOrder, approveSalesOrder, rejectSalesOrder, closeSalesOrder, reopenSalesOrder,
-  type SalesOrder, type SalesItem, checkCredit, type CreditCheckResult, getActiveRelease
+  type SalesOrder, type SalesItem, checkCredit, type CreditCheckResult, getActiveRelease,
+  quotePrice, type PriceQuote
 } from '@/api/sales'
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
@@ -393,8 +404,6 @@ const customerMap = computed(() =>
   Object.fromEntries(customers.value.map(c => [c.id!, c.name as string])))
 const materialNameMap = computed(() =>
   Object.fromEntries(materials.value.map(m => [m.id!, `${m.code} - ${m.name}`])))
-const priceMap = computed(() =>
-  Object.fromEntries(materials.value.map(m => [m.id!, Number(m.salePrice || 0)])))
 
 const formVisible = ref(false)
 const saving = ref(false)
@@ -474,8 +483,46 @@ function applyRelease() {
 
 watch([() => form.value.customerId, formTotal, formVisible], refreshCredit)
 
-function defaultPrice(materialId?: number) {
-  return materialId ? (priceMap.value[materialId] || 0) : 0
+/**
+ * 取价（M135）：一律走后端 quotePrice，**前端不再用本地物料参考价兜底**——
+ * 「界面默认价」与「保存落库价」必须是同一套口径，各算一遍是这条链最容易出错的地方。
+ *
+ * <p>已手工改过价的行（priceTouched）不再回填：销售的改价是商务决定，不能被数量/物料变动抹掉。</p>
+ */
+async function refillPrice(row: SalesItem) {
+  if (!row.materialId || (row as any).priceTouched) return
+  // 竞态按行维护：多行同时取价时，全局计数会让先发的响应被判过期
+  const seq = ((row as any).__priceSeq = ((row as any).__priceSeq || 0) + 1)
+  try {
+    const q = (await quotePrice({
+      customerId: form.value.customerId ? String(form.value.customerId) : undefined,
+      materialId: String(row.materialId),
+      quantity: row.quantity,
+      date: form.value.orderDate
+    })) as unknown as PriceQuote
+    // 竞态保护：只让最后一次请求落地（连续换物料时先发的可能后到）
+    if (seq !== (row as any).__priceSeq) return
+    row.price = Number(q.price || 0)
+    ;(row as any).priceSource = q.source
+    ;(row as any).agreementPrice = q.agreementPrice
+  } catch {
+    /* 请求拦截器已统一提示；取不到价时保留原价，不阻断开单 */
+  }
+}
+
+function onMaterialPicked(row: SalesItem) {
+  ;(row as any).priceTouched = false
+  refillPrice(row)
+}
+
+function onQuantityChanged(row: SalesItem) {
+  refillPrice(row)
+}
+
+/** 手工改价：打标记，后续数量/物料变动不再自动回填（提交时按手工价落库） */
+function markManual(row: SalesItem) {
+  ;(row as any).priceTouched = true
+  ;(row as any).priceSource = 'MANUAL'
 }
 
 async function load(page = 1) {
@@ -557,12 +604,14 @@ function onCustomerChange(customerId: any) {
 
 /** 行交期默认跟随订单日期：MRP 每行都要有需求日，留空后端也会兜底，但界面上得看得见 */
 function addItem() {
-  form.value.items.push({ materialId: undefined, quantity: 1, price: 0, deliveryDate: form.value.orderDate })
+  form.value.items.push({ materialId: undefined, quantity: 1, price: 0, deliveryDate: form.value.orderDate,
+    priceTouched: false, priceSource: undefined } as any)
 }
 
 function openCreate() {
   form.value = { customerId: undefined, salesmanId: undefined, orderDate: today(), paymentDays: undefined, remark: '',
-    items: [{ materialId: undefined, quantity: 1, price: 0, deliveryDate: today() }] }
+    items: [{ materialId: undefined, quantity: 1, price: 0, deliveryDate: today(),
+      priceTouched: false, priceSource: undefined } as any] }
   formVisible.value = true
 }
 
@@ -572,10 +621,20 @@ async function openEdit(row: SalesOrder) {
     ...resp.order,
     items: (resp.items || []).map((it: any) => ({
       materialId: it.materialId, quantity: Number(it.quantity), price: Number(it.price),
-      deliveryDate: it.deliveryDate || resp.order.orderDate, remark: it.remark
+      deliveryDate: it.deliveryDate || resp.order.orderDate, remark: it.remark,
+      // 已有行的价是商务事实：默认按手工价处理，改数量时不被自动覆盖
+      priceTouched: true, priceSource: it.priceSource, agreementPrice: it.agreementPrice
     }))
   }
   formVisible.value = true
+}
+
+/** 提交载荷：自动取价的行不带 price（交给后端取价并记来源），手工改过的带实际价 */
+function toPayloadItem(it: any) {
+  return {
+    ...it,
+    price: it.priceTouched ? Number(it.price) : undefined
+  }
 }
 
 async function save() {
@@ -592,9 +651,9 @@ async function save() {
   saving.value = true
   try {
     if (form.value.id) {
-      await updateSalesOrder(form.value.id, { ...form.value, items })
+      await updateSalesOrder(form.value.id, { ...form.value, items: items.map(toPayloadItem) })
     } else {
-      await createSalesOrder({ ...form.value, items })
+      await createSalesOrder({ ...form.value, items: items.map(toPayloadItem) })
     }
     ElMessage.success('保存成功')
     formVisible.value = false

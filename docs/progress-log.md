@@ -2820,3 +2820,50 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归**：新增 `e2e/m134-multiline-rebook.mjs` **18 断言全绿、0 异常**；`e2e/m133-carry-forward.mjs`（14）与 `e2e/m131-stock-gap-rebook.mjs`（14）复跑全绿。顺带修掉两个脚本的 id 精度隐患（19 位 id 走 JS 数字字面量会被舍入成 `…000`，M134 脚本因此两条流水撞主键），全部改字符串常量。
 
 **文档**：设计文档补 §8（两处设计修正、五条实测、反向验证、连带修正的既有用例、e2e），`AGENTS.md` 追加坑 238（e2e 里 19 位 id 必须字符串）/ 239（多行模板的核对字段必须两侧都有）。
+
+---
+
+## M135 客户价格协议（数量阶梯 + 生效区间）— 2027-01-01
+
+**选题依据（读代码确认）**：全仓无客户价格主数据（`价格表|priceList|价格协议|customerPrice` 在 `src`/`.sql` 均 0 命中）；物料只有全局参考价 `BaseMaterial.salePrice`，开单时前端把它当默认价带出（`SalesOrder.vue` / `Quotation.vue` 的 `@change="row.price = defaultPrice(...)"`），后端只校验非负——同一客户谈下来的协议价每次开单都要手敲。设计见 `docs/customer-price-agreement-design.md`（对标 SAP 条件价 VK11/PR00、Odoo pricelist、用友/金蝶价格本，只取「客户×物料 + 数量阶梯 + 生效区间」这一层）。
+
+**迁移** `V102__sales_price_agreement.sql`
+- 建 `sal_price_agreement`（继承 `BaseEntity` 全列：`doc_no/status/version/审计/deleted/remark`，坑 15）
+- 唯一索引 `(tenant_id, customer_id, material_id, min_qty, COALESCE(valid_from, DATE '1900-01-01')) WHERE deleted=FALSE`；**`status` 不进索引**（停用行仍占键，D5）
+- lookup 索引 `(tenant_id, customer_id, material_id)`；`sales_order_item` / `sales_quotation_item` 各加 `price_source / agreement_id / agreement_price` 三列
+- 权限 `sales:price`（MENU `/sales/price-agreements`，sort 74）：一行一条 `INSERT ... VALUES`，id 用 `(SELECT COALESCE(MAX(id),0)+1 FROM sys_permission)` 动态取（坑 48/56），ADMIN 授权幂等
+
+**后端**（7 个新文件 + 2 处改）
+- 新增 `entity/SalesPriceAgreement`、`mapper/SalesPriceAgreementMapper`（`selectMatch` 取价 SQL：`ORDER BY min_qty DESC, valid_from DESC NULLS LAST LIMIT 1`）、`dto/SalesPriceAgreementRequest`、`dto/PriceQuoteView`、`service/PriceResolver`、`service/SalesPriceAgreementService`（`page/detail/quote/create/update/setStatus/delete` + `assertNoOverlap` + `fillNames`）、`controller/SalesPriceAgreementController`
+- `SalesOrderService`：注入 `PriceResolver`，`validateRequest` 允许 `price` 为空，`saveItems` 取价并写三列；`SalesQuotationService` 同（`saveItems` 增 `customerId`，报价单取折扣前基价）
+- 口径：协议命中 > 物料参考价（`salePrice>0`）> `NONE`（价 0，不阻断开单）；手工改价**不拦**，但留 `agreement_price` 快照
+
+**测试** `PriceAgreementTest` 14 例全绿（阶梯命中/边界 99/生效区间两端/停用/参考价/参考价 0/冲突/首尾相接/订单取价/手工价/报价基价/历史单据不变），六类回归 `PriceAgreementTest,QuotationTest,SalesReturnTest,OpenApiSalesItemsTest,SalesOrderDeliveryDateTest,SalesPromiseAttainmentTest` = **71 例全绿**。
+
+两条反向验证实红（详见设计 §5）：
+- 排序 `DESC`→`ASC` → **只 `highTierHit` 1 例红**（低档两例测不出排序，原设计文档写「3 例」已据实修正）
+- 注释掉 `assertNoOverlap` → **2 例红**，其中 `disabledNotMatchedButKeyOccupied` 抛的是数据库 `DuplicateKeyException` 原文——反证「校验必须含 DISABLED 行」
+
+测试期修掉的真问题：① 报价单 `validateRequest` 仍拒绝空 `price`（→ 改为「仅显式负数报错」）；② mapper 里 `#{excludeId} IS NULL` 在 PG 参数类型未定（→ `CAST(#{excludeId} AS BIGINT) IS NULL`）。
+
+**前端**
+- `api/sales.ts` 追加类型与 6 个函数；新页面 `views/sales/PriceAgreement.vue`（toolbar + 阶梯说明 alert + 列表 + 编辑弹窗 + 启停/删除）
+- `SalesOrder.vue` / `Quotation.vue`：物料/数量变动一律走 `quotePrice`，删掉本地 `priceMap`/`defaultPrice`（**界面默认价与保存落库价必须同一口径**）；`priceTouched` 标记（手工改价后不再被回填）、竞态按行维护 `__priceSeq`、提交时未改价的行**不传 `price`**；新增「来源」列（协议价/参考价/手工）
+- 路由 `router/index.ts` + 侧栏 `views/layout/Index.vue` 两处补齐（坑 49）
+- `npx vue-tsc --noEmit` 通过
+
+**真机验收（2027-01-01，设计 §6 七条全过）**
+- 备份：`sal_price_agreement` 验收前为空表（0 行），造数客户/物料自建自删
+- ① 造 `M135V-C1/C2`、`M135V-M1`（`sale_price=20`）+ 两条档位（1→10、100→9）→ 页面/接口均可见
+- ② `quote?quantity=50` → `10.0000 / AGREEMENT`；③ `120` → `9.0000`；换客户 C2 → `20.0000 / MATERIAL`
+- ④ 订单不传价 → 落 `AGREEMENT 10`；手工传 8.5 → 落 `MANUAL 8.5` + `agreement_price 10`；报价单不传价 + 5% 折扣 → 基价 10、`unit_price 9.5`（D8）
+- ⑤ 重叠档位 → `30002`「数量档位 1 已有一条生效区间重叠的协议（2027-01-01 ~ 不限，状态 ENABLED）」
+- ⑥ 停用低档 → 取价回落 `MATERIAL 20`；重建同档位 → `30002` 且文案点名「状态 DISABLED」（应用层先于唯一索引拦下，用户不必看数据库原文）
+- ⑦ 清理 2 协议 + 2 订单 + 2 报价 + 客户物料 → `sal_price_agreement` 回 0，与验收前一致
+- 真机踩坑记录：直插业务数据写 `tenant_id=0` 时接口报「客户不存在」（业务表由租户拦截器按登录租户拼条件），改 1 后通过
+
+**浏览器回归** `e2e/m135-price-agreement.mjs` **18 断言全绿、0 异常**：侧栏入口 → 建两条阶梯 → 重复档位被拒且弹窗保留 → 订单页数量 50 自动 10（tag「协议价」）→ 数量 120 切 9 → 手工改 8.5（tag「手工」）→ 保存后 psql 复核 `MANUAL / 8.5 / 协议价快照 10` → 停用低档 → 回落 20（tag「参考价」）→ 清理后归零。
+
+回归期修掉一个真实缺陷：`PriceAgreement.vue` 的 `save/toggle/remove` 只有 `finally` 没有 `catch`，档位冲突被拒或删除弹窗点取消时抛 **unhandledrejection**（Playwright 只报 `pageerror: Object`，看不出根因），已按既有约定「提示由拦截器统一给、页面吞异常」补齐 `catch`。
+
+**文档**：设计 §5 反向验证据实改写；`AGENTS.md` 追加坑 240/241/242；`docs/progress-log.md` 本段。

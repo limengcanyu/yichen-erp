@@ -226,8 +226,13 @@ CREATE UNIQUE INDEX uk_sal_price_agreement
 | 13 | 报价单不传价 | 基价 = 协议价，折扣仍按 `unitPrice` 公式折 |
 | 14 | 历史单据不受协议改价影响 | 改协议价后回读旧订单行金额不变 |
 
-反向验证（必须实红）：把 `min_qty DESC` 排序改成 `ASC` → 用例 1/2/3 红；
-把 D4 冲突校验整段注释掉 → 用例 9 红。
+反向验证（实测记录，2027-01-01）：
+- 把 `min_qty DESC` 排序改成 `ASC` → **只 1 例红**：`highTierHit` 期望 9.0000 实得 10.0000。
+  原计划写「用例 1/2/3 红」不成立——`lowTierHit`（数量 50 落低档）与 `boundaryStaysLowTier`（数量 99 落低档）
+  的期望值本来就是低档价，排序反了照样取到低档，所以它们**测不出排序**。真正锁住「高档优先」的只有 `highTierHit`。
+- 把 D4 冲突校验（`assertNoOverlap`）整段注释掉 → **2 例红**：`overlapSameTierRejected`（什么异常都没抛）、
+  `disabledNotMatchedButKeyOccupied`（抛的是数据库 `DuplicateKeyException` 原文而非 30002）。
+  第二例正是 D5「`status` 不进唯一索引、停用行仍占键」的价值证明：校验若不含 DISABLED 行，用户看到的是数据库错误。
 
 回归（防带坏既有）：`SalesOrderTest`、`QuotationTest`、`SalesReturnTest`、`SalesCreditTest`、
 `OpenApiSalesItemsTest`、`SalesOrderDeliveryDateTest`；再加 `PriceAgreementTest` 本身，六类批量跑。
