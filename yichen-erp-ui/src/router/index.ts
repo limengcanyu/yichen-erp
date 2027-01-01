@@ -64,6 +64,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'finance/prepayments', component: () => import('@/views/finance/Prepayment.vue'), meta: { title: '预付款', permission: 'fin:prepayment:view', desc: '付给供应商但还没有应付可挂的钱：登记借 1123 / 贷现金银行，冲抵应付时借 2202 / 贷 1123' } },
       { path: 'finance/bad-debts', component: () => import('@/views/finance/BadDebt.vue'), meta: { title: '坏账准备', permission: 'fin:baddebts', desc: '账龄法按四档比例算目标准备，与 1231 现有余额的差额补提或冲回' } },
       { path: 'finance/impairment', component: () => import('@/views/finance/Impairment.vue'), meta: { title: '存货跌价', permission: 'fin:impairment', desc: '期末按成本与可变现净值孰低逐物料计提：差额正数补提借 6702 / 贷 1471，负数转回反向' } },
+      { path: 'finance/cash-forecast', component: () => import('@/views/finance/CashForecast.vue'), meta: { title: '资金计划', permission: 'fin:cashforecast', desc: '未来现金头寸预测：现金科目余额 + 未结应收应付按到期日分桶排队，累计为负即资金缺口' } },
       { path: 'finance/expense', component: () => import('@/views/finance/Expense.vue'), meta: { title: '费用报销', permission: 'fin:expense', desc: '期间费用报销单：提交审批 → 审核通过记账（挂 2241 或直接付现）→ 付款' } },
       { path: 'finance/bill-receivables', component: () => import('@/views/finance/BillReceivable.vue'), meta: { title: '应收票据', permission: 'fin:bill', desc: '收票即记账并核销应收（借 1121 / 贷 1122），之后托收、贴现、背书、拒付四种终态动作' } },
       { path: 'finance/bill-payables', component: () => import('@/views/finance/BillPayable.vue'), meta: { title: '应付票据', permission: 'fin:bill-payable', desc: '我方开票即记账并核销应付（借 2202 / 贷 2201），到期付款或退票两种终态动作' } },

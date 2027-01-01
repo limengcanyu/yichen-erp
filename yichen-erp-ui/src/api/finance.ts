@@ -2523,3 +2523,68 @@ export function listBadDebt(params: { pageNum?: number; pageSize?: number; perio
 export function getBadDebt(id: string | number) {
   return request.get(`/v1/finance/bad-debts/${id}`) as unknown as Promise<BadDebtDoc>
 }
+
+// ---------------- M143 资金计划（未来现金头寸预测）
+
+export interface CashForecastBucket {
+  bucketKey: string
+  bucketLabel: string
+  inflow?: number
+  outflow?: number
+  net?: number
+  position?: number | null
+  countIn?: number
+  countOut?: number
+  included?: boolean
+  firstDueDate?: string | null
+}
+
+export interface CashForecastItem {
+  type?: string
+  docNo?: string
+  partyName?: string
+  dueDate?: string | null
+  amount?: number
+  bucketKey?: string
+  direction?: string
+  overdueDays?: number
+}
+
+export interface CashForecastAccount {
+  code?: string
+  name?: string
+  balance?: number
+}
+
+export interface CashForecastGap {
+  bucketKey?: string
+  bucketLabel?: string
+  shortfall?: number
+  firstDueDate?: string | null
+}
+
+export interface CashForecast {
+  asOf?: string
+  days?: number
+  openingCash?: number
+  accounts?: CashForecastAccount[]
+  buckets?: CashForecastBucket[]
+  gaps?: CashForecastGap[]
+  prepaidOpen?: number
+  prepaidCount?: number
+  items?: CashForecastItem[]
+  truncated?: boolean
+  inflowTotal?: number
+  outflowTotal?: number
+  netTotal?: number
+  positionEnd?: number
+  noDueInflow?: number
+  noDueOutflow?: number
+  noDueCount?: number
+  notes?: string[]
+}
+
+/** 资金计划：只读。days 只影响明细展开范围，汇总永远是全量 */
+export function forecastCash(params: { asOf?: string; includeOverdue?: boolean; days?: number }) {
+  return request.get('/v1/finance/cash-forecast', { params }) as unknown as Promise<CashForecast>
+}
