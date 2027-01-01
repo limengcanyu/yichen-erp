@@ -360,6 +360,7 @@ const menus: MenuNode[] = [
   {
     path: '/purchase', title: '采购管理', icon: ShoppingCart, permission: 'biz:purchase', keywords: 'cg purchase', group: 'biz',
     children: [
+      { path: '/purchase/price-agreements', title: '供应商价格协议', permission: 'purchase:price', keywords: 'gysjzxy price agreement 价格 协议 供应商价 取价' },
       { path: '/purchase/quotations', title: '采购报价单', permission: 'purchase:quotation', keywords: 'cgbjd quotation quote baojia 比价' },
       { path: '/purchase/requisitions', title: '采购申请', permission: 'purchase:requisition', keywords: 'cgpurchase requisition sqd' },
       { path: '/purchase/orders', title: '采购订单', permission: 'purchase:order', keywords: 'cgdd order' },

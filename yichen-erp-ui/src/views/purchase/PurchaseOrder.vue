@@ -150,7 +150,8 @@
           <el-row :gutter="18">
             <el-col :span="12">
               <el-form-item label="供应商" required>
-                <el-select v-model="form.supplierId" placeholder="选择供应商" filterable style="width: 100%">
+                <el-select v-model="form.supplierId" placeholder="选择供应商" filterable style="width: 100%"
+                           @change="onSupplierChanged">
                   <el-option v-for="s in suppliers" :key="s.id" :label="`${s.code} - ${s.name}`" :value="s.id!" />
                 </el-select>
               </el-form-item>
@@ -186,7 +187,7 @@
             <el-table-column type="index" label="#" width="46" align="center" />
             <el-table-column label="物料" min-width="220">
               <template #default="{ row }">
-                <el-select v-model="row.materialId" placeholder="选择物料" filterable>
+                <el-select v-model="row.materialId" placeholder="选择物料" filterable @change="refillPrice(row)">
                   <el-option v-for="m in materials" :key="m.id" :label="`${m.code} - ${m.name}`" :value="m.id!" />
                 </el-select>
               </template>
@@ -196,12 +197,16 @@
                 <el-input-number v-model="row.quantity" :min="0.0001" :precision="4" :controls="false" style="width: 100%" />
               </template>
             </el-table-column>
-            <el-table-column label="单价" width="140">
+            <el-table-column label="单价" width="150">
               <template #default="{ row }">
-                <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false" style="width: 100%" />
+                <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false" style="width: 100%"
+                                 placeholder="留空自动取价" @change="markManual(row)" />
+                <el-tooltip v-if="row.priceSource" :content="row.priceHint || '手工录入'" placement="top">
+                  <div class="src-tag">{{ sourceText(row.priceSource) }}</div>
+                </el-tooltip>
               </template>
             </el-table-column>
-            <el-table-column label="交期" width="150">
+            <el-table-column label="交期" width="140">
               <template #default="{ row }">
                 <el-date-picker v-model="row.deliveryDate" type="date" value-format="YYYY-MM-DD"
                   placeholder="留空按提前期" size="small" style="width: 100%" />
@@ -318,7 +323,7 @@ import { materialApi, supplierApi, type BaseData } from '@/api/base'
 import {
   listOrders, getOrder, createOrder, updateOrder, deleteOrder,
   submitOrder, approveOrder, rejectOrder, closeOrder, reopenOrder,
-  type PurchaseOrder, type OrderItem
+  type PurchaseOrder, type OrderItem, quotePurchasePrice
 } from '@/api/purchase'
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
@@ -439,12 +444,71 @@ async function loadOptions() {
   materials.value = mRes.records
 }
 
+const SOURCE_LABELS: Record<string, string> = {
+  AGREEMENT: '协议价', MATERIAL: '参考进价', MANUAL: '手工', NONE: '无价'
+}
+
+function sourceText(source?: string) {
+  return source ? SOURCE_LABELS[source] || source : ''
+}
+
+/**
+ * 取价（M136）：与后端 saveItems 同一套口径，前端只负责「填进输入框」。
+ * 基准日取订单日期，不取今天——补录上月单不该取到本月价。
+ */
+async function refillPrice(row: OrderItem) {
+  row.priceSource = undefined
+  row.priceHint = undefined
+  if (!row.materialId) return
+  try {
+    const q: any = await quotePurchasePrice({
+      supplierId: form.value.supplierId || undefined,
+      materialId: row.materialId,
+      date: form.value.orderDate || undefined
+    })
+    row.price = q.price == null ? undefined : Number(q.price)
+    row.priceSource = q.source
+    row.agreementPrice = q.agreementPrice == null ? undefined : Number(q.agreementPrice)
+    if (q.source === 'AGREEMENT') {
+      row.priceHint = `协议价 ${q.agreementPrice}（${q.validFrom || '不限'} ~ ${q.validTo || '不限'}）`
+    } else if (q.source === 'MATERIAL') {
+      row.priceHint = `无协议，落物料参考进价 ${q.materialPrice}`
+    } else {
+      row.priceHint = '既无协议也无参考进价，请手工填价'
+    }
+    const deals = q.lastDeals || []
+    if (deals.length) {
+      const txt = deals.map((d: any) => `${d.date} ${d.price}`).join(' / ')
+      row.priceHint += `；最近成交：${txt}`
+    }
+  } catch { /* 取价失败不阻断开单，提示由 request 拦截器给出 */ }
+}
+
+/** 手改价：标 MANUAL，但不重取——用户就是要覆盖 */
+function markManual(row: OrderItem) {
+  if (row.price == null) {
+    row.priceSource = undefined
+    return
+  }
+  row.priceSource = 'MANUAL'
+  row.priceHint = row.agreementPrice != null ? `手工议价，协议价本应为 ${row.agreementPrice}` : '手工录入'
+}
+
+/** 换供应商：只有「还没被手工改过」的行重取价，手工价保留 */
+async function onSupplierChanged() {
+  const rows = (form.value.items || []).filter(it => it.materialId && it.priceSource !== 'MANUAL')
+  for (const row of rows) {
+    await refillPrice(row)
+  }
+}
+
 function addItem() {
-  form.value.items.push({ materialId: undefined, quantity: 1, price: 0 })
+  // price 留空（M136）：空 = 后端按「协议 > 物料参考进价」取价；填 0 会被当成手工议价 0 元
+  form.value.items.push({ materialId: undefined, quantity: 1 })
 }
 
 function openCreate() {
-  form.value = { supplierId: undefined, orderDate: today(), paymentDays: undefined, remark: '', items: [{ materialId: undefined, quantity: 1, price: 0 }] }
+  form.value = { supplierId: undefined, orderDate: today(), paymentDays: undefined, remark: '', items: [{ materialId: undefined, quantity: 1 }] }
   formVisible.value = true
 }
 
@@ -453,7 +517,10 @@ async function openEdit(row: PurchaseOrder) {
   form.value = {
     ...resp.order,
     items: (resp.items || []).map((it: any) => ({
-      materialId: it.materialId, quantity: Number(it.quantity), price: Number(it.price), remark: it.remark
+      materialId: it.materialId, quantity: Number(it.quantity),
+      // 编辑不改价：历史行的价是当时物化的，重取价等于偷改已审核单据
+      price: it.price == null ? undefined : Number(it.price),
+      priceSource: it.priceSource, agreementPrice: it.agreementPrice, remark: it.remark
     }))
   }
   formVisible.value = true
@@ -465,7 +532,9 @@ async function save() {
     ElMessage.warning('请选择供应商')
     return
   }
+  // price 为空 → 交 null，由后端取价（M136 D3）；不能交 0，0 会被当手工议价
   const items = (form.value.items || []).filter(it => it.materialId)
+    .map(it => ({ ...it, price: it.price == null || (it.price as any) === '' ? null : Number(it.price) }))
   if (items.length === 0) {
     ElMessage.warning('请至少添加一条明细并选择物料')
     return
@@ -540,6 +609,14 @@ function onSizeChange(size: number) {
 </script>
 
 <style scoped>
+/* 单价下方的价源小字（M136）：证明这个价是「取来的」还是「人填的」，比单独一列更省宽度 */
+.src-tag {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--el-text-color-secondary);
+  cursor: help;
+}
 /* 账期说明的辅助文字：弱化但可读，色值取主题令牌以免换肤后失配 */
 .hint {
   color: var(--el-text-color-secondary);

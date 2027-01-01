@@ -2867,3 +2867,36 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 回归期修掉一个真实缺陷：`PriceAgreement.vue` 的 `save/toggle/remove` 只有 `finally` 没有 `catch`，档位冲突被拒或删除弹窗点取消时抛 **unhandledrejection**（Playwright 只报 `pageerror: Object`，看不出根因），已按既有约定「提示由拦截器统一给、页面吞异常」补齐 `catch`。
 
 **文档**：设计 §5 反向验证据实改写；`AGENTS.md` 追加坑 240/241/242；`docs/progress-log.md` 本段。
+
+## M136 供应商价格协议 + 采购下单取价 + 最近成交价提示（2027-01-01）
+
+**选题依据**：采购侧此前没有任何价格主数据（`price_list|pricelist|价格表|价格协议|supplier_price` 在 `pur_*` / 前端 0 命中），`BaseMaterial` 只有全局 `purchasePrice` 参考价，`PurchaseOrderService.validateRequest` 还硬性要求行价非空 —— 同一个供应商长期谈定的价，每次开单都得人肉记。设计见 `docs/supplier-price-agreement-design.md`（D1~D13）。
+
+**迁移 `V103__purchase_price_agreement.sql`**
+- 建 `pur_price_agreement`（`supplier_id/material_id/price/valid_from/valid_to` + 审计列）；唯一索引 `(tenant_id, supplier_id, material_id, COALESCE(valid_from,'1900-01-01')) WHERE deleted=FALSE` 刻意**不含 `status`**（停用行仍占键，防同起点两条互相矛盾的价）
+- 查价索引 `(tenant_id, supplier_id, material_id, valid_from DESC NULLS LAST)`
+- `purchase_order_item` 加 `price_source / agreement_id / agreement_price` 三列 + `COMMENT ON`
+- 权限 `purchase:price`（MENU `/purchase/price-agreements`，sort_no 16）动态取号 + ADMIN 幂等授权
+
+**后端（`yichen-erp-purchase`）**
+- `PurchasePriceResolver`：只算价，链为 协议 > 物料参考进价 > 无（NONE 时价 0，不阻断开单），基准日取**单据日期**
+- `PurchasePriceAgreementService`：CRUD + `assertNoOverlap`（区间相交即拒、含 DISABLED 行、首尾相接放行、两端都不限必须拒）+ `fillRecentDeals`（只认 `APPROVED` 入库行、倒序、近 90 天加权均价，**只提示不进取价链**）
+- `PurchasePriceAgreementMapper.selectMatch`：`status='ENABLED'` + 区间包含 + `ORDER BY valid_from DESC NULLS LAST LIMIT 1`
+- `PurchaseOrderService`：`validateRequest` 由「价必填」改为「仅显式负数报错」；`saveItems` **无条件算一次 quote**（手工价也要留协议价快照），按用户填没填决定 `price` 与 `price_source`
+- `PurchaseOrderItem` 加三字段；控制器管理接口 `purchase:price`、取价接口 `biz:purchase`
+
+**测试 `PurchasePriceAgreementTest` 14 例（14/14 绿）**：取价链、区间端点、停用占键、区间相交/首尾相接/两端不限、单据行来源与快照、最近成交倒序与加权均价、草稿入库被忽略、改协议不影响历史。
+反向验证实测：`assertNoOverlap` 短路 → **3 例红**（其中两例抛的是数据库 `DuplicateKeyException` 原文，正说明应用层校验漏了用户就得看库报错）；取价 SQL 去掉 `status='ENABLED'` → **1 例红**；去掉 `APPROVED` 判定 → **1 例红**。
+
+**前端**
+- `api/purchase.ts`：`OrderItem` 补 `priceSource/agreementId/agreementPrice`，`price` 类型放宽为 `number | null`（null = 让后端取价）；新增协议 6 个接口与 `quotePurchasePrice`
+- 新页面 `views/purchase/PriceAgreement.vue`（区间说明 alert + 列表 + 弹窗 + 启停/删除，`await` 全部带 `catch`，坑 242）
+- `PurchaseOrder.vue`：行 `price` 初值改 `undefined`；选物料/换供应商走 `refillPrice`（手工价不被覆盖）；单价输入框下方小字显示价源（协议价/参考进价/手工/无价）——**不新增列**，弹窗 880px 装不下第 8 列（坑 59）
+- 路由 `router/index.ts` + 侧栏 `views/layout/Index.vue` 两处补齐（坑 49）
+- `npx vue-tsc --noEmit` 通过
+
+**真机验收（2027-01-01，18080 + 15432，V103 执行成功）**：协议 2.5 元命中 `AGREEMENT`（参考进价 3.2）→ 重叠区间 `30002` 点名「2027-01-01 ~ 不限，状态 ENABLED」→ 下单不传价落 `2.5000/AGREEMENT/2.5000`（`PO20270101-001` 合计 25）→ 手填 3.1 落 `MANUAL` 且留快照 2.5 → 停用回落 `MATERIAL 3.2`、同起点重建 `30002` 点名 DISABLED、非法状态 `10001` → 最近成交用真机既有入库（12-17 9.0 / 12-16 0.5，`avg90d=4.75`）→ 清理 2 单 + 1 协议后回 0。详见设计 §6「实测记录」。
+
+**浏览器回归 `e2e/m136-price-agreement.mjs` 15 断言全绿、0 pageerror**：侧栏入口 → 建协议 → 重叠被拒且弹窗保留 → 订单页自动带 2.5（价源「协议价」）→ 手改 3.1（价源「手工」）→ psql 复核 `MANUAL/3.1/2.5` → 停用后回落 4.0000（价源「参考进价」）→ 清理归零。
+
+**文档**：设计 §5 反向验证与 §6 实测记录据实改写；`AGENTS.md` 追加坑 243/244/245；`.gitignore` 加 `e2e/m136/`；本段。

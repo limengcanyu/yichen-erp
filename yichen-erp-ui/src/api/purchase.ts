@@ -3,12 +3,21 @@ import request from './request'
 export interface OrderItem {
   /** 已开票数量（= 该行所有入库行 invoiced_qty 之和，M12-K-B 展示字段） */
   invoicedQty?: number
+  /** 价格来源（M136）：AGREEMENT / MATERIAL / MANUAL / NONE；历史行可能为空 */
+  priceSource?: string
+  /** 命中的供应商价格协议行 id（仅 AGREEMENT） */
+  agreementId?: string
+  /** 协议价快照（M136）：手工议价时也保留，供事后追溯 */
+  agreementPrice?: number
+  /** 仅前端：价源提示文案（协议区间 / 最近成交），不提交后端 */
+  priceHint?: string
   id?: string
   materialId?: string
   materialCode?: string
   materialName?: string
   quantity?: number
-  price?: number
+  /** 单价：提交时 null/空 = 由后端按「协议 > 物料参考进价」取价（M136），0 才是真的零元 */
+  price?: number | null
   amount?: number
   receivedQty?: number
   remark?: string
@@ -367,4 +376,79 @@ export function convertRequisitionAuto(id: string | number, items?: ConvertLine[
 
 export function closeRequisition(id: string | number) {
   return request.post(`/v1/purchase/requisitions/${id}/close`)
+}
+
+// ---------------------------------------------------------------- 供应商价格协议（M136）
+
+export interface SupplierPriceAgreement {
+  id?: string
+  docNo?: string
+  supplierId?: string
+  supplierName?: string
+  materialId?: string
+  materialCode?: string
+  materialName?: string
+  price?: number
+  /** 生效起始日，空 = 不限（按单据日期判，见设计 D2） */
+  validFrom?: string
+  /** 生效截止日，空 = 不限 */
+  validTo?: string
+  status?: string
+  remark?: string
+}
+
+export interface SupplierPriceAgreementParams {
+  pageNum: number
+  pageSize: number
+  keyword?: string
+  supplierId?: string
+  materialId?: string
+  status?: string
+}
+
+export interface PurchasePriceDeal {
+  date?: string
+  price?: number
+  quantity?: number
+  supplierId?: string
+  supplierName?: string
+}
+
+/** 取价结果：协议 > 物料参考进价 > 无（M136 设计 D3），最近成交只做提示（D7） */
+export interface PurchasePriceQuote {
+  price?: number
+  /** AGREEMENT / MATERIAL / NONE */
+  source?: string
+  agreementId?: string
+  agreementPrice?: number
+  materialPrice?: number
+  validFrom?: string
+  validTo?: string
+  lastDeals?: PurchasePriceDeal[]
+  avg90d?: number
+  avgFrom?: string
+  avgTo?: string
+}
+
+export function listSupplierPriceAgreements(params: SupplierPriceAgreementParams) {
+  return request.get('/v1/purchase/price-agreements', { params })
+}
+
+export function saveSupplierPriceAgreement(data: SupplierPriceAgreement, id?: string | number) {
+  return id
+    ? request.put(`/v1/purchase/price-agreements/${id}`, data)
+    : request.post('/v1/purchase/price-agreements', data)
+}
+
+export function setSupplierPriceAgreementStatus(id: string | number, status: string) {
+  return request.post(`/v1/purchase/price-agreements/${id}/status`, null, { params: { status } })
+}
+
+export function deleteSupplierPriceAgreement(id: string | number) {
+  return request.delete(`/v1/purchase/price-agreements/${id}`)
+}
+
+/** 取价（开单/预览用）：date 传单据日期，补录上月单不会取到本月价 */
+export function quotePurchasePrice(params: { supplierId?: string; materialId?: string; date?: string }) {
+  return request.get('/v1/purchase/price-agreements/quote', { params })
 }

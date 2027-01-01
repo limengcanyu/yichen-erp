@@ -104,10 +104,12 @@
 | 13 | 最近成交价忽略草稿入库单 | 草稿不入 `lastDeals` |
 | 14 | 改协议价后回读旧订单行 | 金额不变（D8） |
 
-**反向验证（必须实红）**
-- 注释掉 `assertNoOverlap` → 用例 7、9 红（且 `disabled...` 类用例会抛数据库原文而非 30002）
-- 把取价 SQL 的 `status='ENABLED'` 条件去掉 → 用例 6 红（停用协议被当成有效）
-- 把「最近成交」的 `status='APPROVED'` 条件去掉 → 用例 13 红
+**反向验证（2027-01-01 实测，三条都按预期实红）**
+- `assertNoOverlap` 开头加 `if (true) { return; }` → **3 例红**：`overlapRejected`（期望 `BusinessException`，什么都没抛）、`bothUnboundedRejected` 与 `disabledNotMatchedButKeyOccupied`（抛的是 `DuplicateKeyException` 原文）。正好证了「应用层校验漏了就会让用户看数据库报错」——两端都不限与停用占键这两种，库层唯一索引能挡住，但文案对用户毫无意义。
+- 取价 SQL 去掉 `status='ENABLED'` → **1 例红**：`disabledNotMatchedButKeyOccupied`（`expected: <MATERIAL> but was: <AGREEMENT>`，停用协议被当成有效价）。
+- 最近成交去掉 `!"APPROVED".equals(status)` → **1 例红**：`draftReceiveIgnored`（`expected: <1> but was: <2>`，草稿入库的 99 元进了提示与均价）。
+
+**回归**：`PurchasePriceAgreementTest` 14/14 绿；`PurchaseOrderService` 的改动只碰「价可空 + 写三列」，既有采购链路（下单/转单/入库）行为不变，`e2e/m136` 从页面侧再验一遍。
 
 **回归（防带坏既有）**：`PurchaseOrderTest`、`PurchaseReceiveTest`、`PurchaseQuotationTest`、`PurchaseRequisitionTest`、`PurchaseReturnTest`、`OpenApiPurchaseTest`（若存在）与 `PurchasePriceAgreementTest` 批量跑。
 
@@ -121,6 +123,16 @@
 6. 停用该协议 → 取价回落 `MATERIAL`；重建同起点 → 被 30002 拦（应用层先于唯一索引）
 7. 造两张 APPROVED 采购入库单 → 下单页「最近成交」显示两笔且倒序
 8. 清理：删协议、单据（先删行再删头）、入库单与其流水/凭证、客户物料；`SELECT count(*)` 与验收前一致
+
+**实测记录（2027-01-01，18080 + `yichen-postgres`，用真机供应商 `SUP-001` / 物料 `MAT-001`（参考进价 3.2））**
+- ① 建协议 `2.5` 元 / `valid_from=2027-01-01` → `code=0`；`quote?date=2027-01-05` → `2.5 / AGREEMENT`，`materialPrice 3.2`
+- ② 再建 `2027-06-01 ~ 2027-12-31` 的 `2.8` → `30002`「已有一条生效区间重叠的协议（2027-01-01 ~ 不限，状态 ENABLED）」
+- ③ 下单不传价（数量 10）→ `PO20270101-001` 合计 25；`purchase_order_item` 落 `2.5000 / AGREEMENT / agreement_price 2.5000`
+- ④ 下单手填 3.1（数量 5）→ `price_source=MANUAL`、`price 3.1`、`agreement_price 2.5000`
+- ⑤ 停用协议 → `quote` 回落 `MATERIAL 3.2`；同起点重建 → `30002` 且点名「状态 DISABLED」；`status=FOO` → `10001`
+- ⑥ 最近成交不用另造：真机已有两笔 APPROVED 入库（`2026-12-17 9.0 / 2026-12-16 0.5`），`lastDeals` 倒序、`avg90d=4.75`（加权）
+- ⑦ 清理：2 张草稿单 + 1 条协议 → `pur_price_agreement` 与 `M136V-%` 订单均回 0，与验收前一致
+- 真机注意：`purchase_order_item` 三列已在 V103 建好，实体加字段前后都能启动（列存在、实体缺字段只会不写）；直插业务数据仍须 `tenant_id=1`
 
 ## 7 风险
 
