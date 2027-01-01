@@ -62,6 +62,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'finance/opening', component: () => import('@/views/finance/Opening.vue'), meta: { title: '期初余额', permission: 'fin:opening', desc: '账套启用前的科目余额，落成一张期初凭证作为余额起点' } },
       { path: 'finance/overhead', component: () => import('@/views/finance/Overhead.vue'), meta: { title: '制造费用', permission: 'fin:period', desc: '月末归集车间费用并分配到完工入库批次：借 5101 / 贷 明细科目，分配借 5002 / 贷 5101' } },
       { path: 'finance/prepayments', component: () => import('@/views/finance/Prepayment.vue'), meta: { title: '预付款', permission: 'fin:prepayment:view', desc: '付给供应商但还没有应付可挂的钱：登记借 1123 / 贷现金银行，冲抵应付时借 2202 / 贷 1123' } },
+      { path: 'finance/bad-debts', component: () => import('@/views/finance/BadDebt.vue'), meta: { title: '坏账准备', permission: 'fin:baddebts', desc: '账龄法按四档比例算目标准备，与 1231 现有余额的差额补提或冲回' } },
       { path: 'finance/impairment', component: () => import('@/views/finance/Impairment.vue'), meta: { title: '存货跌价', permission: 'fin:impairment', desc: '期末按成本与可变现净值孰低逐物料计提：差额正数补提借 6702 / 贷 1471，负数转回反向' } },
       { path: 'finance/expense', component: () => import('@/views/finance/Expense.vue'), meta: { title: '费用报销', permission: 'fin:expense', desc: '期间费用报销单：提交审批 → 审核通过记账（挂 2241 或直接付现）→ 付款' } },
       { path: 'finance/bill-receivables', component: () => import('@/views/finance/BillReceivable.vue'), meta: { title: '应收票据', permission: 'fin:bill', desc: '收票即记账并核销应收（借 1121 / 贷 1122），之后托收、贴现、背书、拒付四种终态动作' } },

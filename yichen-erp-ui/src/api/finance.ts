@@ -2433,3 +2433,93 @@ export function listPriceDiffAlloc(period?: string) {
   return request.get('/v1/finance/price-diff-alloc',
     { params: { period } }) as unknown as Promise<PriceDiffAllocView[]>
 }
+
+// ---------------- 应收坏账准备（M142，账龄法） ----------------
+
+export interface BadDebtBucket {
+  /** 0_30 / 31_60 / 61_90 / OVER_90 */
+  bucketKey: string
+  bucketLabel: string
+  amount?: number
+  /** 小数：0.01 = 1% */
+  rate?: number
+  provision?: number
+}
+
+export interface BadDebtRates {
+  rate0To30?: number
+  rate31To60?: number
+  rate61To90?: number
+  rateOver90?: number
+}
+
+export interface BadDebtPreview extends BadDebtRates {
+  period?: string
+  asOfDate?: string
+  rows?: BadDebtBucket[]
+  outstandingTotal?: number
+  targetAmount?: number
+  openingBalance?: number
+  diffAmount?: number
+  /** PROVISION 补提 / RELEASE 冲回 / NONE 不足 1 分不出凭证 */
+  action?: string
+  existingDoc?: boolean
+  existingDocNo?: string
+  periodClosed?: boolean
+  generatable?: boolean
+  blockers?: string[]
+  notes?: string[]
+}
+
+export interface BadDebtDoc extends BadDebtRates {
+  id?: string
+  docNo?: string
+  period?: string
+  asOfDate?: string
+  status?: string
+  /** 列表接口返回的是落库实体，四档金额是四个字段（快照），详情接口另有 rows */
+  bucket0To30?: number
+  bucket31To60?: number
+  bucket61To90?: number
+  bucketOver90?: number
+  rows?: BadDebtBucket[]
+  outstandingTotal?: number
+  targetAmount?: number
+  openingBalance?: number
+  diffAmount?: number
+  action?: string
+  voucherId?: string | null
+  voucherNo?: string | null
+  reversedVoucherId?: string | null
+  reversedVoucherNo?: string | null
+  reversedDate?: string | null
+  remark?: string | null
+  createdTime?: string
+}
+
+/** 只算不写：改比例先看四档金额与差额 */
+export function previewBadDebt(params: { asOf?: string } & BadDebtRates) {
+  return request.get('/v1/finance/bad-debts/preview', { params }) as unknown as Promise<BadDebtPreview>
+}
+
+/** 生成计提单：同期间已有有效单会被拒（30002） */
+export function generateBadDebt(params: { asOf?: string; remark?: string } & BadDebtRates) {
+  return request.post('/v1/finance/bad-debts', null, { params }) as unknown as Promise<BadDebtDoc>
+}
+
+/** 作废：红冲凭证落回原基准日所在期间期末，原期间已关账会被拒 */
+export function reverseBadDebt(id: string, reason?: string) {
+  return request.post(`/v1/finance/bad-debts/${id}/reverse`, null,
+    { params: { reason } }) as unknown as Promise<BadDebtDoc>
+}
+
+export function listBadDebt(params: { pageNum?: number; pageSize?: number; period?: string; status?: string }) {
+  return request.get('/v1/finance/bad-debts', { params }) as unknown as Promise<{
+    records?: BadDebtDoc[]
+    total?: number | string
+  }>
+}
+
+export function getBadDebt(id: string | number) {
+  return request.get(`/v1/finance/bad-debts/${id}`) as unknown as Promise<BadDebtDoc>
+}
