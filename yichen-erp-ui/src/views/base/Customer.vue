@@ -8,11 +8,14 @@
     import-perm="base:customer:import"
     batch-perm="base:customer:batch-update"
     :batch-fields="batchFields"
+    :extra-actions="extraActions"
+    block-label="暂停发货"
   />
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import BaseList from './BaseList.vue'
 import { customerApi } from '@/api/base'
 import { userOptions, type UserOption } from '@/api/user'
@@ -141,6 +144,67 @@ const batchFields = computed(() => [
     hint: '立即影响逾期阻断（逾期满 N 天拒绝下单与出库）'
   }
 ])
+
+/**
+ * 准入开关（M139）：四个动作共用一个权限码 `base:customer:delivery`。
+ *
+ * <p>与供应商侧刻意不同的是拦截面：供应商「暂停采购」只拦新单、在途收货照常；
+ * 客户「暂停发货」<b>还要拦出库审核</b>——催收 / 争议 / 合同到期都是冲着履约中的订单，
+ * 只拦建单等于没做（设计 D2）。所以提示文案里要写明「未审核的出库单也发不出去」。
+ */
+const extraActions = [
+  {
+    key: 'block',
+    label: '暂停发货',
+    type: 'warning',
+    perm: 'base:customer:delivery',
+    visible: (row: any) => !row.blocked,
+    handler: async (row: any) => {
+      let reason = ''
+      try {
+        const result = await ElMessageBox.prompt(
+          `暂停「${row.name}」的发货：暂停后不能新建销售订单 / 报价单 / 价格协议，未审核的销售出库单也审不过；订单审批与销售退货不受影响。请填写原因（1~200 字）。`,
+          '暂停发货',
+          {
+            type: 'warning',
+            inputPlaceholder: '如：欠款催收中，暂停发货',
+            inputValidator: (v: string) =>
+              (!!v && v.trim().length >= 1 && v.trim().length <= 200) || '请填写原因，且不超过 200 字'
+          }
+        )
+        reason = String(result?.value ?? '').trim()
+      } catch {
+        // 用户取消：什么都不做（不能落成「原因为空」的暂停）
+        return
+      }
+      await customerApi.block(row.id, reason)
+    }
+  },
+  {
+    key: 'unblock',
+    label: '恢复发货',
+    perm: 'base:customer:delivery',
+    visible: (row: any) => !!row.blocked,
+    confirm: (row: any) => `恢复「${row.name}」的发货？暂停原因「${row.blockReason || ''}」将被清空。`,
+    handler: async (row: any) => { await customerApi.unblock(row.id) }
+  },
+  {
+    key: 'disable',
+    label: '停用',
+    type: 'danger',
+    perm: 'base:customer:delivery',
+    visible: (row: any) => row.status === 'ENABLED',
+    confirm: (row: any) => `停用「${row.name}」？停用后该客户不能用于任何新销售单据与出库，已有订单审批与退货仍可继续。`,
+    handler: async (row: any) => { await customerApi.disable(row.id) }
+  },
+  {
+    key: 'enable',
+    label: '启用',
+    perm: 'base:customer:delivery',
+    visible: (row: any) => row.status !== 'ENABLED',
+    handler: async (row: any) => { await customerApi.enable(row.id) }
+  }
+]
 
 onMounted(async () => {
   try {

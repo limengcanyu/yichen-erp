@@ -70,9 +70,24 @@ export const materialApi = makeApi('materials', '物料')
  * 会让 `BaseList` 的 `canBatch` 误判成「这页支持批量」，只是拿不到 `batchPerm` 才没露出来，
  * 属于埋雷。这里挂载后 `props.api.batchUpdate` 才存在，客户页的多选列与按钮才会渲染。
  */
+/**
+ * 客户 API = 通用 CRUD + 批量变更 + 准入开关（M139）。
+ *
+ * <p>四个动作共用一个权限码 `base:customer:delivery`：能暂停发货就能恢复，
+ * 不出现「点得下去但恢复不了」的半开权限（与 M138 供应商同一取舍）。
+ */
 export const customerApi = {
   ...makeApi('customers', '客户'),
-  batchUpdate: customerBatchUpdate
+  batchUpdate: customerBatchUpdate,
+  /** 暂停发货：原因必填（后端 1~200 字），暂停后不能新建销售单据，也不能审核出库 */
+  block: (id: string | number, reason: string) =>
+    request.post(`/v1/base/customers/${id}/block`, { reason }),
+  /** 恢复发货：清空暂停标记、原因、时间与操作人 */
+  unblock: (id: string | number) => request.post(`/v1/base/customers/${id}/unblock`),
+  /** 停用档案：整档停用，之后不能用于销售单据与出库（错误码 30009） */
+  disable: (id: string | number) => request.post(`/v1/base/customers/${id}/disable`),
+  /** 启用档案：只取消停用，不影响「暂停发货」标记 */
+  enable: (id: string | number) => request.post(`/v1/base/customers/${id}/enable`)
 }
 
 /**

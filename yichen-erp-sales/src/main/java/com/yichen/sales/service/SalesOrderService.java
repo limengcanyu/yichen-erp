@@ -55,6 +55,8 @@ public class SalesOrderService {
     private final SalesPromiseReportService promiseReportService;
     private final ApprovalEngine approvalEngine;
     private final SalesCreditService creditService;
+    /** M139 准入闸（停用 / 暂停发货）；base 模块的服务，sales 单向依赖 base */
+    private final com.yichen.base.service.CustomerService customerService;
 
     /** 取价器（M135）：协议 > 物料参考价 > 无 */
     private final PriceResolver priceResolver;
@@ -423,10 +425,8 @@ public class SalesOrderService {
         if (req.getCustomerId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "客户不能为空");
         }
-        BaseCustomer customer = customerMapper.selectById(req.getCustomerId());
-        if (customer == null) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "客户不存在或未启用");
-        }
+        // M139 准入闸：停用 30009 / 暂停发货 30010（查不到仍 10001，与坑 65 的「风控查不到就放行」不是一类）
+        customerService.requireShippable(req.getCustomerId());
         validatePaymentDays(req.getPaymentDays());
         if (req.getItems() == null || req.getItems().isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "销售明细不能为空");

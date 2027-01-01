@@ -49,6 +49,8 @@ public class SalesPriceAgreementService {
     private final BaseCustomerMapper customerMapper;
     private final BaseMaterialMapper materialMapper;
     private final PriceResolver priceResolver;
+    /** M139 准入闸（停用 / 暂停发货） */
+    private final com.yichen.base.service.CustomerService customerService;
 
     public IPage<SalesPriceAgreement> page(long pageNum, long pageSize, String keyword,
                                            Long customerId, Long materialId, String status) {
@@ -160,10 +162,8 @@ public class SalesPriceAgreementService {
         if (req.getMaterialId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "物料不能为空");
         }
-        BaseCustomer customer = customerMapper.selectById(req.getCustomerId());
-        if (customer == null) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "客户不存在: " + req.getCustomerId());
-        }
+        // M139 准入闸：停用 30009 / 暂停发货 30010（报价条款不该给停用/暂停客户维护）
+        customerService.requireShippable(req.getCustomerId());
         BaseMaterial material = materialMapper.selectById(req.getMaterialId());
         if (material == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "物料不存在: " + req.getMaterialId());

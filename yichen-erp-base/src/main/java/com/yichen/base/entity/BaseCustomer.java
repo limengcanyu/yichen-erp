@@ -7,6 +7,7 @@ import lombok.Data;
 import lombok.EqualsAndHashCode;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 
 /**
  * 客户
@@ -43,4 +44,11 @@ public class BaseCustomer extends BaseEntity {
     /** 展示字段：归属业务员姓名（M84，列表/详情回填，不落库——改人会过期） */
     @TableField(exist = false)
     private String salesmanName;
+
+    /** 暂停发货（M139）：只冻结履约维度，档案仍可查询；与 status 正交 */
+    private Boolean blocked;
+    /** 暂停发货原因（M139）：暂停时必填，恢复时置 NULL */
+    private String blockReason;
+    private LocalDateTime blockedAt;
+    private Long blockedBy;
 }

@@ -47,13 +47,14 @@
           <el-tag :type="row.status === 'ENABLED' ? 'success' : 'info'">
             {{ row.status === 'ENABLED' ? '启用' : '停用' }}
           </el-tag>
-          <!-- M138 暂停采购：只标红，不改「启用/停用」那一格的状态语义（两者正交） -->
+          <!-- M138/M139 准入冻结：只标红，不改「启用/停用」那一格的状态语义（两者正交）。
+               文案按页面传（供应商=暂停采购 / 客户=暂停发货），共用组件不写死业务词（坑 61） -->
           <el-tooltip
             v-if="row.blocked"
-            :content="`暂停采购：${row.blockReason || '未填写'}${row.blockedAt ? '（' + String(row.blockedAt).slice(0, 10) + '）' : ''}`"
+            :content="`${blockText}：${row.blockReason || '未填写'}${row.blockedAt ? '（' + String(row.blockedAt).slice(0, 10) + '）' : ''}`"
             placement="top"
           >
-            <el-tag type="danger" effect="plain" style="margin-left: 6px">暂停采购</el-tag>
+            <el-tag type="danger" effect="plain" style="margin-left: 6px">{{ blockText }}</el-tag>
           </el-tooltip>
         </template>
       </el-table-column>
@@ -337,7 +338,12 @@ const props = defineProps<{
   batchPerm?: string
   /** 操作列额外动作；不传就只有「编辑 / 删除」（M138） */
   extraActions?: ExtraAction[]
+  /** 准入冻结标签文案（M139）：供应商「暂停采购」/ 客户「暂停发货」 */
+  blockLabel?: string
 }>()
+
+/** 准入冻结标签文案：供应商「暂停采购」/ 客户「暂停发货」，共用组件不写死业务词 */
+const blockText = computed(() => props.blockLabel || '暂停采购')
 
 const userStore = useUserStore()
 const canImport = computed(() => !!props.importPerm && !!props.api.importExcel

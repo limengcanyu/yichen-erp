@@ -74,6 +74,47 @@ public class BaseCustomerController {
         return Result.ok();
     }
 
+    // ------------------------------------------------------------------ 准入（M139）
+
+    /**
+     * 暂停发货：原因必填（1~200 字）。
+     * <p>暂停后不能新建销售单据，<b>也不能把已有出库单审核出库</b>——这是与供应商「暂停采购」的关键差别。
+     */
+    @PostMapping("/{id}/block")
+    @PreAuthorize("hasAuthority('base:customer:delivery')")
+    public Result<Void> block(@PathVariable Long id, @RequestBody(required = false) BlockRequest req) {
+        customerService.block(id, req == null ? null : req.reason());
+        return Result.ok();
+    }
+
+    /** 恢复发货：清空暂停标记、原因、时间、操作人 */
+    @PostMapping("/{id}/unblock")
+    @PreAuthorize("hasAuthority('base:customer:delivery')")
+    public Result<Void> unblock(@PathVariable Long id) {
+        customerService.unblock(id);
+        return Result.ok();
+    }
+
+    /** 停用档案：停用后不能新建销售单据或发货（错误码 30009） */
+    @PostMapping("/{id}/disable")
+    @PreAuthorize("hasAuthority('base:customer:delivery')")
+    public Result<Void> disable(@PathVariable Long id) {
+        customerService.disable(id);
+        return Result.ok();
+    }
+
+    /** 启用档案：只取消停用，不影响「暂停发货」标记（两者正交） */
+    @PostMapping("/{id}/enable")
+    @PreAuthorize("hasAuthority('base:customer:delivery')")
+    public Result<Void> enable(@PathVariable Long id) {
+        customerService.enable(id);
+        return Result.ok();
+    }
+
+    /** 暂停发货的请求体；{@code reason} 允许缺省，由服务层给「必须填写原因」的明确文案 */
+    public record BlockRequest(String reason) {
+    }
+
     /**
      * 批量变更（M94）：选中多行改<b>一个</b>字段，全成或全败。
      *

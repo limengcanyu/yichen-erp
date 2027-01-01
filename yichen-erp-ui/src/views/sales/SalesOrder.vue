@@ -143,8 +143,10 @@
               <el-form-item label="客户" required>
                 <el-select v-model="form.customerId" placeholder="选择客户" filterable style="width: 100%"
                            @change="onCustomerChange">
-                  <el-option v-for="c in customers" :key="c.id" :label="`${c.code} - ${c.name}`" :value="c.id!" />
+                  <el-option v-for="c in customers" :key="c.id" :label="customerLabel(c)" :value="c.id!" />
                 </el-select>
+                <!-- M139：选中不可发货的客户先告知，别让用户填完整张单才撞 30009 / 30010 -->
+                <div v-if="deliveryBlockWarning" class="admission-warn">{{ deliveryBlockWarning }}</div>
               </el-form-item>
             </el-col>
             <el-col :span="12">
@@ -392,6 +394,22 @@ const { pageNum, pageSize, filters, sizes, syncQuery, watchUrl, changeSize } = u
 })
 
 const customers = ref<BaseData[]>([])
+
+/** 客户下拉文案：停用 / 暂停发货都在选项上标出来（M139） */
+function customerLabel(c: BaseData) {
+  const mark = c.status !== 'ENABLED' ? '（已停用）' : (c.blocked ? '（已暂停发货）' : '')
+  return `${c.code} - ${c.name}${mark}`
+}
+
+/** 选中不可发货的客户时提前告知：后端保存会拒（30009 停用 / 30010 暂停发货） */
+const deliveryBlockWarning = computed(() => {
+  const c = customers.value.find(x => x.id === form.value.customerId)
+  if (!c) return ''
+  if (c.status !== 'ENABLED') return `客户「${c.name}」已停用，保存会被拒绝：请先在客户档案启用。`
+  if (c.blocked) return `客户「${c.name}」已暂停发货${c.blockReason ? `（原因：${c.blockReason}）` : ''}，保存会被拒绝：请先在该档案恢复发货。`
+  return ''
+})
+
 const salesmen = ref<UserOption[]>([])
 // value 保持字符串：雪花 id 超过 JS 安全整数，转 Number 会丢精度（选张三存成别人）
 const salesmanOptions = computed(() =>
@@ -725,6 +743,14 @@ function onSizeChange(size: number) {
 </script>
 
 <style scoped>
+/* 选中不可发货客户时的一行提示（M139）：行内小字，不把表单项撑高 */
+.admission-warn {
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--el-color-danger);
+}
+
 /* 承诺拖延用警示色，色值取主题令牌，换肤时自动跟随 */
 .promise-late {
   color: var(--el-color-danger);

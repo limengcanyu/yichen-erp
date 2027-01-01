@@ -32,6 +32,8 @@ public enum ErrorCode {
     SERIAL_FROZEN(30006, "序列号已冻结，不能出库"),
     SUPPLIER_DISABLED(30007, "供应商已停用"),
     SUPPLIER_BLOCKED(30008, "供应商已暂停采购"),
+    CUSTOMER_DISABLED(30009, "客户已停用"),
+    CUSTOMER_DELIVERY_BLOCKED(30010, "客户已暂停发货"),
 
     IDEMPOTENCY_CONFLICT(40001, "幂等键重复且请求内容不一致"),
     IDEMPOTENCY_PROCESSING(40002, "相同幂等键请求正在处理中");

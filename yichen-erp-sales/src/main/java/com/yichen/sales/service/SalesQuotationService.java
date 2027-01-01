@@ -73,6 +73,8 @@ public class SalesQuotationService {
     private final BaseCustomerMapper customerMapper;
     private final BaseMaterialMapper materialMapper;
     private final ApprovalEngine approvalEngine;
+    /** M139 准入闸（停用 / 暂停发货） */
+    private final com.yichen.base.service.CustomerService customerService;
 
     /** 取价器（M135）：协议 > 物料参考价 > 无；报价单取的是**折扣前基价** */
     private final PriceResolver priceResolver;
@@ -450,10 +452,8 @@ public class SalesQuotationService {
         if (req.getCustomerId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "客户不能为空");
         }
-        BaseCustomer customer = customerMapper.selectById(req.getCustomerId());
-        if (customer == null) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "客户不存在或未启用");
-        }
+        // M139 准入闸：停用 30009 / 暂停发货 30010
+        customerService.requireShippable(req.getCustomerId());
         Integer days = req.getPaymentDays();
         if (days != null && (days < 0 || days > 365)) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "账期天数必须在 0~365 之间");

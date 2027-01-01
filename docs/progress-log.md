@@ -2953,3 +2953,31 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归 `e2e/m138-supplier-admission.mjs` 16 断言全绿、0 pageerror、0 失败响应**：两档标签初始态 → 操作列三按钮不折行（单元格 30px）→ 暂停弹框空原因被 `inputValidator` 拦 → 双标签并存 → tooltip 带原因与日期 → 落库 `true|来料连续不合格，待整改` → 采购订单页下拉标注 + `.admission-warn` 提示 → 恢复后标签消失、落库 `false|NULL|NULL` → 停用后只剩「启用」→ 启用复原 → 编辑弹窗整行回填提交后准入字段不被带改。脚本自造数、自清理。踩点：行内文本断言会被同名按钮骗（要限定 `.el-tag`，坑 252）。
 
 **文档**：设计 §4 改「4 处直连入口 + 请购经 PO」、§5 指向 §7、§6 写成实测（三条反向 + 第 4 条「不红」的结论）、新增 §7 真机与 e2e 实测记录；`AGENTS.md` 追加坑 250~253 与本段；`.gitignore` 加 `e2e/m138/`。
+
+## M139 客户准入门禁（停用生效 + 暂停发货）
+
+**为什么做**：与 M138 同一个缺口在销售侧 —— `SalesOrderService` / `SalesQuotationService` / `SalesPriceAgreementService` 的报错都写「客户不存在**或未启用**」，实现只判 `selectById`；`base_customer.status` 从建表起没被任何业务读过，客户档案连「停用」入口都没有（`create` 硬写 `ENABLED`，`update` 只把 `code` 置空）。客户欠款催收、合同到期、商务争议时，用户没有任何办法「暂停给这个客户发货」，只能删档案（历史单据失去主数据）。
+
+**口径（D1~D12）**：两层准入，`status=DISABLED` → `30009`（整档停用）、`blocked=true` → `30010`（暂停发货，必填原因 1~200 字），两层正交、同时命中先报停用。**拦截点 = 建单 + 出库审核**（销售订单 / 报价单 / 客户价格协议 + `SalesDeliveryService.markApproved`）——这是与 M138 刻意不同的一处：暂停采购是「别再下单、在途货照收」，暂停发货是「别把货发出去」，只拦建单等于没做。放行 = 订单 `submit`/`approve`、销售退货、开票、核销、信用放行单申请。**与信用闸解耦**（D7）：放行单只豁免额度超限，暂停状态下出库照样 `30010`，且闸位顺序是「资质 → 金额 → 扣库存」。查不到客户仍 `10001`（与坑 65 相反）。**不做**：自动到期、暂停历史表、分级黑名单、与信用额度联动。
+
+**后端**
+- `V105__customer_admission.sql`：`base_customer` 加 `blocked / block_reason / blocked_at / blocked_by` + 5 条 `COMMENT`；`sys_permission` 加 `base:customer:delivery`（BUTTON，parent 取 `biz:base`，动态取号 → 真机落地 `id=216`）+ ADMIN 幂等授权（坑 48/56）
+- `ErrorCode` +`CUSTOMER_DISABLED(30009)` / `CUSTOMER_DELIVERY_BLOCKED(30010)`；`BaseCustomer` +4 字段
+- `CustomerService`：`requireShippable / block / unblock / disable / enable / changeStatus / requireExists / currentUserId`；`update` 把准入五列一律清 null 再落库（坑 251 的后门）
+- `BaseCustomerController`：`POST /{id}/block|unblock|disable|enable`，全部 `base:customer:delivery`
+- sales 四处：订单 / 报价单 / 客户价格协议改调 `requireShippable`；`SalesDeliveryService.markApproved` 在信用闸前加准入闸（注释写明「拒单时库存必须未动」）
+
+**测试**：`CustomerAdmissionTest` **17 例全绿**（约 41s）。三条反向验证实测变红后恢复：删 `status` 分支 **2 红**、`unblock` 只清两列 **1 红**（坑 61 教科书）、删 `blocked` 分支 **7 红**（订单/报价/价格协议/出库/重复暂停/正交/D7 放行单一次全覆盖）。回归三批 **138 例全绿**：`CreditLimit/ZeroPriceDelivery/Quotation/PriceAgreement` 50 例，`SalesReturn/CreditRelease/SalesmanAging/CustomerBatchUpdate` 65 例，`CoreBusinessFlow/SalesTraceability/SalesOrderDeliveryDate/SalesPromiseWrite` 23 例。
+
+**前端**
+- `api/base.ts`：`customerApi` 由「通用 CRUD + 批量变更」扩成「+ block/unblock/disable/enable 四动作」
+- `BaseList.vue`：冻结标签与 tooltip 前缀从写死的「暂停采购」抽成 `blockLabel` prop（默认沿用旧文案）——共用组件不许写死业务词（坑 255）
+- `views/base/Customer.vue`：挂暂停发货（`ElMessageBox.prompt` 必填原因，提示里写明「未审核的出库单也审不过；订单审批与退货不受影响」）/ 恢复 / 停用 / 启用；传 `block-label="暂停发货"`
+- `views/sales/SalesOrder.vue`、`Quotation.vue`、`PriceAgreement.vue`：客户下拉标「（已停用）/（已暂停发货）」，选中不可发货客户时出一行红字「保存会被拒绝」
+- `npx vue-tsc --noEmit` 0 错
+
+**真机验收（2027-01-01，18080 跑 M139 jar + 15432）**：Flyway `now at version v105`；`sys_permission` 落地 `216 / base:customer:delivery / BUTTON / parent 21 / sort 5`，ADMIN 授权 1 条。九组判据实测——空/空白/201 字原因 `10001`；暂停后建订单 `30010`（含编码与原因）；停用后 `30009`；**出库审核 `30010` 且库存 `112 → 112` 未动、单据仍 `DRAFT`、`delivered_qty=0`、凭证 0 张**；恢复后四列 `f|<null>|<null>|<null>` 并可发货（库存 → 109、单据 `APPROVED`）；`PUT` 带 `status=ENABLED&blocked=false` 返回 `code=0` 但档案仍 `DISABLED/true`（后门实测失效，`remark` 正常生效）；暂停后建退货单成功；停用→启用后 `blocked` 仍在、建单仍 `30010`。**现场收口走业务反向路径**（坑 256）：3 件出库后打 1 件 + 2 件两张退货并审核，库存 `112 → 109 → 110 → 112`、应收 `300 → 200 → 0 SETTLED`、凭证三张净额 0，未做任何改库回滚；客户档案复位 `ENABLED / blocked=f / 三列 NULL / remark 空`。
+
+**浏览器回归 `e2e/m139-customer-admission.mjs` 17 断言全绿、0 pageerror、0 失败响应**：列表初始态 → **操作列按钮是「暂停发货」且整行不含「暂停采购」**（防共用组件串台）→ 操作列不折行（单元格 30px）→ 暂停弹框空原因被拦 → 双标签并存（启用 + 暂停发货）→ tooltip 带原因与日期 → 落库 `true|欠款催收中，暂停发货` → 销售订单页下拉标注 + `.admission-warn` 提示 → 恢复后标签消失、落库 `false|NULL|NULL|NULL` → 停用后只剩「启用」→ 启用复原 → 编辑弹窗整行回填提交后准入列不被带改。**反证**：临时去掉 `block-label` prop，脚本 5 通过 / 2 红（标签回落「暂停采购」），还原后 17/0。
+
+**文档**：设计 §7 补完整实测（17 例判据表 / 三条反向 / 真机九组 / e2e 17 断言 + 反证 + 两处踩点）；`AGENTS.md` 追加坑 254（主数据无详情端点 → 405 被报 10005）、255（共用组件业务词要参数化）、256（验收造数走业务反向路径收口），§7 换成 M139 交付段；`.gitignore` 加 `e2e/m139/`。

@@ -54,6 +54,8 @@ public class SalesDeliveryService {
     private final SalesOrderItemMapper orderItemMapper;
     private final BaseWarehouseMapper warehouseMapper;
     private final BaseCustomerMapper customerMapper;
+    /** M139 准入闸（停用 / 暂停发货） */
+    private final com.yichen.base.service.CustomerService customerService;
     private final InventoryService inventoryService;
     private final FinanceService financeService;
     private final ArapService arapService;
@@ -256,6 +258,10 @@ public class SalesDeliveryService {
         if (items.isEmpty()) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "出库单没有明细");
         }
+
+        // M139 准入闸：停用 30009 / 暂停发货 30010。放在信用闸之前、扣库存之前——
+        // 「暂停发货」的语义就是拦住履约中的出货，只拦建单等于没做；而拒单时库存必须未动。
+        customerService.requireShippable(delivery.getCustomerId());
 
         // M47 信用闸（最后一道）：真正发货前的检查。放在扣库存之前——拒单时库存必须未动，
         // 否则日志里出现「先扣后回滚」会让真机排查误判。本单金额不加（订单余量已含本单待发量，设计 §5②）
