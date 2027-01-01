@@ -188,13 +188,13 @@ class RevaluationRepairTest extends PostgresIntegrationTest {
                 "SELECT cost_amount FROM inv_transaction WHERE trans_type='COST_REALIZED' AND biz_no=?",
                 BigDecimal.class, "CA-RR-0008");
         assertAmount("9.5", flow);
-        // 日期必须是单据日期，不能是 now()——否则 12 月报表取不到这笔
+        // 日期必须是单据日期，不能是 now()——否则当月报表取不到这笔
         LocalDateTime docTime = jdbc.queryForObject(
                 "SELECT created_time FROM inv_cost_adjust WHERE doc_no=?", LocalDateTime.class, "CA-RR-0008");
         LocalDateTime transTime = jdbc.queryForObject(
                 "SELECT trans_time FROM inv_transaction WHERE trans_type='COST_REALIZED' AND biz_no=?",
                 LocalDateTime.class, "CA-RR-0008");
-        assertEquals(docTime, transTime, "流水时间必须等于单据日期（造数里是 2 天前，不是写入时刻）");
+        assertEquals(docTime, transTime, "流水时间必须等于单据日期（造数里是本期锚点，不是写入时刻）");
 
         RevaluationReconcileView after = reconcile();
         assertAmount("0", after.getMissingRealizedFlows().getAmount(), "补完后漏记流水归零");
@@ -323,11 +323,26 @@ class RevaluationRepairTest extends PostgresIntegrationTest {
     }
 
     /** 全部单据共享一条完工入库流水：M129 的补账要挂回这条流水上 */
+    /**
+     * 造数锚点：落在<b>本期内</b>且不晚于今天。
+     *
+     * <p>为什么不能用 {@code now().minusDays(2)}：{@code CostRevaluationReconcileService.loadDocs}
+     * 按 {@code created_time ∈ [本月1日, 下月1日)} 过滤，月初头两天跑测试时「2 天前」已经掉到
+     * 上个月，本期直接取不到单据（2027-01-01 实跑时 13 例红 10 就是这个）。</p>
+     */
+    private static final LocalDate DOC_DAY = YearMonth.now().atDay(1).isBefore(LocalDate.now())
+            ? YearMonth.now().atDay(1) : LocalDate.now();
+
+    /** 造数时间：同一天内的不同时刻，保持「入库 → 重估 → 实现」的先后顺序 */
+    private static LocalDateTime at(int hour) {
+        return DOC_DAY.atTime(hour, 0);
+    }
+
     private void inboundFlow() {
         jdbc.update("INSERT INTO inv_transaction (id, tenant_id, material_id, warehouse_id, trans_type, "
                 + "biz_type, biz_id, biz_no, quantity, cost_amount, balance_qty, trans_time, deleted) "
                 + "VALUES (?, 1, ?, ?, 'MES_IN', 'MES_WORK_ORDER', ?, 'WO-INBOUND', 10, 100, 10, ?, FALSE)",
-                INBOUND, MATERIAL, WAREHOUSE, INBOUND, LocalDateTime.now().minusDays(3));
+                INBOUND, MATERIAL, WAREHOUSE, INBOUND, at(9));
     }
 
     /**
@@ -345,7 +360,7 @@ class RevaluationRepairTest extends PostgresIntegrationTest {
                     + "biz_type, biz_id, biz_no, quantity, cost_amount, balance_qty, trans_time, deleted) "
                     + "VALUES (?, 1, ?, ?, 'COST_ADJ', 'MES_WORK_ORDER', ?, ?, 0, ?, 0, ?, FALSE)",
                     adjFlowId, MATERIAL, WAREHOUSE, INBOUND, docNo,
-                    new BigDecimal(diff), LocalDateTime.now().minusDays(1));
+                    new BigDecimal(diff), at(11));
         }
         long id = seq.incrementAndGet();
         jdbc.update("INSERT INTO inv_cost_adjust (id, tenant_id, doc_no, work_order_no, material_id, "
@@ -353,7 +368,7 @@ class RevaluationRepairTest extends PostgresIntegrationTest {
                 + "realized_qty, trans_id, status, created_time, deleted) "
                 + "VALUES (?, 1, ?, ?, ?, ?, NULL, 10, 0, ?, ?, 1, ?, 'ADJUSTED', ?, FALSE)",
                 id, docNo, workOrderNo, MATERIAL, WAREHOUSE, new BigDecimal(diff),
-                new BigDecimal(realized), adjFlowId, LocalDateTime.now().minusDays(2));
+                new BigDecimal(realized), adjFlowId, at(12));
         return id;
     }
 
@@ -362,7 +377,7 @@ class RevaluationRepairTest extends PostgresIntegrationTest {
                 + "biz_type, biz_id, biz_no, quantity, cost_amount, balance_qty, trans_time, deleted) "
                 + "VALUES (?, 1, ?, ?, 'COST_REALIZED', 'MES_WORK_ORDER', ?, ?, 0, ?, 0, ?, FALSE)",
                 seq.incrementAndGet(), MATERIAL, WAREHOUSE, INBOUND, docNo,
-                new BigDecimal(amount), LocalDateTime.now().minusDays(1));
+                new BigDecimal(amount), at(13));
     }
 
     private void voucher(String bizType, String bizNo, String... legs) {

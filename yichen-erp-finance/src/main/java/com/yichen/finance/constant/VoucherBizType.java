@@ -4,6 +4,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 凭证业务类型字典（M74）：**凭证 {@code fin_voucher.biz_type} 中文名的唯一来源**。
@@ -153,5 +154,39 @@ public enum VoucherBizType {
     /** 按声明顺序输出字典，供 {@code GET /finance/voucher-biz-types} */
     public static List<VoucherBizType> all() {
         return Arrays.asList(values());
+    }
+
+    /**
+     * 「背后有业务载体」的凭证族（M131）：冲掉它们的凭证，业务侧不会跟着回滚，
+     * 于是账上少一笔、库里那批货还在（真机 7 张采购入库 73.50 × 7 = 514.50 静默差）。
+     *
+     * <p>{@link com.yichen.finance.service.FinanceService#voidVoucher} 对这些类型直接拒绝，
+     * 要求走单据作废/反做入口。判据是「有没有业务载体」而不是「是不是自动凭证」——
+     * 手工凭证、期末结转、票据、资产、往来核销都没有库存载体，仍可冲销。</p>
+     *
+     * <p><b>新增一个「单据直接触发」的凭证族时，这里必须加一行</b>，否则新族又能被裸冲销。</p>
+     */
+    public static final Set<String> CARRIER_BIZ_TYPES = Set.of(
+            PURCHASE_RECEIVE.name(),
+            PURCHASE_RETURN.name(),
+            SALES_DELIVERY.name(),
+            SALES_RETURN.name(),
+            PURCHASE_SUBCONTRACT_ISSUE.name(),
+            PURCHASE_SUBCONTRACT_RECEIPT.name(),
+            PURCHASE_SUBCONTRACT_RETURN.name(),
+            STOCK_OPENING.name(),
+            INV_CHECK.name(),
+            MANUAL_ADJUST.name(),
+            INV_SERIAL_DISPOSAL.name(),
+            COST_ADJUST.name(),
+            PROD_RECEIPT.name(),
+            PROD_ISSUE.name(),
+            PROD_SPLIT_FIX.name());
+    // OVERHEAD_COLLECT / OVERHEAD_ALLOC 刻意不在此列：它们的「载体」就是费用归集单本身，
+    // 撤销归集的语义是「连同归集单一起退」（OverheadService 走 OverheadVoucherPort 成对撤），
+    // 不是裸冲凭证；而且缺口台账也不拿这两族对账。放进来会把「撤销归集」直接拦死。
+
+    public static boolean hasBusinessCarrier(String code) {
+        return code != null && CARRIER_BIZ_TYPES.contains(code);
     }
 }

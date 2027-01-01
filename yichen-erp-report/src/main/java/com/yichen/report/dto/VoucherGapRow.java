@@ -42,4 +42,16 @@ public class VoucherGapRow {
 
     /** 流水行数（同一单据拆多行时 > 1） */
     private Long invLineCount;
+
+    /**
+     * 是否可重记账（M131）：只有 {@code MISSING}（库存动了、凭证没出）与 {@code VOIDED}
+     * （凭证作废、库存没回滚）这两类是「凭证载体缺了」才修得了。
+     *
+     * <p>{@code AMOUNT_DIFF}（金额对不上）与 {@code ORPHAN}（凭证没有流水）是业务数据本身有问题，
+     * 重记账修不了，界面上不能给按钮——给按钮等于教人拿补账掩盖差异。</p>
+     */
+    private Boolean repairable;
+
+    /** 已重记账时给新凭证号（幂等键是 {@code biz_no + "-REBOOK"}，M131） */
+    private String rebookedVoucherNo;
 }

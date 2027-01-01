@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.finance.constant.VoucherBizType;
 import com.yichen.finance.dto.SubjectBalanceRow;
 import com.yichen.finance.dto.VoucherDetailResponse;
 import com.yichen.finance.dto.VoucherPostRequest;
@@ -221,6 +222,15 @@ public class FinanceService {
         }
         if (!"POSTED".equals(voucher.getStatus())) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS, "只有已记账凭证可以冲销");
+        }
+        // M131：有业务载体的凭证不许裸冲销——冲掉它业务侧不会回滚，账上少一笔、库里货还在。
+        // 真机 7 张采购入库就是这样变成 VOID 的（单据 APPROVED、7 件成本还在库、凭证 VOID），
+        // 账实差 73.50 × 7 = 514.50，关账清单 STOCK_VOUCHER_GAP 拦了三个月。
+        if (VoucherBizType.hasBusinessCarrier(voucher.getBizType())) {
+            throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
+                    "「" + VoucherBizType.labelOf(voucher.getBizType()) + "」凭证背后有业务单据，不能直接冲销："
+                            + "请到对应单据上走作废/反做，让库存与总账一起回滚；"
+                            + "若凭证确实丢了（单据与库存都在），到库存成本页的「单据级缺口」里重记账");
         }
         // 已关账期间的凭证不允许冲销（冲销等于改已关月份的账）；结转凭证例外，否则反结转无处落地
         if (!PERIOD_CLOSED_EXEMPT.contains(voucher.getBizType())) {

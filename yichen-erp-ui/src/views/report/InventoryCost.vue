@@ -389,7 +389,7 @@
       <div class="note">{{ scope.note || '' }}</div>
       </el-tab-pane>
 
-      <!-- M57 单据级：把「不平」落到具体单据，只读不补账 -->
+      <!-- M57 单据级：把「不平」落到具体单据；M131 起对「缺凭证 / 凭证已作废」提供重记账 -->
       <el-tab-pane label="按单据" name="doc">
         <div class="toolbar">
           <span class="field-label">截止日</span>
@@ -401,8 +401,21 @@
             <el-option v-for="f in gapFamilies" :key="f.value" :label="f.label" :value="f.value" />
           </el-select>
           <el-button @click="loadGap">刷新</el-button>
-          <span class="hint">只读：补账请走生产 / 库存修正的补账接口</span>
+          <el-button type="primary" plain :disabled="!gapRepairableCount || rebookLoading" :loading="rebookLoading"
+            @click="rebookAll">
+            一键重记账（{{ gapRepairableCount }} 张）
+          </el-button>
+          <span class="hint">缺凭证 / 凭证已作废可一键重记账；金额不一致、无库存流水要人去核</span>
         </div>
+
+        <el-alert v-if="rebookResult" :title="rebookResult.message" :type="rebookResult.failed ? 'warning' : 'success'"
+          :closable="true" show-icon style="margin-bottom: 12px" @close="rebookResult = null">
+          <div v-for="item in rebookResult.items || []" :key="(item.docNo || '') + (item.result || '')" class="hint">
+            {{ item.docNo }} · {{ rebookResultName(item.result) }}
+            <span v-if="item.voucherDocNo"> · 新凭证 {{ item.voucherDocNo }}</span>
+            <span v-if="item.reason"> · {{ item.reason }}</span>
+          </div>
+        </el-alert>
 
         <el-row :gutter="16" class="metrics">
           <el-col :span="7">
@@ -476,10 +489,18 @@
               <span :class="Math.abs(Number(row.diff || 0)) < 0.01 ? 'ok' : 'danger'">{{ diffText(row.diff) }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="凭证号 / 状态" min-width="180">
+          <el-table-column label="凭证号 / 状态" min-width="170">
             <template #default="{ row }">
               <span class="mono">{{ row.voucherNos || '-' }}</span>
               <span v-if="row.voucherStatus" class="hint"> · {{ row.voucherStatus }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="重记账" width="118" fixed="right">
+            <template #default="{ row }">
+              <span v-if="row.rebookedVoucherNo" class="hint mono">{{ row.rebookedVoucherNo }}</span>
+              <el-button v-else-if="row.repairable" link type="primary" :loading="rebookLoading"
+                @click="rebookOne(row)">重记账</el-button>
+              <span v-else class="hint">-</span>
             </template>
           </el-table-column>
           <template #empty>
@@ -502,9 +523,10 @@ import { materialApi, type BaseData } from '@/api/base'
 import { warehouseApi } from '@/api/inventory'
 import { money, price, qty } from '@/utils/format'
 import {
-  costLedgerReport, transScopeReport, valuationReport, voucherGapReport,
+  costLedgerReport, transScopeReport, valuationReport, voucherGapReport, stockGapRebook,
   applyLedgerReconcile, latestLedgerReconcile, previewLedgerReconcile, rollbackLedgerReconcile,
   type CostLedgerResponse, type TransScopeResponse, type ValuationResponse, type VoucherGapResponse,
+  type VoucherGapRow, type StockGapRebookResult,
   type LedgerReconcileLine, type LedgerReconcileView
 } from '@/api/report'
 
@@ -547,6 +569,11 @@ const gapFamilies = [
   { value: 'COST_ADJUST', label: '成本重估' }
 ]
 const gapDiffZero = computed(() => Math.abs(Number(gap.value.gapAmount ?? 0)) < 0.01)
+// M131 重记账
+const rebookLoading = ref(false)
+const rebookResult = ref<StockGapRebookResult | null>(null)
+const gapRepairableCount = computed(() => (gap.value.rows || [])
+  .filter(r => r.repairable && !r.rebookedVoucherNo).length)
 
 // M88 库存台账核对
 const reconcileLoading = ref(false)
@@ -732,6 +759,52 @@ async function loadGap() {
       family: gapFamily.value || undefined
     }) as any as VoucherGapResponse
   } finally { gapLoading.value = false }
+}
+
+/** 重记账结果码转中文（与后端 CREATED/SKIPPED/SKIPPED_ZERO/FAILED 对齐） */
+function rebookResultName(result?: string) {
+  if (result === 'CREATED') return '已重记账'
+  if (result === 'SKIPPED') return '跳过'
+  if (result === 'SKIPPED_ZERO') return '跳过（0 金额）'
+  if (result === 'FAILED') return '失败'
+  return result || ''
+}
+
+/** 重记账成功后缺口与估值都要重拉：补了凭证，两个报表的差异必须同步收敛 */
+async function afterRebook(result: StockGapRebookResult) {
+  rebookResult.value = result
+  if (result.repaired) {
+    ElMessage.success(result.message || '重记账完成')
+  }
+  await loadGap()
+  await loadValuation()
+}
+
+async function rebookOne(row: VoucherGapRow) {
+  rebookLoading.value = true
+  try {
+    const result = await stockGapRebook({ asOf: gapAsOf.value || undefined, docNos: row.bizNo ? [row.bizNo] : [] })
+    await afterRebook(result as any as StockGapRebookResult)
+  } finally { rebookLoading.value = false }
+}
+
+async function rebookAll() {
+  const docs = (gap.value.rows || []).filter(r => r.repairable && !r.rebookedVoucherNo)
+  if (!docs.length) {
+    ElMessage.info('当前没有可重记账的缺口单据')
+    return
+  }
+  await ElMessageBox.confirm(
+    `将对 ${docs.length} 张单重记账：凭证已作废的照抄原凭证重出，缺凭证的按业务族模板重出。` +
+    `原作废凭证保留作废记录、库存不动。是否继续？`, '批量重记账', { type: 'warning' })
+  rebookLoading.value = true
+  try {
+    const result = await stockGapRebook({
+      asOf: gapAsOf.value || undefined,
+      docNos: docs.map(r => r.bizNo || '').filter(Boolean)
+    })
+    await afterRebook(result as any as StockGapRebookResult)
+  } finally { rebookLoading.value = false }
 }
 
 function gapTagType(s?: string) {

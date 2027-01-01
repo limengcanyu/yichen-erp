@@ -228,6 +228,8 @@ public interface InventoryCostMapper {
      *   <li>排除期初凭证 {@code OPENING}：它的存货金额由 {@code openingGlBalance} 单独承担，
      *       混进来会让缺口多出整整一个期初（AGENTS.md 坑 75）；</li>
      *   <li>自定义 SQL 不带逻辑删除，{@code v.deleted} 与 {@code l.deleted} 都要手写。</li>
+     *   <li>跳过 {@code biz_id < 0} 的<b>墓碑凭证</b>（M131 重记账时把已作废的原凭证腾坑到负数段）：它是
+     *       同一张单的旧凭证，算进来会与重记账后的新凭证凑成「作废 −120 + 无库存流水 +120」一对假缺口。</li>
      * </ul>
      */
     @Select("<script>"
@@ -243,6 +245,8 @@ public interface InventoryCostMapper {
             + "WHERE v.deleted = FALSE AND l.deleted = FALSE "
             + "AND l.subject_code IN (" + STOCK_SUBJECT_SQL + ") "
             + "AND v.biz_type &lt;&gt; 'OPENING' "
+            // biz_id = 0 是「无业务单号」族（手工修正凭证），要保留；只有负数才是墓碑
+            + "AND v.biz_id &gt;= 0 "
             + "AND v.voucher_date &lt;= #{asOf} "
             + "GROUP BY v.biz_type, v.biz_id"
             + "</script>")

@@ -342,6 +342,10 @@ export interface VoucherGapRow {
   voucherNos?: string | null
   voucherStatus?: string | null
   invLineCount?: number
+  /** M131：这一行能不能「重记账」（缺凭证/凭证作废 + 有单号 + 非 0 金额 + 该族已登记模板） */
+  repairable?: boolean
+  /** M131：重记账后新凭证的凭证号，已有值说明修过了 */
+  rebookedVoucherNo?: string | null
 }
 
 export interface VoucherGapBucket extends VoucherGapRow {
@@ -371,6 +375,38 @@ export interface VoucherGapResponse {
  */
 export function voucherGapReport(params: { asOf?: string; family?: string; limit?: number }) {
   return request.get('/v1/reports/inventory/voucher-gap', { params })
+}
+
+/** 重记账结果一行（M131） */
+export interface StockGapRebookItem {
+  docNo?: string
+  /** VOIDED / MISSING */
+  action?: string | null
+  /** CREATED / SKIPPED / SKIPPED_ZERO / FAILED */
+  result?: string
+  amount?: number
+  voucherDocNo?: string | null
+  reason?: string | null
+}
+
+export interface StockGapRebookResult {
+  asOf?: string
+  requested?: number
+  repaired?: number
+  skipped?: number
+  skippedZeroAmount?: number
+  failed?: number
+  repairedAmount?: number
+  message?: string
+  items?: StockGapRebookItem[]
+}
+
+/**
+ * 存货缺口单据重记账（M131）：作废的照抄原凭证重出、缺失的按族模板重出；复跑幂等。
+ * 传 docNos 只处理点到的单号，不传则处理台账上全部可修项。
+ */
+export function stockGapRebook(data: { asOf?: string; docNos?: string[] }) {
+  return request.post('/v1/finance/stock-gap/rebook', data)
 }
 
 /* ---------------- M59-A 工单成本 ---------------- */

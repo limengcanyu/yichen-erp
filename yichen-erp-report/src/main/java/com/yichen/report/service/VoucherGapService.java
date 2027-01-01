@@ -1,7 +1,10 @@
 package com.yichen.report.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.yichen.common.BusinessException;
 import com.yichen.common.ErrorCode;
+import com.yichen.finance.entity.FinVoucher;
+import com.yichen.finance.mapper.FinVoucherMapper;
 import com.yichen.report.dto.VoucherGapBucket;
 import com.yichen.report.dto.VoucherGapResponse;
 import com.yichen.report.dto.VoucherGapRow;
@@ -68,6 +71,7 @@ public class VoucherGapService {
 
     private final InventoryCostMapper costMapper;
     private final InventoryCostService inventoryCostService;
+    private final FinVoucherMapper voucherMapper;
 
     /**
      * @param asOf   截止日（含当天），默认今天
@@ -266,7 +270,43 @@ public class VoucherGapService {
         resp.setReconciled(reconciled);
         resp.setTruncated(truncated);
         resp.setNote(note(fam));
+        fillRepairable(resp.getRows());
         return resp;
+    }
+
+    /**
+     * M131：标出「缺凭证 / 凭证已作废」两类里<b>能自动修</b>的那些，并把重记账过的凭证号带出来。
+     *
+     * <p>可修 = 状态属于这两类 + 有业务单号 + 金额不为 0（0 金额不写凭证，坑 45）。
+     * 前端据此决定按钮亮不亮，后端重记账自己也再判一次——页面判断只影响体验，不能当校验。</p>
+     */
+    private void fillRepairable(List<VoucherGapRow> rows) {
+        Map<String, String> rebooked = new LinkedHashMap<>();
+        List<String> keys = rows.stream()
+                .filter(r -> MISSING.equals(r.getStatus()) || VOIDED.equals(r.getStatus()))
+                .filter(r -> StringUtils.hasText(r.getBizNo()))
+                .map(r -> r.getBizNo() + StockGapRebookService.REBOOK_SUFFIX)
+                .distinct()
+                .toList();
+        if (!keys.isEmpty()) {
+            List<FinVoucher> found = voucherMapper.selectList(new LambdaQueryWrapper<FinVoucher>()
+                    .select(FinVoucher::getBizNo, FinVoucher::getDocNo)
+                    .in(FinVoucher::getBizNo, keys));
+            for (FinVoucher voucher : found) {
+                rebooked.put(voucher.getBizNo(), voucher.getDocNo());
+            }
+        }
+        for (VoucherGapRow row : rows) {
+            boolean repairable = (MISSING.equals(row.getStatus()) || VOIDED.equals(row.getStatus()))
+                    && StringUtils.hasText(row.getBizNo())
+                    && !isZero(row.getInvAmount())
+                    // MISSING 还要该族登记了重记账模板；VOIDED 照抄原凭证、不挑族
+                    && (VOIDED.equals(row.getStatus()) || StockGapRebookService.hasTemplate(row.getBizType()));
+            row.setRepairable(repairable);
+            if (StringUtils.hasText(row.getBizNo())) {
+                row.setRebookedVoucherNo(rebooked.get(row.getBizNo() + StockGapRebookService.REBOOK_SUFFIX));
+            }
+        }
     }
 
     private String note(String family) {
@@ -277,7 +317,9 @@ public class VoucherGapService {
         sb.append("「无业务单号」是两侧根本对不上号的业务族：库存修正的流水不记单号（凭证带 BACKFILL-<id>）、"
                 + "成本重估的流水挂在工单上而凭证挂在重估单上，只能按族汇总核对，不摊给具体单据。"
                 + "这一档有差额时，说明该族确实存在未记账或金额不一致，需到明细账按族翻流水。");
-        sb.append("本页只读：补账请走生产/库存修正的补账接口，不要在这里直接改凭证。");
+        sb.append("「缺凭证」与「凭证已作废」两类里，带单号且金额不为 0 的可一键重记账（M131）——"
+                + "作废的照抄原凭证分录重出、缺失的按业务族模板重出，原作废凭证留档不动。"
+                + "「金额不一致」「无库存流水」要人去核，不自动改。");
         if (family != null) {
             sb.append("当前只看业务族 ").append(family).append("，缺口合计与该族的估值差异比对。");
         }

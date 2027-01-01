@@ -234,7 +234,9 @@ class LedgerTest extends PostgresIntegrationTest {
     void voidVoucherExcluded() {
         FinVoucher keep = post(dMid, "MANUAL_ADJUST", CASH, INCOME, "100");
         FinVoucher voided = post(dMid.plusDays(1), "MANUAL_ADJUST", CASH, INCOME, "500");
-        financeService.voidVoucher(voided.getId());
+        // 造数直改 status：M131 的 D1 守卫已禁止裸冲销带业务载体的凭证（MANUAL_ADJUST 在列），
+        // 本用例要的是「VOID 行不被账簿计入」这个既成事实，不是「冲销动作怎么走」
+        jdbc.update("UPDATE fin_voucher SET status = 'VOID' WHERE id = ?", voided.getId());
 
         LedgerView view = ledgerService.detail(CASH, dMid.withDayOfMonth(1), dMid.plusDays(5), false);
 

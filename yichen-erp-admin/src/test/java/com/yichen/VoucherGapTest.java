@@ -128,7 +128,9 @@ class VoucherGapTest extends PostgresIntegrationTest {
         inventoryService.increase(MAT, WH, new BigDecimal("10"), new BigDecimal("10"),
                 "PUR_IN", "PURCHASE_RECEIVE", 880712L, "VG-RK-3");
         FinVoucher voucher = voucher("PURCHASE_RECEIVE", 880712L, "VG-RK-3", "100", TODAY);
-        financeService.voidVoucher(voucher.getId());
+        // 造数直改 status：M131 的 D1 守卫已禁止裸冲销带业务载体的凭证（PURCHASE_RECEIVE 在列），
+        // 本用例要的是「VOID 凭证仍占着 (族, biz_id) 这个坑」的既成事实，不是「冲销动作怎么走」
+        jdbc.update("UPDATE fin_voucher SET status = 'VOID' WHERE id = ?", voucher.getId());
 
         VoucherGapResponse resp = gap(null, null, null);
         VoucherGapRow row = single(resp, VoucherGapService.VOIDED);

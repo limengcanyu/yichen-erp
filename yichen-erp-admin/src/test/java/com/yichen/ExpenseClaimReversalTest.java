@@ -34,6 +34,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -57,10 +58,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ExpenseClaimReversalTest extends PostgresIntegrationTest {
 
-    /** 报销业务日期：落在 2026-12（测试库 fin_period 无行 = 未关账） */
-    private static final LocalDate CLAIM_DATE = LocalDate.of(2026, 12, 20);
-    /** 上月的报销日期：T13 跨期间用 */
-    private static final LocalDate LAST_MONTH_DATE = LocalDate.of(2026, 11, 20);
+    /**
+     * 报销业务日期取<b>今天</b>，不写死 2026-12-20。
+     *
+     * <p>为什么必须动态：{@code reverse()} 的红冲凭证日期是 {@code LocalDate.now()}，
+     * 而「关账拦截」「同期间现金流相抵」都要求原始凭证与红冲凭证落在<b>同一期间</b>。
+     * 写死日期后一到下个月就跑错位——2027-01-01 实跑时 T8 不抛 30004、T12 现金流不归零
+     * （红冲落在未关的 2027-01，原始凭证留在已关的 2026-12）。</p>
+     */
+    private static final LocalDate CLAIM_DATE = LocalDate.now();
+    /** 上月的报销日期：T13 跨期间用（上月同日，跨月边界也成立） */
+    private static final LocalDate LAST_MONTH_DATE = LocalDate.now().minusMonths(1);
     private static final String REASON = "金额录错，重报";
 
     @Autowired private ExpenseClaimService claimService;
@@ -247,7 +255,7 @@ class ExpenseClaimReversalTest extends PostgresIntegrationTest {
     @DisplayName("T8 今天期间已关账：30004，单据仍 APPROVED、凭证一张都没多（先记账后改状态 + 同事务）")
     void closedPeriodBlocksReversal() {
         FinExpenseClaim claim = approvedUnpaid("100");
-        closePeriod("2026-12");
+        closePeriod(YearMonth.now().toString());
 
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> claimService.reverse(claim.getId(), REASON));
@@ -311,7 +319,7 @@ class ExpenseClaimReversalTest extends PostgresIntegrationTest {
     void cashFlowNetsToZero() {
         FinExpenseClaim claim = approvedCash("BANK", "1002", "300", "6602");
         // 区间右端取今天：红冲凭证日期是今天，用 claim_date 当右端会把它挡在区间外
-        LocalDate monthStart = LocalDate.now().withDayOfMonth(1);
+        LocalDate monthStart = YearMonth.now().atDay(1);
         LocalDate today = LocalDate.now();
         CashFlowView before = cashFlowService.report(monthStart, today);
         assertEquals(0, new BigDecimal("-300").compareTo(
@@ -329,23 +337,24 @@ class ExpenseClaimReversalTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("T13 跨期间：上月费用本月红冲，上月利润表不变、本月为负，上月现金流出不变")
     void crossPeriodReversalKeepsLastMonth() {
-        // 上月费用 100（现金流出记 11 月），本月红冲（现金回流记 12 月）
+        // 上月费用 100（现金流出记上月），本月红冲（现金回流记本月）
+        YearMonth prevMonth = YearMonth.now().minusMonths(1);
+        YearMonth thisMonth = YearMonth.now();
         FinExpenseClaim lastMonth = approvedCashAt(LAST_MONTH_DATE, "BANK", "1002", "100", "6602");
 
-        BigDecimal beforeProfit = profitOf("2026-11");
-        BigDecimal beforeCash = operatingAmount(
-                cashFlowService.report(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)),
-                "支付其他与经营活动有关的现金");
+        BigDecimal beforeProfit = profitOf(prevMonth);
+        BigDecimal beforeCash = operatingAmount(cashFlowService.report(
+                prevMonth.atDay(1), prevMonth.atEndOfMonth()), "支付其他与经营活动有关的现金");
 
         claimService.reverse(lastMonth.getId(), REASON);
 
-        assertEquals(0, beforeProfit.compareTo(profitOf("2026-11")), "上月利润表不能被红冲改写");
-        assertEquals(0, beforeCash.compareTo(operatingAmount(
-                cashFlowService.report(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)),
-                "支付其他与经营活动有关的现金")), "上月现金流出不能被红冲改写");
-        assertTrue(profitOf("2026-12").signum() > 0, "红冲让本月费用变负，本月利润因此增加");
+        assertEquals(0, beforeProfit.compareTo(profitOf(prevMonth)), "上月利润表不能被红冲改写");
+        assertEquals(0, beforeCash.compareTo(operatingAmount(cashFlowService.report(
+                prevMonth.atDay(1), prevMonth.atEndOfMonth()), "支付其他与经营活动有关的现金")),
+                "上月现金流出不能被红冲改写");
+        assertTrue(profitOf(thisMonth).signum() > 0, "红冲让本月费用变负，本月利润因此增加");
         assertTrue(operatingAmount(
-                cashFlowService.report(LocalDate.of(2026, 12, 1), LocalDate.now()),
+                cashFlowService.report(thisMonth.atDay(1), LocalDate.now()),
                 "支付其他与经营活动有关的现金").signum() > 0, "本月现金回流显示为正数，含义是退回");
     }
 
@@ -451,12 +460,10 @@ class ExpenseClaimReversalTest extends PostgresIntegrationTest {
         return net;
     }
 
-    private BigDecimal profitOf(String period) {
-        LocalDate[] range = switch (period) {
-            case "2026-11" -> new LocalDate[]{LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 30)};
-            default -> new LocalDate[]{LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31)};
-        };
-        return profitStatementService.build(range[0], range[1], false).getMetrics().getNetProfit();
+    /** 按月取净利润：区间按传入的月份算，不写死具体年月（否则跨月就跑错位） */
+    private BigDecimal profitOf(YearMonth month) {
+        return profitStatementService.build(month.atDay(1), month.atEndOfMonth(), false)
+                .getMetrics().getNetProfit();
     }
 
     private void closePeriod(String period) {

@@ -174,8 +174,8 @@ class OpeningBalanceTest extends PostgresIntegrationTest {
         // 利润表拒绝「截止日晚于今天」，所以不能取月末（今天可能还没到月末）
         LocalDate to = LocalDate.now();
         LocalDate from = to.withDayOfMonth(1);
-        post(from.plusDays(4), "1405", "2202", "200");
-        post(from.plusDays(5), "2202", "1405", "50");
+        post(bizDay(4), "1405", "2202", "200");
+        post(bizDay(5), "2202", "1405", "50");
 
         SubjectBalanceRow stock = balance(from, to, "1405");
         assertEquals(0, new BigDecimal("1000").compareTo(stock.getOpeningBalance()),
@@ -208,8 +208,8 @@ class OpeningBalanceTest extends PostgresIntegrationTest {
         // 利润表拒绝「截止日晚于今天」，所以不能取月末（今天可能还没到月末）
         LocalDate to = LocalDate.now();
         LocalDate from = to.withDayOfMonth(1);
-        post(from.plusDays(2), "1122", "6001", "1000");
-        post(from.plusDays(3), "6401", "1405", "600");
+        post(bizDay(2), "1122", "6001", "1000");
+        post(bizDay(3), "6401", "1405", "600");
 
         ProfitStatementView before = profitStatementService.build(from, to);
         openingService.save(req(CURRENT, line("1001", "3000", null), line("2202", null, "3000")));
@@ -270,6 +270,17 @@ class OpeningBalanceTest extends PostgresIntegrationTest {
     private long countOpeningVouchers() {
         return voucherMapper.selectCount(new LambdaQueryWrapper<FinVoucher>()
                 .eq(FinVoucher::getBizType, "OPENING"));
+    }
+
+    /**
+     * 本期业务日期：本月第 {@code dayOfMonth} 天，<b>但不晚于今天</b>。
+     *
+     * <p>为什么必须夹到今天：区间右端是今天（利润表拒绝未来截止日），今天若正好是月初 1 号，
+     * {@code from.plusDays(4)} 直接落到区间外，本期发生额全成 0——2027-01-01 实跑就是这么红的。</p>
+     */
+    private LocalDate bizDay(int dayOfMonth) {
+        LocalDate d = YearMonth.now().atDay(1).plusDays(dayOfMonth - 1L);
+        return d.isAfter(LocalDate.now()) ? LocalDate.now() : d;
     }
 
     private SubjectBalanceRow balance(LocalDate from, LocalDate to, String code) {
