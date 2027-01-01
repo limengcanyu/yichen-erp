@@ -25,6 +25,12 @@ public class ReturnableLineView {
     private BigDecimal receivedQty;
     private BigDecimal returnedQty;
     private BigDecimal returnableQty;
-    /** 原入库单价（退货单价，不可改） */
+    /** 原入库单价（退货单价，不可改）——含税单价 */
     private BigDecimal price;
+
+    /**
+     * 原入库行税率（M144）：退货按它冲进项税，页面也显示它。
+     * <p>null = V108 之前入库的老行（未拆分），读取侧按 0 处理。</p>
+     */
+    private BigDecimal taxRate;
 }

@@ -65,6 +65,15 @@ public interface PeriodCloseCheck {
      */
     String BAD_DEBT_NOT_PROVISIONED = "BAD_DEBT_NOT_PROVISIONED";
 
+    /**
+     * 价税分离不一致（M144）：采购入库行 / 应付的「净额 + 税额 ≠ 含税合计」。
+     *
+     * <p>为什么 WARN 不是 BLOCK：写入点统一走 {@code TaxSplit}，正常数据不可能不一致；
+     * 出现只可能是「有人绕过服务直接改库」或「某个新链路自己拼了拆分」。硬拦会把当月关账卡死在一个数据行上，
+     * 而真正要做的是查那行怎么来的——所以提示 + 允许填原因放行。
+     */
+    String TAX_SPLIT_INCONSISTENT = "TAX_SPLIT_INCONSISTENT";
+
     /** 系统应有的检查项全集：缺了要显性告诉用户（「全绿」不能是假的） */
     List<String> ALL_CODES = List.of(
             VOUCHER_UNBALANCED,
@@ -79,7 +88,8 @@ public interface PeriodCloseCheck {
             IMPAIRMENT_NOT_PROVISIONED,
             PROD_VARIANCE_UNCLOSED,
             PRICE_DIFF_UNALLOCATED,
-            BAD_DEBT_NOT_PROVISIONED);
+            BAD_DEBT_NOT_PROVISIONED,
+            TAX_SPLIT_INCONSISTENT);
 
     /** 严重级：BLOCK 硬拦（必须修好才能关账）/ WARN 可放行（必须填原因） */
     enum Severity {

@@ -162,6 +162,9 @@ public class ArapService {
         ap.setBizId(req.getBizId());
         ap.setBizNo(req.getBizNo());
         ap.setAmount(req.getAmount().setScale(4, RoundingMode.HALF_UP));
+        // 价税分离（M144）：amount 仍是含税合计，net/tax 只做分析用；不传就留空（历史口径）
+        ap.setNetAmount(req.getNetAmount() == null ? null : req.getNetAmount().setScale(4, RoundingMode.HALF_UP));
+        ap.setTaxAmount(req.getTaxAmount() == null ? null : req.getTaxAmount().setScale(4, RoundingMode.HALF_UP));
         ap.setSettledAmount(BigDecimal.ZERO);
         ap.setInvoicedAmount(BigDecimal.ZERO);
         ap.setDueDate(req.getDueDate());
@@ -200,6 +203,23 @@ public class ArapService {
     @Transactional
     public FinPayable reducePayable(String bizType, Long bizId, BigDecimal amount, String remark,
                                     ArapAdjustSource source) {
+        return reducePayable(bizType, bizId, amount, null, null, remark, source);
+    }
+
+    /**
+     * 冲减应付，同时按退货行的价税拆分回减原行的净额与税额（M144）。
+     *
+     * <p>为什么必须一起回减：{@code amount} 是含税合计，退货把含税金额减掉了、却让
+     * {@code net_amount + tax_amount} 仍等于退货前的数，两者就对不上；关账检查
+     * {@code TAX_SPLIT_INCONSISTENT} 会把「每一张被退过货的入库单」都报成异常。</p>
+     *
+     * <p>{@code netAmount} / {@code taxAmount} 传 null 表示「不调整净税」（历史应付行本来就没有拆分，
+     * 应付侧也保持 null，检查不会碰它）。原行的两列任一为 null 时同样不动——那是 V108 之前的历史行。</p>
+     */
+    @Transactional
+    public FinPayable reducePayable(String bizType, Long bizId, BigDecimal amount,
+                                    BigDecimal netAmount, BigDecimal taxAmount,
+                                    String remark, ArapAdjustSource source) {
         if (amount == null || amount.signum() <= 0) return null;
         FinPayable ap = payableMapper.selectOne(new LambdaQueryWrapper<FinPayable>()
                 .eq(FinPayable::getBizType, bizType)
@@ -219,6 +239,12 @@ public class ArapService {
         }
         BigDecimal newAmount = total.subtract(amount);
         ap.setAmount(newAmount.setScale(4, RoundingMode.HALF_UP));
+        if (netAmount != null && ap.getNetAmount() != null) {
+            ap.setNetAmount(nz(ap.getNetAmount()).subtract(netAmount).setScale(4, RoundingMode.HALF_UP));
+        }
+        if (taxAmount != null && ap.getTaxAmount() != null) {
+            ap.setTaxAmount(nz(ap.getTaxAmount()).subtract(taxAmount).setScale(4, RoundingMode.HALF_UP));
+        }
         ap.setStatus(newAmount.subtract(settled).signum() <= 0
                 ? "SETTLED" : (settled.signum() > 0 ? "PARTIAL" : "OPEN"));
         ap.setRemark(StringUtils.hasText(ap.getRemark())

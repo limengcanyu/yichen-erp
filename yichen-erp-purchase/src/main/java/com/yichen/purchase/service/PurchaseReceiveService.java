@@ -179,6 +179,14 @@ public class PurchaseReceiveService {
             item.setQuantity(reqItem.getQuantity());
             item.setPrice(orderItem.getPrice());
             item.setAmount(reqItem.getQuantity().multiply(orderItem.getPrice()));
+            // 价税分离（M144）：税率<b>继承订单行快照</b>（订单行又来自下单时的物料默认值），
+            // 不重取物料当前税率——物料事后调税率不该让已入库的进项税漂移（设计 R5/判据 9）。
+            BigDecimal rate = com.yichen.common.util.TaxSplit.rateOf(orderItem.getTaxRate());
+            com.yichen.common.util.TaxSplit.Split taxSplit =
+                    com.yichen.common.util.TaxSplit.of(item.getAmount(), rate);
+            item.setTaxRate(rate);
+            item.setNetAmount(taxSplit.net());
+            item.setTaxAmount(taxSplit.tax());
             // 批次空值存 null（不归一成 DEFAULT）：null 表示「未指定批次」，明细才看得出这是默认桶入库
             item.setBatchNo(StringUtils.hasText(reqItem.getBatchNo())
                     ? InventoryService.normalizeBatch(reqItem.getBatchNo()) : null);
@@ -277,10 +285,12 @@ public class PurchaseReceiveService {
             // 增加库存（内部事务嵌套，共用外层事务）；带批次属性走 BatchInfo 重载，顺带建档（M16-C）
             // 生产日期 / 失效日期 / 供应商批号落在档案上，FEFO 与过期守卫才有数据可用
             // 序列号物料（M65）：行内 serial_nos 逐件入库，返回实际桶名（序列号串）写回行
+            // 入库成本用**不含税单价**（M144）：进项税是可抵扣的，把税记进存货会让 1405 与总账凭证（借 1405 净额）
+            // 差一整个税点，存货估值对不上（判据 8 容差 0.01）。历史行 net 为 NULL → 兜底等于含税单价，与 M144 前一致。
             String bucket = inventoryService.increaseForLine(item.getMaterialId(), receive.getWarehouseId(),
                     BatchInfo.of(item.getBatchNo(), item.getSupplierBatchNo(),
                             item.getProductionDate(), item.getExpiryDate()),
-                    item.getSerialNos(), item.getQuantity(), item.getPrice(),
+                    item.getSerialNos(), item.getQuantity(), netUnitPrice(item),
                     "PUR_IN", "PURCHASE_RECEIVE", receive.getId(), receive.getDocNo(),
                     null, null);
             if (item.getSerialNos() != null && !item.getSerialNos().isBlank()) {
@@ -298,7 +308,8 @@ public class PurchaseReceiveService {
         receive.setAuditTime(LocalDateTime.now());
         receiveMapper.updateById(receive);
 
-        // 自动记账：借 库存商品(1405) / 贷 应付账款(2202)，借贷金额 = 入库金额
+        // 自动记账（M144 价税分离）：借 库存商品(1405) 净额 / 借 应交税费-进项税额(2221-01) 税额 /
+        // 贷 应付账款(2202) 含税合计。税率为 0（未维护）时只有两行，与 M144 之前完全一致。
         VoucherPostRequest voucherReq = new VoucherPostRequest();
         voucherReq.setBizType("PURCHASE_RECEIVE");
         voucherReq.setBizId(receive.getId());
@@ -307,15 +318,33 @@ public class PurchaseReceiveService {
         voucherReq.setRemark("采购入库自动记账：" + receive.getDocNo());
         List<VoucherPostRequest.Line> lines = new ArrayList<>();
         BigDecimal payableAmount = BigDecimal.ZERO;
+        BigDecimal netTotal = BigDecimal.ZERO;
+        BigDecimal taxTotal = BigDecimal.ZERO;
         for (PurchaseReceiveItem item : items) {
             BigDecimal amount = item.getAmount() == null ? BigDecimal.ZERO : item.getAmount();
             if (amount.signum() == 0) continue;
             payableAmount = payableAmount.add(amount);
-            VoucherPostRequest.Line debit = new VoucherPostRequest.Line();
-            debit.setSubjectCode("1405");
-            debit.setSummary("采购入库-" + receive.getDocNo());
-            debit.setDebitAmount(amount);
-            lines.add(debit);
+            // 历史行 net/tax 为 NULL 时按「税 0、净额 = 合计」兜底，等价于 M144 之前的两行凭证
+            com.yichen.common.util.TaxSplit.Split split =
+                    com.yichen.common.util.TaxSplit.ofRow(amount, item.getNetAmount(), item.getTaxAmount());
+            netTotal = netTotal.add(split.net());
+            taxTotal = taxTotal.add(split.tax());
+            // 坑 35：金额为 0 的分录会被 FinanceService.post 拒掉，必须逐行判断再 add
+            if (split.net().signum() > 0) {
+                VoucherPostRequest.Line debit = new VoucherPostRequest.Line();
+                debit.setSubjectCode("1405");
+                debit.setSummary("采购入库-" + receive.getDocNo());
+                debit.setDebitAmount(split.net());
+                lines.add(debit);
+            }
+            if (split.hasTax()) {
+                VoucherPostRequest.Line taxLine = new VoucherPostRequest.Line();
+                taxLine.setSubjectCode("2221-01");
+                taxLine.setSummary("采购进项税-" + receive.getDocNo());
+                taxLine.setDebitAmount(split.tax());
+                lines.add(taxLine);
+            }
+
             VoucherPostRequest.Line credit = new VoucherPostRequest.Line();
             credit.setSubjectCode("2202");
             credit.setSummary("采购入库-" + receive.getDocNo());
@@ -332,6 +361,9 @@ public class PurchaseReceiveService {
             apReq.setBizId(receive.getId());
             apReq.setBizNo(receive.getDocNo());
             apReq.setAmount(payableAmount);
+            // 价税拆分只落库做分析（M144）：结算/账龄/资金计划仍用含税 amount
+            apReq.setNetAmount(netTotal);
+            apReq.setTaxAmount(taxTotal);
             // 账龄基准日 = 入库日，不是审核时刻（M50）
             apReq.setBizDate(receive.getReceiveDate());
             apReq.setDueDate(receive.getReceiveDate() == null ? null
@@ -346,6 +378,21 @@ public class PurchaseReceiveService {
      * <p>入库单可能未关联订单，供应商也可能已被软删——都退到下一层，不能 500。
      * <p>「供应商 → 天数」这一段收敛到 {@link PaymentTerms}（M62）：委外加工费也要同一口径。
      */
+    /**
+     * 入库成本单价 = 不含税金额 ÷ 数量（4 位，M144）。
+     * <p>历史行 {@code net_amount} 为 NULL 时兜底成含税金额 → 单价等于 {@code price}，与 M144 之前完全一致；
+     * 所以这条改动不会让老批次成本漂移，只是让新批次按净额入账。
+     */
+    private BigDecimal netUnitPrice(PurchaseReceiveItem item) {
+        BigDecimal qty = item.getQuantity() == null ? BigDecimal.ZERO : item.getQuantity();
+        if (qty.signum() == 0) {
+            return item.getPrice();
+        }
+        BigDecimal net = com.yichen.common.util.TaxSplit
+                .ofRow(item.getAmount(), item.getNetAmount(), item.getTaxAmount()).net();
+        return net.divide(qty, 4, java.math.RoundingMode.HALF_UP);
+    }
+
     private int paymentTermDays(Long orderId, Long supplierId) {
         if (orderId != null) {
             com.yichen.purchase.entity.PurchaseOrder order = orderMapper.selectById(orderId);

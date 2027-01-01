@@ -40,4 +40,18 @@ public interface PurchaseReceiveItemMapper extends BaseMapper<PurchaseReceiveIte
             + "AND COALESCE(invoiced_qty, 0) + #{delta} >= 0 "
             + "AND COALESCE(invoiced_qty, 0) + #{delta} <= quantity")
     int addInvoicedQty(@Param("id") Long id, @Param("delta") BigDecimal delta);
+
+    /**
+     * 价税分离不一致的入库行（M144 关账检查 TAX_SPLIT_INCONSISTENT，WARN）。
+     * <p>只查 net/tax <b>都非空</b>的行：V108 之前的历史行两列是 NULL，那属于「未拆分」而不是「拆错」
+     * （读取侧按税 0 兜底，见 {@code TaxSplit.ofRow}）。容差 0.01 按界面显示精度取（坑 42）。
+     */
+    @Select("""
+            SELECT id, doc_no, amount, net_amount, tax_amount
+            FROM purchase_receive_item
+            WHERE deleted = FALSE AND net_amount IS NOT NULL AND tax_amount IS NOT NULL
+              AND ABS(net_amount + tax_amount - amount) > 0.01
+            ORDER BY id
+            """)
+    List<java.util.Map<String, Object>> selectTaxSplitInconsistent();
 }

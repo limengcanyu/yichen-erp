@@ -18,6 +18,16 @@ public class ArapCreateRequest {
     private LocalDate dueDate;
 
     /**
+     * 不含税金额（M144，可选）：只有采购入库这类价税分离过的业务才传。
+     * <p>{@code amount} 仍是含税合计，结算/账龄/资金计划一律用它；net/tax 只落库供税额分析，
+     * 不传就留 {@code null}（销售出库、期初等尚未做价税分离的链路）。
+     */
+    private BigDecimal netAmount;
+
+    /** 税额（M144，可选）：{@code tax = amount − net}，与 {@link #netAmount} 成对出现 */
+    private BigDecimal taxAmount;
+
+    /**
      * 业务单据日期（出库日 / 入库日，M50）。
      * <p>调用方应传业务单据上的日期；为空时落 {@code LocalDate.now()}（补发/手工场景）。
      * 注意别传审核日期：账龄分档以它为准。

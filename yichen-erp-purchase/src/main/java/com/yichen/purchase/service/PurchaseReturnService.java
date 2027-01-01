@@ -186,6 +186,7 @@ public class PurchaseReturnService {
             v.setReturnedQty(returned);
             v.setReturnableQty(received.subtract(returned));
             v.setPrice(item.getPrice());
+            v.setTaxRate(item.getTaxRate());
             views.add(v);
         }
         return views;
@@ -272,6 +273,15 @@ public class PurchaseReturnService {
             // 原入库单价：服务端强制取，前端传什么都不看（设计 §5-Q5）
             item.setPrice(nz(src.getPrice()));
             item.setAmount(reqItem.getQuantity().multiply(nz(src.getPrice())).setScale(4, RoundingMode.HALF_UP));
+            // 价税分离（M144）：税率继承**来源入库行**，绝不重取物料当前值——
+            // 退货冲的是当时那笔进项税，用今天的税率去冲会把 2221-01 冲歪（设计 R5）。
+            // 净额按本行退货金额重新拆，不是按比例摊入库行的 net/tax（后者会留尾差、且拆不动数量不成比例的情形）。
+            BigDecimal rate = com.yichen.common.util.TaxSplit.rateOf(src.getTaxRate());
+            com.yichen.common.util.TaxSplit.Split taxSplit =
+                    com.yichen.common.util.TaxSplit.of(item.getAmount(), rate);
+            item.setTaxRate(rate);
+            item.setNetAmount(taxSplit.net());
+            item.setTaxAmount(taxSplit.tax());
             item.setRowStatus("NORMAL");
             item.setRemark(reqItem.getRemark());
             returnItemMapper.insert(item);
@@ -368,10 +378,17 @@ public class PurchaseReturnService {
         // 2) 减库存（按原入库单价）+ 回写入库行已退 + 回减订单行已收
         BigDecimal totalQty = BigDecimal.ZERO;
         BigDecimal totalAmount = BigDecimal.ZERO;
+        BigDecimal totalNet = BigDecimal.ZERO;
+        BigDecimal totalTax = BigDecimal.ZERO;
         Map<Long, BigDecimal> amountByReceive = new LinkedHashMap<>();
+        Map<Long, BigDecimal> netByReceive = new LinkedHashMap<>();
+        Map<Long, BigDecimal> taxByReceive = new LinkedHashMap<>();
         for (PurchaseReturnItem item : items) {
+            // 退货成本按**不含税单价**减（M144）：入库批次是按净额记的（贷 1405 净额），
+            // 按含税单价减会让结存单价随退货漂移、并和 1405 对不上（判据 8）。
+            // 历史行 net 为 NULL → 兜底等于原含税单价，与 M144 前一致（原价进原价出）。
             inventoryService.decreaseAtCostForLine(item.getMaterialId(), ret.getWarehouseId(), item.getBatchNo(),
-                    item.getSerialNos(), item.getQuantity(), nz(item.getPrice()),
+                    item.getSerialNos(), item.getQuantity(), returnNetUnitPrice(item),
                     "PUR_RET", "PURCHASE_RETURN", ret.getId(), ret.getDocNo());
 
             BigDecimal qty = item.getQuantity().setScale(4, RoundingMode.HALF_UP);
@@ -391,19 +408,31 @@ public class PurchaseReturnService {
             BigDecimal amount = nz(item.getAmount());
             totalQty = totalQty.add(item.getQuantity());
             totalAmount = totalAmount.add(amount);
+            // 同时累加净额与税额：凭证按「贷 1405 净额 / 贷 2221-01 冲回进项税」两行出，
+            // 历史行（net/tax 为 NULL）由 ofRow 兜底成「税 0、净额=合计」，与 M144 之前的单行一致
+            com.yichen.common.util.TaxSplit.Split split =
+                    com.yichen.common.util.TaxSplit.ofRow(amount, item.getNetAmount(), item.getTaxAmount());
+            totalNet = totalNet.add(split.net());
+            totalTax = totalTax.add(split.tax());
             amountByReceive.merge(item.getReceiveId(), amount, BigDecimal::add);
+            // 应付行按入库单粒度冲减，净额/税额也得按同一个粒度汇总，否则一张入库单被多张退货单
+            // 分批退时，两张单各冲各的净额，加起来会和含税金额错位（M144）
+            netByReceive.merge(item.getReceiveId(), split.net(), BigDecimal::add);
+            taxByReceive.merge(item.getReceiveId(), split.tax(), BigDecimal::add);
         }
 
         // 3) 按来源入库单分别冲应付（应付行粒度是入库单，不能整单冲一张）
         for (Map.Entry<Long, BigDecimal> entry : amountByReceive.entrySet()) {
             arapService.reducePayable("PURCHASE_RECEIVE", entry.getKey(), entry.getValue(),
+                    netByReceive.get(entry.getKey()), taxByReceive.get(entry.getKey()),
                     "采购退货 " + ret.getDocNo() + " 冲减 "
                             + entry.getValue().stripTrailingZeros().toPlainString(),
                     // M83：带上退货单信息，财务侧记进 fin_arap_adjust（一张退货单可能冲多张入库单）
                     new ArapAdjustSource("PURCHASE_RETURN", ret.getId(), ret.getDocNo(), ret.getReturnDate()));
         }
 
-        // 4) 凭证：借 2202 / 贷 1405，一张退货单一条（金额 0 不记账，设计 §5-Q10）
+        // 4) 凭证（M144 价税分离）：借 2202 含税合计 / 贷 1405 净额 / 贷 2221-01 冲回进项税，
+        //    一张退货单一条（金额 0 不记账，设计 §5-Q10）。税率为 0 时只有两行 = M144 之前的形态。
         if (totalAmount.signum() > 0) {
             VoucherPostRequest voucherReq = new VoucherPostRequest();
             voucherReq.setBizType("PURCHASE_RETURN");
@@ -417,11 +446,21 @@ public class PurchaseReturnService {
             debit.setSummary("采购退货-" + ret.getDocNo());
             debit.setDebitAmount(totalAmount);
             lines.add(debit);
-            VoucherPostRequest.Line credit = new VoucherPostRequest.Line();
-            credit.setSubjectCode(SUBJECT_STOCK);
-            credit.setSummary("采购退货-" + ret.getDocNo());
-            credit.setCreditAmount(totalAmount);
-            lines.add(credit);
+            // 坑 35：金额为 0 的分录会被 FinanceService.post 拒掉
+            if (totalNet.signum() > 0) {
+                VoucherPostRequest.Line stockLine = new VoucherPostRequest.Line();
+                stockLine.setSubjectCode(SUBJECT_STOCK);
+                stockLine.setSummary("采购退货-" + ret.getDocNo());
+                stockLine.setCreditAmount(totalNet);
+                lines.add(stockLine);
+            }
+            if (totalTax.signum() > 0) {
+                VoucherPostRequest.Line taxLine = new VoucherPostRequest.Line();
+                taxLine.setSubjectCode("2221-01");
+                taxLine.setSummary("采购退货冲回进项税-" + ret.getDocNo());
+                taxLine.setCreditAmount(totalTax);
+                lines.add(taxLine);
+            }
             voucherReq.setLines(lines);
             financeService.post(voucherReq);
         }
@@ -448,6 +487,21 @@ public class PurchaseReturnService {
     }
 
     // ------------------------------------------------------------------ 内部
+
+    /**
+     * 退货净单价 = 本行不含税金额 ÷ 数量（M144）。
+     * <p>用<b>本行</b>的 net 而不是入库行的 net：退货数量通常小于入库数量，按比例摊会留尾差，
+     * 而且退货行 net 本来就是按本行金额重新拆的（见 create）。历史行兜底成原含税单价。
+     */
+    private BigDecimal returnNetUnitPrice(PurchaseReturnItem item) {
+        BigDecimal qty = item.getQuantity() == null ? BigDecimal.ZERO : item.getQuantity();
+        if (qty.signum() == 0) {
+            return nz(item.getPrice());
+        }
+        BigDecimal net = com.yichen.common.util.TaxSplit
+                .ofRow(item.getAmount(), item.getNetAmount(), item.getTaxAmount()).net();
+        return net.divide(qty, 4, RoundingMode.HALF_UP);
+    }
 
     private PurchaseReturn requireReturn(Long id) {
         PurchaseReturn ret = returnMapper.selectById(id);

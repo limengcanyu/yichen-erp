@@ -22,6 +22,14 @@ public class BaseMaterial extends BaseEntity {
     private BigDecimal purchasePrice;
     private BigDecimal salePrice;
 
+    /**
+     * 默认税率（M144，增值税一期）：{@code 0.1300} = 13%，{@code null} = 未维护（按 0 处理）。
+     *
+     * <p>只作为<b>单据行的默认值</b>：订单行会把它快照下来，入库/退货一律读快照，
+     * 所以事后改物料税率不会让历史单据的税额对不上（同 M135 协议价快照的思路）。</p>
+     */
+    private BigDecimal taxRate;
+
     /** 默认供应商：请购单按默认供应商自动转采购订单时使用 */
     private Long defaultSupplierId;
 

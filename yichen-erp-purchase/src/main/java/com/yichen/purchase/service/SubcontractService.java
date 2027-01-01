@@ -579,6 +579,8 @@ public class SubcontractService {
 
         BigDecimal componentTotal = BigDecimal.ZERO;
         BigDecimal processingTotal = BigDecimal.ZERO;
+        BigDecimal processingNetTotal = BigDecimal.ZERO;
+        BigDecimal processingTaxTotal = BigDecimal.ZERO;
         int lineNo = 0;
         for (SubcontractReceiptRequest.Line line : lines) {
             BigDecimal qty = positive(line.getQuantity(), "收货数量");
@@ -618,7 +620,12 @@ public class SubcontractService {
             }
 
             BigDecimal processing = qty.multiply(nz(parent.getUnitPrice())).setScale(4, RoundingMode.HALF_UP);
-            BigDecimal unitCost = componentCost.add(processing).divide(qty, 4, RoundingMode.HALF_UP);
+            // 价税分离（M144）：只有加工费涉税（供应商就加工劳务开票），按<b>成品物料</b>税率价内拆；
+            // 组件成本是我方发出去的料钱，不涉税。必须在算 unitCost 之前拆——成品入库成本也要用净额（判据 8）。
+            BigDecimal taxRate = com.yichen.common.util.TaxSplit.rateOf(taxRateOf(parent.getMaterialId()));
+            com.yichen.common.util.TaxSplit.Split procSplit =
+                    com.yichen.common.util.TaxSplit.of(processing, taxRate);
+            BigDecimal unitCost = componentCost.add(procSplit.net()).divide(qty, 4, RoundingMode.HALF_UP);
 
             // 成品入库：成本自带料钱（不能只写加工费，否则出库结转 COGS 会漏）
             String bucket = inventoryService.increaseForLine(parent.getMaterialId(), sub.getWarehouseId(),
@@ -637,23 +644,36 @@ public class SubcontractService {
             item.setComponentCostAmount(componentCost);
             item.setProcessingAmount(processing);
             item.setUnitCost(unitCost);
+            // 行 net = 组件 + 加工费净额，net + tax = 组件 + 加工费（拆分见上方 procSplit）
+            item.setTaxRate(taxRate);
+            item.setNetAmount(componentCost.add(procSplit.net()));
+            item.setTaxAmount(procSplit.tax());
             item.setDocNo(receipt.getDocNo());
             receiptItemMapper.insert(item);
 
             accumulateItemReceived(parent.getId(), qty, componentCost);
             componentTotal = componentTotal.add(componentCost);
             processingTotal = processingTotal.add(processing);
+            processingNetTotal = processingNetTotal.add(procSplit.net());
+            processingTaxTotal = processingTaxTotal.add(procSplit.tax());
         }
 
         receipt.setComponentCostAmount(componentTotal);
         receipt.setProcessingAmount(processingTotal);
         receipt.setTotalAmount(componentTotal.add(processingTotal));
 
-        // 凭证：借 1405（合计）/ 贷 1408（组件）/ 贷 2202（加工费）；金额为 0 的分录不加行（坑 35）
+        // 凭证（M144 价税分离）：借 1405（组件 + 加工费净额）/ 借 2221-01（加工费进项税）/
+        // 贷 1408（组件）/ 贷 2202（加工费含税）；金额为 0 的分录不加行（坑 35）
         List<VoucherPostRequest.Line> voucherLines = new ArrayList<>();
         if (receipt.getTotalAmount().signum() > 0) {
-            voucherLines.add(voucherLine(SUBJECT_STOCK, "委外收货-" + receipt.getDocNo(),
-                    receipt.getTotalAmount(), null));
+            BigDecimal stockDebit = componentTotal.add(processingNetTotal);
+            if (stockDebit.signum() > 0) {
+                voucherLines.add(voucherLine(SUBJECT_STOCK, "委外收货-" + receipt.getDocNo(), stockDebit, null));
+            }
+            if (processingTaxTotal.signum() > 0) {
+                voucherLines.add(voucherLine("2221-01", "委外加工费进项税-" + receipt.getDocNo(),
+                        processingTaxTotal, null));
+            }
             if (componentTotal.signum() > 0) {
                 voucherLines.add(voucherLine(SUBJECT_SUBCON, "委外收货组件-" + receipt.getDocNo(),
                         null, componentTotal));
@@ -678,6 +698,9 @@ public class SubcontractService {
             arap.setBizId(receipt.getId());
             arap.setBizNo(receipt.getDocNo());
             arap.setAmount(processingTotal);
+            // 价税拆分只落库做分析（M144）：应付余额/结算/账龄仍用含税 amount
+            arap.setNetAmount(processingNetTotal);
+            arap.setTaxAmount(processingTaxTotal);
             arap.setBizDate(receiptDate);
             // 到期日 = 收货日 + 供应商账期（M62 补齐 M60 的漏项，口径与采购入库 M38 一致）
             arap.setDueDate(receiptDate.plusDays(paymentTerms.creditDays(sub.getSupplierId())));
@@ -1230,6 +1253,17 @@ public class SubcontractService {
         req.setRemark(remark);
         req.setLines(lines);
         return financeService.post(req);
+    }
+
+    /**
+     * 物料默认税率（M144）：未维护 / 物料已删 → 0（不征税）。
+     * <p>委外加工费按成品物料税率拆——成品是供应商要交付的东西，发票也是按它开的（实现期口径，见设计 D13）。
+     */
+    private BigDecimal taxRateOf(Long materialId) {
+        if (materialId == null) return BigDecimal.ZERO;
+        com.yichen.base.entity.BaseMaterial material = materialMapper.selectById(materialId);
+        return material == null ? BigDecimal.ZERO
+                : com.yichen.common.util.TaxSplit.rateOf(material.getTaxRate());
     }
 
     private VoucherPostRequest.Line voucherLine(String subject, String summary, BigDecimal debit,

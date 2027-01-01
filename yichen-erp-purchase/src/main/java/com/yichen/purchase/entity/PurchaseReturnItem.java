@@ -32,6 +32,18 @@ public class PurchaseReturnItem extends BaseEntity {
     /** 原入库单价，服务端强制取 */
     private BigDecimal price;
     private BigDecimal amount;
+
+    /**
+     * 税率（M144）：<b>继承来源入库行</b>的税率，绝不重取物料当前值。
+     * <p>退货冲的是当时那笔进项税，用今天的税率去冲会把 2221-01 冲歪（设计 R5 锁死）。</p>
+     */
+    private BigDecimal taxRate;
+
+    /** 退货净额（M144）：{@code net = round(amount / (1 + rate))}，历史行为 NULL（按税 0 兜底） */
+    private BigDecimal netAmount;
+
+    /** 冲回的进项税额（M144）：{@code tax = amount − net}，退货凭证红字冲 2221-01 */
+    private BigDecimal taxAmount;
     private String rowStatus;
 
     /** 明细展示回填（不落库） */

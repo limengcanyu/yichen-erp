@@ -44,7 +44,9 @@ class InvoicePriceDiffTest extends PostgresIntegrationTest {
 
     private static final Long PARTNER = 885001L;
     private static final Long BIZ_ID = 885002L;
-    private static final LocalDate TODAY = LocalDate.of(2026, 12, 20);
+    // 必须跟「今天」同月：InvoiceService.voidInvoice 有跨月作废守卫（校验 YearMonth.from(now)），
+    // 写死某个固定日期会在跨月后让 voidReversesSettled 变红——那不是业务错，是测试的时间依赖
+    private static final LocalDate TODAY = LocalDate.now();
 
     @Autowired private InvoiceService invoiceService;
     @Autowired private ArapService arapService;

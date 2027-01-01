@@ -21,6 +21,18 @@ public class PurchaseReceiveItem extends BaseEntity {
     private BigDecimal quantity;
     private BigDecimal price;
     private BigDecimal amount;
+
+    /**
+     * 税率（M144）：<b>继承来源订单行的快照</b>；无订单直采时才取物料默认值。
+     * <p>不重新读物料当前税率——物料事后改税率不该让已入库的税额漂移。</p>
+     */
+    private BigDecimal taxRate;
+
+    /** 不含税金额（M144）：{@code net = round(amount / (1 + rate))}，历史行为 NULL（按税 0 兜底） */
+    private BigDecimal netAmount;
+
+    /** 进项税额（M144）：{@code tax = amount − net}，入库凭证据此记 2221-01 */
+    private BigDecimal taxAmount;
     private String rowStatus;
     /** 已被已开票发票占用的数量（M12-K-B），开票累加、作废回退 */
     private BigDecimal invoicedQty;

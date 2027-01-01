@@ -564,6 +564,12 @@ public class PurchaseOrderService {
             if (item.getPrice() != null && item.getPrice().compareTo(BigDecimal.ZERO) < 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "明细单价不能为负数");
             }
+            // 税率（M144）：0~100%，允许 0（不征税/免税）；范围外的请求在入口就挡，
+            // 不能让 TaxSplit 的 IllegalArgumentException 变成 500
+            if (item.getTaxRate() != null
+                    && (item.getTaxRate().signum() < 0 || item.getTaxRate().compareTo(BigDecimal.ONE) > 0)) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "明细税率必须在 0~1 之间（如 0.13 = 13%）");
+            }
             // 同物料允许多行（不同交期）：请购单按需求日拆行转单时必然出现，
             // 只有「同物料 + 同交期」才算重复
             if (!seen.add(item.getMaterialId() + "@" + item.getDeliveryDate())) {
@@ -600,6 +606,18 @@ public class PurchaseOrderService {
             item.setAgreementPrice(quote.getAgreementPrice());
             item.setPrice(price);
             item.setAmount(req.getQuantity().multiply(price));
+            // 税率快照（M144）：请求显式传优先（同一物料不同供应商/不同税目不罕见），
+            // 否则取物料默认税率；amount 仍是含税合计，净额/税额由 TaxSplit 价内拆分而来。
+            BigDecimal rate = req.getTaxRate();
+            if (rate == null) {
+                BaseMaterial mat = materialMapper.selectById(req.getMaterialId());
+                rate = mat == null ? BigDecimal.ZERO : com.yichen.common.util.TaxSplit.rateOf(mat.getTaxRate());
+            }
+            com.yichen.common.util.TaxSplit.Split taxSplit =
+                    com.yichen.common.util.TaxSplit.of(item.getAmount(), rate);
+            item.setTaxRate(rate);
+            item.setNetAmount(taxSplit.net());
+            item.setTaxAmount(taxSplit.tax());
             item.setRemark(req.getRemark());
             item.setRowStatus("NORMAL");
             itemMapper.insert(item);

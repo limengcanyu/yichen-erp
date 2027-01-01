@@ -25,6 +25,11 @@ public class PurchaseOrderRequest {
         private BigDecimal price;
         /** 行交期（可空，留空按物料采购提前期推算） */
         private LocalDate deliveryDate;
+        /**
+         * 行税率（M144，可空）：{@code 0.1300} = 13%。不传则取物料默认税率；
+         * 传了即作为本行快照，入库行继承它（同物料不同供应商税目不同是真实场景）。
+         */
+        private BigDecimal taxRate;
         private String remark;
     }
 }

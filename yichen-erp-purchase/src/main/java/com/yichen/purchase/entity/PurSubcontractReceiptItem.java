@@ -27,6 +27,18 @@ public class PurSubcontractReceiptItem extends BaseEntity {
     private BigDecimal processingAmount;
     private BigDecimal unitCost;
 
+    /**
+     * 加工费税率（M144）：取<b>成品物料</b>的默认税率（委外是供应商就加工劳务开票，按成品税率走）。
+     * <p>组件成本是我方发出去的物料成本，不涉税，不进拆分。</p>
+     */
+    private BigDecimal taxRate;
+
+    /** 本行不含税金额（M144）= 组件成本 + 加工费净额 */
+    private BigDecimal netAmount;
+
+    /** 加工费进项税额（M144）：只有加工费部分有税 */
+    private BigDecimal taxAmount;
+
     @TableField(exist = false)
     private String materialCode;
     @TableField(exist = false)
