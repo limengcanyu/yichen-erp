@@ -87,10 +87,9 @@ Template = { transTypes: Set<String>, voucherBizType: String, mode: FIXED | NET_
 
 ### D4 幂等：一张单可能对应多张凭证
 
-- 幂等键从 `biz_no + "-REBOOK"` 改为 `biz_no + "-REBOOK-" + 凭证biz_type`
-  （例：`MO20261220-001-REBOOK-PROD_ISSUE`、`…-REBOOK-PROD_RECEIPT`）
-- 重出前按 `(biz_type, biz_id, biz_no)` 精确查是否已存在，存在则 `SKIPPED`
-- `VOIDED` 分支不变：仍照抄原 VOID 凭证（M131 腾坑方案），不受本设计影响
+- 重记账凭证的 `biz_no` 仍是 `原单号 + "-REBOOK"`，**幂等按 `(biz_type, biz_id)` 判**（一张单出两张时由 `biz_type` 区分，见 §8.1 为什么不能把类型拼进单号）
+- 重出前按 `(biz_type, biz_id)` 查是否已存在（`MISSING` 分支）/ 按 `biz_no` 查（`VOIDED` 分支），存在则 `SKIPPED`
+- `VOIDED` 分支不变：仍照抄原 VOID 凭证（M131 腾坑方案），不受本设计影响。**但查重必须按 `biz_no`**：原 VOID 凭证此刻还占着 `(biz_type, biz_id)`，按 id 查会把它当成「已重记账」而永久跳过
 
 ### D5 明确不登记的族（并给出原因文案）
 
@@ -168,3 +167,56 @@ WHERE deleted = FALSE AND biz_id IS NOT NULL GROUP BY biz_type, biz_id, trans_ty
 | 模板登记错一个科目就是第二笔错账 | 每个模板都照既有 poster 的分录抄（`PurchaseReceiveService` / `SalesDeliveryService` / `ProductionVoucherPoster` / `StockAdjustVoucherPoster` / `SubcontractService`），并在本文档 §4 留出处；不凭直觉写 |
 | 净额方向耗尽符号边界（净额为 0） | 净额 0 → 不出凭证（`SKIPPED_ZERO`），与坑 45 同口径 |
 | 同一工单两种流水金额一正一负相抵为 0 | 按类型分组各自判断，不看单据净额；两组都为 0 才整体跳过 |
+
+## §8 落地修正：三条设计在真机上推翻的地方
+
+### 8.1 `biz_no` 只有 32 字符，幂等键不能拼凭证类型
+
+D4 原文把幂等键定成 `原单号 + "-REBOOK-" + 凭证biz_type`（例 `MO20261220-001-REBOOK-PROD_RECEIPT`）。**跑真机第一张就全失败**：
+
+```text
+ERROR: value too long for type character varying(32)
+（4 张凭证 0 成功 / 4 失败，接口没报错、只是每张都 FAILED）
+```
+
+`fin_voucher.biz_no` 是 `VARCHAR(32)`（`V11__finance_voucher.sql`），而 `PURCHASE_SUBCONTRACT_ISSUE` 这一个类型名就有 27 个字符，加上单号必然溢出（`M132-SC-1` = 9 + `-REBOOK-` = 8 + 27 = 44）。
+
+落地方案：`biz_no` 保持 `原单号 + "-REBOOK"`（M131 的短号），**幂等改按 `(biz_type, biz_id)`**——这本来就是 `uk_fin_voucher_biz` 的口径，一张单要出两张（领料/完工）本来就靠 `biz_type` 区分，`biz_no` 不必再重复一次。同时在 `rebookBizNo()` 里加了 `BIZ_NO_MAX = 32` 的截断保护（正常单号不会触发）。
+
+**判据：凡是「把业务名拼进单号/编码」的方案，先把目标列的列宽查出来**；`biz_no`、`doc_no` 这类字段在多张表里都是 32 字符，是这类设计的硬边界。
+
+### 8.2 `FIXED` 模板不许按净额符号翻转
+
+D2 写的是「两种模式都会在净额为负时翻转，因为负净额只可能来自红冲」。真机实证这句是错的：**出库类流水（`PUR_RET` / `SALE_OUT` / `SUBCON_OUT` / `CHECK_OUT`）的净额天然为负**（`quantity` 记负数），于是模板里写死的方向被翻了一次又一次：
+
+| 模板 | 期望 | 翻转后（错） |
+|---|---|---|
+| `PURCHASE_RETURN`：借 `2202` / 贷 `1405` | 借 2202 | **借 1405 / 贷 2202** |
+| `SALES_DELIVERY`：借 `6401` / 贷 `1405` | 借 6401 | **借 1405 / 贷 6401** |
+
+修法：`flip = mode == NET_BY_SIGN && signed.signum() < 0`。`FIXED` 的模板**已经把业务方向写死**（退货的「借应付」本身就是出库的语义），金额取 `|净额|` 即可；符号只对 `NET_BY_SIGN`（盘点/修正）有意义。
+
+### 8.3 净额符号按 `quantity` 判，与台账 `SIGNED_AMOUNT` 同源
+
+第一版用 `TransTypeScope.CONSUME_TYPES` 集合判「这条流水是出库」，而台账 SQL 用的是 `CASE WHEN t.quantity > 0 THEN cost ELSE -cost END`。两套规则在真机上恰好一致（出库都记负数量），但**只要有一条流水数量记正，就会出现「台账 −120、重记账 +120」**——补出来的凭证金额与缺口对不上。
+
+修法：`signedNet()` 改成按 `quantity.signum()` 判，把 `OUT_TYPES` 常量删掉。**判据同坑 44：符号只能有一个来源**，同一个符号在 SQL 和 Java 里各写一份，早晚会分叉。
+
+### 8.4 真机验收（2027-01-01）六条判据的实测
+
+| # | 判据 | 实测 |
+|---|---|---|
+| ① | 台账 `repairable` 覆盖矩阵里的族 | 造 3 单：`M132V-WO-1`（`MES_ISSUE`，family=PRODUCTION）、`M132V-WO-2`（`MES_WORK_ORDER`）、`M132V-CHK-1`（`INV_CHECK`）→ **三行全部 `repairable=true`**（M131 时代生产族必为 false）；`M132V-SR-1`（`SALES_RETURN`）为 `false`，点名重记账回「销售退货凭证是四行（成本回冲 + 收入冲减），两行模板会漏收入侧」 |
+| ② | 只有领料 → 1 张 `PROD_ISSUE`，借 `5001` / 贷 `1405` | `PZ20270101-011`：借 5001 300 / 贷 1405 300 |
+| ③ | 领料 + 完工 → 2 张，台账转 `MATCHED` | `PZ20270101-012`（`PROD_ISSUE` 借 5001 300）+ `PZ20270101-013`（`PROD_RECEIPT` 借 1405 500）；补完这三行从缺口消失 |
+| ④ | 盘亏 `CHECK_OUT` → 借 `6602` / 贷 `1405` | `PZ20270101-014`：借 6602 120 / 贷 1405 120（方向没反） |
+| ⑤ | 复跑全部 `SKIPPED` | `repaired 0 / skipped 3 / failed 0`（这三张已平，台账不再列为缺口；文案「截止日台账里没有这张单」） |
+| ⑥ | 清理后账回到执行前 | 删 4 张凭证 + 8 行分录 + 5 条流水 → `docCount 220`、`gap 0.0001`、`reconciled=true`，与执行前逐字一致 |
+
+接口整体返回 `repaired 4 / skipped 1 / failed 0 / repairedAmount 1220.0`（300 + 300 + 500 + 120）。
+
+### 8.5 测试口径的两处落定
+
+- `StockGapRebookTemplateTest` 9 例、jdbc 造数（直接插 `inv_transaction`，出库类 `quantity` 记负，与 `InventoryService.decrease` 同形）
+- 三条反向验证实红：① 模板键改回 `row.getBizType()` → 生产族 4 例红；② 生产族只取第一个模板 → 用例 3/4 红；③ `INV_CHECK` 改 `FIXED` → 用例 6 红（借 1405 而非 6602）
+- `StockGapRebookTest`（M131 的 7 例）同步改：单号断言去掉类型后缀、用例 4 从「盘点族不可修」改为「盘盈可修（借 1405 / 贷 6602）」

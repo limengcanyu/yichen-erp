@@ -15,6 +15,8 @@ import com.yichen.report.dto.StockGapRebookRequest;
 import com.yichen.report.dto.StockGapRebookResult;
 import com.yichen.report.dto.VoucherGapResponse;
 import com.yichen.report.dto.VoucherGapRow;
+import com.yichen.report.support.TransTypeScope;
+import com.yichen.report.support.VoucherBizFamily;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -23,31 +25,37 @@ import org.springframework.util.StringUtils;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
- * 存货缺口单据重记账（M131，设计见 {@code docs/stock-gap-rebook-design.md}）。
+ * 存货缺口单据重记账（M131 起；模板按流水类型拆凭证见 M132 {@code docs/stock-gap-rebook-template-design.md}）。
  *
  * <p>处置对象是 M57 缺口台账里那两类「凭证载体缺了」的单：
  * <ul>
  *   <li>{@code VOIDED}：单据与库存都在、凭证被作废了 → <b>照抄原 VOID 凭证的分录</b>重出一张。
  *       照抄而不是按族重算，是因为原凭证本来就是对的（真机 7 张 73.50 = 7 × 10.5 一分不差），
  *       重算等于让两套口径去打同一笔账（坑 224）。</li>
- *   <li>{@code MISSING}：库存动过、凭证一条都没有 → 按族模板重出，未登记模板的族拒绝修
- *       （不猜科目，猜错了是第二笔错账）。</li>
+ *   <li>{@code MISSING}：库存动过、凭证一条都没有 → 按「族 + 流水类型」模板重出。
+ *       生产族<b>一个工单出两张</b>（领料 {@code PROD_ISSUE} + 完工 {@code PROD_RECEIPT}），
+ *       盘点族按净额一张（方向由净额符号定）；未登记的组合一律拒绝修（不猜科目，猜错了是第二笔错账）。</li>
  * </ul>
  *
  * <p><b>不动的三样东西</b>：原 VOID 凭证（保留作废这个审计事实）、库存流水、单据状态。
  * 不「复活」原凭证、不回滚库存——真机上这 10 张的货确实在库，错的是总账少了这一笔。</p>
  *
- * <p>幂等键是 {@code biz_no + "-REBOOK"}，新凭证<b>用原单据的 {@code biz_id}</b>。
- * 难点在 {@code uk_fin_voucher_biz} 是 {@code (tenant_id, biz_type, biz_id)} 且<b>不过滤 status</b>：
- * 原 VOID 凭证仍占着坑，直接用原 id 重出会被唯一索引挡掉（这就是真机那 7 张长期「只能看不能修」的原因）。</p>
+ * <p>重记账凭证的 {@code biz_no} 是 {@code 原单号 + "-REBOOK"}，幂等按 {@code (biz_type, biz_id)} 判
+ * （M132 起一张单可能有两张凭证，靠 biz_type 区分；biz_no 列只有 32 字符，拼不下类型名）。
+ * 新凭证<b>用原单据的 {@code biz_id}</b>。难点在 {@code uk_fin_voucher_biz} 是
+ * {@code (tenant_id, biz_type, biz_id)} 且<b>不过滤 status</b>：原 VOID 凭证仍占着坑，
+ * 直接用原 id 重出会被唯一索引挡掉（这就是真机那 7 张长期「只能看不能修」的原因）。</p>
  *
  * <p>解决办法是<b>腾坑</b>而不是换 id 绕开：先把原 VOID 凭证的 {@code biz_id} 挪到负数段、
  * {@code biz_no} 加 {@code -VOID} 后缀（墓碑），唯一索引的坑就空出来了，新凭证用原 {@code biz_id} 落到
@@ -60,8 +68,11 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class StockGapRebookService {
 
-    /** 新凭证的单号后缀，同时充当幂等键 */
+    /** 新凭证单号的固定段；完整幂等键见 {@link #rebookBizNo} */
     public static final String REBOOK_SUFFIX = "-REBOOK";
+
+    /** {@code fin_voucher.biz_no} 的列宽（迁移 V11），重记账拼出来的单号不能超 */
+    private static final int BIZ_NO_MAX = 32;
 
     /** 被腾坑的原作废凭证的单号后缀（它的 biz_id 被挪到负数段，标记「已作废、不参与对账」） */
     public static final String VOID_SUFFIX = "-VOID";
@@ -72,16 +83,66 @@ public class StockGapRebookService {
     public static final String RESULT_FAILED = "FAILED";
 
     /**
-     * {@code MISSING} 类的族模板：{@code [借方科目, 贷方科目]}。
+     * 分录方向怎么定。
      *
-     * <p>只登记「科目摆法唯一确定」的族。没有登记就拒绝修——真机只有采购入库与销售出库两种，
-     * 多登记一个错模板就多一类错账。新增族时照 {@code PurchaseReceiveService.markApproved}
-     * 里的实际分录登记，不要凭直觉写。</p>
+     * <p>{@code FIXED}：按模板写死的借贷（入库族的借方是存货、出库族的贷方是存货）；
+     * {@code NET_BY_SIGN}：按该单净额符号定，正 → 借 debit 贷 credit，负 → 翻转（盘点/修正）。</p>
+     *
+     * <p>{@code FIXED} 的模板已经把业务方向写死（{@code PURCHASE_RETURN} 的 {@code 借2202/贷1405} 本身就是出库），
+     * 所以它<b>不按净额符号翻转</b>——出库类流水净额天然为负，再翻一次就成了「借 1405 贷 2202」（方向翻两次）。
+     * 翻转只属于 {@code NET_BY_SIGN}：盘点/修正靠净额符号区分盘盈与盘亏（AGENTS 坑 44 的同一原则）。</p>
      */
-    private static final Map<String, String[]> MISSING_TEMPLATES = Map.of(
-            "PURCHASE_RECEIVE", new String[]{"1405", "2202"},
-            "SALES_DELIVERY", new String[]{"6401", "1405"},
-            "PROD_RECEIPT", new String[]{"1405", "5001"});
+    public enum Mode { FIXED, NET_BY_SIGN }
+
+    /**
+     * 一个模板项：一组流水类型 → 一张凭证的科目摆法。
+     *
+     * <p>{@code transTypes} 是「任一命中」语义：{@code INV_CHECK} 的盘点单可能只有 {@code CHECK_IN}
+     * 或只有 {@code CHECK_OUT}，两者都该命中同一条模板。未登记的流水类型会整体拒绝（见 {@link #matchTemplates}）。</p>
+     */
+    public record VoucherTemplate(Set<String> transTypes, String voucherBizType, Mode mode,
+                                  String debitSubject, String creditSubject) {
+    }
+
+    /**
+     * 模板表：<b>族（{@link VoucherGapRow#getFamily()}，不是 bizType）</b> → 模板项列表。
+     *
+     * <p>M131 用 {@code bizType} 当键是个真缺陷：台账行的 bizType 取<b>流水侧</b>，生产族拿到的是
+     * {@code MES_WORK_ORDER}，而模板登记的是 {@code PROD_RECEIPT} → 永远命中不了、按钮都不给。
+     * 族名才是两侧统一的标识（{@link VoucherBizFamily#familyOf}）。</p>
+     *
+     * <p>只登记「科目摆法唯一确定」的族，科目全部照既有 poster 抄（设计 §4 有出处列），不凭直觉写。
+     * 多行族（销售退货四行、委外收货三行）刻意不登记——两行模板补出来的凭证看着平、实际少记一半。</p>
+     */
+    private static final Map<String, List<VoucherTemplate>> TEMPLATES = new LinkedHashMap<>();
+
+    static {
+        TEMPLATES.put("PURCHASE_RECEIVE",
+                List.of(fixed("PURCHASE_RECEIVE", "PUR_IN", "1405", "2202")));
+        TEMPLATES.put("PURCHASE_RETURN",
+                List.of(fixed("PURCHASE_RETURN", "PUR_RET", "2202", "1405")));
+        TEMPLATES.put("SALES_DELIVERY",
+                List.of(fixed("SALES_DELIVERY", "SALE_OUT", "6401", "1405")));
+        // 生产：一个工单出两张（发料与完工各自成账，SAP/用友同口径）
+        TEMPLATES.put(VoucherBizFamily.PRODUCTION, List.of(
+                fixed("PROD_ISSUE", "MES_OUT", "5001", "1405"),
+                fixed("PROD_RECEIPT", "MES_IN", "1405", "5001")));
+        TEMPLATES.put("PURCHASE_SUBCONTRACT_ISSUE",
+                List.of(fixed("PURCHASE_SUBCONTRACT_ISSUE", "SUBCON_OUT", "1408", "1405")));
+        TEMPLATES.put("PURCHASE_SUBCONTRACT_RETURN",
+                List.of(fixed("PURCHASE_SUBCONTRACT_RETURN", "SUBCON_RET", "1405", "1408")));
+        // 盘点 / 修正：一张单一张凭证，方向由净额符号定（与 StockAdjustVoucherPoster 同口径）
+        TEMPLATES.put("INV_CHECK",
+                List.of(netBySign("INV_CHECK", Set.of("CHECK_IN", "CHECK_OUT"), "1405", "6602")));
+        TEMPLATES.put(VoucherBizFamily.NO_DOC,
+                List.of(netBySign("MANUAL_ADJUST", Set.of("OTHER_IN", "OTHER_OUT"), "1405", "6602")));
+    }
+
+    /** 登记在册但「不是两行/净额一张」的族 → 给人看的原因（不是漏登记，是刻意不登记） */
+    private static final Map<String, String> NOT_REGISTERED = Map.of(
+            "SALES_RETURN", "销售退货凭证是四行（成本回冲 + 收入冲减），两行模板会漏收入侧",
+            "PURCHASE_SUBCONTRACT_RECEIPT", "委外收货是三行（组件 1408 + 加工费 2202），金额要按组件/加工费拆分，流水侧拿不到拆分",
+            VoucherBizFamily.COST_ADJUST, "成本重估的方向由差额符号定、且与已实现差异成对，请用重估页的补账入口");
 
     private static final int SCAN_LIMIT = 1000;
 
@@ -93,6 +154,88 @@ public class StockGapRebookService {
     private final FinVoucherMapper voucherMapper;
     private final FinVoucherLineMapper lineMapper;
     private final FinanceService financeService;
+
+    public static VoucherTemplate fixed(String voucherBizType, String transType,
+                                        String debitSubject, String creditSubject) {
+        return new VoucherTemplate(Set.of(transType), voucherBizType, Mode.FIXED, debitSubject, creditSubject);
+    }
+
+    public static VoucherTemplate netBySign(String voucherBizType, Set<String> transTypes,
+                                           String debitSubject, String creditSubject) {
+        return new VoucherTemplate(transTypes, voucherBizType, Mode.NET_BY_SIGN, debitSubject, creditSubject);
+    }
+
+    /**
+     * 命中「族 + 该单流水类型集合」的模板项。
+     *
+     * <p>返回空 = 不可修。两种情况都返回空：族没登记；或该单里有<b>模板没覆盖的流水类型</b>——
+     * 后者是关键：只补一半会让单据级仍不平，宁可明说「这一种组合不敢补」。</p>
+     */
+    public static List<VoucherTemplate> matchTemplates(String family, Collection<String> transTypes) {
+        List<VoucherTemplate> all = family == null ? null : TEMPLATES.get(family);
+        if (all == null || transTypes == null || transTypes.isEmpty()) {
+            return List.of();
+        }
+        List<VoucherTemplate> hits = new ArrayList<>(all.size());
+        Set<String> covered = new LinkedHashSet<>();
+        for (VoucherTemplate template : all) {
+            if (template.transTypes().stream().anyMatch(transTypes::contains)) {
+                hits.add(template);
+                covered.addAll(template.transTypes());
+            }
+        }
+        for (String type : transTypes) {
+            if (!covered.contains(type)) {
+                // 有模板没覆盖的流水类型：补了也只补一半，整体拒绝
+                return List.of();
+            }
+        }
+        return hits;
+    }
+
+    /** 该（族 + 流水类型集合）有没有登记模板（没有就不给按钮，免得点成失败） */
+    public static boolean hasTemplate(String family, Collection<String> transTypes) {
+        return !matchTemplates(family, transTypes).isEmpty();
+    }
+
+    /** 两类「凭证载体缺了」才算可修；无单号汇总行也修不了（摊不回具体单据） */
+    public static boolean isRepairable(VoucherGapRow row, Collection<String> transTypes) {
+        boolean statusOk = VoucherGapService.MISSING.equals(row.getStatus())
+                || VoucherGapService.VOIDED.equals(row.getStatus());
+        if (!statusOk || !StringUtils.hasText(row.getBizNo())
+                || nz(row.getInvAmount()).abs().compareTo(TOLERANCE) < 0) {
+            return false;
+        }
+        // VOIDED 照抄不挑族；MISSING 必须（族 + 流水类型）组合已登记，否则点下去只能失败
+        return VoucherGapService.VOIDED.equals(row.getStatus())
+                || hasTemplate(row.getFamily(), transTypes);
+    }
+
+    /** 不可修的具体原因（页面要能说清「为什么这张不能修」，不能只回「不支持」） */
+    public static String whyNotRepairable(VoucherGapRow row, Collection<String> transTypes) {
+        String status = row.getStatus();
+        if (VoucherGapService.MISSING.equals(status) || VoucherGapService.VOIDED.equals(status)) {
+            if (!StringUtils.hasText(row.getBizNo())) {
+                return "没有业务单号，摊不回具体单据，只能人去核";
+            }
+            if (nz(row.getInvAmount()).abs().compareTo(TOLERANCE) < 0) {
+                return "库存流水金额为 0，不需要凭证";
+            }
+            if (VoucherGapService.MISSING.equals(status)) {
+                String family = row.getFamily();
+                if (!TEMPLATES.containsKey(family)) {
+                    String reason = NOT_REGISTERED.get(family);
+                    return "业务族「" + label(row) + "」" + (reason == null
+                            ? "还没登记重记账模板（不猜科目），请人核"
+                            : "不能自动补：" + reason);
+                }
+                return "这张单的流水类型（" + (transTypes == null || transTypes.isEmpty()
+                        ? "未知" : String.join("、", transTypes))
+                        + "）没有登记成一张凭证的口径，补一半会让单据仍不平，请人核";
+            }
+        }
+        return "状态是 " + row.getStatusName() + "，重记账修不了（金额差/孤儿凭证要人去核）";
+    }
 
     public StockGapRebookResult rebook(StockGapRebookRequest request) {
         LocalDate asOf = request.getAsOf() != null ? request.getAsOf() : LocalDate.now().minusDays(1);
@@ -123,67 +266,130 @@ public class StockGapRebookService {
                 if (row == null) {
                     result.getItems().add(item(docNo, null, RESULT_SKIPPED, BigDecimal.ZERO, null,
                             "截止日台账里没有这张单（可能已平或不在扫描范围）"));
-                } else if (!isRepairable(row)) {
+                } else if (!Boolean.TRUE.equals(row.getRepairable())) {
                     result.getItems().add(item(docNo, row.getStatus(), RESULT_SKIPPED,
-                            nz(row.getInvAmount()), null, whyNotRepairable(row)));
+                            nz(row.getInvAmount()), null, whyNotRepairable(row, transTypesOf(row))));
                 }
             }
         }
 
         for (VoucherGapRow row : rows) {
-            if (!isRepairable(row)) {
+            if (!Boolean.TRUE.equals(row.getRepairable())) {
                 continue;
             }
             String docNo = row.getBizNo();
             if (!want.isEmpty() && !want.contains(docNo)) {
                 continue;
             }
-            result.getItems().add(rebookOne(row));
+            result.getItems().addAll(rebookOne(row));
         }
 
         tally(result);
         return result;
     }
 
-    /** 该业务族有没有登记重记账模板（没有就不许点「重记账」，免得点成失败） */
-    public static boolean hasTemplate(String bizType) {
-        return bizType != null && MISSING_TEMPLATES.containsKey(bizType);
-    }
-
-    /** 两类「凭证载体缺了」才算可修；无单号汇总行也修不了（摊不回具体单据） */
-    public static boolean isRepairable(VoucherGapRow row) {
-        boolean statusOk = VoucherGapService.MISSING.equals(row.getStatus())
-                || VoucherGapService.VOIDED.equals(row.getStatus());
-        if (!statusOk || !StringUtils.hasText(row.getBizNo())
-                || nz(row.getInvAmount()).abs().compareTo(TOLERANCE) < 0) {
-            return false;
+    /** 该行涉及哪些流水类型（VOIDED 走照抄、不需要） */
+    private Collection<String> transTypesOf(VoucherGapRow row) {
+        if (VoucherGapService.VOIDED.equals(row.getStatus())) {
+            return Set.of();
         }
-        // VOIDED 照抄不挑族；MISSING 必须族模板已登记，否则点下去只能失败
-        return VoucherGapService.VOIDED.equals(row.getStatus()) || hasTemplate(row.getBizType());
+        return transTypes(flowsOf(row));
     }
 
-    private String whyNotRepairable(VoucherGapRow row) {
-        String status = row.getStatus();
-        if (VoucherGapService.MISSING.equals(status) || VoucherGapService.VOIDED.equals(status)) {
-            if (!StringUtils.hasText(row.getBizNo())) {
-                return "没有业务单号，摊不回具体单据，只能人去核";
-            }
-            if (nz(row.getInvAmount()).abs().compareTo(TOLERANCE) < 0) {
-                return "库存流水金额为 0，不需要凭证";
-            }
-            if (VoucherGapService.MISSING.equals(status) && !hasTemplate(row.getBizType())) {
-                return "业务类型 " + row.getBizType() + " 还没登记重记账模板（不猜科目），请人核";
-            }
+    private List<StockGapRebookResult.Item> rebookOne(VoucherGapRow row) {
+        if (VoucherGapService.VOIDED.equals(row.getStatus())) {
+            return List.of(rebookVoided(row));
         }
-        return "状态是 " + row.getStatusName() + "，重记账修不了（金额差/孤儿凭证要人去核）";
+        String docNo = row.getBizNo();
+        List<InvTransaction> flows = flowsOf(row);
+        Set<String> transTypes = transTypes(flows);
+        List<VoucherTemplate> templates = matchTemplates(row.getFamily(), transTypes);
+        if (templates.isEmpty()) {
+            return List.of(item(docNo, row.getStatus(), RESULT_FAILED, nz(row.getInvAmount()), null,
+                    whyNotRepairable(row, transTypes)));
+        }
+
+        List<StockGapRebookResult.Item> items = new ArrayList<>(templates.size());
+        for (VoucherTemplate template : templates) {
+            items.add(rebookWithTemplate(row, template, flows));
+        }
+        return items;
     }
 
-    private StockGapRebookResult.Item rebookOne(VoucherGapRow row) {
+    /** MISSING：按一条模板出一张凭证（生产族两条模板 = 两张凭证） */
+    private StockGapRebookResult.Item rebookWithTemplate(VoucherGapRow row, VoucherTemplate template,
+                                                        List<InvTransaction> flows) {
+        String docNo = row.getBizNo();
+        String rebookBizNo = rebookBizNo(docNo);
+
+        // 幂等按 (biz_type, biz_id)：uk_fin_voucher_biz 就是这个口径，biz_no 不再承担区分职责
+        FinVoucher existed = voucherMapper.selectOne(new LambdaQueryWrapper<FinVoucher>()
+                .eq(FinVoucher::getBizType, template.voucherBizType())
+                .eq(FinVoucher::getBizId, row.getBizId())
+                .last("LIMIT 1"));
+        if (existed != null) {
+            return item(docNo, row.getStatus(), RESULT_SKIPPED, nz(row.getInvAmount()), existed.getDocNo(),
+                    "已重记账过（" + existed.getDocNo() + "，业务类型 " + template.voucherBizType() + "）");
+        }
+
+        List<InvTransaction> part = flows.stream()
+                .filter(f -> template.transTypes().contains(f.getTransType()))
+                .toList();
+        BigDecimal signed = signedNet(part);
+        if (signed.abs().compareTo(TOLERANCE) < 0) {
+            return item(docNo, row.getStatus(), RESULT_SKIPPED_ZERO, BigDecimal.ZERO, null,
+                    "该段流水净额为 0，不需要凭证（坑 45：0 金额不能塞给 post）");
+        }
+
+        BigDecimal amount = signed.abs().setScale(4, RoundingMode.HALF_UP);
+        // 只有 NET_BY_SIGN 才按净额符号定方向（盘点/修正：盘盈借存货、盘亏借待处理）。
+        // FIXED 的模板已经把业务方向写死（采购退货 借2202/贷1405 本身就是出库），
+        // 再按「出库类净额为负」翻转会把它记成 借1405/贷2202 —— 方向被翻两次（坑 44 的同一个坑）。
+        boolean flip = template.mode() == Mode.NET_BY_SIGN && signed.signum() < 0;
+        String debit = flip ? template.creditSubject() : template.debitSubject();
+        String credit = flip ? template.debitSubject() : template.creditSubject();
+
+        LocalDateTime occurred = part.stream()
+                .map(InvTransaction::getTransTime)
+                .filter(Objects::nonNull)
+                .min(LocalDateTime::compareTo)
+                .orElse(null);
+
+        VoucherPostRequest.Line debitLine = new VoucherPostRequest.Line();
+        debitLine.setSubjectCode(debit);
+        debitLine.setSummary("重记账-" + docNo);
+        debitLine.setDebitAmount(amount);
+        VoucherPostRequest.Line creditLine = new VoucherPostRequest.Line();
+        creditLine.setSubjectCode(credit);
+        creditLine.setSummary("重记账-" + docNo);
+        creditLine.setCreditAmount(amount);
+
+        VoucherPostRequest req = new VoucherPostRequest();
+        req.setBizType(template.voucherBizType());
+        req.setBizId(row.getBizId());
+        req.setBizNo(rebookBizNo);
+        // 业务发生日，不是今天：补历史期间的账不能落到当期（坑 77 同源）
+        req.setVoucherDate(occurred == null ? LocalDate.now() : occurred.toLocalDate());
+        req.setLines(List.of(debitLine, creditLine));
+        req.setRemark("重记账：该单库存已动但凭证缺失（M132 " + row.getFamilyName() + "）");
+
+        try {
+            FinVoucher created = financeService.post(req);
+            return item(docNo, row.getStatus(), RESULT_CREATED, amount, created.getDocNo(), req.getRemark());
+        } catch (RuntimeException e) {
+            log.warn("M132 重记账失败 {}（{}）：{}", docNo, template.voucherBizType(), e.getMessage());
+            return item(docNo, row.getStatus(), RESULT_FAILED, amount, null, e.getMessage());
+        }
+    }
+
+    /** VOIDED：照抄原 VOID 凭证的分录（单张，M131 原样保留） */
+    private StockGapRebookResult.Item rebookVoided(VoucherGapRow row) {
         String docNo = row.getBizNo();
         BigDecimal invAmount = nz(row.getInvAmount()).abs().setScale(4, RoundingMode.HALF_UP);
-        String rebookBizNo = docNo + REBOOK_SUFFIX;
+        String rebookBizNo = rebookBizNo(docNo);
 
-        // 幂等：已有 REBOOK 凭证就跳过（不看 status——作废过也算重记过了，要人去核）
+        // VOIDED 必须按 biz_no 查：原 VOID 凭证还占着 (biz_type, biz_id)（腾坑发生在 post 之前），
+        // 按 id 查会把「原作废凭证」当成「已经重记账过」，于是永远跳过、这张单永久修不了
         FinVoucher existed = voucherMapper.selectOne(new LambdaQueryWrapper<FinVoucher>()
                 .eq(FinVoucher::getBizNo, rebookBizNo)
                 .last("LIMIT 1"));
@@ -197,15 +403,12 @@ public class StockGapRebookService {
                     "库存流水金额为 0，不需要凭证（坑 45：0 金额不能塞给 post）");
         }
 
-        boolean voided = VoucherGapService.VOIDED.equals(row.getStatus());
         VoucherPostRequest req;
         FinVoucher tombstoned = null;
         try {
-            req = voided ? buildFromVoidVoucher(row, rebookBizNo) : buildFromTemplate(row, rebookBizNo, invAmount);
-            if (voided) {
-                // 腾坑必须在 post 之前：唯一索引挡的是「同一 (族, biz_id) 已有凭证」
-                tombstoned = tombstone(originalOf(row));
-            }
+            req = buildFromVoidVoucher(row, rebookBizNo);
+            // 腾坑必须在 post 之前：唯一索引挡的是「同一 (族, biz_id) 已有凭证」
+            tombstoned = tombstone(originalOf(row));
         } catch (BusinessException e) {
             return item(docNo, row.getStatus(), RESULT_FAILED, nz(row.getInvAmount()), null, e.getMessage());
         }
@@ -221,6 +424,67 @@ public class StockGapRebookService {
             log.warn("M131 重记账失败 {}：{}", docNo, e.getMessage());
             return item(docNo, row.getStatus(), RESULT_FAILED, nz(row.getInvAmount()), null, e.getMessage());
         }
+    }
+
+    /**
+     * 重记账凭证的 {@code biz_no}：单据号 + {@code -REBOOK}。
+     *
+     * <p><b>不把凭证业务类型拼进来</b>：{@code fin_voucher.biz_no} 是 {@code VARCHAR(32)}，而
+     * {@code PURCHASE_SUBCONTRACT_ISSUE} 这类类型名本身就有 27 个字符，拼上单号直接超长
+     * （真机报 {@code value too long for type character varying(32)}，一张凭证都写不进去）。
+     * 一张单要出两张凭证时，「哪一张是哪一张」由 {@code (biz_type, biz_id)} 区分——
+     * 这本来就是 {@code uk_fin_voucher_biz} 的口径，不需要 biz_no 再重复一次。</p>
+     */
+    static String rebookBizNo(String docNo) {
+        String bizNo = docNo + REBOOK_SUFFIX;
+        if (bizNo.length() <= BIZ_NO_MAX) {
+            return bizNo;
+        }
+        return docNo.substring(0, BIZ_NO_MAX - REBOOK_SUFFIX.length()) + REBOOK_SUFFIX;
+    }
+
+    /** 该单的库存流水：按族的全部别名 biz_type + 业务 id 取（生产族流水侧有两种 biz_type） */
+    private List<InvTransaction> flowsOf(VoucherGapRow row) {
+        if (row.getBizId() == null) {
+            return List.of();
+        }
+        LambdaQueryWrapper<InvTransaction> query = new LambdaQueryWrapper<InvTransaction>()
+                .eq(InvTransaction::getBizId, row.getBizId())
+                .in(InvTransaction::getTransType, TransTypeScope.BOOKED_TYPES)
+                .orderByAsc(InvTransaction::getId);
+        Set<String> bizTypes = VoucherBizFamily.bizTypesOf(row.getFamily());
+        if (StringUtils.hasText(row.getBizType())) {
+            // 有族的别名集合就按集合取（同一工单的领料/完工可能来自两种 biz_type），否则按行上的 bizType
+            query.in(InvTransaction::getBizType, bizTypes.isEmpty() ? Set.of(row.getBizType()) : bizTypes);
+        }
+        return transactionMapper.selectList(query);
+    }
+
+    private static Set<String> transTypes(List<InvTransaction> flows) {
+        Set<String> types = new LinkedHashSet<>();
+        for (InvTransaction flow : flows) {
+            if (StringUtils.hasText(flow.getTransType())) {
+                types.add(flow.getTransType());
+            }
+        }
+        return types;
+    }
+
+    /**
+     * 一组流水的带符号净额：<b>入 +、出 −</b>，与台账 {@code invAmount}（{@code SIGNED_AMOUNT}）同一口径。
+     *
+     * <p>符号<b>按 {@code quantity} 的正负判</b>，不是按 {@code cost_amount} 的符号（流水里它恒为正），
+     * 也不是再拿一份「哪些类型算出库」的集合去判——台账 SQL 用的就是 {@code quantity}
+     * （{@code CASE WHEN quantity > 0 THEN cost ELSE -cost}），这里必须与它逐字同源，
+     * 否则「台账记 −120、重记账按 +120」会让补出来的凭证金额与缺口对不上（AGENTS 坑 44 的同一原则）。</p>
+     */
+    private static BigDecimal signedNet(List<InvTransaction> flows) {
+        BigDecimal net = BigDecimal.ZERO;
+        for (InvTransaction flow : flows) {
+            BigDecimal cost = nz(flow.getCostAmount());
+            net = nz(flow.getQuantity()).signum() < 0 ? net.subtract(cost) : net.add(cost);
+        }
+        return net;
     }
 
     /** 原 VOID 凭证挪成墓碑：biz_id 转负、biz_no 加后缀，腾出唯一索引的坑 */
@@ -289,45 +553,6 @@ public class StockGapRebookService {
         return req;
     }
 
-    /** MISSING：按族模板重出（金额取流水绝对值，方向由模板决定，坑 44） */
-    private VoucherPostRequest buildFromTemplate(VoucherGapRow row, String rebookBizNo, BigDecimal amount) {
-        String[] template = MISSING_TEMPLATES.get(row.getBizType());
-        if (template == null) {
-            throw new BusinessException(ErrorCode.PARAM_ERROR,
-                    "业务类型 " + row.getBizType() + " 还没登记重记账模板（不猜科目），请人核");
-        }
-        List<InvTransaction> flows = transactionMapper.selectList(new LambdaQueryWrapper<InvTransaction>()
-                .eq(InvTransaction::getBizType, row.getBizType())
-                .eq(InvTransaction::getBizId, row.getBizId())
-                .orderByAsc(InvTransaction::getId));
-        if (flows.isEmpty()) {
-            throw new BusinessException(ErrorCode.NOT_FOUND,
-                    "找不到该单的库存流水，无法确定记账日期");
-        }
-        InvTransaction first = flows.get(0);
-
-        VoucherPostRequest.Line debit = new VoucherPostRequest.Line();
-        debit.setSubjectCode(template[0]);
-        debit.setSummary("重记账-" + row.getBizNo());
-        debit.setDebitAmount(amount);
-        VoucherPostRequest.Line credit = new VoucherPostRequest.Line();
-        credit.setSubjectCode(template[1]);
-        credit.setSummary("重记账-" + row.getBizNo());
-        credit.setCreditAmount(amount);
-
-        VoucherPostRequest req = new VoucherPostRequest();
-        req.setBizType(row.getBizType());
-        // 缺凭证的单据本来就没有凭证占坑，直接落回原单据 biz_id
-        req.setBizId(row.getBizId());
-        req.setBizNo(rebookBizNo);
-        // 业务发生日，不是今天：补历史期间的账不能落到当期（坑 77 同源）
-        req.setVoucherDate(first.getTransTime() == null
-                ? LocalDate.now() : first.getTransTime().toLocalDate());
-        req.setLines(List.of(debit, credit));
-        req.setRemark("重记账：该单库存已动但凭证缺失（M131）");
-        return req;
-    }
-
     private void tally(StockGapRebookResult result) {
         long repaired = 0;
         long skipped = 0;
@@ -352,7 +577,7 @@ public class StockGapRebookService {
         result.setFailed(failed);
         result.setRequested(repaired + skipped + zero + failed);
         result.setRepairedAmount(amount);
-        result.setMessage("重记账 " + repaired + " 张（合计 "
+        result.setMessage("重记账 " + repaired + " 张凭证（合计 "
                 + amount.setScale(2, RoundingMode.HALF_UP).toPlainString() + "），跳过 " + skipped
                 + " 张已存在、" + zero + " 张 0 金额，" + failed + " 张失败");
     }
@@ -367,6 +592,10 @@ public class StockGapRebookService {
         item.setVoucherDocNo(voucherDocNo);
         item.setReason(reason);
         return item;
+    }
+
+    private static String label(VoucherGapRow row) {
+        return StringUtils.hasText(row.getFamilyName()) ? row.getFamilyName() : row.getFamily();
     }
 
     private static boolean isVoid(FinVoucher voucher) {

@@ -81,6 +81,29 @@ public final class VoucherBizFamily {
         return ALIASES.getOrDefault(bizType, bizType);
     }
 
+    /**
+     * 族 → 它在流水侧可能出现的全部 biz_type（M132）。
+     *
+     * <p>同一个工单的领料与完工在流水侧分别是 {@code MES_WORK_ORDER} 与 {@code MES_ISSUE}，
+     * 重记账要按 {@code biz_id} 把两条都捞回来。台账行只带其中一个 biz_type，
+     * 拿它当唯一条件会漏掉另一半（漏了那一半凭证补出来单据级仍不平）。</p>
+     *
+     * <p>族名本身也放进结果：同名族（{@code PURCHASE_RECEIVE} 这类）两侧 biz_type 与族名相同。</p>
+     */
+    public static java.util.Set<String> bizTypesOf(String family) {
+        if (family == null || family.isBlank()) {
+            return java.util.Set.of();
+        }
+        java.util.Set<String> types = new java.util.LinkedHashSet<>();
+        types.add(family);
+        ALIASES.forEach((bizType, fam) -> {
+            if (family.equals(fam)) {
+                types.add(bizType);
+            }
+        });
+        return types;
+    }
+
     /** 族中文名；未登记回落族码本身（页面显示原码，不隐藏） */
     public static String labelOf(String family) {
         if (family == null) {

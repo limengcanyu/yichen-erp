@@ -2725,3 +2725,38 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 - `ExpenseClaimReversalTest`：`CLAIM_DATE` 写死 `2026-12-20`、`closePeriod("2026-12")`、`profitOf("2026-11"/"2026-12")`，而 `reverse()` 的红冲日期是 `now()` → 跨月后「已关期间拦截」拦不到、「现金流相抵」也相抵不了。修法：`CLAIM_DATE = LocalDate.now()`、上月 = `now().minusMonths(1)`、`closePeriod(YearMonth.now())`、`profitOf(YearMonth)` 按月算区间
 - `OpeningBalanceTest`：区间右端是今天，`from.plusDays(4)` 在 1 号直接落到区间外 → 本期发生额全成 0。修法：新增 `bizDay(n)`（本月第 n 天但不晚于今天）
 - 修完三类全绿：`ExpenseClaimReversalTest` 14、`RevaluationRepairTest` 13、`OpeningBalanceTest` 8
+
+## M132 缺口重记账：按流水类型拆凭证 + 模板补全
+
+**背景**：M131 交付后复核模板，发现三处**可复现的真缺陷**，与「真机当时没有生产族缺口」这个运气有关：
+- **键错位**：`MISSING_TEMPLATES` 用凭证 `biz_type` 当键（`PROD_RECEIPT`），而台账行 `bizType` 取的是**流水侧**（`MES_WORK_ORDER` / `MES_ISSUE`）→ 生产族模板**从未生效过**
+- **一行含两种业务**：同一工单的领料（`MES_OUT`，借 5001/贷 1405）与完工（`MES_IN`，借 1405/贷 5001）在台账聚成一行，缺凭证时要补**两张**，两行一张的模板摆不出来
+- **盘点方向**：`StockAdjustVoucherPoster` 的口径是「方向由净额符号定」，M131 固定方向会把**盘亏记成盘盈**（真机有 `CHECK_OUT` 2 笔、`OTHER_OUT` 3 笔）
+
+设计见 `docs/stock-gap-rebook-template-design.md`（含 §8 落地修正）。
+
+**代码改动**
+- `StockGapRebookService` 整体重写：`Mode{FIXED, NET_BY_SIGN}` + `VoucherTemplate(transTypes, voucherBizType, mode, debit, credit)`；`TEMPLATES` 改为 `Map<族, List<VoucherTemplate>>`（键用 `row.getFamily()`），登记 8 族 9 项；`matchTemplates` 采用「任一命中 + 未覆盖类型整体拒绝」；`hasTemplate` / `isRepairable` / `whyNotRepairable` 改静态公开；`rebookOne` 返回 `List<Item>`（生产族两张）；幂等按 `(biz_type, biz_id)`（`MISSING`）/ 按 `biz_no`（`VOIDED`）
+- `VoucherBizFamily.bizTypesOf(family)`：族 → 流水侧全部 `biz_type`（生产族要把 `MES_WORK_ORDER` / `MES_ISSUE` 的流水一起捞回来）
+- `InventoryCostMapper.selectDocTransTypes(toTime)` + `DocTransTypeRow`：一次批量取「单据 → 流水类型集合」，`VoucherGapService.fillRepairable` 据此判 `repairable`（不逐行查库）
+- 刻意不登记并给出原因文案：`SALES_RETURN`（四行：借 1405/贷 6401 + 借 1122/贷 6001）、`PURCHASE_SUBCONTRACT_RECEIPT`（三行，金额要按组件/加工费拆）、`COST_ADJUST`（走 M129 重估补账入口）
+
+**三处设计在真机被推翻（详见设计文档 §8）**
+- **`biz_no` 只有 32 字符**：原文把幂等键定成 `单号 + "-REBOOK-" + 凭证biz_type`，`PURCHASE_SUBCONTRACT_ISSUE`（27 字符）加上单号直接溢出 → 真机 4 张凭证 **0 成功 / 4 失败**，接口只回 `FAILED` 不报错。改为短号 + `(biz_type, biz_id)` 判重
+- **`FIXED` 不许按净额符号翻转**：出库类流水净额天然为负，模板写死的方向被翻两次（`PUR_RET` 记成借 1405、`SALE_OUT` 记成借 1405）；`flip` 只归 `NET_BY_SIGN`
+- **净额符号按 `quantity` 判**：原来用 `CONSUME_TYPES` 集合判出库，与台账 `SIGNED_AMOUNT`（`CASE WHEN quantity > 0`）两套规则；改成同源，`OUT_TYPES` 常量删除
+
+**测试**：新建 `StockGapRebookTemplateTest` **9 例**（生产领料/完工/混合两张/0 净额分段/采购退货方向/盘亏按符号/委外发料与退料/多行族拒绝修/未覆盖类型拒绝）。三条反向验证实红：① 模板键改回 `row.getBizType()` → 生产族 4 例红；② 生产族只取第一个模板 → 用例 3/4 红；③ `INV_CHECK` 改 `FIXED` → 用例 6「借方科目 expected 6602 but was 1405」。M131 的 `StockGapRebookTest` 7 例同步改（单号去类型后缀；用例 4 从「盘点族不可修」改为「盘盈可修 借 1405/贷 6602」）。七类回归 `StockGapRebookTest,StockGapRebookTemplateTest,VoucherGapTest,LedgerTest,RevaluationRepairTest,InventoryCostLedgerTest,LedgerReconcileTest` **95 例全绿**。
+
+**真机验收（2027-01-01，六条判据全过）**
+- 重打 jar（`install inventory/report/finance` + `package admin`）→ 重启 18080；备份 `/tmp/m132-verify-before.sql`（`fin_voucher` + `fin_voucher_line`）
+- ① 造 3 单（`inv_transaction` 直插，出库 `quantity` 记负）：`M132V-WO-1`（`MES_ISSUE`）、`M132V-WO-2`（`MES_WORK_ORDER`）、`M132V-CHK-1`（`INV_CHECK`）→ 台账三行 `repairable=true`（M131 时代生产族必为 false）；`M132V-SR-1`（`SALES_RETURN`）为 `false`，点名重记账回「销售退货凭证是四行（成本回冲 + 收入冲减），两行模板会漏收入侧」
+- ② `PZ20270101-011`（`PROD_ISSUE`）：借 5001 300 / 贷 1405 300
+- ③ `PZ20270101-012`（`PROD_ISSUE` 300）+ `PZ20270101-013`（`PROD_RECEIPT` 借 1405 500 / 贷 5001）→ 混合工单出两张，补完该行从缺口消失
+- ④ `PZ20270101-014`（`INV_CHECK`）：借 6602 120 / 贷 1405 120（盘亏方向没反）
+- ⑤ 复跑 `repaired 0 / skipped 3 / failed 0`；整体 `repaired 4 / skipped 1 / failed 0 / repairedAmount 1220.0`
+- ⑥ 清理（4 张凭证 + 8 行分录 + 5 条流水删除）→ `docCount 220`、`gap 0.0001`、`reconciled=true`，与执行前一致
+
+**浏览器回归**：`e2e/m131-stock-gap-rebook.mjs` **14 断言全绿、0 异常**（前端本轮无改动，用于确认没被后端语义变化带坏）。
+
+**文档**：设计文档新增 §8（biz_no 32 字符、FIXED 不翻转、符号按 quantity、六条真机判据、测试口径），`AGENTS.md` 追加坑 233/234/235。

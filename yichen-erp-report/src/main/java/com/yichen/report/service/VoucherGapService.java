@@ -270,41 +270,54 @@ public class VoucherGapService {
         resp.setReconciled(reconciled);
         resp.setTruncated(truncated);
         resp.setNote(note(fam));
-        fillRepairable(resp.getRows());
+        fillRepairable(resp.getRows(), date);
         return resp;
     }
 
     /**
      * M131：标出「缺凭证 / 凭证已作废」两类里<b>能自动修</b>的那些，并把重记账过的凭证号带出来。
      *
-     * <p>可修 = 状态属于这两类 + 有业务单号 + 金额不为 0（0 金额不写凭证，坑 45）。
+     * <p>可修 = 状态属于这两类 + 有业务单号 + 金额不为 0（0 金额不写凭证，坑 45）
+     * + （{@code VOIDED} 不挑族 / {@code MISSING} 的「族 + 流水类型」组合已登记模板）。
      * 前端据此决定按钮亮不亮，后端重记账自己也再判一次——页面判断只影响体验，不能当校验。</p>
+     *
+     * <p>M132 起判据多了一维「这张单的流水类型」：模板是按（族 + 流水类型）登记的，生产族的
+     * {@code MES_OUT} / {@code MES_IN} 要出两张不同科目的凭证，所以这里必须先知道类型才能判。
+     * 一次批量查询（按 {@code biz_type + biz_id} 分组），不逐行查库。</p>
      */
-    private void fillRepairable(List<VoucherGapRow> rows) {
-        Map<String, String> rebooked = new LinkedHashMap<>();
-        List<String> keys = rows.stream()
-                .filter(r -> MISSING.equals(r.getStatus()) || VOIDED.equals(r.getStatus()))
-                .filter(r -> StringUtils.hasText(r.getBizNo()))
-                .map(r -> r.getBizNo() + StockGapRebookService.REBOOK_SUFFIX)
-                .distinct()
-                .toList();
-        if (!keys.isEmpty()) {
-            List<FinVoucher> found = voucherMapper.selectList(new LambdaQueryWrapper<FinVoucher>()
-                    .select(FinVoucher::getBizNo, FinVoucher::getDocNo)
-                    .in(FinVoucher::getBizNo, keys));
-            for (FinVoucher voucher : found) {
-                rebooked.put(voucher.getBizNo(), voucher.getDocNo());
+    private void fillRepairable(List<VoucherGapRow> rows, LocalDate asOf) {
+        // 重记账过的凭证：单号形如「原单号-REBOOK-<凭证bizType>」，一次捞回来在内存里按前缀匹配
+        Map<String, String> rebookedByPrefix = new LinkedHashMap<>();
+        List<FinVoucher> rebooked = voucherMapper.selectList(new LambdaQueryWrapper<FinVoucher>()
+                .select(FinVoucher::getBizNo, FinVoucher::getDocNo)
+                .like(FinVoucher::getBizNo, StockGapRebookService.REBOOK_SUFFIX)
+                .orderByAsc(FinVoucher::getId)
+                .last("LIMIT 500"));
+        for (FinVoucher voucher : rebooked) {
+            String bizNo = voucher.getBizNo();
+            if (StringUtils.hasText(bizNo)) {
+                int idx = bizNo.indexOf(StockGapRebookService.REBOOK_SUFFIX);
+                rebookedByPrefix.putIfAbsent(bizNo.substring(0, idx), voucher.getDocNo());
             }
         }
+
+        // 这张单涉及哪些流水类型：模板按（族 + 流水类型）登记，判可修必须知道类型（M132）
+        Map<String, Set<String>> transTypes = new LinkedHashMap<>();
+        for (InventoryCostMapper.DocTransTypeRow agg : costMapper.selectDocTransTypes(asOf.plusDays(1).atStartOfDay())) {
+            if (agg.getBizType() == null || agg.getBizId() == null || agg.getTransType() == null) {
+                continue;
+            }
+            transTypes.computeIfAbsent(agg.getBizType() + "#" + agg.getBizId(),
+                    k -> new LinkedHashSet<>()).add(agg.getTransType());
+        }
+
         for (VoucherGapRow row : rows) {
-            boolean repairable = (MISSING.equals(row.getStatus()) || VOIDED.equals(row.getStatus()))
-                    && StringUtils.hasText(row.getBizNo())
-                    && !isZero(row.getInvAmount())
-                    // MISSING 还要该族登记了重记账模板；VOIDED 照抄原凭证、不挑族
-                    && (VOIDED.equals(row.getStatus()) || StockGapRebookService.hasTemplate(row.getBizType()));
-            row.setRepairable(repairable);
+            Set<String> types = row.getBizType() == null || row.getBizId() == null
+                    ? Set.of()
+                    : transTypes.getOrDefault(row.getBizType() + "#" + row.getBizId(), Set.of());
+            row.setRepairable(StockGapRebookService.isRepairable(row, types));
             if (StringUtils.hasText(row.getBizNo())) {
-                row.setRebookedVoucherNo(rebooked.get(row.getBizNo() + StockGapRebookService.REBOOK_SUFFIX));
+                row.setRebookedVoucherNo(rebookedByPrefix.get(row.getBizNo()));
             }
         }
     }

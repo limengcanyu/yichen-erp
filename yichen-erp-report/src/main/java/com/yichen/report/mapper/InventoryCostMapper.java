@@ -252,6 +252,33 @@ public interface InventoryCostMapper {
             + "</script>")
     List<VoucherDocAggRow> selectVoucherDocAgg(@Param("asOf") LocalDate asOf);
 
+    /**
+     * 单据级「这张单涉及哪些流水类型」（M132）：缺口重记账的模板按（族 + 流水类型）匹配。
+     *
+     * <p>为什么不在 {@code selectInvDocAgg} 里带出来：那个查询已经把「成本重估」单独成组，
+     * 再按 trans_type 分组会把同组金额拆散，破坏 M57 的对账口径。这里只读类型、不算金额。</p>
+     *
+     * <p>{@code biz_id <> 0} 是硬条件：{@code biz_id} 为空的流水（手工修正）摊不回单据，
+     * 模板匹配对它们没有意义。</p>
+     */
+    @Select("<script>"
+            + "SELECT t.biz_type AS biz_type, t.biz_id AS biz_id, t.trans_type AS trans_type "
+            + "FROM inv_transaction t "
+            + "WHERE t.deleted = FALSE "
+            + "AND t.trans_type IN (" + BOOKED_TRANS_TYPES + ") "
+            + "AND t.biz_id IS NOT NULL AND t.biz_id &lt;&gt; 0 "
+            + "AND COALESCE(t.trans_time, t.created_time) &lt; #{toTime} "
+            + "GROUP BY t.biz_type, t.biz_id, t.trans_type"
+            + "</script>")
+    List<DocTransTypeRow> selectDocTransTypes(@Param("toTime") LocalDateTime toTime);
+
+    @Data
+    class DocTransTypeRow {
+        private String bizType;
+        private Long bizId;
+        private String transType;
+    }
+
     @Data
     class InvDocAggRow {
         private String bizType;

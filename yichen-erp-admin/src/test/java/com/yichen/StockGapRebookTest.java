@@ -105,7 +105,7 @@ class StockGapRebookTest extends PostgresIntegrationTest {
         assertNull(before.getRebookedVoucherNo(), "还没修过");
 
         StockGapRebookResult result = rebook(request(List.of("M131-RK-1")));
-        assertEquals(1L, result.getRepaired(), "应新建一张凭证：" + result.getMessage());
+        assertEquals(1L, result.getRepaired(), "应新建一张凭证：" + result.getMessage() + " / " + result.getItems());
         assertEquals(0L, result.getFailed());
         assertAmount("120", result.getRepairedAmount());
 
@@ -221,27 +221,34 @@ class StockGapRebookTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("4 未登记重记账模板的族不可修：repairable=false，点名重记账只回原因、不出凭证")
-    void unregisteredFamilyIsNotRepairable() {
+    @DisplayName("4 盘点族在 M132 已登记（净额符号定方向）：盘盈借 1405 贷 6602，补完台账归零")
+    void invCheckIsRepairableBySign() {
         long bizId = 880840L;
         inventoryService.increase(MAT, WH, new BigDecimal("3"), new BigDecimal("10"),
                 "CHECK_IN", "INV_CHECK", bizId, "M131-CHK-1");
 
         VoucherGapRow before = row("M131-CHK-1");
         assertEquals(VoucherGapService.MISSING, before.getStatus());
-        assertFalse(before.getRepairable(), "盘点族没登记模板，按钮不该亮");
+        assertTrue(before.getRepairable(), "M132 起盘点族有模板（设计 §4），按钮应当亮");
 
         StockGapRebookResult result = rebook(request(List.of("M131-CHK-1")));
-        assertEquals(0L, result.getRepaired());
-        assertEquals(1L, result.getSkipped());
-        assertEquals(0L, result.getFailed(), "不该报失败，该如实说修不了");
-        String reason = result.getItems().get(0).getReason();
-        assertTrue(reason.contains("模板"), "理由要点名缺模板：" + reason);
-        assertNull(result.getItems().get(0).getVoucherDocNo());
-        assertNull(voucherMapper.selectOne(
+        assertEquals(1L, result.getRepaired(), result.getMessage() + " / " + result.getItems());
+        assertEquals(0L, result.getFailed());
+
+        FinVoucher rebooked = voucherMapper.selectOne(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<FinVoucher>()
                         .eq(FinVoucher::getBizNo, "M131-CHK-1" + StockGapRebookService.REBOOK_SUFFIX)
-                        .last("LIMIT 1")), "没登记模板就不许出凭证");
+                        .last("LIMIT 1"));
+        assertNotNull(rebooked, "登记了模板就该出凭证");
+        List<FinVoucherLine> lines = linesOf(rebooked.getId());
+        assertEquals(2, lines.size(), "净额一张两行：" + lines);
+        assertEquals("1405", lines.get(0).getSubjectCode(), "盘盈：借存货");
+        assertEquals("6602", lines.get(1).getSubjectCode(), "盘盈：贷待处理财产损溢");
+        assertAmount("30", lines.get(0).getDebitAmount());
+
+        VoucherGapResponse gap = gapService.reconcile(TODAY, null, 1000);
+        assertTrue(gap.getRows().stream().noneMatch(r -> "M131-CHK-1".equals(r.getBizNo())),
+                "补完缺口必须消失：" + gap.getRows());
     }
 
     @Test
