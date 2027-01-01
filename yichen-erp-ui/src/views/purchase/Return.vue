@@ -136,8 +136,11 @@
         <el-table-column label="可退" width="90" align="right">
           <template #default="{ row }">{{ $qty(row.returnableQty) }}</template>
         </el-table-column>
-        <el-table-column label="单价" width="95" align="right">
-          <template #default="{ row }">¥ {{ $money(row.price) }}</template>
+        <el-table-column label="单价" width="104" align="right">
+          <template #default="{ row }">
+            ¥ {{ $money(row.price) }}
+            <div class="cell-sub">{{ row.taxRate ? (Number(row.taxRate) * 100).toFixed(0) + '%' : '不征税' }}</div>
+          </template>
         </el-table-column>
         <el-table-column label="本次退货" width="130">
           <template #default="{ row }">
@@ -183,6 +186,11 @@
         <el-descriptions-item label="来源入库单" :span="2">{{ detail?.receiveDocNos || '-' }}</el-descriptions-item>
         <el-descriptions-item label="总数量">{{ $qty(detail?.totalQty || 0) }}</el-descriptions-item>
         <el-descriptions-item label="总金额">¥ {{ $money(detail?.totalAmount || 0) }}</el-descriptions-item>
+        <!-- M144：退货按来源入库行税率冲进项税，这里给出冲回金额，便于和凭证三行对账 -->
+        <el-descriptions-item label="冲回进项税">
+          <span :class="{ muted: !detailTax }">{{ detailTax ? $money(detailTax) : '无（历史单）' }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="不含税金额">{{ detailNet ? $money(detailNet) : '-' }}</el-descriptions-item>
         <el-descriptions-item label="审核时间" :span="2">
           {{ (detail?.auditTime || '-').replace('T', ' ').slice(0, 19) }}
         </el-descriptions-item>
@@ -204,11 +212,17 @@
         <el-table-column label="数量" width="85" align="right">
           <template #default="{ row }">{{ $qty(row.quantity) }}</template>
         </el-table-column>
-        <el-table-column label="单价" width="85" align="right">
-          <template #default="{ row }">¥ {{ $money(row.price) }}</template>
+        <el-table-column label="单价" width="92" align="right">
+          <template #default="{ row }">
+            ¥ {{ $money(row.price) }}
+            <div class="cell-sub">{{ row.taxRate ? (Number(row.taxRate) * 100).toFixed(0) + '%' : '不征税' }}</div>
+          </template>
         </el-table-column>
-        <el-table-column label="金额" width="100" align="right">
-          <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
+        <el-table-column label="金额" width="112" align="right">
+          <template #default="{ row }">
+            ¥ {{ $money(row.amount) }}
+            <div v-if="row.taxAmount != null" class="cell-sub">税 {{ $money(row.taxAmount) }}</div>
+          </template>
         </el-table-column>
       </el-table>
 
@@ -281,6 +295,11 @@ const formAmount = computed(() => lines.value.reduce((s, it) => s + (it.quantity
 
 const detailVisible = ref(false)
 const detail = ref<PurchaseReturn | null>(null)
+
+/** 详情合计（M144）：退货明细逐行带 tax_amount / net_amount，汇总即冲回进项税与不含税金额 */
+const detailItems = computed<any[]>(() => (detail.value as any)?.items || [])
+const detailTax = computed(() => detailItems.value.reduce((s, it) => s + (Number(it.taxAmount) || 0), 0))
+const detailNet = computed(() => detailItems.value.reduce((s, it) => s + (Number(it.netAmount) || 0), 0))
 
 async function load(page = 1) {
   pageNum.value = page

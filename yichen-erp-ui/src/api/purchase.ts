@@ -18,7 +18,13 @@ export interface OrderItem {
   quantity?: number
   /** 单价：提交时 null/空 = 由后端按「协议 > 物料参考进价」取价（M136），0 才是真的零元 */
   price?: number | null
+  /** 金额（含税总价，D3：语义与 M144 之前一致） */
   amount?: number
+  /** M144 税率快照（0.13 = 13%）：提交时留空 = 后端取物料默认税率；0 = 不征税 */
+  taxRate?: number | null
+  /** M144 价内拆分出的不含税金额与税额（后端算，前端只展示；历史行可能为 null） */
+  netAmount?: number | null
+  taxAmount?: number | null
   receivedQty?: number
   remark?: string
   deliveryDate?: string
@@ -138,7 +144,12 @@ export interface ReceiveItem {
   materialId?: string
   quantity?: number
   price?: number
+  /** 金额（含税） */
   amount?: number
+  /** 税率：继承订单行快照，后端回填，前端不用传（M144） */
+  taxRate?: number | null
+  netAmount?: number | null
+  taxAmount?: number | null
   remark?: string
 }
 
@@ -190,9 +201,13 @@ export interface ReturnItem {
   materialName?: string
   batchNo?: string
   quantity?: number
-  /** 原入库单价（服务端强制继承，前端不可改） */
+  /** 原入库单价（服务端强制继承，前端不可改）——含税 */
   price?: number
   amount?: number
+  /** 税率（继承来源入库行，后端回填，M144） */
+  taxRate?: number | null
+  netAmount?: number | null
+  taxAmount?: number | null
   /** 入库数量 / 已退数量（展示用） */
   receivedQty?: number
   returnedQty?: number
@@ -234,7 +249,10 @@ export interface ReturnableLine {
   receivedQty: number
   returnedQty: number
   returnableQty: number
+  /** 原入库单价（含税） */
   price: number
+  /** 原入库行税率（M144，null = 老行不征税） */
+  taxRate?: number | null
   /** 序列号清单（M65，仅前端草稿态）：退几件就填几个号，保存时随 items 提交 */
   serialNos?: string
 }

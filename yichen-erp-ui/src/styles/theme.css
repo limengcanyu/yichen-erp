@@ -666,6 +666,10 @@ a { color: var(--el-color-primary); text-decoration: none; }
   font-variant-numeric: tabular-nums;
 }
 .doc-total__value .cur { font-size: 13px; font-weight: 500; margin-right: 2px; opacity: .8; }
+/* M144：合计条里的次要口径说明（如「含税 · 其中税额」），弱化但不抢主金额 */
+.doc-total__sub { font-size: 12px; color: var(--text-secondary); }
+/* 单元格第二行小字（税率百分比、税额）；各页 scoped 版本观感一致，这里做成全局兜底 */
+.cell-sub { font-size: 12px; color: var(--el-text-color-secondary); margin-top: 2px; }
 
 /* ---- 7. 详情抽屉：描述列表与页眉标题 ---- */
 .doc-drawer-title {

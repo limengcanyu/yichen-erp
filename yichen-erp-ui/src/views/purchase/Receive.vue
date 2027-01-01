@@ -174,7 +174,13 @@
         <el-descriptions-item label="仓库">{{ warehouseMap[detail?.warehouseId!] || detail?.warehouseId }}</el-descriptions-item>
         <el-descriptions-item label="入库日期">{{ detail?.receiveDate }}</el-descriptions-item>
         <el-descriptions-item label="总数量">{{ $money(detail?.totalQty || 0) }}</el-descriptions-item>
-        <el-descriptions-item label="备注" :span="2">{{ detail?.remark || '-' }}</el-descriptions-item>
+        <!-- M144：合计口径 = 含税；不含税与进项税分列，便于和凭证三行对账 -->
+        <el-descriptions-item label="含税金额">{{ $money(detailGross) }}</el-descriptions-item>
+        <el-descriptions-item label="其中税额">
+          <span :class="{ muted: !detailTax }">{{ detailTax ? $money(detailTax) : '无（历史单）' }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="不含税金额">{{ detailNet ? $money(detailNet) : '-' }}</el-descriptions-item>
+        <el-descriptions-item label="备注">{{ detail?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
       <div class="doc-section__title" style="margin-top: 20px">明细 <span class="count">{{ detail?.items?.length || 0 }} 条</span></div>
@@ -185,11 +191,17 @@
         <el-table-column label="数量" width="90" align="right">
           <template #default="{ row }">{{ $qty(row.quantity) }}</template>
         </el-table-column>
-        <el-table-column label="单价" width="90" align="right">
-          <template #default="{ row }">{{ $money(row.price) }}</template>
+        <el-table-column label="单价" width="96" align="right">
+          <template #default="{ row }">
+            {{ $money(row.price) }}
+            <div class="cell-sub">{{ row.taxRate ? (Number(row.taxRate) * 100).toFixed(0) + '%' : '不征税' }}</div>
+          </template>
         </el-table-column>
-        <el-table-column label="金额" width="100" align="right">
-          <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
+        <el-table-column label="金额" width="112" align="right">
+          <template #default="{ row }">
+            ¥ {{ $money(row.amount) }}
+            <div v-if="row.taxAmount != null" class="cell-sub">税 {{ $money(row.taxAmount) }}</div>
+          </template>
         </el-table-column>
         <el-table-column prop="batchNo" label="批次 / 序列号" width="180" />
         <el-table-column prop="expiryDate" label="失效日期" width="105" />
@@ -264,6 +276,15 @@ const formTotal = computed(() => form.value.items.reduce((s, it) => s + (it.quan
 
 const detailVisible = ref(false)
 const detail = ref<PurchaseReceive | null>(null)
+
+/**
+ * 详情合计（M144）：明细里逐行有 net_amount / tax_amount，前端汇总即可。
+ * 含税金额 = Σ金额（后端明细有 amount，兜底用 net + tax）。
+ */
+const detailItems = computed<any[]>(() => (detail.value as any)?.items || [])
+const detailTax = computed(() => detailItems.value.reduce((s, it) => s + (Number(it.taxAmount) || 0), 0))
+const detailNet = computed(() => detailItems.value.reduce((s, it) => s + (Number(it.netAmount) || 0), 0))
+const detailGross = computed(() => detailItems.value.reduce((s, it) => s + (Number(it.amount) || 0), 0))
 
 async function load(page = 1) {
   pageNum.value = page

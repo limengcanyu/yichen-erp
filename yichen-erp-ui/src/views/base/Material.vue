@@ -22,6 +22,8 @@ const columns = [
   { prop: 'unit', label: '单位', width: 80 },
   { prop: 'purchasePrice', label: '采购价', width: 110, price: true },
   { prop: 'salePrice', label: '销售价', width: 110, price: true },
+  // M144：税率按百分比展示（库里存 0.1300），空 = 未维护（不征税）
+  { prop: 'taxRate', label: '税率', width: 90, formatter: (v: number) => (Number(v) ? (Number(v) * 100).toFixed(1) + '%' : '未维护') },
   { prop: 'safetyStock', label: '安全库存', width: 105, price: true, formatter: (v: number) => (Number(v) ? String(v) : '—') },
   // M114 起把「最小起订量 / 整箱倍数」合成一列；M117 再加生产侧两参（最小生产量 / 舍入）同列
   // 四行：单列各占 110px 会把「追踪方式」挤出去（坑 59），而它们本就是两对参数
@@ -61,6 +63,7 @@ const formFields = computed(() => [
   { prop: 'unit', label: '计量单位', placeholder: '如 个/kg' },
   { prop: 'purchasePrice', label: '采购价', type: 'number' },
   { prop: 'salePrice', label: '销售价', type: 'number' },
+  { prop: 'taxRate', label: '默认税率', type: 'number', precision: 4, placeholder: '如 0.13 = 13%；空 = 不征税。只作单据默认值，改它不影响已下单的行' },
   { prop: 'safetyStock', label: '安全库存', type: 'number', precision: 4, placeholder: 'MRP 净需求 = 毛需求 + 安全库存 − 供给；空/0 = 不设' },
   { prop: 'minOrderQty', label: '最小起订量', type: 'number', precision: 4, placeholder: '供应商最小下单量；空/0 = 不设下限' },
   { prop: 'orderMultiple', label: '整箱倍数', type: 'number', precision: 4, placeholder: '下单量按此取整，如 100 = 100 的整数倍；空/0 = 不取整' },
@@ -91,7 +94,8 @@ const formFields = computed(() => [
 
 const emptyForm = {
   code: '', name: '', category: '', spec: '', unit: '',
-  purchasePrice: 0, salePrice: 0, safetyStock: 0, minOrderQty: 0, orderMultiple: 0,
+  purchasePrice: 0, salePrice: 0, taxRate: undefined as number | undefined,
+  safetyStock: 0, minOrderQty: 0, orderMultiple: 0,
   minProductionQty: 0, productionRounding: 0, leadTimeDays: 0, shelfLifeDays: undefined,
   tracking: 'NONE', defaultSupplierId: undefined, remark: ''
 }

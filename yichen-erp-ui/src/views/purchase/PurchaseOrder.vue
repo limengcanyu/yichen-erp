@@ -187,19 +187,19 @@
         <div class="doc-items">
           <el-table :data="form.items" border size="small">
             <el-table-column type="index" label="#" width="46" align="center" />
-            <el-table-column label="物料" min-width="220">
+            <el-table-column label="物料" min-width="160">
               <template #default="{ row }">
                 <el-select v-model="row.materialId" placeholder="选择物料" filterable @change="refillPrice(row)">
                   <el-option v-for="m in materials" :key="m.id" :label="`${m.code} - ${m.name}`" :value="m.id!" />
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column label="数量" width="140">
+            <el-table-column label="数量" width="110">
               <template #default="{ row }">
                 <el-input-number v-model="row.quantity" :min="0.0001" :precision="4" :controls="false" style="width: 100%" />
               </template>
             </el-table-column>
-            <el-table-column label="单价" width="150">
+            <el-table-column label="单价" width="132">
               <template #default="{ row }">
                 <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false" style="width: 100%"
                                  placeholder="留空自动取价" @change="markManual(row)" />
@@ -208,14 +208,25 @@
                 </el-tooltip>
               </template>
             </el-table-column>
-            <el-table-column label="交期" width="140">
+            <el-table-column label="交期" width="128">
               <template #default="{ row }">
                 <el-date-picker v-model="row.deliveryDate" type="date" value-format="YYYY-MM-DD"
                   placeholder="留空按提前期" size="small" style="width: 100%" />
               </template>
             </el-table-column>
-            <el-table-column label="金额" width="120" align="right" class-name="amount">
-              <template #default="{ row }">¥ {{ $money((row.quantity || 0) * (row.price || 0)) }}</template>
+            <!-- M144 税率：留空 = 下单时取物料默认税率再快照；填了就以填的为准（价内税） -->
+            <el-table-column label="税率" width="96">
+              <template #default="{ row }">
+                <el-input-number v-model="row.taxRate" :min="0" :max="1" :precision="4" :controls="false"
+                                 style="width: 100%" placeholder="按物料" />
+                <div class="cell-sub">{{ rateText(row.taxRate) }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="金额" width="104" align="right" class-name="amount">
+              <template #default="{ row }">
+                ¥ {{ $money((row.quantity || 0) * (row.price || 0)) }}
+                <div v-if="taxOf(row)" class="cell-sub">税 {{ $money(taxOf(row)) }}</div>
+              </template>
             </el-table-column>
             <el-table-column label="操作" width="62" align="center">
               <template #default="{ $index }">
@@ -230,6 +241,7 @@
         </div>
         <div class="doc-total">
           <span class="doc-total__label">合计金额</span>
+          <span class="doc-total__sub">含税 · 其中税额 ¥ {{ $money(formTax) }}</span>
           <span class="doc-total__value"><span class="cur">¥</span>{{ $money(formTotal) }}</span>
         </div>
       </div>
@@ -281,31 +293,46 @@
         <div class="doc-items">
           <el-table :data="detail?.items" border size="small">
             <el-table-column type="index" label="#" width="46" align="center" />
-            <el-table-column label="物料" min-width="180">
+            <el-table-column label="物料" min-width="120">
               <template #default="{ row }">{{ materialNameMap[row.materialId] || row.materialId }}</template>
             </el-table-column>
             <el-table-column prop="quantity" label="数量" width="86" align="right" />
-            <el-table-column label="已收" width="86" align="right">
+            <el-table-column label="已收" width="76" align="right">
               <template #default="{ row }">{{ row.receivedQty ?? 0 }}</template>
             </el-table-column>
-            <el-table-column label="已开票" width="90" align="right">
+            <el-table-column label="已开票" width="84" align="right">
               <template #default="{ row }">
                 <span :class="{ muted: !row.invoicedQty }">{{ row.invoicedQty ? $qty(row.invoicedQty) : '-' }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="交期" width="110">
+            <el-table-column label="交期" width="96">
               <template #default="{ row }">{{ row.deliveryDate || '-' }}</template>
             </el-table-column>
-            <el-table-column label="单价" width="90" align="right">
-              <template #default="{ row }">{{ $money(row.price) }}</template>
+            <!-- M144：单价下方给税率，金额下方给不含税——两列装四个数，不额外占宽（坑 59） -->
+            <el-table-column label="单价" width="88" align="right">
+              <template #default="{ row }">
+                {{ $money(row.price) }}
+                <div class="cell-sub">{{ row.taxRate ? (Number(row.taxRate) * 100).toFixed(0) + '%' : '不征税' }}</div>
+              </template>
             </el-table-column>
-            <el-table-column label="金额" width="104" align="right" class-name="amount">
-              <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
+            <el-table-column label="金额" width="92" align="right" class-name="amount">
+              <template #default="{ row }">
+                ¥ {{ $money(row.amount) }}
+                <div v-if="row.netAmount != null" class="cell-sub">净 {{ $money(row.netAmount) }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="税额" width="92" align="right">
+              <template #default="{ row }">
+                <span v-if="row.taxAmount != null">{{ $money(row.taxAmount) }}</span>
+                <!-- 历史行（V108 之前下单未拆分）没有税额，不显示 0 以免被当成免税 -->
+                <span v-else class="muted">-</span>
+              </template>
             </el-table-column>
           </el-table>
         </div>
         <div class="doc-total">
           <span class="doc-total__label">合计金额</span>
+          <span class="doc-total__sub">含税 · 其中税额 ¥ {{ $money(detailTax) }}</span>
           <span class="doc-total__value"><span class="cur">¥</span>{{ $money(detail?.totalAmount || 0) }}</span>
         </div>
       </div>
@@ -395,6 +422,31 @@ const detail = ref<PurchaseOrder | null>(null)
 const formTotal = computed(() =>
   (form.value.items || []).reduce((sum, it) => sum + (it.quantity || 0) * (it.price || 0), 0))
 
+/**
+ * 价内税拆分（M144，与后端 TaxSplit 同口径）：税额 = 金额 − 金额 / (1 + 税率)。
+ * 只在展示时算，提交的是税率本身，金额一律以「含税」为准（D3）。
+ */
+function taxOf(row: OrderItem) {
+  const rate = Number(row.taxRate) || 0
+  const gross = (Number(row.quantity) || 0) * (Number(row.price) || 0)
+  if (!rate || !gross) return 0
+  const net = Math.round((gross / (1 + rate)) * 10000) / 10000
+  return Math.round((gross - net) * 10000) / 10000
+}
+
+const formTax = computed(() =>
+  (form.value.items || []).reduce((sum, it) => sum + taxOf(it), 0))
+
+/** 详情抽屉的税额合计：只累加有 tax_amount 的行，历史行（未拆分）不计入 */
+const detailTax = computed(() =>
+  ((detail.value as any)?.items || []).reduce((sum: number, it: any) => sum + (Number(it.taxAmount) || 0), 0))
+
+/** 税率展示：空 = 下单时按物料默认；0 = 明确不征税 */
+function rateText(rate?: number | null) {
+  if (rate === undefined || rate === null) return '按物料'
+  return Number(rate) ? `${(Number(rate) * 100).toFixed(0)}%` : '不征税'
+}
+
 async function load(page = 1) {
   pageNum.value = page
   loading.value = true
@@ -477,6 +529,9 @@ async function refillPrice(row: OrderItem) {
   row.priceSource = undefined
   row.priceHint = undefined
   if (!row.materialId) return
+  // 换物料时把物料默认税率带过来做预览；提交时后端仍以请求值为准（请求空才回落物料，D2）
+  const picked = materials.value.find(m => m.id === row.materialId)
+  row.taxRate = picked?.taxRate == null ? undefined : Number(picked.taxRate)
   try {
     const q: any = await quotePurchasePrice({
       supplierId: form.value.supplierId || undefined,

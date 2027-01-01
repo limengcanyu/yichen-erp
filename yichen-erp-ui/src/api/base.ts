@@ -16,6 +16,8 @@ export interface BaseData {
   spec?: string
   purchasePrice?: number
   salePrice?: number
+  /** 默认进项税率（M144，0.13 = 13%）：下单时若无手工税率则用它快照到订单行；空 = 不征税 */
+  taxRate?: number
   contact?: string
   phone?: string
   email?: string
