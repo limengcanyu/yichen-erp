@@ -28,4 +28,13 @@ public class PurchaseOrderItem extends BaseEntity {
     @com.baomidou.mybatisplus.annotation.TableField(exist = false)
     private BigDecimal invoicedQty;
     private String rowStatus;
+
+    /** 价格来源（M136）：AGREEMENT 协议价 / MATERIAL 物料参考进价 / MANUAL 手工录入 / NONE 无价；历史行为 NULL */
+    private String priceSource;
+
+    /** 命中的供应商价格协议行 id（仅 AGREEMENT） */
+    private Long agreementId;
+
+    /** 协议价快照（M136）：即使本行手工议价，也留下当时命中的协议价，供事后追溯 */
+    private BigDecimal agreementPrice;
 }

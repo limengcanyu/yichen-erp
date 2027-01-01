@@ -14,6 +14,7 @@ import com.yichen.finance.service.InvoiceQueryService;
 import com.yichen.purchase.dto.DeliveryAlertView;
 import com.yichen.purchase.dto.PurchaseOrderRequest;
 import com.yichen.purchase.dto.PurchaseOrderResponse;
+import com.yichen.purchase.dto.PurchasePriceQuoteView;
 import com.yichen.purchase.entity.PurchaseOrder;
 import com.yichen.purchase.entity.PurchaseOrderItem;
 import com.yichen.purchase.entity.PurchaseReceiveItem;
@@ -63,6 +64,8 @@ public class PurchaseOrderService {
     private final PurchaseOrderItemMapper itemMapper;
     private final BaseMaterialMapper materialMapper;
     private final com.yichen.base.mapper.BaseSupplierMapper supplierMapper;
+    /** 采购取价（M136）：协议 > 物料参考进价 > 无 */
+    private final PurchasePriceResolver priceResolver;
     private final PurchaseReceiveMapper receiveMapper;
     private final com.yichen.purchase.mapper.PurchaseReceiveItemMapper receiveItemMapper;
     private final InvoiceQueryService invoiceQueryService;
@@ -554,7 +557,9 @@ public class PurchaseOrderService {
             if (item.getQuantity() == null || item.getQuantity().compareTo(BigDecimal.ZERO) <= 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "明细数量必须大于 0");
             }
-            if (item.getPrice() == null || item.getPrice().compareTo(BigDecimal.ZERO) < 0) {
+            // 价可空（M136）：空 = 由后端按「协议 > 物料参考进价」取价并落 price_source；
+            // 显式负数仍然拒绝（前端控件拦不住直接调接口）
+            if (item.getPrice() != null && item.getPrice().compareTo(BigDecimal.ZERO) < 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "明细单价不能为负数");
             }
             // 同物料允许多行（不同交期）：请购单按需求日拆行转单时必然出现，
@@ -577,8 +582,22 @@ public class PurchaseOrderService {
             item.setOrderId(orderId);
             item.setMaterialId(req.getMaterialId());
             item.setQuantity(req.getQuantity());
-            item.setPrice(req.getPrice());
-            item.setAmount(req.getQuantity().multiply(req.getPrice()));
+            // 取价（M136，设计 D3/D6）：未传价 → 按「协议 > 物料参考进价」取并记来源；
+            // 传了价 → 商务议价，记 MANUAL，但同样留协议价快照（事后能答「本来该是多少」）。
+            // 无论走哪支都要算一次 quote：快照和来源都来自它，不能只在取价分支里查。
+            var supplierId = order != null ? order.getSupplierId() : null;
+            var quote = priceResolver.resolve(supplierId, req.getMaterialId(), baseDate);
+            BigDecimal price = req.getPrice();
+            if (price == null) {
+                price = quote.getPrice() == null ? BigDecimal.ZERO : quote.getPrice();
+                item.setPriceSource(quote.getSource());
+            } else {
+                item.setPriceSource(PurchasePriceQuoteView.MANUAL);
+            }
+            item.setAgreementId(quote.getAgreementId());
+            item.setAgreementPrice(quote.getAgreementPrice());
+            item.setPrice(price);
+            item.setAmount(req.getQuantity().multiply(price));
             item.setRemark(req.getRemark());
             item.setRowStatus("NORMAL");
             itemMapper.insert(item);
