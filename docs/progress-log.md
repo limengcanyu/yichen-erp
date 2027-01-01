@@ -2689,4 +2689,6 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 - `preview`：`balance 0.0019`（结转后剩厘级尾差）、`status APPLIED`、`candidateCount 66`、`totalAmount 0`、`forced` 未触发
 - 备份：`/tmp/m130-backup.sql`（补账前四表 937 KB）、`/tmp/m130-postrepair.sql`（补账后四表 942 KB）
 
-**未做**：前端无改动；`e2e/m129-revaluation-repair.mjs` 未复跑（结转后 `balance` 已从 −315.3087 变 0.0019，脚本里几条数字断言需按新口径改，留给下一轮统一处理）。
+**未做**：前端无改动。
+
+**e2e 复跑（2027-01-01）**：`e2e/m129-revaluation-repair.mjs` **27 断言全绿、0 异常**——该脚本用接口返回值互比（不硬编码绝对金额），因此结转后的口径变化（`balance −315.3087 → 0.0019`、`ideal 259.8495`）不影响它，原担心的「数字断言要改」不成立。复跑前机器重启导致 `yichen-postgres / yichen-redis` 处于 `Exited(255)`、后端与 dev server 全停，恢复后数据完好（`inv_cost_adjust` 534 张、`CG202612-004 APPLIED`）。
