@@ -3114,3 +3114,39 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归 `e2e/m143-cash-forecast.mjs` 28 通过 / 0 失败**：侧栏入口 → 页面进入 → 基准日默认今天**且真的传给接口**（坑 68）→ 桶表 8 行且桶名来自后端 → 首行流入流出与接口一致 → 末行「无到期日/不计入」→ 4 张卡片与接口一致 → 缺口红条点名桶与最早到期日 → 关「含逾期」后卡片跟着变且逾期行显示「不计入」→ 明细范围切 30 天只少明细、汇总不动 → 类型筛选只剩「未结应付」→ **反证：早于账套的基准日 10001 且页面弹原因** → 无 pageerror / 除反证外无 code≠0。
 
 **文档**：`docs/cash-forecast-design.md`（状态改「已交付」、D2 改七档、D7 数字更正、§4 测试实测数、§6 反向验证改成实测表并记两条教训、§8 四项拍板结论、新增 §9 真机逐桶对账与三处偏差说明）；`AGENTS.md` 追加坑 263/264 并把 §7 换成 M143 段；`.gitignore` 加 `e2e/m143/`。
+
+## M144 增值税一期：采购进项税 + 价税分离（2026-12-31 ~ 2027-01-01，V108）
+
+**选题依据（真机证据）**：先按上轮建议方向（应付到期提醒）勘察，发现 M101 付款批已用 `due_date`、M50 账龄表能筛逾期 → 无空白。系统性缺口扫描（`grep budget/exchange/currency/uom/tax`）确认：预算 0 文件、外币/币种/汇率 0、计量单位换算 0、税率仅 2 处无关命中。真机列核查：`base_material` 只有单 `unit`（无 `tax_rate`）、全库无 `tax_rate` / `tax_amount`、`2221 应交税费` 凭证**借方 0 条 / 贷方 0 条**、采购入库行合计 **64195.30**（35 行）与 `1405` 余额 **72940.1788** 都是**含税**口径、应付/应收/发票金额同源。三份既有设计文档（`invoice-verification-design.md:29`、`purchase-quotation-design.md:203`、`expense-claim-design.md:127`）都把这块划出去过。据此定 M144 = 采购进项税一期。
+
+**口径（D1~D14，设计见 `docs/vat-input-tax-design.md`）**
+- D1 既有数据是价税合计口径，**历史不重算**（零数据迁移，读取侧兜底：税 0 / 净额=合计）
+- D2 税率承载点 = `base_material.tax_rate`（`DECIMAL(6,4)`）→ **订单行快照** → 入库行**继承订单行**（不重新取物料当前值）→ 退货行继承来源入库行；供应商级不做
+- D3 `amount` 语义不变（仍含税），新增 `net_amount` / `tax_amount`；D4 **价内拆分** `net = round(amount/(1+rate),4)`、`tax = amount − net`
+- D5 入库凭证三行 `借 1405 净额 / 借 2221-01 进项税 / 贷 2202 合计`（税率 0 只两行）；D6 新增 `2221-01` / `2221-02` 明细科目（`2221` 保留父级不记账）
+- D7 `fin_payable.amount` 仍含税、另加 net/tax 两列，结算 / 账龄 / 资金计划一行不改；D8 发票模块不动
+- D9 成本口径**从本期起为净额**（新旧批次差 13%，只做口径说明不重算）；D10 新增关账检查 `TAX_SPLIT_INCONSISTENT`（WARN）
+- D11 不新增页面 / 权限码；D12 统一 `TaxSplit` 工具；D13 退货与委外同批走 `TaxSplit`、MES 侧不动（实现期补：**委外加工费税率取成品物料税率**，组件成本不涉税）；D14 一期只做价内拆分（价外留 M145 与销售侧一起）
+
+**后端**：迁移 `V108__vat_input_tax.sql`（`base_material.tax_rate`；`purchase_order_item` / `purchase_receive_item` / `purchase_return_item` / `pur_subcontract_receipt_item` 各加三列；`fin_payable` 加 net/tax；两个子科目种子**两条独立 INSERT 各自 `MAX(id)+1`**，坑 48/56）。勘察中确认 `pur_subcontract_return_item` 是**委外退料（我方组件退回）不涉税**，已从迁移里删掉那三列。新建 `common/util/TaxSplit`（`of` 价内拆分 scale 4 HALF_UP、`ofRow` 历史兜底、`rateOf`）。实体加字段 8 处（含 `ArapCreateRequest` 两个可选参）。`PurchaseOrderService.saveItems` 税率快照（请求优先 → 物料默认 → 0）+ 0~1 越界校验；`PurchaseReceiveService` 继承订单行税率、价内拆分落库、凭证三行、**新增 `netUnitPrice`**（库存按净单价入账，否则 1405 与凭证差一个税点）；`PurchaseReturnService` 继承来源入库行税率、凭证三行反向、`returnNetUnitPrice` 减库存；`SubcontractService` 在算 `unitCost` **之前**拆分、凭证四行、`taxRateOf(materialId)` 读成品税率。报表：`BalanceSheetService:87` 应交税费行改 `List.of("2221","2221-01","2221-02")`、`CashFlowIndirectService` 的 `AP_CODES` 同步并入。关账检查两个模块各一个实现（finance 查 `fin_payable`、purchase 查 `purchase_receive_item`），同 code 合并展示、WARN、容差 0.01。
+
+**测试**：`PurchaseTaxTest` **14 例全绿**（价内不变式与尾差 99.99@13% → 11.5033、历史行兜底、订单快照物料税率、显式税率优先与越界 10001、物料改税率不动既有行、凭证三行与应付净税、库存净单价 10.00、零税率两行、退货按入库税率冲回、退货结存单价不漂、**退货同步回减应付净税**、资负表含子科目且负债行按「贷−借」显示 **−130**、篡改一行关账变红、历史行不误报）。既有回归 **6 批约 378 例全绿**。顺带修掉 `InvoicePriceDiffTest` 的 `TODAY` 硬编码（`2026-12-20` vs `LocalDate.now()` → 跨月作废守卫必红，与 M144 无关）。
+
+**反向验证（5 条，全部实测变红后恢复并重装模块，坑 263）**
+- R1 `TaxSplit.of` 写成价外（`tax = amount × rate`）→ `taxSplitKeepsGrossInvariant` 红
+- R4 去掉 2221-01 税行、1405 借写含税 → `receiveVoucherSplitsTax` 红（第一版只改借方导致借贷不平被 `FinanceService.post` 拒，改成「去掉税行」才得到干净 Failure）
+- R5 退货行税率硬改 6%（等价重取物料当前值）→ `returnReversesTaxAtReceiveRate` + `returnKeepsStockCostStable` 红
+- R6 `TaxSplit.ofRow` 去掉兜底 → `legacyRowFallsBackToZeroTax` 红
+- R7 去掉退货同步回减净税 → `returnSyncsPayableNetAndTax` 红（`净额同步冲到 700 ==> expected: <0> but was: <-1>`）
+
+**真机验收（18080，Flyway v107→v108）**：`fin_account` 53→**55**、`2221-01` / `2221-02` 就位、`base_material.tax_rate` 有列。物料 `TAX-E2E-001` 13% → 采购订单 `PO20270101-001`（100 × 11.30，**不填税率**）→ 行 `taxRate 0.13 / net 1000 / tax 130`（物料默认快照生效）→ 入库 `RK20270101-001` → 凭证 `PZ20270101-017` 三行 `1405 借 1000 / 2221-01 借 130 / 2202 贷 1130`、应付 `amount 1130 / net 1000 / tax 130`、库存 `100 @ 10.00`（净单价）、资负表应交税费 **−130**（进项税借方余额按「贷−借」列示）、存货期末 74266.7336 / 年初 73266.7336（**+1000**）、资产 = 负债 + 权益、`unmapped` 空。退货 30 `PT20270101-001` → `PZ20270101-018` `2202 借 339 / 1405 贷 300 / 2221-01 贷 39`、库存 `70 @ 10.00`。历史 35 行入库明细 `tax_amount` 仍 NULL（**不重算**）、85 行订单明细与 27 行应付同。
+
+**真机抓到的缺陷（本轮主要价值）**
+1. **退货只冲含税金额、不同步净税 → 派生列与主列对不上**：关账检查报 `TAX_SPLIT_INCONSISTENT` 1 条、差额 **339.00**（`amount = 791` 而 `net + tax = 1130`）。修法 `reducePayable` 加净/税两个可选参，退货侧按入库单粒度汇总一起回减；真机复测第二张链路（`RK20270101-002` 退 30）自动得到 `791 / 700 / 91`，检查转 PASS。见坑 265。
+2. **前端复刻后端算法时，默认值上的断言证明不了「算对了」**：e2e 首版只验 13% 时税额 130，写死 0.13 也能通过；补「改 6% → 税额 63.96」与「留空显示按物料」两步才真正锁住。见坑 266。
+
+**前端（`yichen-erp-ui`）**：`views/base/Material.vue` 加「税率」列（0.13 → `13.0%`，空显示「未维护」）与「默认税率」表单字段；`views/purchase/PurchaseOrder.vue` 新建弹窗加**可编辑行税率**（留空=按物料、金额下方给「税 xxx」、合计条给「含税 · 其中税额」）、详情抽屉加「税额」列且单价下方给税率、金额下方给净额；`views/purchase/Receive.vue` 详情加「含税金额 / 其中税额 / 不含税金额」三项、明细单价与金额下方给税率与税额；`views/purchase/Return.vue` 详情加「冲回进项税 / 不含税金额」、可退行单价下方给税率；`api/base.ts` 与 `api/purchase.ts` 类型同步；`styles/theme.css` 加 `.doc-total__sub` / `.cell-sub` 全局小字。列宽按坑 59/38 重算（订单弹窗 880px、详情抽屉 820px 内不横滚）。`vue-tsc --noEmit` 0 错。
+
+**浏览器回归 `e2e/m144-purchase-tax.mjs` 24 通过 / 0 失败**：物料列多「税率」且行显示 `13.0%` → 表单有「默认税率」→ 订单新建选物料后税率格 `13%` → 数量 100 × 单价 11.30 → 行金额 `¥1,130.00 税 130.00` → 合计条「其中税额 ¥ 130.00」→ **改 6% 后税额联动 63.96** → 清空显示「按物料」→ 订单详情单价下 13% / 金额下「净 1,000.00」/ 税额列 130.00 / 合计含税额 → 入库详情三项合计 → 退货详情「冲回进项税 39.00 / 不含税 300.00」→ 接口回读 `taxRate 0.13 / net 1000 / tax 130` → 无 pageerror / 无 code≠0。
+
+**文档**：`docs/vat-input-tax-design.md`（状态改「已交付」、§9 真机实测与两处缺陷）；`AGENTS.md` 追加坑 265/266 并把 §7 换成 M144 段；`.gitignore` 加 `e2e/m144/`。
