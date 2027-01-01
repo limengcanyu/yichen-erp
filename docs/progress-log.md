@@ -2760,3 +2760,36 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归**：`e2e/m131-stock-gap-rebook.mjs` **14 断言全绿、0 异常**（前端本轮无改动，用于确认没被后端语义变化带坏）。
 
 **文档**：设计文档新增 §8（biz_no 32 字符、FIXED 不翻转、符号按 quantity、六条真机判据、测试口径），`AGENTS.md` 追加坑 233/234/235。
+
+---
+
+## M133 缺口重记账的跨期落账（2027-01-01）
+
+**起因**：M131/M132 把「可修范围」补齐了，但漏了一条运维前提——重记账的凭证日期取**流水发生日**，而 `FinanceService.post` 对非期末结转类凭证一律 `requireOpen(voucherDate)` 且重记账用的 biz_type 都不在豁免名单里。**原期间一关账，历史缺口每张都只能返回「期间 X 已关账」**，用户唯一的出路变成反关账整个月。真机 M131 那 10 张缺口就是 12 月底盘点时才发现的，凭证日期全在 12-21~12-31，一关账就全废。
+
+**口径**：不引入 SAP 第 13 期/用友调整期（`fin_period` 是 `yyyy-MM`、报表与关账清单都按 `periodOf` 分组，改动面太大）。改为「原期间已关账 → 凭证日期落到今天（当期），备注写明原期间与原单号」，报表口径完全不变，溯源靠 `remark` + `biz_no`。
+
+设计见 `docs/stock-gap-rebook-carry-forward-design.md`（含 §8 真机实证）。
+
+**代码改动**
+- `FinPeriodService.closedPeriods()`：一次取回 `status='CLOSED'` 的期间集合（逐单调 `requireOpen` 在生产族「一单两张凭证」时会翻倍查库）
+- `StockGapRebookService.carried(original, closed)`：未关账 → 原日期（行为一字不变）；已关账 → 今天；**今天所在期间也关着 → 抛 `PERIOD_CLOSED` 并同时点出两个期间**（不替用户决定反哪一个）
+- 两处 `setVoucherDate` 都改走 `carried`（`MISSING` 模板分支 + `VOIDED` 照抄分支）；`carriedNote` 拼进凭证备注；`buildFromVoidVoucher` 不再自己 `setVoucherDate`、也改为接收已查出的 `original`（少一次查询）
+- `StockGapRebookResult` 加 `carriedForward`，`Item` 加 `carriedFrom/carriedTo`；`tally` 只算 `CREATED` 且 `carriedFrom != null` 的项；`message` 追加「其中 N 张因原期间已关账记入当期 YYYY-MM」
+- `StockGapRebookService.isRepairable`：**`MISSING` 且已有重记账凭证 → 不可修**（真机实证：跨期后历史时点台账一直标「可修」，点下去只是幂等跳过）；`VOIDED` 不受此限（重记账凭证后来又作废，凭证载体确实又缺了）
+- `VoucherGapService.fillRepairable`：**先设 `rebookedVoucherNo` 再算 `repairable`**（顺序反了这条判据永远读不到 null 之外的值——第一版就是这么错的，用例 5 直接红）
+- 前端 `InventoryCost.vue`：结果条每行显示「跨期：原 2026-11 已关账 → 记入 2027-01」；批量确认文案补一句「原期间已关账的单会自动记入当期，并在凭证备注里写明原期间与原单号」
+
+**测试**：新建 `StockGapRebookCarryForwardTest` **5 例**（已关账跨期/未关账原日期不变/VOIDED 也跨期/两期间都关→FAILED 且点出两个期间/跨期后历史时点不再标可修）。反向验证实红：把 `carried` 临时改回「一律返回原日期」→ 用例 1/3/4 **3 例红**，失败原因正是「期间 2026-11 已关账，不能记账或冲销该期间的凭证」。八类回归 `StockGapRebookCarryForwardTest,StockGapRebookTemplateTest,StockGapRebookTest,VoucherGapTest,InventoryCostLedgerTest,LedgerTest,LedgerReconcileTest,RevaluationRepairTest` **100 例全绿**。
+
+**真机验收（2027-01-01，四条判据全过）**
+- 重打 jar（`install inventory/report/finance` + `package admin`）→ 重启 18080；备份 `/tmp/m133-before.sql`（`fin_voucher` + `fin_voucher_line` + `fin_period`，618 KB）
+- ① 造两张缺口流水（`inv_transaction` 直插）：`M133V-1`（`2026-11-30`）、`M133V-2`（`2026-12-31`）→ 台账两行 `repairable=true`；`docCount 222 / gap 60.0001`
+- ② 关账 2026-11：**先被拦**——`30002 期间 2026-11 有 1 项关账例外：存货缺口单据（1 张缺凭证）`，`force + forceReason` 才放行（留痕：`force_reason`）
+- ③ 一次 rebook 两张 → `repaired 2 / failed 0 / carriedForward 1`：`PZ20270101-011` 日期 **2027-01-01**、备注「原期间 2026-11 已关账，跨期记入 2027-01（原单号 M133V-1）」；`PZ20270101-012` 日期 **2026-12-31**（业务发生日、未跨期）；两张都是 借 5001 30 / 贷 1405 30
+- ④ 台账两时点对照：`asOf=2026-12-31` 时 `M133V-1` 仍 `MISSING` + `repairable=false` + `rebookedVoucherNo=PZ20270101-011`（**这正是补丁的由来**）；`asOf=2027-01-01` 时 `gap 0.0001 / reconciled=true`
+- ⑤ 反关账 2026-11（`reopen_reason` 留痕）→ 回 `OPEN`；清理 2 张凭证 + 4 行分录 + 2 条流水 → `docCount 220`、`gap 0.0001`、`reconciled=true`，与执行前逐字一致
+
+**浏览器回归**：新增 `e2e/m133-carry-forward.mjs`（**自造数、自清理、可重复跑**：造 2026-11 缺口 → force 关账 → 页面点「一键重记账」→ 断言结果条含「其中 1 张因原期间已关账记入当期 2027-01」「跨期：原 2026-11 已关账 → 记入 2027-01」「PZ…」→ 台账转「已修过不可再修」→ 清理并反关账 → 缺口归零）**14 断言全绿、0 异常**；`e2e/m131-stock-gap-rebook.mjs` 同步复跑 **14 断言全绿**（页面没被带坏）。
+
+**文档**：设计文档新增 §8（先造缺口再关账会被拦、五条真机实测、可修判据补丁、反向验证），`AGENTS.md` 追加坑 236/237。
