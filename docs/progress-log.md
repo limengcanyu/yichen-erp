@@ -2692,3 +2692,36 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **未做**：前端无改动。
 
 **e2e 复跑（2027-01-01）**：`e2e/m129-revaluation-repair.mjs` **27 断言全绿、0 异常**——该脚本用接口返回值互比（不硬编码绝对金额），因此结转后的口径变化（`balance −315.3087 → 0.0019`、`ideal 259.8495`）不影响它，原担心的「数字断言要改」不成立。复跑前机器重启导致 `yichen-postgres / yichen-redis` 处于 `Exited(255)`、后端与 dev server 全停，恢复后数据完好（`inv_cost_adjust` 534 张、`CG202612-004 APPLIED`）。
+
+## M131 存货缺口单据收口：D1 守卫 + 10 张重记账
+
+**背景**：M130 交付后对 2026-12 跑关账前检查，唯一实质账错是 `STOCK_VOUCHER_GAP` 10 张 / **−777.00**。逐单取证分两类：缺凭证 3 张（`RK20261205-005` −315、`RK20261205-006` −210、`SD20261205-001` +262.5）+ 凭证已作废但库存流水没回滚 7 张（各 −73.5）。根因是 `FinanceService.voidVoucher` **只把 `POSTED → VOID`，不看凭证背后有没有业务单据**——库存流水留着、凭证没了，账实差就是这么来的；而 `uk_fin_voucher_biz` 是 `(tenant_id, biz_type, biz_id)` **不过滤 `status`**，VOID 凭证继续占坑，同单据重出必被唯一索引挡住，这 7 张因此「只能看不能修」。设计见 `docs/stock-gap-rebook-design.md`。
+
+**代码改动**
+- `VoucherBizType`：加 `CARRIER_BIZ_TYPES`（15 族）+ `hasBusinessCarrier()`；**刻意排除 `OVERHEAD_COLLECT` / `OVERHEAD_ALLOC`**——它们的载体就是费用归集单本身，`OverheadService` 走 `OverheadVoucherPort` 成对撤销，进白名单会把「撤销归集」拦死
+- `FinanceService.voidVoucher`：命中业务载体抛 `30002`，消息点名族中文名 + 指路「到对应单据走作废/反做」「凭证确实丢了就到库存成本页的『单据级缺口』重记账」
+- `VoucherGapService`：`VoucherGapRow` 加 `repairable` / `rebookedVoucherNo`，`reconcile` 末尾 `fillRepairable()` 回填（判据：`MISSING`/`VOIDED` + 有 `bizNo` + 金额非 0 + VOIDED 不挑族 / MISSING 该族已登记模板）
+- 新建 `StockGapRebookService`（台账驱动、逐条 try/catch、不加方法级事务）+ `StockGapRebookController`（`POST /api/v1/finance/stock-gap/rebook`，权限沿用 `fin:period`，避开坑 49 三处改动）
+- `InventoryCostMapper.selectVoucherDocAgg`：凭证侧聚合加 `AND v.biz_id >= 0` 跳过墓碑（**不能写 `> 0`**，会丢 `biz_id = 0` 的 `UNKEYED` 族）
+- 前端：`api/report.ts` 加两字段 + `stockGapRebook()`；`InventoryCost.vue` 缺口栏加「一键重记账（N 张）」+ 明细表 `fixed=right`「重记账」列 + `el-alert` 结果条 + `afterRebook()` 同时重拉缺口与估值
+
+**关键设计修正（第一版实跑推翻）**：第一版让**新凭证取负 `biz_id`** 绕唯一索引，第一个用例就红——台账按 `(族, biz_id)` 对账，负 id **映射不回原单据**，产出「作废 −120 + 无流水 +120」一对假缺口（合计 0、单据级仍不平）。改为**腾坑方案**：重记账前把原 VOID 凭证的 `biz_id` 挪到负数段、`biz_no` 加 `-VOID` 留墓碑，坑位腾空后新凭证用**原单据 `biz_id`** 落回；`post` 失败调 `restoreTombstone()` 还原，否则该单永久不可修。
+
+**测试**：`StockGapRebookTest` 7 例全绿。三条反向验证实红：① `hasBusinessCarrier` 恒 false → 用例 7「nothing was thrown」；② 新凭证改回负 id → 用例 1「expected 880810 but was −2138818452117299201」；③ 作废类改按族模板重算 → 用例 1「expected 3 but was 2」。连带修既有造数：`LedgerTest.voidVoucherExcluded` 与 `VoucherGapTest.voidedVoucher` 原靠 `voidVoucher` 造 VOID 状态、被 D1 拦，改为 `jdbc.update("UPDATE fin_voucher SET status='VOID' WHERE id=?")`。回归 `StockGapRebookTest,VoucherGapTest,LedgerTest,BalanceSheetTest,FinPeriodCloseTest` 58 例全绿。
+
+**真机验收（2027-01-01）**
+- 备份 `/tmp/m131-before.sql`（四表 1137366 B）→ install finance/report + 重打 admin jar（90698189 B）→ 重启后端
+- 前后：gap `−776.9999`、variance `−776.9999`、220 张单 / 12 行，10 张全 `repairable=true`
+- `rebook` 点名 10 张：**repaired 10 / failed 0 / repairedAmount 777.0** → 新凭证 `PZ20270101-001`~`-010`
+- 复验：gap `0.0001`、variance `0.0001`、`reconciled=true`、`mismatched=0`（只剩两行 `UNKEYED` 差 0）
+- 关账清单：`blockCount 0`、`warnCount 3 → 2`、`canClose true`，`STOCK_VOUCHER_GAP` 消失（剩 `UNREVIEWED_DOC` 69 张、`IMPAIRMENT_NOT_PROVISIONED` 72940.1787）
+- 空 `docNos` 复跑：`requested 0 / repaired 0`（台账驱动，不重复补）
+- D1 真机：对 `RK20261205-005-REBOOK`（id `2138820188164849665`）调 `voidVoucher` → `30002` + 中文指路，凭证仍 `POSTED`
+
+**浏览器回归**：`e2e/m131-stock-gap-rebook.mjs` **14 断言全绿、0 异常**（入口按钮「记账范围自检」→ 抽屉 tab「按单据」→ 缺口栏「一键重记账」；断言覆盖按钮文案张数、重记后缺口收敛、`el-alert` 结果条、复跑归零）。
+
+**连带修：三个日期敏感测试类（既有缺陷，每月 1 号必红）**。批量回归时 `RevaluationRepairTest`（13 红 10）、`ExpenseClaimReversalTest`（14 红 3）、`OpeningBalanceTest`（8 红 2）全红，单跑同样红（非隔离问题）。根因都是**测试自己写死了年月，而今天是 2027-01-01**：
+- `RevaluationRepairTest`：造数用 `now().minusDays(2)`，月初头两天「2 天前」掉到上月，而 `CostRevaluationReconcileService.loadDocs` 按 `created_time ∈ [本月1日, 下月1日)` 过滤 → 本期取不到单据。修法：造数锚点改 `DOC_DAY`（本月 1 日，若 1 日未过则取今天）+ 同日不同时刻（9/11/12/13 点）保留「入库 → 重估 → 实现」顺序
+- `ExpenseClaimReversalTest`：`CLAIM_DATE` 写死 `2026-12-20`、`closePeriod("2026-12")`、`profitOf("2026-11"/"2026-12")`，而 `reverse()` 的红冲日期是 `now()` → 跨月后「已关期间拦截」拦不到、「现金流相抵」也相抵不了。修法：`CLAIM_DATE = LocalDate.now()`、上月 = `now().minusMonths(1)`、`closePeriod(YearMonth.now())`、`profitOf(YearMonth)` 按月算区间
+- `OpeningBalanceTest`：区间右端是今天，`from.plusDays(4)` 在 1 号直接落到区间外 → 本期发生额全成 0。修法：新增 `bizDay(n)`（本月第 n 天但不晚于今天）
+- 修完三类全绿：`ExpenseClaimReversalTest` 14、`RevaluationRepairTest` 13、`OpeningBalanceTest` 8

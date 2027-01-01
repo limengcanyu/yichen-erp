@@ -114,3 +114,40 @@ blockCount 0 / warnCount 3 / canClose true / needForce true
 | 照抄 VOID 凭证把当年的错误金额也抄进来 | 这 7 张原凭证金额与流水一分不差（73.50 = 7 × 10.5），照抄即正确；测试用例 1 逐行断言 |
 | 新凭证让 `1405` 与估值表再次不平 | ⑤ 是硬判据，不平就不收工；两处口径都是「流水金额」，理应同步收敛 |
 | 这 10 张是造数期单据 | 与 M129 的 71 张同性质（当时也照补），补的是真实账务痕迹；执行前 `pg_dump` 四表 |
+
+## §8 落地修正：腾坑方案（原 D2 的第一版被实测推翻）
+
+### 8.1 第一版为什么错
+
+原 D2 的处置是「新凭证取**负** `biz_id`（`-原凭证id` / `-首条流水id`）绕开 `uk_fin_voucher_biz`」——因为那张唯一索引是 `(tenant_id, biz_type, biz_id)` **不过滤 `status`**，VOID 凭证仍占着坑位。
+
+第一版落地后第一个用例就红：`StockGapRebookTest.voidedVoucherRepostedByCopy` 期望 `880810`、实际 `-2138818452117299201`。根因不是「id 没写对」，而是**台账按 `(族, biz_id)` 对账**——负 id 的新凭证在台账里对不回原单据，于是同一张单同时出现「凭证作废 −120」与「无库存流水 +120」两条假缺口（合计虽仍为 0，单据级看着还是不平）。换句话说：绕唯一索引的办法必须**让新凭证仍然挂在原单据的 `biz_id` 上**，否则修完账也对不上。
+
+### 8.2 改成的做法：先腾坑，再落回原坑
+
+1. **腾坑**（`tombstone`）：`post` 之前把原 VOID 凭证的 `biz_id` 挪到负数段（`-|原 id|`）、`biz_no` 加 `-VOID` 后缀，留作墓碑（仍可查、仍可审计，但不再占原单据的坑位）
+2. **落回**：新凭证用**原单据的 `biz_id` / `biz_no`**，`doc_no` 走正常流水号，`biz_no` 幂等键追加 `-REBOOK`
+3. **台账跳过墓碑**：`InventoryCostMapper.selectVoucherDocAgg` 的凭证侧聚合加 `AND v.biz_id >= 0`——注意**不能写成 `v.biz_id > 0`**，那会把 `biz_id = 0` 的 `UNKEYED` 族（期初、手工调整）整族弄丢
+4. **失败补偿**（`restoreTombstone`）：`post` 抛异常时把墓碑还原成原 `biz_id` / `biz_no`，否则下次再也找不到「原作废凭证」，该单永久不可修
+
+### 8.3 与本文档其它小节的差异（以本节为准）
+
+| 原文位置 | 原文 | 落地实际 |
+|---|---|---|
+| §4 D2 幂等 | `biz_no = 原单号 + '-REBOOK'` | 一致（`biz_no` 用原单号，后缀 `-REBOOK`） |
+| §4 D2 VOIDED | 读原 VOID 凭证逐行照抄 | 一致，另加腾坑前提 |
+| §4 D3 字段 | `rebookedDocNo` | 实际字段名 `rebookedVoucherNo` |
+| §4 D1 白名单 | 「有业务载体」的族 | 实际 15 族（`CARRIER_BIZ_TYPES`），**刻意排除 `OVERHEAD_COLLECT` / `OVERHEAD_ALLOC`**——它们的「载体」就是费用归集单本身，`OverheadService` 走 `OverheadVoucherPort` 成对撤销，进白名单会把「撤销归集」直接拦死 |
+| §5 用例 2 「反向验证 ②」 | 新凭证 `bizId` 改回 `+原凭证id` → 撞唯一索引 | 改成「新凭证 `bizId` 改回**负 id**」→ 用例 1 断言红（`expected 880810 but was -2138…`）；照抄分支改成按模板重算 → 用例 1「期望 3 行、实得 2 行」红 |
+| §5 用例 5 | 0 金额不调 `post` | 实测更靠前：0 金额组被 `reconcile` 直接 `continue`，连 `MATCHED` 都不算，故断言 **`docCount = 0`** 而不是 `matchedCount = 1` |
+
+### 8.4 真机数据（2026-12-31 asOf，2027-01-01 执行）
+
+```text
+① 前：gap −776.9999 / 220 张单 / 12 行，10 张 repairable=true
+② rebook：repaired 10 / skipped 0 / skippedZero 0 / failed 0 / repairedAmount 777.0 → PZ20270101-001~-010
+③ 后：gap 0.0001 / variance 0.0001 / reconciled=true / mismatched=0（余两行 UNKEYED 差 0）
+④ checks：blockCount 0、warnCount 3 → 2、canClose true，STOCK_VOUCHER_GAP 消失
+⑤ 空 docNos 复跑：requested 0 / repaired 0（台账驱动，不会重复补）
+⑥ D1 真机：对 RK20261205-005-REBOOK 调 voidVoucher → 30002 + 中文指路，凭证仍 POSTED
+```
