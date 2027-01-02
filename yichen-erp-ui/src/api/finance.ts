@@ -2768,11 +2768,14 @@ export interface TaxPaymentPreview {
   cityBalance?: number
   eduBalance?: number
   localEduBalance?: number
+  /** 应交企业所得税（2221-07）余额，M150 加 */
+  incomeTaxBalance?: number
   availableTotal?: number
   paidVat?: number
   paidCity?: number
   paidEdu?: number
   paidLocalEdu?: number
+  paidIncomeTax?: number
   paidTotal?: number
   transferred?: boolean
   transferDocNo?: string
@@ -2790,6 +2793,8 @@ export interface TaxPaymentDoc {
   cityTax?: number
   eduTax?: number
   localEduTax?: number
+  /** 企业所得税部分（冲 2221-07），M150 加 */
+  incomeTaxAmount?: number
   totalAmount?: number
   voucherId?: number
   voucherNo?: string
@@ -2846,6 +2851,8 @@ export function taxPaymentPay(body: {
   cityTax?: number
   eduTax?: number
   localEduTax?: number
+  /** 企业所得税（冲 2221-07），M150 起第五项 */
+  incomeTax?: number
   remark?: string
 }) {
   return request.post('/v1/finance/tax-payment/pay', body) as unknown as Promise<TaxPaymentDoc>
@@ -2868,4 +2875,72 @@ export function surchargeRateGet() {
 
 export function surchargeRateSave(body: { cityRate?: number; eduRate?: number; localEduRate?: number }) {
   return request.put('/v1/finance/tax-payment/rate', body) as unknown as Promise<SurchargeRate>
+}
+
+// ---------------------------------------------------------------- M150 企业所得税季度预缴
+
+export interface IncomeTaxPreview {
+  period?: string
+  quarter?: string
+  asOfDate?: string
+  /** 本年累计利润总额（取利润表「三、利润总额」） */
+  yearProfit?: number
+  /** 税基 = max(0, 利润)，亏损为 0 */
+  taxableProfit?: number
+  taxRate?: number
+  /** 年累计应纳税额 */
+  taxAmount?: number
+  /** 本年已预缴累计 */
+  provisionedBefore?: number
+  /** 本次应预缴 = taxAmount − provisionedBefore */
+  currentAmount?: number
+  /** 2221-07 当前贷方余额 */
+  payableBalance?: number
+  existingDocId?: number
+  existingDocNo?: string
+  periodClosed?: boolean
+  skipped?: boolean
+  reason?: string
+}
+
+export interface IncomeTaxDoc {
+  id?: number
+  docNo?: string
+  period?: string
+  quarter?: string
+  asOfDate?: string
+  yearProfit?: number
+  taxRate?: number
+  taxAmount?: number
+  provisionedBefore?: number
+  currentAmount?: number
+  voucherId?: number
+  voucherNo?: string
+  status?: string
+  reversedVoucherId?: number
+  reversedVoucherNo?: string
+  reversedDate?: string
+  remark?: string
+}
+
+export type IncomeTaxRow = IncomeTaxDoc
+
+/** 预缴预览：本年累计利润总额 → 应纳税额 → 减本年已预缴 = 本次应预缴（只算不写） */
+export function incomeTaxPreview(params: { period?: string; taxRate?: number }) {
+  return request.get('/v1/finance/income-tax/preview', { params }) as unknown as Promise<IncomeTaxPreview>
+}
+
+/** 计提：一条凭证（借 6801 / 贷 2221-07）；亏损或已缴足返回 skipped，不落库不出凭证 */
+export function incomeTaxGenerate(body: { period?: string; taxRate?: number; remark?: string }) {
+  return request.post('/v1/finance/income-tax', body) as unknown as Promise<IncomeTaxDoc>
+}
+
+export function incomeTaxReverse(id: number, reason?: string) {
+  return request.post(`/v1/finance/income-tax/${id}/reverse`, null, { params: { reason } }) as unknown as Promise<IncomeTaxDoc>
+}
+
+export function incomeTaxList(params: { period?: string; status?: string; pageNum?: number; pageSize?: number }) {
+  return request.get('/v1/finance/income-tax', { params }) as unknown as Promise<{
+    records: IncomeTaxRow[]; total: number
+  }>
 }

@@ -39,7 +39,7 @@
         <div class="metric-card">
           <div class="label">本期已缴合计</div>
           <div class="value">{{ money(payment?.paidTotal) }}</div>
-          <div class="sub">含增值税与附加税</div>
+          <div class="sub">含增值税、附加税与所得税</div>
         </div>
       </div>
 
@@ -105,6 +105,9 @@
         <span class="field-label">地方附加</span>
         <el-input-number v-model="payForm.localEduTax" :min="0" :precision="2" :controls="false"
           style="width: 110px" />
+        <span class="field-label">所得税</span>
+        <el-input-number v-model="payForm.incomeTax" :min="0" :precision="2" :controls="false"
+          style="width: 110px" />
       </div>
       <div class="pay-row" style="margin-top: 8px">
         <span class="field-label">缴款日</span>
@@ -124,27 +127,32 @@
 
       <div class="metrics" style="margin-top: 12px">
         <div class="metric-card">
-          <div class="label">未交增值税（2221-06）</div>
+          <div class="label">未交增值税</div>
           <div class="value">{{ money(payment?.vatBalance) }}</div>
-          <div class="sub">{{ payment?.transferred ? '本期已结转' : '本期未结转，缴纳前请先结转' }}</div>
+          <div class="sub">2221-06 · {{ payment?.transferred ? '本期已结转' : '本期未结转，缴纳前请先结转' }}</div>
         </div>
         <div class="metric-card">
-          <div class="label">应交城建税（2221-03）</div>
+          <div class="label">应交城建税</div>
           <div class="value">{{ money(payment?.cityBalance) }}</div>
-          <div class="sub">来自附加税费计提</div>
+          <div class="sub">2221-03 · 来自附加税费计提</div>
         </div>
         <div class="metric-card">
-          <div class="label">应交教育费附加（2221-04）</div>
+          <div class="label">应交教育费附加</div>
           <div class="value">{{ money(payment?.eduBalance) }}</div>
-          <div class="sub">来自附加税费计提</div>
+          <div class="sub">2221-04 · 来自附加税费计提</div>
         </div>
         <div class="metric-card">
-          <div class="label">应交地方教育附加（2221-05）</div>
+          <div class="label">应交地方教育附加</div>
           <div class="value">{{ money(payment?.localEduBalance) }}</div>
-          <div class="sub">来自附加税费计提</div>
+          <div class="sub">2221-05 · 来自附加税费计提</div>
         </div>
         <div class="metric-card">
-          <div class="label">四项可缴合计</div>
+          <div class="label">应交企业所得税</div>
+          <div class="value">{{ money(payment?.incomeTaxBalance) }}</div>
+          <div class="sub">2221-07 · 来自「企业所得税」页面的季度预缴</div>
+        </div>
+        <div class="metric-card">
+          <div class="label">五项可缴合计</div>
           <div class="value">{{ money(payment?.availableTotal) }}</div>
           <div class="sub">只统计正数余额</div>
         </div>
@@ -153,7 +161,7 @@
       <div class="card-title" style="margin-top: 16px">缴纳台账</div>
       <el-table v-loading="busy" :data="payments" border size="small">
         <el-table-column prop="docNo" label="单号" min-width="146" />
-        <el-table-column prop="period" label="期间" width="90" />
+        <el-table-column prop="period" label="期间" width="80" />
         <el-table-column prop="payDate" label="缴款日" width="108" />
         <el-table-column label="方式" width="78">
           <template #default="{ row }">{{ row.payMethod === 'CASH' ? '现金' : '银行' }}</template>
@@ -161,20 +169,23 @@
         <el-table-column label="增值税" width="108" align="right">
           <template #default="{ row }">{{ money(row.vatAmount) }}</template>
         </el-table-column>
-        <el-table-column label="附加税" width="108" align="right">
+        <el-table-column label="附加税" width="104" align="right">
           <template #default="{ row }">
             <el-tooltip placement="top" :content="surchargeDetail(row)">
               <span>{{ money(Number(row.cityTax || 0) + Number(row.eduTax || 0) + Number(row.localEduTax || 0)) }}</span>
             </el-tooltip>
           </template>
         </el-table-column>
+        <el-table-column label="所得税" width="100" align="right">
+          <template #default="{ row }">{{ money(row.incomeTaxAmount) }}</template>
+        </el-table-column>
         <el-table-column label="合计" width="108" align="right">
           <template #default="{ row }">{{ money(row.totalAmount) }}</template>
         </el-table-column>
-        <el-table-column label="凭证号" width="150">
+        <el-table-column label="凭证号" width="140">
           <template #default="{ row }"><span class="muted">{{ row.voucherNo || '—' }}</span></template>
         </el-table-column>
-        <el-table-column label="状态" width="86">
+        <el-table-column label="状态" width="80">
           <template #default="{ row }">
             <el-tag size="small" :type="row.status === 'POSTED' ? 'success' : 'info'">
               {{ row.status === 'POSTED' ? '已缴纳' : '已作废' }}
@@ -198,8 +209,9 @@
         <li><b>月末结转</b>：把 2221-01 进项、2221-02 销项的期间净额轧差转入 <b>2221-06 未交增值税</b>，金额直接取增值税申报底稿，不重算。</li>
         <li>结转凭证不动申报口径：底稿读的是本期发生额，结转凭证已从底稿取数里排除，否则销项会被自己冲成 0。</li>
         <li>留抵月份（应纳为负）差额记 2221-06 <b>借方</b>，形成可抵扣留抵；销项进项都为 0 时不出凭证。</li>
-        <li><b>缴纳</b>：借 2221-06 + 2221-03/04/05（各自 &gt; 0 才拼行）/ 贷 1001 或 1002，四项金额一律不得超过各科目当前余额。</li>
+        <li><b>缴纳</b>：借 2221-06 + 2221-03/04/05 + 2221-07（各自 &gt; 0 才拼行）/ 贷 1001 或 1002，五项金额一律不得超过各科目当前余额。</li>
         <li>缴纳不关联计提单：计提回答「该提多少」，缴纳回答「实际付多少」，分次缴、跨期缴都是常态。</li>
+        <li><b>所得税</b>：季度预缴在「企业所得税」页面计提（借 6801 / 贷 2221-07），缴纳并入这张缴款单第五项，冲 2221-07；两个缴纳入口会让「本期已缴多少」出现两个数。</li>
         <li>已缴纳的期间不能反结转（2221-06 已被冲掉），需先作废对应的缴纳单；反做一律换 bizType 红冲。</li>
       </ul>
 
@@ -276,7 +288,8 @@ const payForm = ref({
   vatAmount: 0,
   cityTax: 0,
   eduTax: 0,
-  localEduTax: 0
+  localEduTax: 0,
+  incomeTax: 0
 })
 
 const rateVisible = ref(false)
@@ -284,7 +297,8 @@ const rateConfigured = ref(false)
 const rateForm = ref({ cityRate: 0.07, eduRate: 0.03, localEduRate: 0.02 })
 
 const payTotal = computed(() => Number(payForm.value.vatAmount || 0) + Number(payForm.value.cityTax || 0)
-  + Number(payForm.value.eduTax || 0) + Number(payForm.value.localEduTax || 0))
+  + Number(payForm.value.eduTax || 0) + Number(payForm.value.localEduTax || 0)
+  + Number(payForm.value.incomeTax || 0))
 
 const canTransfer = computed(() => {
   const t = transfer.value
@@ -348,6 +362,7 @@ function fillBalances() {
   payForm.value.cityTax = positive(p.cityBalance)
   payForm.value.eduTax = positive(p.eduBalance)
   payForm.value.localEduTax = positive(p.localEduBalance)
+  payForm.value.incomeTax = positive(p.incomeTaxBalance)
 }
 
 function positive(v?: number | null) {
@@ -393,13 +408,13 @@ async function doReverseTransfer(row: VatTransferRow) {
 
 async function doPay() {
   if (payTotal.value <= 0) {
-    ElMessage.warning('四项缴纳金额不能都为 0')
+    ElMessage.warning('五项缴纳金额不能都为 0')
     return
   }
   await ElMessageBox.confirm(
     `将缴纳合计 ${money(payTotal.value)}（增值税 ${money(payForm.value.vatAmount)} /`
       + ` 城建 ${money(payForm.value.cityTax)} / 教育 ${money(payForm.value.eduTax)} /`
-      + ` 地方 ${money(payForm.value.localEduTax)}），并生成凭证。继续？`,
+      + ` 地方 ${money(payForm.value.localEduTax)} / 所得税 ${money(payForm.value.incomeTax)}），并生成凭证。继续？`,
     '缴纳税款确认', { type: 'warning' })
   busy.value = true
   try {
@@ -410,13 +425,15 @@ async function doPay() {
       vatAmount: Number(payForm.value.vatAmount || 0),
       cityTax: Number(payForm.value.cityTax || 0),
       eduTax: Number(payForm.value.eduTax || 0),
-      localEduTax: Number(payForm.value.localEduTax || 0)
+      localEduTax: Number(payForm.value.localEduTax || 0),
+      incomeTax: Number(payForm.value.incomeTax || 0)
     })
     ElMessage.success(`已缴纳 ${doc.docNo}，凭证 ${doc.voucherNo || '—'}`)
     payForm.value.vatAmount = 0
     payForm.value.cityTax = 0
     payForm.value.eduTax = 0
     payForm.value.localEduTax = 0
+    payForm.value.incomeTax = 0
     await reload()
   } finally {
     busy.value = false
