@@ -21,6 +21,14 @@
         <el-tag v-if="preview?.existingDocNo" size="small" type="success">已计提 {{ preview.existingDocNo }}</el-tag>
       </div>
 
+      <div class="rate-hint">
+        <span class="muted">
+          默认税率来自税率配置：城建 {{ rateText(cityRateFromConfig) }} / 教育 {{ rateText(eduRate) }} /
+          地方 {{ rateText(localEduRate) }}<template v-if="rateLabel">（{{ rateLabel }}）</template>
+        </span>
+        <el-button link type="primary" @click="goRate">去设置</el-button>
+      </div>
+
       <div class="metrics">
         <div class="metric-card">
           <div class="label">销项净额</div>
@@ -128,9 +136,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useRouter } from 'vue-router'
 import {
-  surchargeGenerate, surchargeList, surchargePreview, surchargeReverse,
-  type SurchargePreview, type SurchargeRow
+  surchargeGenerate, surchargeList, surchargePreview, surchargeRateGet, surchargeReverse,
+  type SurchargePreview, type SurchargeRate, type SurchargeRow
 } from '@/api/finance'
 import { money } from '@/utils/format'
 
@@ -149,6 +158,14 @@ const saving = ref(false)
 const preview = ref<SurchargePreview | null>(null)
 const history = ref<SurchargeRow[]>([])
 const histLoading = ref(false)
+const router = useRouter()
+
+/** 税率配置（M149）：只用来在顶上说明「这些默认值是哪来的」，本页计算仍走后端 */
+const rate = ref<SurchargeRate | null>(null)
+const cityRateFromConfig = computed(() => Number(rate.value?.cityRate ?? 0.07))
+const eduRate = computed(() => Number(rate.value?.eduRate ?? 0.03))
+const localEduRate = computed(() => Number(rate.value?.localEduRate ?? 0.02))
+const rateLabel = computed(() => (rate.value?.configured ? '' : '尚未配置，用系统默认'))
 
 const taxRows = computed(() => {
   const p = preview.value
@@ -192,12 +209,18 @@ async function reload() {
   try {
     // 坑 68：月份选择器挂载会回写 v-model，初值一律显式传参，不读当前 ref
     preview.value = await surchargePreview({ period: period.value || undefined, ...rateParams() })
+    rate.value = await surchargeRateGet()
     await loadHistory()
   } catch {
     // 错误提示由 request 拦截器统一弹
   } finally {
     loading.value = false
   }
+}
+
+/** 税率配置在「税款缴纳」页（M149），这里只给一个入口，不在两个页面各写一份配置弹窗 */
+function goRate() {
+  router.push('/finance/tax-payment')
 }
 
 async function loadHistory() {
@@ -281,6 +304,13 @@ onMounted(() => reload())
   font-size: 14px;
   font-weight: 600;
   margin-bottom: 10px;
+}
+.rate-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
 }
 .metrics {
   display: flex;

@@ -2717,3 +2717,155 @@ export function surchargeList(params: { period?: string; status?: string; pageNu
     records: SurchargeRow[]; total: number
   }>
 }
+
+// ---------------------------------------------------------------- M149 税款缴纳
+
+export interface VatTransferPreview {
+  id?: number
+  docNo?: string
+  period?: string
+  asOfDate?: string
+  outputNet?: number
+  inputNet?: number
+  payable?: number
+  creditAmount?: number
+  voucherId?: number
+  voucherNo?: string
+  status?: string
+  reversedVoucherId?: number
+  reversedVoucherNo?: string
+  reversedDate?: string
+  remark?: string
+  /** 同期已有有效结转单（有值即不能重复结转） */
+  existingDocId?: number
+  existingDocNo?: string
+  periodClosed?: boolean
+  skipped?: boolean
+  reason?: string
+}
+
+export interface VatTransferRow {
+  id?: number
+  docNo?: string
+  period?: string
+  asOfDate?: string
+  outputNet?: number
+  inputNet?: number
+  payable?: number
+  creditAmount?: number
+  voucherId?: number
+  status?: string
+  reversedVoucherId?: number
+  reversedDate?: string
+  remark?: string
+}
+
+export type VatTransferDoc = VatTransferPreview
+
+export interface TaxPaymentPreview {
+  period?: string
+  vatBalance?: number
+  cityBalance?: number
+  eduBalance?: number
+  localEduBalance?: number
+  availableTotal?: number
+  paidVat?: number
+  paidCity?: number
+  paidEdu?: number
+  paidLocalEdu?: number
+  paidTotal?: number
+  transferred?: boolean
+  transferDocNo?: string
+  payableFromFiling?: number
+  periodClosed?: boolean
+}
+
+export interface TaxPaymentDoc {
+  id?: number
+  docNo?: string
+  period?: string
+  payDate?: string
+  payMethod?: string
+  vatAmount?: number
+  cityTax?: number
+  eduTax?: number
+  localEduTax?: number
+  totalAmount?: number
+  voucherId?: number
+  voucherNo?: string
+  status?: string
+  reversedVoucherId?: number
+  reversedVoucherNo?: string
+  reversedDate?: string
+  remark?: string
+  skipped?: boolean
+  reason?: string
+}
+
+export type TaxPaymentRow = TaxPaymentDoc
+
+export interface SurchargeRate {
+  cityRate?: number
+  eduRate?: number
+  localEduRate?: number
+  configured?: boolean
+}
+
+/** 增值税月末结转预览：底稿三数 + 要记入 2221-06 的额度 */
+export function vatTransferPreview(period?: string) {
+  return request.get('/v1/finance/tax-payment/transfer/preview', { params: { period } }) as unknown as Promise<VatTransferPreview>
+}
+
+/** 月末结转：建单 + 凭证（销项进项都为 0 时返回 skipped） */
+export function vatTransfer(params: { period?: string; remark?: string }) {
+  return request.post('/v1/finance/tax-payment/transfer', null, { params }) as unknown as Promise<VatTransferDoc>
+}
+
+/** 反结转：2221-06 已被缴纳时会拒绝，要求先作废缴款单 */
+export function vatTransferReverse(id: number, reason?: string) {
+  return request.post(`/v1/finance/tax-payment/transfer/${id}/reverse`, null, { params: { reason } }) as unknown as Promise<VatTransferDoc>
+}
+
+export function vatTransferList(params: { period?: string; status?: string; pageNum?: number; pageSize?: number }) {
+  return request.get('/v1/finance/tax-payment/transfer', { params }) as unknown as Promise<{
+    records: VatTransferRow[]; total: number
+  }>
+}
+
+/** 缴纳预览：四个应交科目的贷方余额 + 本期已缴 */
+export function taxPaymentPreview(period?: string) {
+  return request.get('/v1/finance/tax-payment/preview', { params: { period } }) as unknown as Promise<TaxPaymentPreview>
+}
+
+/** 缴纳：一条凭证（借 2221-06/03/04/05 / 贷 1001|1002），金额不得超各科目余额 */
+export function taxPaymentPay(body: {
+  period?: string
+  payDate?: string
+  payMethod?: string
+  vatAmount?: number
+  cityTax?: number
+  eduTax?: number
+  localEduTax?: number
+  remark?: string
+}) {
+  return request.post('/v1/finance/tax-payment/pay', body) as unknown as Promise<TaxPaymentDoc>
+}
+
+export function taxPaymentReverse(id: number, reason?: string) {
+  return request.post(`/v1/finance/tax-payment/${id}/reverse`, null, { params: { reason } }) as unknown as Promise<TaxPaymentDoc>
+}
+
+export function taxPaymentList(params: { period?: string; status?: string; pageNum?: number; pageSize?: number }) {
+  return request.get('/v1/finance/tax-payment', { params }) as unknown as Promise<{
+    records: TaxPaymentRow[]; total: number
+  }>
+}
+
+/** 附加税费率配置（单行/租户，只影响计提的默认值） */
+export function surchargeRateGet() {
+  return request.get('/v1/finance/tax-payment/rate') as unknown as Promise<SurchargeRate>
+}
+
+export function surchargeRateSave(body: { cityRate?: number; eduRate?: number; localEduRate?: number }) {
+  return request.put('/v1/finance/tax-payment/rate', body) as unknown as Promise<SurchargeRate>
+}

@@ -75,6 +75,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'finance/receipt-run', component: () => import('@/views/finance/ReceiptRun.vue'), meta: { title: '收款排程与批量收款', permission: 'fin:receipt-run:view', desc: '到期应收按客户排程，一个客户一张收款批：整批 1 张凭证，核销逐张留痕' } },
       { path: 'finance/vat-filing', component: () => import('@/views/finance/VatFiling.vue'), meta: { title: '增值税申报底稿', permission: 'fin:report', desc: '主表读账载（2221-01/02 已过账凭证行）、附表读四类单据行，销项净额 − 进项净额 − 上期留抵 = 本期应纳，负数转期末留抵' } },
       { path: 'finance/surcharge-provision', component: () => import('@/views/finance/SurchargeProvision.vue'), meta: { title: '附加税费计提', permission: 'fin:surcharge', desc: '按增值税应纳额计提城建税（7%/5%/1%）与教育费附加 3% / 地方教育附加 2%，借 6403 贷 2221-03/04/05' } },
+      { path: 'finance/tax-payment', component: () => import('@/views/finance/TaxPayment.vue'), meta: { title: '税款缴纳', permission: 'fin:tax-payment', desc: '增值税月末结转（2221-01/02 → 2221-06）+ 增值税与附加税缴纳（借 2221-06/03/04/05 贷 1001|1002）+ 附加税费率配置' } },
       { path: 'report/analysis', component: () => import('@/views/report/Analysis.vue'), meta: { title: '经营分析', permission: 'report:analysis', desc: '账龄、价格趋势与库存周转分析' } },
       { path: 'report/inventory-cost', component: () => import('@/views/report/InventoryCost.vue'), meta: { title: '存货成本', permission: 'report:analysis', desc: '成本明细账与结存估值，含与存货科目 1405 的对账' } },
       { path: 'report/work-order-cost', component: () => import('@/views/report/WorkOrderCost.vue'), meta: { title: '工单成本', permission: 'report:analysis', desc: '工单级材料 / 人工 / 制造费用分项与实际成本，含成本重估差额与分批明细' } },
