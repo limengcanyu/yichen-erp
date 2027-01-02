@@ -73,6 +73,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'finance/bank-recon-board', component: () => import('@/views/finance/BankReconBoard.vue'), meta: { title: '银行对账看板', permission: 'fin:bank-recon:report', desc: '月结对账矩阵 + 未达账项账龄与归因 + 挂账期追踪，只读' } },
       { path: 'finance/payment-run', component: () => import('@/views/finance/PaymentRun.vue'), meta: { title: '付款排程与批量付款', permission: 'fin:payment-run:view', desc: '到期应付按供应商排程，一个供应商一张付款批：整批 1 张凭证，核销逐张留痕' } },
       { path: 'finance/receipt-run', component: () => import('@/views/finance/ReceiptRun.vue'), meta: { title: '收款排程与批量收款', permission: 'fin:receipt-run:view', desc: '到期应收按客户排程，一个客户一张收款批：整批 1 张凭证，核销逐张留痕' } },
+      { path: 'finance/vat-filing', component: () => import('@/views/finance/VatFiling.vue'), meta: { title: '增值税申报底稿', permission: 'fin:report', desc: '主表读账载（2221-01/02 已过账凭证行）、附表读四类单据行，销项净额 − 进项净额 − 上期留抵 = 本期应纳，负数转期末留抵' } },
       { path: 'report/analysis', component: () => import('@/views/report/Analysis.vue'), meta: { title: '经营分析', permission: 'report:analysis', desc: '账龄、价格趋势与库存周转分析' } },
       { path: 'report/inventory-cost', component: () => import('@/views/report/InventoryCost.vue'), meta: { title: '存货成本', permission: 'report:analysis', desc: '成本明细账与结存估值，含与存货科目 1405 的对账' } },
       { path: 'report/work-order-cost', component: () => import('@/views/report/WorkOrderCost.vue'), meta: { title: '工单成本', permission: 'report:analysis', desc: '工单级材料 / 人工 / 制造费用分项与实际成本，含成本重估差额与分批明细' } },

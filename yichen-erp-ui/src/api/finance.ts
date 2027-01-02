@@ -2588,3 +2588,45 @@ export interface CashForecast {
 export function forecastCash(params: { asOf?: string; includeOverdue?: boolean; days?: number }) {
   return request.get('/v1/finance/cash-forecast', { params }) as unknown as Promise<CashForecast>
 }
+
+export interface VatRateRow {
+  direction?: string
+  taxRate?: number
+  lineCount?: number
+  netAmount?: number
+  taxAmount?: number
+  amount?: number
+}
+
+export interface VatHistoryRow {
+  direction?: string
+  docType?: string
+  lineCount?: number
+  amount?: number
+}
+
+export interface VatFiling {
+  period?: string
+  periodStatus?: string
+  outputTax?: number
+  outputReverse?: number
+  outputNet?: number
+  inputTax?: number
+  inputReverse?: number
+  inputNet?: number
+  openingCredit?: number
+  payable?: number
+  closingCredit?: number
+  docDiffOutput?: number
+  docDiffInput?: number
+  docConsistent?: boolean
+  rows?: VatRateRow[]
+  historyRows?: VatHistoryRow[]
+  historyAmount?: number
+  historyCount?: number
+}
+
+/** 增值税申报底稿：主表读账载（2221-01/02），附表读单据行，两者差额并列 */
+export function vatFiling(period?: string) {
+  return request.get('/v1/finance/vat-filing', { params: { period } }) as unknown as Promise<VatFiling>
+}

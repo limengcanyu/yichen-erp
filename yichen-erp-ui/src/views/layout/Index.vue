@@ -424,7 +424,8 @@ const menus: MenuNode[] = [
       { path: '/finance/bank-recon-board', title: '银行对账看板', permission: 'fin:bank-recon:report', keywords: 'yhdzhkb board 对账看板 矩阵 账龄 未达 挂账 月结 逾期' },
       { path: '/finance/payment-run', title: '付款排程', permission: 'fin:payment-run:view', keywords: 'fkpc payment run 付款排程 批量付款 付款批 到期 应付 出纳' },
       { path: '/finance/receipt-run', title: '收款排程', permission: 'fin:receipt-run:view', keywords: 'skpc receipt run 收款排程 批量收款 收款批 到期 应收 客户回款' },
-      { path: '/finance/bank-recon', title: '银行对账', permission: 'fin:bank-recon', keywords: 'yhdzh bank reconciliation 对账单 流水 勾对 调节表 未达' }
+      { path: '/finance/bank-recon', title: '银行对账', permission: 'fin:bank-recon', keywords: 'yhdzh bank reconciliation 对账单 流水 勾对 调节表 未达' },
+      { path: '/finance/vat-filing', title: '增值税申报', permission: 'fin:report', keywords: 'zzssb vat filing 增值税 申报 底稿 销项 进项 留抵 应纳 税率' }
     ]
   },
   { path: '/system/open-apps', title: '开放平台', icon: Connection, permission: 'openapi:app', keywords: 'kfpt open api', group: 'sys' },
