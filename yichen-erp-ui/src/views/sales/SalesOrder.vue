@@ -189,7 +189,7 @@
           </el-tag>
           <span class="credit-bar__nums">{{ creditText }}</span>
         </div>
-        <div v-if="creditTip.message" class="credit-bar__msg">{{ creditTip.message }}</div>
+        <div v-if="creditTip.message && creditTip.level !== 'NONE'" class="credit-bar__msg">{{ creditTip.message }}</div>
         <!-- M103 信用放行：额度不足时给审批入口；已有生效放行单则直接告知，免得重复申请 -->
         <div v-if="activeRelease?.active" class="credit-bar__release credit-bar__release--ok">
           已有生效放行单 {{ activeRelease.docNo }}（至 {{ activeRelease.validUntil }}，放行 ¥{{
@@ -213,6 +213,12 @@
       <div class="doc-section">
         <div class="doc-section__title">
           销售明细 <span class="count">{{ form.items?.length || 0 }} 条</span>
+          <!-- M146 录入口径（D9）：切只换算单价，金额恒定；默认含税 -->
+          <el-radio-group v-model="form.taxMode" size="small" class="mode-switch" @change="onModeChange">
+            <el-radio-button value="INCLUSIVE">含税</el-radio-button>
+            <el-radio-button value="EXCLUSIVE">不含税</el-radio-button>
+          </el-radio-group>
+          <span class="mode-hint">{{ isExclusive ? '单价为不含税价，金额 = 单价×数量 + 税额' : '单价为含税价' }}</span>
         </div>
         <div class="doc-items">
           <el-table :data="form.items" border size="small">
@@ -230,7 +236,7 @@
                                  style="width: 100%" @change="onQuantityChanged(row)" />
               </template>
             </el-table-column>
-            <el-table-column label="单价" width="120">
+            <el-table-column :label="isExclusive ? '单价(不含税)' : '单价(含税)'" width="120">
               <template #default="{ row }">
                 <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false"
                                  style="width: 100%" @change="markManual(row)" />
@@ -252,7 +258,7 @@
             </el-table-column>
             <el-table-column label="金额" width="104" align="right" class-name="amount">
               <template #default="{ row }">
-                ¥ {{ $money((row.quantity || 0) * (row.price || 0)) }}
+                ¥ {{ $money(rowAmount(row)) }}
                 <div v-if="taxOf(row)" class="cell-sub">税 {{ $money(taxOf(row)) }}</div>
               </template>
             </el-table-column>
@@ -277,7 +283,7 @@
         </div>
         <div class="doc-total">
           <span class="doc-total__label">合计金额</span>
-          <span class="doc-total__sub">含税 · 其中税额 ¥ {{ $money(formTax) }}</span>
+          <span class="doc-total__sub">{{ totalHint }}</span>
           <span class="doc-total__value"><span class="cur">¥</span>{{ $money(formTotal) }}</span>
         </div>
       </div>
@@ -349,7 +355,7 @@
               </template>
             </el-table-column>
             <!-- M145：单价下方给税率，金额下方给不含税——两列装四个数，不额外占宽（坑 59） -->
-            <el-table-column label="单价" width="80" align="right">
+            <el-table-column :label="detailIsExclusive ? '单价(不含税)' : '单价(含税)'" width="80" align="right">
               <template #default="{ row }">
                 {{ $money(row.price) }}
                 <div class="cell-sub">{{ rateText(row.taxRate) }}</div>
@@ -372,7 +378,7 @@
         </div>
         <div class="doc-total">
           <span class="doc-total__label">合计金额</span>
-          <span class="doc-total__sub">含税 · 其中税额 ¥ {{ $money(detailTax) }}</span>
+          <span class="doc-total__sub">{{ detailTotalHint }}</span>
           <span class="doc-total__value"><span class="cur">¥</span>{{ $money(detail?.totalAmount || 0) }}</span>
         </div>
       </div>
@@ -460,23 +466,65 @@ const form = ref<SalesOrder & { items: SalesItem[] }>({ items: [] })
 const detailVisible = ref(false)
 const detail = ref<SalesOrder | null>(null)
 
-const formTotal = computed(() =>
-  (form.value.items || []).reduce((sum, it) => sum + (it.quantity || 0) * (it.price || 0), 0))
+/** M146 金额口径：INCLUSIVE = 单价含税（价内拆），EXCLUSIVE = 单价不含税（价外加税） */
+const isExclusive = computed(() => form.value.taxMode === 'EXCLUSIVE')
+const detailIsExclusive = computed(() => (detail.value as any)?.taxMode === 'EXCLUSIVE')
+
+/** 与后端 DECIMAL(18,4) 同精度，避免界面与落库差一分（坑 42） */
+const round4 = (v: number) => Math.round(v * 10000) / 10000
 
 /**
- * 价内税拆分（M145，与后端 TaxSplit 同口径）：税额 = 金额 − 金额 / (1 + 税率)。
- * 只在展示时算，提交的是税率本身，金额一律以「含税」为准（D3）。
+ * 行金额恒为**价税合计**（D1）：价内 = 数量×单价；价外 = 数量×单价 + 税额。
+ * 切换口径只动单价，这个数字不变（D9）。
+ */
+function rowAmount(row: SalesItem) {
+  const entry = round4((Number(row.quantity) || 0) * (Number(row.price) || 0))
+  if (!isExclusive.value) return entry
+  return round4(entry + round4(entry * (Number(row.taxRate) || 0)))
+}
+
+/**
+ * 税额（与后端 TaxSplit 同口径）：价内 = 金额 − 金额/(1+税率)；价外 = 净额 × 税率。
+ * 只在展示时算，提交的是税率本身与单价。
  */
 function taxOf(row: SalesItem) {
   const rate = Number(row.taxRate) || 0
-  const gross = (Number(row.quantity) || 0) * (Number(row.price) || 0)
-  if (!rate || !gross) return 0
-  const net = Math.round((gross / (1 + rate)) * 10000) / 10000
-  return Math.round((gross - net) * 10000) / 10000
+  const entry = round4((Number(row.quantity) || 0) * (Number(row.price) || 0))
+  if (!rate || !entry) return 0
+  if (isExclusive.value) return round4(entry * rate)
+  const net = round4(entry / (1 + rate))
+  return round4(entry - net)
 }
+
+const formTotal = computed(() =>
+  (form.value.items || []).reduce((sum, it) => sum + rowAmount(it), 0))
 
 const formTax = computed(() =>
   (form.value.items || []).reduce((sum, it) => sum + taxOf(it), 0))
+
+const formNet = computed(() => round4(formTotal.value - formTax.value))
+
+const totalHint = computed(() => isExclusive.value
+  ? `单价不含税 · 不含税 ¥ ${money(formNet.value)} + 税额 ¥ ${money(formTax.value)}`
+  : `含税 · 其中税额 ¥ ${money(formTax.value)}`)
+
+const detailTotalHint = computed(() => detailIsExclusive.value
+  ? `单价不含税 · 不含税 ¥ ${money(round4(Number((detail.value as any)?.totalAmount || 0) - detailTax.value))}`
+      + ` + 税额 ¥ ${money(detailTax.value)}`
+  : `含税 · 其中税额 ¥ ${money(detailTax.value)}`)
+
+/**
+ * 切口径（D9）：逐行换算单价，金额不变——含税 11.30 ↔ 不含税 10.00，都是 1130.00。
+ * 税率空/0 的行不换算（没有税就没有换算关系），手工价与自动取价一视同仁。
+ */
+function onModeChange(next: any) {
+  const exclusive = next === 'EXCLUSIVE'
+  ;(form.value.items || []).forEach((row: any) => {
+    const rate = Number(row.taxRate) || 0
+    if (!rate || row.price == null) return
+    row.price = exclusive ? round4(Number(row.price) / (1 + rate)) : round4(Number(row.price) * (1 + rate))
+  })
+}
 
 /** 详情抽屉的税额合计：只累加有 tax_amount 的行，历史行（未拆分）不计入 */
 const detailTax = computed(() =>
@@ -682,11 +730,13 @@ function onCustomerChange(customerId: any) {
 /** 行交期默认跟随订单日期：MRP 每行都要有需求日，留空后端也会兜底，但界面上得看得见 */
 function addItem() {
   form.value.items.push({ materialId: undefined, quantity: 1, price: 0, deliveryDate: form.value.orderDate,
-    priceTouched: false, priceSource: undefined } as any)
+    taxMode: form.value.taxMode, priceTouched: false, priceSource: undefined } as any)
 }
 
 function openCreate() {
   form.value = { customerId: undefined, salesmanId: undefined, orderDate: today(), paymentDays: undefined, remark: '',
+    // M146：默认含税（与 V110 迁移默认值一致），业务员按需切到不含税
+    taxMode: 'INCLUSIVE',
     items: [{ materialId: undefined, quantity: 1, price: 0, deliveryDate: today(),
       priceTouched: false, priceSource: undefined } as any] }
   formVisible.value = true
@@ -802,6 +852,10 @@ function onSizeChange(size: number) {
 </script>
 
 <style scoped>
+/* M146 口径切换：贴标题右，不占明细区宽度 */
+.mode-switch { margin-left: auto; }
+.mode-hint { font-weight: 400; font-size: 11.5px; color: var(--text-placeholder); }
+
 /* 选中不可发货客户时的一行提示（M139）：行内小字，不把表单项撑高 */
 .admission-warn {
   margin-top: 2px;

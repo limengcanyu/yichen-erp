@@ -18,6 +18,8 @@ export interface OrderItem {
   quantity?: number
   /** 单价：提交时 null/空 = 由后端按「协议 > 物料参考进价」取价（M136），0 才是真的零元 */
   price?: number | null
+  /** M146 金额口径（行快照，继承订单）：INCLUSIVE 单价含税 / EXCLUSIVE 单价不含税 */
+  taxMode?: string
   /** 金额（含税总价，D3：语义与 M144 之前一致） */
   amount?: number
   /** M144 税率快照（0.13 = 13%）：提交时留空 = 后端取物料默认税率；0 = 不征税 */
@@ -51,6 +53,8 @@ export interface PurchaseOrder {
   /** 未收数量合计（列表展示字段） */
   openQty?: number
   totalAmount?: number
+  /** M146 金额口径（单据级）：INCLUSIVE 单价含税（默认）/ EXCLUSIVE 单价不含税 */
+  taxMode?: string
   status?: string
   /** 来源请购单（转单生成时有值，手工单为空） */
   sourcePrId?: string

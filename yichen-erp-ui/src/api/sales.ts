@@ -5,6 +5,8 @@ export interface SalesItem {
   materialId?: string
   quantity?: number
   price?: number
+  /** M146 金额口径（行快照，继承订单）：INCLUSIVE 单价含税 / EXCLUSIVE 单价不含税 */
+  taxMode?: string
   /** 金额（含税总价，M145 D3：语义与之前一致） */
   amount?: number
   /** M145 税率快照（0.13 = 13%）：提交时留空 = 后端取物料默认税率；0 = 不征税 */
@@ -28,6 +30,8 @@ export interface SalesOrder {
   /** 账期天数，覆盖客户默认；null = 用客户账期（M38） */
   paymentDays?: number
   totalAmount?: number
+  /** M146 金额口径（单据级）：INCLUSIVE 单价含税（默认）/ EXCLUSIVE 单价不含税 */
+  taxMode?: string
   status?: string
   auditTime?: string
   /** 签单人（M84）。改单留空 = 不修改；已出库的订单不允许改 */

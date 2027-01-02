@@ -132,7 +132,7 @@
     <!-- 新建 / 编辑 -->
     <el-dialog
       v-model="formVisible"
-      width="880px"
+      width="1020px"
       top="6vh"
       :close-on-click-modal="false"
       :show-close="true"
@@ -183,6 +183,12 @@
       <div class="doc-section">
         <div class="doc-section__title">
           采购明细 <span class="count">{{ form.items?.length || 0 }} 条</span>
+          <!-- M146 录入口径（D9）：切只换算单价，金额恒定；默认含税 -->
+          <el-radio-group v-model="form.taxMode" size="small" class="mode-switch" @change="onModeChange">
+            <el-radio-button value="INCLUSIVE">含税</el-radio-button>
+            <el-radio-button value="EXCLUSIVE">不含税</el-radio-button>
+          </el-radio-group>
+          <span class="mode-hint">{{ isExclusive ? '单价为不含税价，金额 = 单价×数量 + 税额' : '单价为含税价' }}</span>
         </div>
         <div class="doc-items">
           <el-table :data="form.items" border size="small">
@@ -194,12 +200,12 @@
                 </el-select>
               </template>
             </el-table-column>
-            <el-table-column label="数量" width="110">
+            <el-table-column label="数量" width="118">
               <template #default="{ row }">
                 <el-input-number v-model="row.quantity" :min="0.0001" :precision="4" :controls="false" style="width: 100%" />
               </template>
             </el-table-column>
-            <el-table-column label="单价" width="132">
+            <el-table-column :label="isExclusive ? '单价(不含税)' : '单价(含税)'" width="132">
               <template #default="{ row }">
                 <el-input-number v-model="row.price" :min="0" :precision="4" :controls="false" style="width: 100%"
                                  placeholder="留空自动取价" @change="markManual(row)" />
@@ -215,7 +221,7 @@
               </template>
             </el-table-column>
             <!-- M144 税率：留空 = 下单时取物料默认税率再快照；填了就以填的为准（价内税） -->
-            <el-table-column label="税率" width="96">
+            <el-table-column label="税率" width="112">
               <template #default="{ row }">
                 <el-input-number v-model="row.taxRate" :min="0" :max="1" :precision="4" :controls="false"
                                  style="width: 100%" placeholder="按物料" />
@@ -224,7 +230,7 @@
             </el-table-column>
             <el-table-column label="金额" width="104" align="right" class-name="amount">
               <template #default="{ row }">
-                ¥ {{ $money((row.quantity || 0) * (row.price || 0)) }}
+                ¥ {{ $money(rowAmount(row)) }}
                 <div v-if="taxOf(row)" class="cell-sub">税 {{ $money(taxOf(row)) }}</div>
               </template>
             </el-table-column>
@@ -241,7 +247,7 @@
         </div>
         <div class="doc-total">
           <span class="doc-total__label">合计金额</span>
-          <span class="doc-total__sub">含税 · 其中税额 ¥ {{ $money(formTax) }}</span>
+          <span class="doc-total__sub">{{ totalHint }}</span>
           <span class="doc-total__value"><span class="cur">¥</span>{{ $money(formTotal) }}</span>
         </div>
       </div>
@@ -309,7 +315,7 @@
               <template #default="{ row }">{{ row.deliveryDate || '-' }}</template>
             </el-table-column>
             <!-- M144：单价下方给税率，金额下方给不含税——两列装四个数，不额外占宽（坑 59） -->
-            <el-table-column label="单价" width="88" align="right">
+            <el-table-column :label="detailIsExclusive ? '单价(不含税)' : '单价(含税)'" width="88" align="right">
               <template #default="{ row }">
                 {{ $money(row.price) }}
                 <div class="cell-sub">{{ row.taxRate ? (Number(row.taxRate) * 100).toFixed(0) + '%' : '不征税' }}</div>
@@ -332,7 +338,7 @@
         </div>
         <div class="doc-total">
           <span class="doc-total__label">合计金额</span>
-          <span class="doc-total__sub">含税 · 其中税额 ¥ {{ $money(detailTax) }}</span>
+          <span class="doc-total__sub">{{ detailTotalHint }}</span>
           <span class="doc-total__value"><span class="cur">¥</span>{{ $money(detail?.totalAmount || 0) }}</span>
         </div>
       </div>
@@ -354,6 +360,7 @@ import {
   submitOrder, approveOrder, rejectOrder, closeOrder, reopenOrder,
   type PurchaseOrder, type OrderItem, quotePurchasePrice
 } from '@/api/purchase'
+import { money } from '@/utils/format'
 import { isBusy, runLocked, rowLocked } from '@/utils/actionLock'
 import { collectAll, downloadCsv, stampedName, toCsv, type CsvColumn } from '@/utils/csv'
 import { useListQuery } from '@/composables/useListQuery'
@@ -419,23 +426,60 @@ const form = ref<PurchaseOrder & { items: OrderItem[] }>({ items: [] })
 const detailVisible = ref(false)
 const detail = ref<PurchaseOrder | null>(null)
 
-const formTotal = computed(() =>
-  (form.value.items || []).reduce((sum, it) => sum + (it.quantity || 0) * (it.price || 0), 0))
+/** M146 金额口径：INCLUSIVE = 单价含税（价内拆），EXCLUSIVE = 单价不含税（价外加税） */
+const isExclusive = computed(() => form.value.taxMode === 'EXCLUSIVE')
+const detailIsExclusive = computed(() => (detail.value as any)?.taxMode === 'EXCLUSIVE')
 
-/**
- * 价内税拆分（M144，与后端 TaxSplit 同口径）：税额 = 金额 − 金额 / (1 + 税率)。
- * 只在展示时算，提交的是税率本身，金额一律以「含税」为准（D3）。
- */
+/** 与后端 DECIMAL(18,4) 同精度，避免界面与落库差一分（坑 42） */
+const round4 = (v: number) => Math.round(v * 10000) / 10000
+
+/** 行金额恒为价税合计（D1）：价内 = 数量×单价；价外 = 数量×单价 + 税额 */
+function rowAmount(row: OrderItem) {
+  const entry = round4((Number(row.quantity) || 0) * (Number(row.price) || 0))
+  if (!isExclusive.value) return entry
+  return round4(entry + round4(entry * (Number(row.taxRate) || 0)))
+}
+
+/** 税额（与后端 TaxSplit 同口径）：价内 = 金额 − 金额/(1+税率)；价外 = 净额 × 税率 */
 function taxOf(row: OrderItem) {
   const rate = Number(row.taxRate) || 0
-  const gross = (Number(row.quantity) || 0) * (Number(row.price) || 0)
-  if (!rate || !gross) return 0
-  const net = Math.round((gross / (1 + rate)) * 10000) / 10000
-  return Math.round((gross - net) * 10000) / 10000
+  const entry = round4((Number(row.quantity) || 0) * (Number(row.price) || 0))
+  if (!rate || !entry) return 0
+  if (isExclusive.value) return round4(entry * rate)
+  const net = round4(entry / (1 + rate))
+  return round4(entry - net)
 }
+
+const formTotal = computed(() =>
+  (form.value.items || []).reduce((sum, it) => sum + rowAmount(it), 0))
 
 const formTax = computed(() =>
   (form.value.items || []).reduce((sum, it) => sum + taxOf(it), 0))
+
+const formNet = computed(() => round4(formTotal.value - formTax.value))
+
+const totalHint = computed(() => isExclusive.value
+  ? `单价不含税 · 不含税 ¥ ${money(formNet.value)} + 税额 ¥ ${money(formTax.value)}`
+  : `含税 · 其中税额 ¥ ${money(formTax.value)}`)
+
+/** 详情抽屉从 detailTax 起算净额：历史行没有 net_amount 时也不会出现负数 */
+const detailTotalHint = computed(() => detailIsExclusive.value
+  ? `单价不含税 · 不含税 ¥ ${money(round4(Number((detail.value as any)?.totalAmount || 0) - detailTax.value))}`
+      + ` + 税额 ¥ ${money(detailTax.value)}`
+  : `含税 · 其中税额 ¥ ${money(detailTax.value)}`)
+
+/**
+ * 切口径（D9）：逐行换算单价，金额不变——含税 11.30 ↔ 不含税 10.00，都是 1130.00。
+ * 税率空/0 的行不换算；「留空自动取价」的行仍留空，由后端按新口径折算（D8）。
+ */
+function onModeChange(next: any) {
+  const exclusive = next === 'EXCLUSIVE'
+  ;(form.value.items || []).forEach((row: any) => {
+    const rate = Number(row.taxRate) || 0
+    if (!rate || row.price == null) return
+    row.price = exclusive ? round4(Number(row.price) / (1 + rate)) : round4(Number(row.price) * (1 + rate))
+  })
+}
 
 /** 详情抽屉的税额合计：只累加有 tax_amount 的行，历史行（未拆分）不计入 */
 const detailTax = computed(() =>
@@ -580,7 +624,9 @@ function addItem() {
 }
 
 function openCreate() {
-  form.value = { supplierId: undefined, orderDate: today(), paymentDays: undefined, remark: '', items: [{ materialId: undefined, quantity: 1 }] }
+  // M146：默认含税（与 V110 迁移默认值一致）
+  form.value = { supplierId: undefined, orderDate: today(), paymentDays: undefined, remark: '',
+    taxMode: 'INCLUSIVE', items: [{ materialId: undefined, quantity: 1 }] }
   formVisible.value = true
 }
 
@@ -681,6 +727,10 @@ function onSizeChange(size: number) {
 </script>
 
 <style scoped>
+/* M146 口径切换：贴标题右，不占明细区宽度 */
+.mode-switch { margin-left: auto; }
+.mode-hint { font-weight: 400; font-size: 11.5px; color: var(--text-placeholder); }
+
 /* 选中不可采购供应商时的一行提示（M138）：用行内小字而不是 alert，避免把表单项撑高 */
 .admission-warn {
   margin-top: 2px;

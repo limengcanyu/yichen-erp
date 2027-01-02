@@ -183,7 +183,13 @@
         <el-descriptions-item label="备注">{{ detail?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
-      <div class="doc-section__title" style="margin-top: 20px">明细 <span class="count">{{ detail?.items?.length || 0 }} 条</span></div>
+      <div class="doc-section__title" style="margin-top: 20px">
+        明细 <span class="count">{{ detail?.items?.length || 0 }} 条</span>
+        <!-- M146：行快照的口径，历史单为空按含税（V110 列默认 INCLUSIVE） -->
+        <el-tag size="small" :type="detailExclusive ? 'warning' : 'info'" effect="plain" style="margin-left: auto">
+          单价{{ detailExclusive ? '不含税' : '含税' }}
+        </el-tag>
+      </div>
       <el-table :data="detail?.items" border size="small">
         <el-table-column label="物料" min-width="160">
           <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
@@ -282,6 +288,8 @@ const detail = ref<PurchaseReceive | null>(null)
  * 含税金额 = Σ金额（后端明细有 amount，兜底用 net + tax）。
  */
 const detailItems = computed<any[]>(() => (detail.value as any)?.items || [])
+/** M146 单价口径：出库/入库/退货头没有 tax_mode 列，口径看行快照；历史行空 → 含税 */
+const detailExclusive = computed(() => ((detail.value as any)?.items?.[0]?.taxMode) === 'EXCLUSIVE')
 const detailTax = computed(() => detailItems.value.reduce((s, it) => s + (Number(it.taxAmount) || 0), 0))
 const detailNet = computed(() => detailItems.value.reduce((s, it) => s + (Number(it.netAmount) || 0), 0))
 const detailGross = computed(() => detailItems.value.reduce((s, it) => s + (Number(it.amount) || 0), 0))
