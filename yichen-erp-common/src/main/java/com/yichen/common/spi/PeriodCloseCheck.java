@@ -84,6 +84,17 @@ public interface PeriodCloseCheck {
      */
     String SURCHARGE_NOT_PROVISIONED = "SURCHARGE_NOT_PROVISIONED";
 
+    /**
+     * 本期有应纳或留抵增值税、但没做月末结转（M149）：2221-01 进项与 2221-02 销项是<b>年度累计</b>口径，
+     * 月末不轧差转入 2221-06 未交增值税，资产负债表「应交税费」会一直显示累计销项减进项，
+     * 次月缴税时账上也没有科目能承接这笔支付。
+     *
+     * <p>判据是「<b>结转金额对不对</b>」而不是「有没有单」：结转之后又补记了销项（新增出库/退货），
+     * 底稿的应纳变了，结转单里记的还是旧数，同样要重转——与本接口的
+     * {@link #SURCHARGE_NOT_PROVISIONED}、{@link #BAD_DEBT_NOT_PROVISIONED} 同一思路。
+     */
+    String VAT_NOT_TRANSFERRED = "VAT_NOT_TRANSFERRED";
+
     /** 系统应有的检查项全集：缺了要显性告诉用户（「全绿」不能是假的） */
     List<String> ALL_CODES = List.of(
             VOUCHER_UNBALANCED,
@@ -100,7 +111,8 @@ public interface PeriodCloseCheck {
             PRICE_DIFF_UNALLOCATED,
             BAD_DEBT_NOT_PROVISIONED,
             TAX_SPLIT_INCONSISTENT,
-            SURCHARGE_NOT_PROVISIONED);
+            SURCHARGE_NOT_PROVISIONED,
+            VAT_NOT_TRANSFERRED);
 
     /** 严重级：BLOCK 硬拦（必须修好才能关账）/ WARN 可放行（必须填原因） */
     enum Severity {

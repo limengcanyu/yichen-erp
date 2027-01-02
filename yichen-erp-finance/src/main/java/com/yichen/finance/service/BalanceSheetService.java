@@ -85,10 +85,10 @@ public class BalanceSheetService {
             new RowDef(LIABILITY, CURRENT, "预收账款", List.of("2203"), false),
             new RowDef(LIABILITY, CURRENT, "应付职工薪酬", List.of("2211"), false),
             // 2221 是父级（不直接记账），增值税进项/销项记在 2221-01 / 2221-02、附加税费记在
-            // 2221-03/04/05 三个明细科目上（M144 / M148）——行定义按精确 code 聚合，子科目不列进来
-            // 这条余额会从资负表消失，导致表不平（坑 66 同源）
+            // 2221-03/04/05、月末结转后的未交增值税记在 2221-06（M144 / M148 / M149）——行定义按精确
+            // code 聚合，子科目不列进来这条余额会从资负表消失，导致表不平（坑 66 同源）
             new RowDef(LIABILITY, CURRENT, "应交税费",
-                    List.of("2221", "2221-01", "2221-02", "2221-03", "2221-04", "2221-05"), false),
+                    List.of("2221", "2221-01", "2221-02", "2221-03", "2221-04", "2221-05", "2221-06"), false),
             new RowDef(LIABILITY, CURRENT, "其他应付款", List.of("2241"), false),
             // ---- 负债 · 非流动负债
             new RowDef(LIABILITY, NON_CURRENT, "长期借款", List.of("2501"), false),

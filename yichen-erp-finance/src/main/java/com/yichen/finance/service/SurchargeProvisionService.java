@@ -42,8 +42,8 @@ import java.util.Set;
  * <ul>
  *   <li>基数 <b>直接读</b>同期 M147 申报底稿的应纳额（{@code payable}）正数部分，不重算销项进项——
  *       申报表主表第 20 行与账上是同一个数，两处各算一次就会有两个数（坑 62 同源）；</li>
- *   <li>三个税率<b>落单据快照</b>、不建配置表：城建税率按纳税人所在地 7%/5%/1%，教育 3%、地方 2%，
- *       默认取上一张计提单的城建税率，没有则 7%；</li>
+ *   <li>三个税率<b>落单据快照</b>（改配置不影响已出单据）：城建税率按纳税人所在地 7%/5%/1%，教育 3%、地方 2%；
+ *       M149 起默认值取自税率配置（{@code fin_surcharge_rate}），没配则退回「上一张计提单的城建税率 → 7%」；</li>
  *   <li>一张单 = 借 {@code 6403} 合计 1 行 + 贷 {@code 2221-03/04/05}，三项<b>各自取整到分</b>后再相加
  *       （先加总再取整会让「合计 = Σ 三项」这条恒等式在页面上差 1 分）；</li>
  *   <li>应纳 ≤ 0（留抵）或三项各自取整后都为 0 → 不建单不出凭证，返回 {@code skipped} + 原因
@@ -88,6 +88,8 @@ public class SurchargeProvisionService {
     private final FinanceService financeService;
     private final FinPeriodService periodService;
     private final VatFilingService vatFilingService;
+    /** M149 起：三个税率有配置表了，计提页面取配置作默认值（单据仍落快照） */
+    private final SurchargeRateService surchargeRateService;
 
     // ---------------------------------------------------------------- 预览（只读）
 
@@ -255,13 +257,15 @@ public class SurchargeProvisionService {
         BigDecimal payable = nz(vat.getPayable()).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         BigDecimal base = payable.signum() > 0 ? payable : BigDecimal.ZERO;
 
-        BigDecimal city = rate(cityRate, lastCityRate(), DEFAULT_CITY_RATE);
+        BigDecimal city = rate(cityRate, configuredOrDefault(surchargeRateService.cityRateOrNull(), lastCityRate()),
+                DEFAULT_CITY_RATE);
         if (!CITY_RATE_CHOICES.contains(city.setScale(MONEY_SCALE, RoundingMode.HALF_UP))) {
             throw new BusinessException(ErrorCode.PARAM_ERROR,
                     "城建税率只能是 7%、5% 或 1%（市区 / 县城与镇 / 其他），收到 " + city.stripTrailingZeros().toPlainString());
         }
-        BigDecimal edu = DEFAULT_EDU_RATE;
-        BigDecimal localEdu = DEFAULT_LOCAL_EDU_RATE;
+        // 教育附加 / 地方教育附加：M149 起走税率配置（未配置即 3% / 2%，与 M148 行为一致）
+        BigDecimal edu = surchargeRateService.eduRateOrDefault().setScale(RATE_SCALE, RoundingMode.HALF_UP);
+        BigDecimal localEdu = surchargeRateService.localEduRateOrDefault().setScale(RATE_SCALE, RoundingMode.HALF_UP);
 
         // 分项各自取整到分再相加（D3）
         BigDecimal cityTax = tax(base, city);
@@ -344,6 +348,11 @@ public class SurchargeProvisionService {
     private BigDecimal rate(BigDecimal given, BigDecimal fallback, BigDecimal byDefault) {
         BigDecimal r = given != null ? given : (fallback != null ? fallback : byDefault);
         return r.setScale(RATE_SCALE, RoundingMode.HALF_UP);
+    }
+
+    /** 配置优先、其次上一张单快照（M149 加的取值链） */
+    private static BigDecimal configuredOrDefault(BigDecimal configured, BigDecimal lastDocRate) {
+        return configured != null ? configured : lastDocRate;
     }
 
     // ---------------------------------------------------------------- 凭证
