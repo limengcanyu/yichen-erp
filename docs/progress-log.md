@@ -3252,3 +3252,33 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归 `e2e/m148-surcharge.mjs` 31 OK / 0 FAIL**：侧栏入口 → preview 真机六数硬断言 → 5 张卡逐卡比对（应纳为正不标红）→ 「已计提 SF…」tag + 计提按钮置灰 → 三项明细表三行（税率显示百分比、应交科目列）+ 合计行 28.08 → 台账两行（`POSTED` 行带作废按钮、`REVERSED` 行显示作废日期）→ 口径说明六条 → 切 2026-12（skipped、提示「无需计提」、按钮置灰）→ 无 pageerror / 无 `code≠0`。**截图复核抓到列宽**：作废日期塞在「操作」列（100px）折成两行，改成独立「操作 / 作废日期」（132px）后「基准日」又被压成两行——按「最长值 + padding」重算 10 列（坑 59 第三次复现）。
 
 **文档**：`docs/surcharge-provision-design.md`（§8 三项标注已采纳、新增 §9 实测含真机步骤表 / 12 例 / R1~R5 / 31 断言 / 两处读数坑）；`AGENTS.md` 追加坑 275/276/277 并把 §7 换成 M148 段；`.gitignore` 加 `e2e/m148/`。
+
+## M149 税款缴纳：增值税月末结转 + 缴纳 + 附加税率配置（2027-01-02，V112）
+
+**选题依据（真机证据）**：M147 把「这个月该交多少」算清了（销项净 481 / 进项净 247 / 应纳 234 / 附加 28.08），但**这两笔钱在系统里都没有出口**——`2221-01` 净借 **247**、`2221-02` 净贷 **481** 常年挂在年度累计上，`2221-03/04/05` 只有计提贷方 16.38 / 7.02 / 4.68 从不付出，`1001/1002` 无一条缴税分录，**连增值税结转都没有**；月结只能手写凭证把 2221 轧平。按坑 62 grep 确认无既有缴税口径，故这是缺能力。
+
+**口径（D1~D10，设计见 `docs/tax-payment-design.md`，四项待确认按推荐项由「继续」默认采纳）**
+- D1/D2/D3 **增值税月末结转纳入本期**：`2221-01/02 期间净额 → 2221-06 未交增值税`，结转日 = 期间月末 `cap` 到今天，同期间已有有效单 `30002`，已关账 `30004`
+- D4 结转金额**直接取 M147 底稿**，不重算（两处各算一遍必然分叉）
+- D5/D8 **缴纳按科目余额驱动、不关联计提单**，逐科目不超额；四项全 0 → `10001`
+- D6 留抵月份差额落 `2221-06` 借方；销项进项都为 0 → `skipped` 不落库不出凭证（坑 60）
+- D7 已缴纳的期间**不能反结转**（2221-06 已被冲掉），先作废缴纳单
+- D9 反做一律换 bizType（`VAT_TRANSFER_REVERSAL` / `TAX_PAYMENT_REVERSAL`，坑 206），`reversed_date` 单独存列（坑 63）
+- D10 税率配置落**单行租户表**（`doc_no` 固定 `SURCHARGE-RATE`，幂等 PUT），城建限 7%/5%/1%
+
+**迁移 `V112__tax_payment.sql`**：建 `fin_vat_transfer`（`uk_fin_vat_transfer_period` 部分唯一 `WHERE status='POSTED'`，坑 25）、`fin_tax_payment`（无期间唯一，允许多次缴）、`fin_surcharge_rate`（单行/租户 + BaseEntity 全套列含 `status`，坑 15）；动态取号种 `2221-06 应交增值税-未交增值税`（id 59）+ 两个权限（`fin:tax-payment` id 222 / `:post` id 223）+ role 1 授权 2 条（坑 48/56）。
+
+**后端（新增 12 个类 + 4 处联动）**：`FinVatTransfer` / `FinTaxPayment` / `FinSurchargeRate` 三实体，四个 mapper（含 `TaxSubjectBalanceMapper` 查四科目余额），四个 view，`VatTransferService`（preview/transfer/reverse/list/detail/findActive）、`TaxPaymentService`（preview/pay/reverse/list/detail/listPosted）、`SurchargeRateService`、`TaxPaymentController`（`/api/v1/finance/tax-payment` 共 11 端点）、`VatNotTransferredCheck`（finance/WARN/order 90）。**联动四处**：`VatFilingMapper` 两处排除清单加 `VAT_TRANSFER / VAT_TRANSFER_REVERSAL`、`BalanceSheetService` 应交税费行并入 `2221-06`、`CashFlowIndirectService.AP_CODES` 并入四个子科目、`SurchargeProvisionService.compute()` 取值链改 `given → cityRateOrNull → lastCityRate → DEFAULT`。结转凭证三行按「借方正数」拼（坑 278），`assertWithin` 容差方向踩过一次（`want − balance > EPS` 才判超额）；两个服务都抽出私有 `of(entity)`、`list()` 返回 `IPage<View>`，避免坑 58「列表显示单号、详情显示 id」。
+
+**测试 `TaxPaymentTest` 20 例全绿**：结转三行凭证、结转后底稿不变、重复结转 30002、留抵差额落借方、零业务 skipped、反结转、反结转两次、缴 234+28.08 五行凭证、超额、四项全 0、只缴部分附加、反缴纳、已缴后反结转被拒、关账、零业务 pass、税率配置生效、非法税率、单行配置、资负表应交税费 0 且 balanced、间接法 AP=481/OTHER=0/reconciled。首轮 6 错：`assertWithin` 容差方向写反 + `fin_surcharge_rate` 缺 `status` 列（坑 15）。`ChartOfAccountsTest` 同步 58→59 / 负债 14→15（坑 74）。
+
+**反向验证 R1~R5 全部实测变红后恢复并重装（坑 263）**：R1 删 `VAT_TRANSFER` 排除（outputNet 0 vs 481）、R2 结转不分方向（凭证不平被拒）、R3 资负表去 `2221-06`（234 vs 0）、R4 间接法去 `2221-06`、R5 跳过余额校验（超额未抛）。回归两批 **52 + 53 = 105 例全绿**。
+
+**真机验收（18080 换 M149 jar，Flyway v111 → v112）**：结转预览 481/247/234 → `VT20270102-002` + `PZ20270102-014`（借 2221-02 481 / 贷 2221-01 247 / 贷 2221-06 234）→ 底稿仍 **481/247/234**（排除清单生效）→ 缴纳 `TF20270102-002` + `PZ20270102-015`（借 2221-06 234 + 03 16.38 + 04 7.02 + 05 4.68 / 贷 1002 262.08）→ `2221%` 全树净额归 **0**、资负表应交税费 **0** 且 `balanced=true`（资产 96292.9736 = 负债 93393.9 + 权益 2899.0736）、利润表税金及附加仍 **28.08** 净利润仍 **1971.92**。**反做链**：已缴后反结转 `30002`「2221-06 当前只有 0.0000，本次结转 234.0000 已被缴纳…」→ 作废缴纳红冲 `PZ20270102-012`（余额回 262.08）→ 反结转 `PZ20270102-013`（`2221-01` 回 247、`2221-02` 回 481、`2221-06` 归 0）→ 重复反结转 `30002` → 再结转 `VT…002`、同期间再结转 `30002` → 再缴纳 `TF…002`，留存「已结转 + 已缴清」态。**关账项反证（坑 279）**：软删有效结转单 → `VAT_NOT_TRANSFERRED passed=false` 并点名 234，恢复后 `passed=true`。**税率配置（坑 281）**：PUT 0.05 → 1 行 / `configured=true`，再 PUT 0.01 仍 1 行；配置 5% 时计提预览城建 11.7 / 合计 23.4，而 `SF20270102-002` 快照仍 0.07 / 16.38 / 28.08；非法 0.5 → `10001`。
+
+**前端**：`api/finance.ts` 加 7 个类型 + 10 个函数；新页 `views/finance/TaxPayment.vue`（结转五卡 + 结转台账 + 缴款两行表单 + 四科目余额卡 + 缴纳台账 + 六条口径说明 + 与底稿对应段 + 税率配置弹窗）；`router/index.ts` 与手写菜单同步（坑 49 三处）；`SurchargeProvision.vue` 加一行「默认税率来自税率配置 + 去设置」。`npx vue-tsc --noEmit` 通过。
+
+**浏览器回归 `e2e/m149-tax-payment.mjs` 42 OK / 0 FAIL**：侧栏入口 → 结转/缴纳接口 6 项硬断言 → 五卡与两张台账逐项比对 → 工具条「开放 / 已结转 VT…」+ 结转按钮置灰 → 「按余额填充」后合计 0 + 缴纳按钮置灰 → 口径说明六条 + 底稿对应段 → 税率弹窗（7% / 0.0300 / 0.0200 / 不再提示未配置）→ 切 2026-12（「无需结转」、台账空态、按钮置灰）→ 无 pageerror / 无 `code≠0`。**截图复核抓到两处版面（坑 280）**：两张台账右侧各有一条空列头（定宽总和 1080/1114 < 内容区 1250）→ 「单号」改 `min-width`；「缴纳税款」按钮掉到下一行左侧 → `.pay-row` 拆成「四个金额」与「日期/方式/合计/按钮」两行。
+
+**文档**：`docs/tax-payment-design.md`（§5 判据 1 按真机修正为「2221-02 净 0」、§8 四项改陈述句、新增 §9 实测）；`AGENTS.md` 追加坑 278/279/280/281 并把 §7 换成 M149 段；`.gitignore` 加 `e2e/m149/`。
+
