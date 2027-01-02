@@ -2630,3 +2630,90 @@ export interface VatFiling {
 export function vatFiling(period?: string) {
   return request.get('/v1/finance/vat-filing', { params: { period } }) as unknown as Promise<VatFiling>
 }
+
+export interface SurchargePreview {
+  period?: string
+  asOfDate?: string
+  outputNet?: number
+  inputNet?: number
+  openingCredit?: number
+  payable?: number
+  baseAmount?: number
+  cityRate?: number
+  cityTax?: number
+  eduRate?: number
+  eduTax?: number
+  localEduRate?: number
+  localEduTax?: number
+  totalAmount?: number
+  skipped?: boolean
+  reason?: string
+  existingDocId?: number
+  existingDocNo?: string
+  periodClosed?: boolean
+}
+
+export interface SurchargeDoc {
+  id?: number
+  docNo?: string
+  period?: string
+  asOfDate?: string
+  baseAmount?: number
+  cityRate?: number
+  cityTax?: number
+  eduRate?: number
+  eduTax?: number
+  localEduRate?: number
+  localEduTax?: number
+  totalAmount?: number
+  voucherId?: number
+  voucherNo?: string
+  status?: string
+  reversedVoucherId?: number
+  reversedDate?: string
+  remark?: string
+  skipped?: boolean
+  reason?: string
+}
+
+export interface SurchargeRow {
+  id?: number
+  docNo?: string
+  period?: string
+  asOfDate?: string
+  baseAmount?: number
+  cityRate?: number
+  cityTax?: number
+  eduRate?: number
+  eduTax?: number
+  localEduRate?: number
+  localEduTax?: number
+  totalAmount?: number
+  voucherId?: number
+  status?: string
+  reversedVoucherId?: number
+  reversedDate?: string
+  remark?: string
+}
+
+/** 附加税费计提预览：基数读 M147 应纳额正数部分，税率可调 */
+export function surchargePreview(params: { period?: string; cityRate?: number }) {
+  return request.get('/v1/finance/surcharge-provision/preview', { params }) as unknown as Promise<SurchargePreview>
+}
+
+/** 计提：建单 + 凭证（留抵月份返回 skipped，不建单） */
+export function surchargeGenerate(params: { period?: string; cityRate?: number; remark?: string }) {
+  return request.post('/v1/finance/surcharge-provision', null, { params }) as unknown as Promise<SurchargeDoc>
+}
+
+/** 作废：红冲凭证落原期间 */
+export function surchargeReverse(id: number, reason?: string) {
+  return request.post(`/v1/finance/surcharge-provision/${id}/reverse`, null, { params: { reason } }) as unknown as Promise<SurchargeDoc>
+}
+
+/** 台账 */
+export function surchargeList(params: { period?: string; status?: string; pageNum?: number; pageSize?: number }) {
+  return request.get('/v1/finance/surcharge-provision', { params }) as unknown as Promise<{
+    records: SurchargeRow[]; total: number
+  }>
+}
