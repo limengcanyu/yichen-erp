@@ -3220,3 +3220,35 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **浏览器回归 `e2e/m147-vat-filing.mjs` 24 OK / 0 FAIL**：侧栏入口 → 接口基线（真机四数硬断言）→ 5 张卡逐卡比对 → 「未建期间行」+「账载与单据一致」且不弹 warning → 分税率表行数/档位金额/百分比 → 历史行表行数与脚注合计 → 口径说明五条 → 切 2026-12（状态「开放」、应纳归零）→ 无 pageerror / 无 `code≠0`。**踩到坑 273**：`.el-date-picker` 是面板类名，输入框在 `.el-date-editor input`，且月份面板三级点击很脆，改为 `removeAttribute('readonly') + fill('2026-12') + Enter`。截图 `e2e/m147/01-vat-filing-2027-01.png`、`02-vat-filing-2026-12.png`，按坑 274 把历史行的「说明」列从整句重复改成短文案「缺税率 / 税额，不可反推」，完整解释下沉到脚注。
 
 **文档**：`docs/vat-filing-design.md`（转已交付、§8 标注三项已按推荐采纳、新增 §9 实测含 10 例表 / R1~R5 表 / 真机输出 / 24 断言 / 落地清单）；`AGENTS.md` 追加坑 272/273/274 并把 §7 换成 M147 段；`.gitignore` 加 `e2e/m147/`。
+
+## M148 附加税费计提：城建税 / 教育费附加 / 地方教育附加（2027-01-02，V111）
+
+**选题依据（真机证据）**：M144 进项、M145 销项、M146 录入口径、M147 申报底稿把「增值税怎么算、记到哪、这个月该交多少」打通了，但**这笔增值税带出来的附加税在系统里没有任何落点**——`fin_account` 里 `2221` 只有 `01/02` 两个子科目（无 `2221-03/04/05`），利润表「税金及附加」行首列化前**恒为 0**，全库没有任何附加税单据、没有 `surcharge` 字样的表/页面/端点；月结时三个税率只能手工算、手工录凭证。按坑 62 先 grep 确认「没有既有附加税口径」，故这是**缺能力**，新开一张计提单。
+
+**口径（D1~D10，设计见 `docs/surcharge-provision-design.md`，三项待确认按推荐项由「继续」默认采纳）**
+- D1 **基数直接读 M147 的应纳额正数部分**（`max(0, payable)`），不重算销项进项——两处算法必然分叉；税局回填手工数不采用（要人工录且无接口）
+- D2 三档税率落**单据快照**、零配置表：城建 7%（市区）/5%（县城、镇）/1%，教育 3%、地方教育 2%；默认取上一张单快照、无则 7%
+- D3 三项**各自**四舍五入到分再相加（不是「基数 × 合计税率」一次取整）
+- D4 同一期间只允许一张有效单（`uk_fin_surcharge_provision_period` 部分唯一索引，`WHERE status='POSTED'`，坑 25），反计提后才能重提
+- D5 凭证「借 6403 税金及附加（合计 1 行）/ 贷 2221-03、2221-04、2221-05（各 1 行）」，金额 `signum()>0` 才拼行（坑 35）
+- D6 留抵/持平/三项各自不足 1 分/将来期间 → `skipped` 且**不落库不出凭证**（坑 60）
+- D7 关账检查 `SURCHARGE_NOT_PROVISIONED`（finance/WARN/order 89）**判据是「基数对不对」而不是「有没有单」**
+- D8 `asOfDate = min(期间月末, 今天)`——本月未过完不写未来凭证
+- D9 反计提**换 bizType** `SURCHARGE_PROVISION_REVERSAL`（坑 206）、`reversed_date` 单独存列（坑 63）
+- D10 本期不做消费税、小规模减免与缴税凭证
+
+**后端（照 M142 坏账范式，新增 7 个类）**：`FinSurchargeProvision`（实体，含状态常量）、`FinSurchargeProvisionMapper`（`selectMaxDocNoIncludeDeleted` 自定义 `@Select` 绕坑 17）、`SurchargePreviewView` / `SurchargeDocView`、`SurchargeProvisionService`、`SurchargeProvisionController`（`/api/v1/finance/surcharge-provision`，5 端点 preview/generate/reverse/list/detail）、`SurchargeNotProvisionedCheck`。**`compute()` 刻意不带「期间不能晚于今天」这类入口校验**（坑 70，关账检查要复用）；`generate` 依序判 existing `30002` → 已关账 `30004` → skipped 直接返回不落库 → `DuplicateKeyException` 兜并发；`reverse` 查 `updateById` 返回行数（坑 52）。**三处联动改动**：`VoucherBizType` +2 常量、`common.spi.PeriodCloseCheck` 加常量并进 `ALL_CODES`（12→15）、`BalanceSheetService` 应交税费行 code 清单并入 3 个子科目。
+
+**迁移 `V111__surcharge_provision.sql`**：建 `fin_surcharge_provision`（`DECIMAL(18,4)` 金额、`DECIMAL(9,6)` 税率）+ 两个唯一索引；动态取号（坑 48/56）种 3 个科目 + 2 个权限（`fin:surcharge` MENU sort 69 / `fin:surcharge:post` BUTTON）+ role 1 授权（`MAX(id)+ROW_NUMBER() OVER (ORDER BY p.id)` + `NOT EXISTS` 幂等）。
+
+**测试 `SurchargeProvisionTest` 12 例全绿**：正应纳 260→18.20/7.80/5.20/31.20 与凭证 4 行、留抵 skipped 不建单、重复 30002 + 作废后重提 + 已作废再作废 30002、反计提红冲方向与余额归零、5% 快照与非法税率 10001、基数 0.79→分项取整 0.10、基数 0.06 不足 1 分、上期留抵 100→基数 160、已关账 30004（计提与反计提都拦）、清单 WARN→PASS→基数变化再 WARN→重提恢复、留抵月份清单 PASS、6403 与三子科目余额。造数用**手工凭证**（`MANUAL_ADJUST` 借 1122 / 贷 2221-02 造销项，借 2221-01 / 贷 2202 造进项），刻意不复刻销售全链路。`ChartOfAccountsTest` 同步 55→58 / LIABILITY 11→14（坑 74）。与 M147/M142/M144~M146 回归 **73 例全绿**。
+
+**反向验证 R1~R5 全部实测变红后恢复并重装（坑 263）**：R1 基数忽略期初留抵（期望 160 实得 260）、R2 合计取整（0.09 vs Σ0.10，实跑用 `base=0.79`）、R3 留抵仍建单、R4 反计提复用原 bizType（借 2221-03 实得 0）、R5 清单只看有没有单（基数变化仍 PASS）。
+
+**真机验收（18080 换 M148 jar，Flyway v111）**：留抵期 `preview skipped`（应纳 −26）→ 造一张价外销售单 `SO20270102-005`（CUS-E2E / TAX-E2E-001 / 200×10@13%）→ 出库 `SD20270102-003` 审核 → 增值税底稿 2027-01 变 销项 481 / 进项 247 / 应纳 **234** → 计提 `SF20270102-001` + 凭证 `PZ20270102-007`（借 6403 28.08；贷 2221-03 16.38 / 04 7.02 / 05 4.68）→ 重复计提 `30002` → 反计提 `REVERSED` + 红冲 `PZ20270102-008`（四科目净额归 **0**）→ 重提 `SF20270102-002` + `PZ20270102-009`。关账清单 `SURCHARGE_NOT_PROVISIONED passed=true`（checkable 15 / warn 3 / block 0）；资负表 `balanced=true` 应交税费 **262.08**；**利润表「税金及附加」28.08**（首列化前恒 0）。
+
+**前端**：`api/finance.ts` 加 4 个函数与 3 个类型；新页 `views/finance/SurchargeProvision.vue`（期间 + 城建税率选择器 + 5 张指标卡 + 三项税额表 + 计提台账 + 六条口径说明，样式全部沿用 `VatFiling.vue` 的 CSS 变量与类名）；`router/index.ts` 加路由（`fin:surcharge`）；`views/layout/Index.vue` 手写菜单加「附加税费计提」（坑 49 三处齐改）。`npx vue-tsc --noEmit` 通过。
+
+**浏览器回归 `e2e/m148-surcharge.mjs` 31 OK / 0 FAIL**：侧栏入口 → preview 真机六数硬断言 → 5 张卡逐卡比对（应纳为正不标红）→ 「已计提 SF…」tag + 计提按钮置灰 → 三项明细表三行（税率显示百分比、应交科目列）+ 合计行 28.08 → 台账两行（`POSTED` 行带作废按钮、`REVERSED` 行显示作废日期）→ 口径说明六条 → 切 2026-12（skipped、提示「无需计提」、按钮置灰）→ 无 pageerror / 无 `code≠0`。**截图复核抓到列宽**：作废日期塞在「操作」列（100px）折成两行，改成独立「操作 / 作废日期」（132px）后「基准日」又被压成两行——按「最长值 + padding」重算 10 列（坑 59 第三次复现）。
+
+**文档**：`docs/surcharge-provision-design.md`（§8 三项标注已采纳、新增 §9 实测含真机步骤表 / 12 例 / R1~R5 / 31 断言 / 两处读数坑）；`AGENTS.md` 追加坑 275/276/277 并把 §7 换成 M148 段；`.gitignore` 加 `e2e/m148/`。
