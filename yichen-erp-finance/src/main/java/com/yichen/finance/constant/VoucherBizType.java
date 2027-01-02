@@ -157,7 +157,18 @@ public enum VoucherBizType {
      */
     TAX_PAYMENT("税款缴纳"),
     /** M149 缴纳作废红冲 */
-    TAX_PAYMENT_REVERSAL("税款缴纳作废");
+    TAX_PAYMENT_REVERSAL("税款缴纳作废"),
+    /**
+     * M150 企业所得税季度预缴：借 6801 所得税费用 / 贷 2221-07 应交企业所得税。
+     *
+     * <p>这是 6801 的第一条记账来源（V59 种下科目时只有格子没有分录），也是利润表
+     * 「三、利润总额 → 减：所得税费用 → 四、净利润」这一段的唯一入口。
+     *
+     * <p><b>不进增值税底稿排除清单</b>：它不碰 2221-01/02，与 M149 的结转/缴纳是两回事。
+     */
+    INCOME_TAX_PROVISION("企业所得税预缴"),
+    /** M150 预缴作废红冲（坑 206：bizId 相同，复用会让原凭证被原样返回） */
+    INCOME_TAX_PROVISION_REVERSAL("企业所得税预缴作废");
 
     private final String label;
 

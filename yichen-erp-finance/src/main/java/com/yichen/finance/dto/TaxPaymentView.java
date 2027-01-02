@@ -21,6 +21,8 @@ public class TaxPaymentView {
     private BigDecimal cityTax;
     private BigDecimal eduTax;
     private BigDecimal localEduTax;
+    /** 企业所得税（M150 加，冲 2221-07） */
+    private BigDecimal incomeTaxAmount;
     private BigDecimal totalAmount;
 
     private Long voucherId;

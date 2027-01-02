@@ -86,12 +86,13 @@ public class TaxPaymentController {
         return Result.ok(paymentService.preview(period));
     }
 
-    /** 缴纳：金额按科目余额驱动，超额 30002 / 四项全 0 时 10001 */
+    /** 缴纳：金额按科目余额驱动，超额 30002 / 五项全 0 时 10001 */
     @PostMapping("/pay")
     @PreAuthorize("hasAuthority('fin:tax-payment:post')")
     public Result<TaxPaymentView> pay(@RequestBody PayRequest req) {
         return Result.ok(paymentService.pay(req.period(), req.payDate(), req.payMethod(),
-                req.vatAmount(), req.cityTax(), req.eduTax(), req.localEduTax(), req.remark()));
+                req.vatAmount(), req.cityTax(), req.eduTax(), req.localEduTax(),
+                req.incomeTax(), req.remark()));
     }
 
     /** 作废：红冲凭证落缴款日所属期间，原期间必须未关账 */
@@ -138,10 +139,11 @@ public class TaxPaymentController {
 
     // ---------------------------------------------------------------- 请求体
 
-    /** 缴纳请求；四个金额都可空（视为 0），但四项全 0 会被拒 */
+    /** 缴纳请求；五个金额都可空（视为 0），但五项全 0 会被拒 */
     public record PayRequest(String period, LocalDate payDate, String payMethod,
                              BigDecimal vatAmount, BigDecimal cityTax,
-                             BigDecimal eduTax, BigDecimal localEduTax, String remark) {
+                             BigDecimal eduTax, BigDecimal localEduTax,
+                             BigDecimal incomeTax, String remark) {
     }
 
     /** 税率配置请求；都为空时取系统默认 */

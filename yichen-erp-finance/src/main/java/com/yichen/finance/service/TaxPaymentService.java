@@ -57,6 +57,8 @@ public class TaxPaymentService {
     public static final String SUBJECT_EDU = SurchargeProvisionService.SUBJECT_EDU;
     /** 应交地方教育附加 */
     public static final String SUBJECT_LOCAL_EDU = SurchargeProvisionService.SUBJECT_LOCAL_EDU;
+    /** 应交企业所得税（M150 加）：季度预缴计提后挂在这里，缴纳时冲平 */
+    public static final String SUBJECT_INCOME_TAX = IncomeTaxService.SUBJECT_PAYABLE;
     /** 库存现金 */
     public static final String SUBJECT_CASH = "1001";
     /** 银行存款 */
@@ -80,7 +82,7 @@ public class TaxPaymentService {
 
     // ---------------------------------------------------------------- 预览
 
-    /** 预览：四个科目的贷方余额（还挂着多少）+ 本期已缴 + 本期是否已结转。只读。 */
+    /** 预览：五个科目的贷方余额（还挂着多少）+ 本期已缴 + 本期是否已结转。只读。 */
     public TaxPaymentPreviewView preview(String period) {
         YearMonth ym = parsePeriod(period);
         String key = ym.format(PERIOD_FMT);
@@ -93,13 +95,16 @@ public class TaxPaymentService {
         BigDecimal edu = nz(balanceMapper.selectCreditNet(SUBJECT_EDU)).setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         BigDecimal localEdu = nz(balanceMapper.selectCreditNet(SUBJECT_LOCAL_EDU))
                 .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
+        BigDecimal incomeTax = nz(balanceMapper.selectCreditNet(SUBJECT_INCOME_TAX))
+                .setScale(AMOUNT_SCALE, RoundingMode.HALF_UP);
         v.setVatBalance(vat);
         v.setCityBalance(city);
         v.setEduBalance(edu);
         v.setLocalEduBalance(localEdu);
+        v.setIncomeTaxBalance(incomeTax);
 
         BigDecimal available = BigDecimal.ZERO;
-        for (BigDecimal b : List.of(vat, city, edu, localEdu)) {
+        for (BigDecimal b : List.of(vat, city, edu, localEdu, incomeTax)) {
             if (b.signum() > 0) {
                 available = available.add(b);
             }
@@ -119,18 +124,21 @@ public class TaxPaymentService {
         BigDecimal paidCity = BigDecimal.ZERO;
         BigDecimal paidEdu = BigDecimal.ZERO;
         BigDecimal paidLocalEdu = BigDecimal.ZERO;
+        BigDecimal paidIncomeTax = BigDecimal.ZERO;
         BigDecimal paidTotal = BigDecimal.ZERO;
         for (FinTaxPayment p : paid) {
             paidVat = paidVat.add(nz(p.getVatAmount()));
             paidCity = paidCity.add(nz(p.getCityTax()));
             paidEdu = paidEdu.add(nz(p.getEduTax()));
             paidLocalEdu = paidLocalEdu.add(nz(p.getLocalEduTax()));
+            paidIncomeTax = paidIncomeTax.add(nz(p.getIncomeTaxAmount()));
             paidTotal = paidTotal.add(nz(p.getTotalAmount()));
         }
         v.setPaidVat(paidVat);
         v.setPaidCity(paidCity);
         v.setPaidEdu(paidEdu);
         v.setPaidLocalEdu(paidLocalEdu);
+        v.setPaidIncomeTax(paidIncomeTax);
         v.setPaidTotal(paidTotal);
 
         FinPeriod row = periodService.findByPeriod(key);
@@ -141,13 +149,14 @@ public class TaxPaymentService {
     // ---------------------------------------------------------------- 缴纳
 
     /**
-     * 缴纳：建单 + 一条凭证。四项金额按「本次缴多少」传，校验不得超过各科目当前贷方余额
-     * （D5：按余额驱动，不关联计提单）。
+     * 缴纳：建单 + 一条凭证。五项金额按「本次缴多少」传，校验不得超过各科目当前贷方余额
+     * （D5：按余额驱动，不关联计提单；M150 起加企业所得税第五项，D7 一个缴纳入口）。
      */
     @Transactional
     public TaxPaymentView pay(String period, LocalDate payDate, String payMethod,
                               BigDecimal vatAmount, BigDecimal cityTax,
-                              BigDecimal eduTax, BigDecimal localEduTax, String remark) {
+                              BigDecimal eduTax, BigDecimal localEduTax,
+                              BigDecimal incomeTax, String remark) {
         YearMonth ym = parsePeriod(period);
         String key = ym.format(PERIOD_FMT);
         LocalDate date = payDate == null ? LocalDate.now() : payDate;
@@ -162,21 +171,28 @@ public class TaxPaymentService {
         BigDecimal city = money(cityTax);
         BigDecimal edu = money(eduTax);
         BigDecimal localEdu = money(localEduTax);
-        for (BigDecimal v : List.of(vat, city, edu, localEdu)) {
+        BigDecimal income = money(incomeTax);
+        for (BigDecimal v : List.of(vat, city, edu, localEdu, income)) {
             if (v.signum() < 0) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "缴纳金额不能为负数");
             }
         }
-        BigDecimal total = vat.add(city).add(edu).add(localEdu);
+        BigDecimal total = vat.add(city).add(edu).add(localEdu).add(income);
         if (total.signum() <= 0) {
-            // 四项全 0 没有任何业务意义（坑 35/60：0 金额凭证会被 post 拒）
-            throw new BusinessException(ErrorCode.PARAM_ERROR, "四项缴纳金额都为 0，没有可缴纳的税款");
+            // 五项全 0 没有任何业务意义（坑 35/60：0 金额凭证会被 post 拒）
+            throw new BusinessException(ErrorCode.PARAM_ERROR, "五项缴纳金额都为 0，没有可缴纳的税款");
         }
 
-        assertWithin(vat, SUBJECT_UNPAID, "应交增值税-未交增值税", "增值税");
-        assertWithin(city, SUBJECT_CITY, "应交城市维护建设税", "城建税");
-        assertWithin(edu, SUBJECT_EDU, "应交教育费附加", "教育费附加");
-        assertWithin(localEdu, SUBJECT_LOCAL_EDU, "应交地方教育附加", "地方教育附加");
+        assertWithin(vat, SUBJECT_UNPAID, "应交增值税-未交增值税", "增值税",
+                "请先做月末结转或核对已缴金额");
+        assertWithin(city, SUBJECT_CITY, "应交城市维护建设税", "城建税",
+                "请先做月末结转或核对已缴金额");
+        assertWithin(edu, SUBJECT_EDU, "应交教育费附加", "教育费附加",
+                "请先做月末结转或核对已缴金额");
+        assertWithin(localEdu, SUBJECT_LOCAL_EDU, "应交地方教育附加", "地方教育附加",
+                "请先做月末结转或核对已缴金额");
+        assertWithin(income, SUBJECT_INCOME_TAX, "应交企业所得税", "企业所得税",
+                "请先到「企业所得税」页面做季度预缴或核对已缴金额");
 
         FinTaxPayment doc = new FinTaxPayment();
         doc.setId(IdWorker.getId());
@@ -188,6 +204,7 @@ public class TaxPaymentService {
         doc.setCityTax(city);
         doc.setEduTax(edu);
         doc.setLocalEduTax(localEdu);
+        doc.setIncomeTaxAmount(income);
         doc.setTotalAmount(total);
         doc.setStatus(FinTaxPayment.STATUS_POSTED);
         doc.setRemark(StringUtils.hasText(remark) ? remark.trim() : null);
@@ -196,9 +213,10 @@ public class TaxPaymentService {
         doc.setVoucherId(voucher.getId());
         paymentMapper.insert(doc);
 
-        log.info("M149 税款缴纳 {}：期间 {} 增值税 {} 附加 {} 合计 {}（凭证 {}）",
+        log.info("M149 税款缴纳 {}：期间 {} 增值税 {} 附加 {} 所得税 {} 合计 {}（凭证 {}）",
                 doc.getDocNo(), doc.getPeriod(), vat.toPlainString(),
-                city.add(edu).add(localEdu).toPlainString(), total.toPlainString(), voucher.getDocNo());
+                city.add(edu).add(localEdu).toPlainString(), income.toPlainString(),
+                total.toPlainString(), voucher.getDocNo());
         return detail(doc.getId());
     }
 
@@ -261,6 +279,7 @@ public class TaxPaymentService {
         v.setCityTax(doc.getCityTax());
         v.setEduTax(doc.getEduTax());
         v.setLocalEduTax(doc.getLocalEduTax());
+        v.setIncomeTaxAmount(doc.getIncomeTaxAmount());
         v.setTotalAmount(doc.getTotalAmount());
         v.setVoucherId(doc.getVoucherId());
         v.setVoucherNo(voucherNo(doc.getVoucherId()));
@@ -283,7 +302,7 @@ public class TaxPaymentService {
     // ---------------------------------------------------------------- 凭证
 
     /**
-     * 缴纳凭证：借四个应交科目（各自 &gt; 0 才拼行，坑 35）/ 贷现金或银行合计。
+     * 缴纳凭证：借五个应交科目（各自 &gt; 0 才拼行，坑 35）/ 贷现金或银行合计。
      * 反做时借贷互换。
      */
     private FinVoucher postVoucher(FinTaxPayment doc, boolean reversal) {
@@ -300,6 +319,7 @@ public class TaxPaymentService {
         addTaxLine(lines, summary, SUBJECT_CITY, nz(doc.getCityTax()), reversal);
         addTaxLine(lines, summary, SUBJECT_EDU, nz(doc.getEduTax()), reversal);
         addTaxLine(lines, summary, SUBJECT_LOCAL_EDU, nz(doc.getLocalEduTax()), reversal);
+        addTaxLine(lines, summary, SUBJECT_INCOME_TAX, nz(doc.getIncomeTaxAmount()), reversal);
 
         String cash = FinTaxPayment.METHOD_CASH.equals(doc.getPayMethod()) ? SUBJECT_CASH : SUBJECT_BANK;
         BigDecimal total = nz(doc.getTotalAmount());
@@ -330,7 +350,7 @@ public class TaxPaymentService {
 
     // ---------------------------------------------------------------- 校验
 
-    private void assertWithin(BigDecimal amount, String code, String codeName, String what) {
+    private void assertWithin(BigDecimal amount, String code, String codeName, String what, String hint) {
         BigDecimal want = amount;
         if (want.signum() <= 0) {
             return;
@@ -339,8 +359,8 @@ public class TaxPaymentService {
         // 容差按分取（坑 42）：恰好缴完 234 不能被算成「超额 0.005」，只有超出 1 分以上才拦
         if (want.subtract(balance).compareTo(EPS) > 0) {
             throw new BusinessException(ErrorCode.INVALID_DOC_STATUS,
-                    codeName + "（" + code + "）当前余额 " + balance.toPlainString() + "，本次" + what
-                            + " " + want.toPlainString() + " 超额；请先做月末结转或核对已缴金额");
+                    codeName + "（" + code + "）当前余额 " + money(balance).toPlainString() + "，本次" + what
+                            + " " + money(want).toPlainString() + " 超额；" + hint);
         }
     }
 

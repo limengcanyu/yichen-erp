@@ -49,8 +49,10 @@ public class FinTaxPayment extends BaseEntity {
     private BigDecimal eduTax;
     /** 地方教育附加，冲 2221-05 */
     private BigDecimal localEduTax;
+    /** 企业所得税部分（M150 加），冲 2221-07；与增值税/附加同列一张缴纳单（D7） */
+    private BigDecimal incomeTaxAmount;
 
-    /** 四项之和 */
+    /** 五项之和 */
     private BigDecimal totalAmount;
 
     private Long voucherId;

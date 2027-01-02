@@ -251,7 +251,7 @@ class TaxPaymentTest extends PostgresIntegrationTest {
 
         TaxPaymentView doc = paymentService.pay(PERIOD, LocalDate.now(), FinTaxPayment.METHOD_BANK,
                 new BigDecimal("234"), new BigDecimal("16.38"), new BigDecimal("7.02"),
-                new BigDecimal("4.68"), "银行转账");
+                new BigDecimal("4.68"), null, "银行转账");
         assertEquals(FinTaxPayment.STATUS_POSTED, doc.getStatus());
         assertMoney("262.08", doc.getTotalAmount());
         assertNotNull(doc.getVoucherNo());
@@ -285,7 +285,7 @@ class TaxPaymentTest extends PostgresIntegrationTest {
 
         BusinessException e = assertThrows(BusinessException.class,
                 () -> paymentService.pay(PERIOD, LocalDate.now(), FinTaxPayment.METHOD_BANK,
-                        new BigDecimal("150"), null, null, null, null));
+                        new BigDecimal("150"), null, null, null, null, null));
         assertEquals(ErrorCode.INVALID_DOC_STATUS.getCode(), e.getCode());
         assertTrue(e.getMessage().contains("2221-06"));
         assertEquals(0, count("SELECT COUNT(*) FROM fin_tax_payment WHERE deleted = FALSE"));
@@ -296,7 +296,7 @@ class TaxPaymentTest extends PostgresIntegrationTest {
     void zeroPaymentRejected() {
         BusinessException e = assertThrows(BusinessException.class,
                 () -> paymentService.pay(PERIOD, LocalDate.now(), FinTaxPayment.METHOD_CASH,
-                        BigDecimal.ZERO, null, BigDecimal.ZERO, null, null));
+                        BigDecimal.ZERO, null, BigDecimal.ZERO, null, null, null));
         assertEquals(ErrorCode.PARAM_ERROR.getCode(), e.getCode());
         assertEquals(0, count("SELECT COUNT(*) FROM fin_tax_payment WHERE deleted = FALSE"));
     }
@@ -309,7 +309,7 @@ class TaxPaymentTest extends PostgresIntegrationTest {
         assertMoney("14.0000", accountBalance("2221-03").negate(), "城建 200×7% = 14");
 
         TaxPaymentView doc = paymentService.pay(PERIOD, LocalDate.now(), FinTaxPayment.METHOD_CASH,
-                null, new BigDecimal("7.00"), new BigDecimal("3.00"), new BigDecimal("2.00"), null);
+                null, new BigDecimal("7.00"), new BigDecimal("3.00"), new BigDecimal("2.00"), null, null);
         Long vid = doc.getVoucherId();
         assertMoney("0", line(vid, "2221-06", true), "增值税 0 不拼行");
         assertEquals(4, lines(vid).size(), "三项附加 + 贷现金");
@@ -325,7 +325,7 @@ class TaxPaymentTest extends PostgresIntegrationTest {
         outputVat("200");
         transferService.transfer(PERIOD, null);
         TaxPaymentView doc = paymentService.pay(PERIOD, LocalDate.now(), FinTaxPayment.METHOD_BANK,
-                new BigDecimal("200"), null, null, null, null);
+                new BigDecimal("200"), null, null, null, null, null);
         assertMoney("0", accountBalance("2221-06"));
 
         TaxPaymentView reversed = paymentService.reverse(doc.getId(), "银行退回");
@@ -346,7 +346,7 @@ class TaxPaymentTest extends PostgresIntegrationTest {
         outputVat("234");
         VatTransferView doc = transferService.transfer(PERIOD, null);
         paymentService.pay(PERIOD, LocalDate.now(), FinTaxPayment.METHOD_BANK,
-                new BigDecimal("234"), null, null, null, null);
+                new BigDecimal("234"), null, null, null, null, null);
 
         BusinessException e = assertThrows(BusinessException.class,
                 () -> transferService.reverse(doc.getId(), null));

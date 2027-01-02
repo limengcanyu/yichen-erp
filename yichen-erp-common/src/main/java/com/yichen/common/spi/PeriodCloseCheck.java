@@ -95,6 +95,17 @@ public interface PeriodCloseCheck {
      */
     String VAT_NOT_TRANSFERRED = "VAT_NOT_TRANSFERRED";
 
+    /**
+     * 季末月：本年累计应纳税额还没预缴足（M150）。<b>只在季末月判</b>——企业所得税按季预缴，
+     * 1/2/4/5/7/8/10/11 月本来就不该有预缴单，每月都判会让这 8 个月永远挂一条警告，
+     * 检查项一旦常态红就等于没有。
+     *
+     * <p>判据是「<b>应纳额对不对</b>」而不是「有没有单」：已有预缴单但此后利润表又变了
+     * （季末补记出库/退货），年累计应纳与单里记的不一致同样要重提——与
+     * {@link #VAT_NOT_TRANSFERRED}、{@link #SURCHARGE_NOT_PROVISIONED} 同一思路。
+     */
+    String INCOME_TAX_NOT_PROVISIONED = "INCOME_TAX_NOT_PROVISIONED";
+
     /** 系统应有的检查项全集：缺了要显性告诉用户（「全绿」不能是假的） */
     List<String> ALL_CODES = List.of(
             VOUCHER_UNBALANCED,
@@ -112,7 +123,8 @@ public interface PeriodCloseCheck {
             BAD_DEBT_NOT_PROVISIONED,
             TAX_SPLIT_INCONSISTENT,
             SURCHARGE_NOT_PROVISIONED,
-            VAT_NOT_TRANSFERRED);
+            VAT_NOT_TRANSFERRED,
+            INCOME_TAX_NOT_PROVISIONED);
 
     /** 严重级：BLOCK 硬拦（必须修好才能关账）/ WARN 可放行（必须填原因） */
     enum Severity {
