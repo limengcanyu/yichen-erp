@@ -3202,3 +3202,21 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 **截图复核抓到三处（`innerText` 看不到）**：① 采购订单弹窗 880px 装 838px 定宽列，「数量」显示成 `100.000(`、「税率」成 `0.130(` → **弹窗 880→1020px**（与销售页一致）+ 数量 110→118、税率 96→112（实测元素 input 由 55px→63px/57px 才够 `100.0000`，坑 59 的临界）；② 销售订单弹窗信用条在 `level === 'NONE'` 时把「该客户未设信用额度」渲染两遍（tag 旁 nums 一遍、`creditTip.message` 一遍）→ 红字那条只在非 NONE 时显示；③ 修正后重跑仍 28 OK / 0 FAIL，六张截图逐列复核无裁切。
 
 **文档**：`docs/tax-mode-design.md`（状态改「已交付」、§8 标注已采纳、新增 §9 实测含 R1~R6 表 / 真机数字 / 28 断言 / 落地文件清单）；`AGENTS.md` 追加坑 270/271 并把 §7 换成 M146 段；`.gitignore` 加 `e2e/m146/`。
+
+## M147 增值税申报底稿：主表账载 + 附表单据 + 留抵重算（2027-01-02，无迁移）
+
+**选题依据（真机证据）**：M144 进项、M145 销项、M146 录入口径把「税额怎么算、记到哪」全打通，但**没有任何出口回答「这个月该交多少税」**——`grep -rl "增值税" yichen-erp-ui/src` 零命中、`/finance/*` 15 个页面无申报类、`yichen-erp-finance` 无任何 vat 端点；2221-01/02 的金额只能去科目余额表里翻两个子科目再心算。真机 2027-01：`fin_voucher_line` 里 2221-01 借 325 / 贷 78、2221-02 借 39 / 贷 260，单据侧同类四张（采购入库税 325、采购退货 78、销售出库 260、销售退货 39）**账载与单据逐分对齐**，而 `fin_period` 只有 2026-11/2026-12 两行 OPEN——数据是全的，缺的是汇总层。按坑 62 先 grep 确认「没有既有报表口径错」，故这是**缺能力**，新开只读底稿。
+
+**后端（`yichen-erp-finance`，零迁移、零新表、零权限码）**：`VatFilingMapper` 三段裸 SQL——`selectVatLines(from,to)`（join `fin_voucher`，`status='POSTED'`、`COALESCE(biz_type,'') <> 'PERIOD_CLOSING'`、`subject_code IN ('2221-01','2221-02')`）、`selectOpeningVatBalance(before)`（`2221%` 本期之前借 − 贷）、`selectDocRateRows(from,to)`（SD/SR/PR/PT 四段 UNION，按行 `tax_rate` 分组，退货 `SUM(-i.xxx)` 取负，NULL 税率不提前过滤——坑 47/267）；`VatFilingService`：`销项净 = 贷 − 借`、`进项净 = 借 − 贷`、`应纳 = 销项净 − 进项净 − 上期留抵`、`期末留抵 = max(0, −应纳)`，`docDiff = 主表 − 附表`（`TOLERANCE = 0.01`，坑 42）、`periodStatus` 三态 `NONE/OPEN/CLOSED`（无期间行照样出数）；`VatFilingController` 挂 `/api/v1/finance/vat-filing`、`@PreAuthorize("hasAuthority('fin:report')")`。
+
+**测试 `VatFilingTest` 10 例全绿**：真机 2027-01 复刻（221/247/−26/26）、全额退货归零、上期留抵跨期（手记上月借 2221-01 100 → `openingCredit 100`、应纳 −100）、期间三态、非法期间 `2027-13` 报 `10001`、行快照税率（改物料 6% 仍出 13%）、未拆税历史行（三列整体置 NULL → `historyRows` 1 行、`docDiffOutput 130`）、附表 = 主表（判据 8）、`PERIOD_CLOSING` 不冲销项、手工调账进 `docDiff`。与既有税回归合并 `TaxModeTest(16)+SalesOutputTaxTest(16)+PurchaseTaxTest(14)` **46 例全绿**。
+
+**反向验证 R1~R5（全部实测变红后恢复，坑 263 重装）**：R1 销项取借方 → 净额 `-221.0000`；R2 附表退货不取负 → 销项档合计 `299.0000`；R3 留抵写加号 → 应纳 `100.0000`；R4 附表取物料现值 → 税率 `0.0600`（第一版改法被 PG `subquery uses ungrouped column` 挡在 SQL 层，改 `MIN(子查询)` 才落到断言）；R5 不排结转 → 销项净额 `0.0000`。
+
+**真机验收（18080 换 M147 jar，Flyway 仍 v110）**：`GET /api/v1/finance/vat-filing?period=2027-01` → `outputNet 221 / inputNet 247 / payable -26 / closingCredit 26 / docDiff 0 / periodStatus NONE`，`rows` 两档（进项 1900/247、销项 1700/221），`historyRows` SD 1 行 300 + SR 2 行 −300；`2026-12` 切换后应纳 0、历史行 58 行 / 66,752.80。**踩到坑 272**：`mvn package -pl yichen-erp-admin` 没带 `clean`，fat jar 的 `BOOT-INF/lib` 里留着 09:45 的旧 finance jar（908319 字节 vs m2 926866），启动后恒定 `No static resource api/v1/finance/vat-filing` → 全局异常翻成 `10005`。
+
+**前端**：`views/finance/VatFiling.vue`（5 张指标卡 + 一致性 tag + 分税率表 + 未拆税历史行表 + 五条口径说明；期间状态只提示不拦截）、`api/finance.ts`（`VatFiling`/`VatRateRow`/`VatHistoryRow` + `vatFiling`）、`router/index.ts`（`fin:report`）、`views/layout/Index.vue` 手写菜单加「增值税申报」（坑 49 三处）。`npx vue-tsc --noEmit` 通过。
+
+**浏览器回归 `e2e/m147-vat-filing.mjs` 24 OK / 0 FAIL**：侧栏入口 → 接口基线（真机四数硬断言）→ 5 张卡逐卡比对 → 「未建期间行」+「账载与单据一致」且不弹 warning → 分税率表行数/档位金额/百分比 → 历史行表行数与脚注合计 → 口径说明五条 → 切 2026-12（状态「开放」、应纳归零）→ 无 pageerror / 无 `code≠0`。**踩到坑 273**：`.el-date-picker` 是面板类名，输入框在 `.el-date-editor input`，且月份面板三级点击很脆，改为 `removeAttribute('readonly') + fill('2026-12') + Enter`。截图 `e2e/m147/01-vat-filing-2027-01.png`、`02-vat-filing-2026-12.png`，按坑 274 把历史行的「说明」列从整句重复改成短文案「缺税率 / 税额，不可反推」，完整解释下沉到脚注。
+
+**文档**：`docs/vat-filing-design.md`（转已交付、§8 标注三项已按推荐采纳、新增 §9 实测含 10 例表 / R1~R5 表 / 真机输出 / 24 断言 / 落地清单）；`AGENTS.md` 追加坑 272/273/274 并把 §7 换成 M147 段；`.gitignore` 加 `e2e/m147/`。
