@@ -5,7 +5,13 @@ export interface SalesItem {
   materialId?: string
   quantity?: number
   price?: number
+  /** 金额（含税总价，M145 D3：语义与之前一致） */
   amount?: number
+  /** M145 税率快照（0.13 = 13%）：提交时留空 = 后端取物料默认税率；0 = 不征税 */
+  taxRate?: number | null
+  /** M145 价内拆分出的不含税金额与税额（后端算，前端只展示；历史行可能为 null） */
+  netAmount?: number | null
+  taxAmount?: number | null
   deliveredQty?: number
   deliveryDate?: string
   /** 承诺交货日（M28 由 MES 交期承诺回写，不参与 MRP） */
@@ -191,9 +197,15 @@ export interface DeliveryItem {
   id?: string
   orderItemId?: string
   materialId?: string
+  materialName?: string
   quantity?: number
   price?: number
+  /** 金额（含税） */
   amount?: number
+  /** 税率：继承订单行快照，后端回填，前端不用传（M145） */
+  taxRate?: number | null
+  netAmount?: number | null
+  taxAmount?: number | null
   remark?: string
 }
 
@@ -248,8 +260,13 @@ export interface SalesReturnItem {
   deliveryDocNo?: string
   batchNo?: string
   quantity?: number
+  /** 原出库单价（含税） */
   price?: number
   amount?: number
+  /** 税率（继承来源出库行，后端回填，M145） */
+  taxRate?: number | null
+  netAmount?: number | null
+  taxAmount?: number | null
   unitCost?: number
   costAmount?: number
   /** 来源出库行退货前的出库量 / 已退量（快照） */

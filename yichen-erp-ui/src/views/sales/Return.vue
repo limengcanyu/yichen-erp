@@ -194,7 +194,7 @@
     </el-dialog>
 
     <!-- 详情 -->
-    <el-drawer v-model="detailVisible" :title="`退货单详情 - ${detail?.docNo || ''}`" size="640px">
+    <el-drawer v-model="detailVisible" :title="`退货单详情 - ${detail?.docNo || ''}`" size="920px">
       <el-descriptions :column="2" border>
         <el-descriptions-item label="单据号">{{ detail?.docNo }}</el-descriptions-item>
         <el-descriptions-item label="状态">
@@ -208,7 +208,11 @@
         <el-descriptions-item label="退货日期">{{ detail?.returnDate }}</el-descriptions-item>
         <el-descriptions-item label="原因">{{ REASON_LABEL[detail?.returnReason || ''] || '-' }}</el-descriptions-item>
         <el-descriptions-item label="总数量">{{ $qty(detail?.totalQty || 0) }}</el-descriptions-item>
-        <el-descriptions-item label="退货金额（冲应收）">¥ {{ $money(detail?.totalAmount || 0) }}</el-descriptions-item>
+        <el-descriptions-item label="退货金额（冲应收）">
+          ¥ {{ $money(detail?.totalAmount || 0) }}
+          <!-- M145：冲应收的是含税合计，销项税按来源出库行税率反向冲减 -->
+          <span class="cell-sub">含税 · 其中销项税 ¥ {{ $money(detailTax) }}</span>
+        </el-descriptions-item>
         <el-descriptions-item label="退货成本（回冲 COGS）">¥ {{ $money(detail?.totalCost || 0) }}</el-descriptions-item>
         <el-descriptions-item label="审核时间" :span="2">
           {{ (detail?.auditTime || '-').replace('T', ' ').slice(0, 19) }}
@@ -221,23 +225,35 @@
 
       <div class="doc-section__title" style="margin-top: 20px">明细 <span class="count">{{ detail?.items?.length || 0 }} 条</span></div>
       <el-table :data="detail?.items" border size="small">
-        <el-table-column label="物料" min-width="170">
+        <el-table-column label="物料" min-width="150">
           <template #default="{ row }">{{ row.materialCode ? `${row.materialCode} - ${row.materialName}` : row.materialId }}</template>
         </el-table-column>
         <el-table-column prop="batchNo" label="批次" width="100" show-overflow-tooltip />
         <el-table-column label="数量" width="80" align="right">
           <template #default="{ row }">{{ $qty(row.quantity) }}</template>
         </el-table-column>
-        <el-table-column label="售价" width="85" align="right">
-          <template #default="{ row }">¥ {{ $money(row.price) }}</template>
+        <el-table-column label="售价" width="86" align="right">
+          <template #default="{ row }">
+            ¥ {{ $money(row.price) }}
+            <div class="cell-sub">{{ row.taxRate ? (Number(row.taxRate) * 100).toFixed(0) + '%' : '不征税' }}</div>
+          </template>
         </el-table-column>
-        <el-table-column label="金额" width="95" align="right">
-          <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
+        <el-table-column label="金额" width="96" align="right">
+          <template #default="{ row }">
+            ¥ {{ $money(row.amount) }}
+            <div v-if="row.netAmount != null" class="cell-sub">净 {{ $money(row.netAmount) }}</div>
+          </template>
         </el-table-column>
-        <el-table-column label="成本单价" width="95" align="right">
+        <el-table-column label="税额" width="90" align="right">
+          <template #default="{ row }">
+            <span v-if="row.taxAmount != null">{{ $money(row.taxAmount) }}</span>
+            <span v-else class="muted">-</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="成本单价" width="96" align="right">
           <template #default="{ row }">{{ row.unitCost === null || row.unitCost === undefined ? '-' : '¥ ' + $money(row.unitCost) }}</template>
         </el-table-column>
-        <el-table-column label="成本金额" width="100" align="right">
+        <el-table-column label="成本金额" width="104" align="right">
           <template #default="{ row }">{{ row.costAmount === null || row.costAmount === undefined ? '-' : '¥ ' + $money(row.costAmount) }}</template>
         </el-table-column>
       </el-table>
@@ -316,6 +332,10 @@ const formAmount = computed(() => lines.value.reduce((s, it) => s + (it.quantity
 
 const detailVisible = ref(false)
 const detail = ref<SalesReturn | null>(null)
+
+/** 详情销项税合计（M145）：逐行有 tax_amount 时才有值，历史行（未拆分）合计为 0 */
+const detailTax = computed(() =>
+  ((detail.value as any)?.items || []).reduce((sum: number, it: any) => sum + (Number(it.taxAmount) || 0), 0))
 
 async function load(page = 1) {
   pageNum.value = page

@@ -151,7 +151,7 @@
     </el-dialog>
 
     <!-- 详情 -->
-    <el-drawer v-model="detailVisible" :title="`出库单详情 - ${detail?.docNo || ''}`" size="560px">
+    <el-drawer v-model="detailVisible" :title="`出库单详情 - ${detail?.docNo || ''}`" size="720px">
       <el-descriptions :column="2" border>
         <el-descriptions-item label="单据号">{{ detail?.docNo }}</el-descriptions-item>
         <el-descriptions-item label="状态">
@@ -164,25 +164,37 @@
         <el-descriptions-item label="仓库">{{ warehouseMap[detail?.warehouseId!] || detail?.warehouseId }}</el-descriptions-item>
         <el-descriptions-item label="出库日期">{{ detail?.deliveryDate }}</el-descriptions-item>
         <el-descriptions-item label="总数量">{{ $money(detail?.totalQty || 0) }}</el-descriptions-item>
-        <el-descriptions-item label="备注" :span="2">{{ detail?.remark || '-' }}</el-descriptions-item>
+        <!-- M145：合计口径 = 含税；不含税与销项税分列，便于和凭证收入组三行对账 -->
+        <el-descriptions-item label="含税金额">{{ $money(detailGross) }}</el-descriptions-item>
+        <el-descriptions-item label="其中税额">
+          <span :class="{ muted: !detailTax }">{{ detailTax ? $money(detailTax) : '无（历史单）' }}</span>
+        </el-descriptions-item>
+        <el-descriptions-item label="不含税金额">{{ detailNet ? $money(detailNet) : '-' }}</el-descriptions-item>
+        <el-descriptions-item label="备注">{{ detail?.remark || '-' }}</el-descriptions-item>
       </el-descriptions>
 
       <div class="doc-section__title" style="margin-top: 20px">明细 <span class="count">{{ detail?.items?.length || 0 }} 条</span></div>
       <el-table :data="detail?.items" border size="small">
-        <el-table-column label="物料" min-width="160">
+        <el-table-column label="物料" min-width="150">
           <template #default="{ row }">{{ materialMap[row.materialId] || row.materialId }}</template>
         </el-table-column>
-        <el-table-column label="批次" width="150">
+        <el-table-column label="批次" width="130">
           <template #default="{ row }">{{ row.serialNos || row.batchNo || '—' }}</template>
         </el-table-column>
         <el-table-column label="数量" width="90" align="right">
           <template #default="{ row }">{{ $qty(row.quantity) }}</template>
         </el-table-column>
-        <el-table-column label="单价" width="90" align="right">
-          <template #default="{ row }">{{ $money(row.price) }}</template>
+        <el-table-column label="单价" width="84" align="right">
+          <template #default="{ row }">
+            {{ $money(row.price) }}
+            <div class="cell-sub">{{ row.taxRate ? (Number(row.taxRate) * 100).toFixed(0) + '%' : '不征税' }}</div>
+          </template>
         </el-table-column>
-        <el-table-column label="金额" width="100" align="right">
-          <template #default="{ row }">¥ {{ $money(row.amount) }}</template>
+        <el-table-column label="金额" width="112" align="right">
+          <template #default="{ row }">
+            ¥ {{ $money(row.amount) }}
+            <div v-if="row.taxAmount != null" class="cell-sub">税 {{ $money(row.taxAmount) }}</div>
+          </template>
         </el-table-column>
       </el-table>
 
@@ -251,6 +263,15 @@ const formTotal = computed(() => form.value.items.reduce((s, it) => s + (it.quan
 
 const detailVisible = ref(false)
 const detail = ref<SalesDelivery | null>(null)
+
+/**
+ * 详情合计（M145）：明细逐行有 net_amount / tax_amount，前端汇总即可。
+ * 含税金额 = Σ 行金额（历史行兜底就是它自己）。
+ */
+const detailItems = computed<any[]>(() => (detail.value as any)?.items || [])
+const detailTax = computed(() => detailItems.value.reduce((s, it) => s + (Number(it.taxAmount) || 0), 0))
+const detailNet = computed(() => detailItems.value.reduce((s, it) => s + (Number(it.netAmount) || 0), 0))
+const detailGross = computed(() => detailItems.value.reduce((s, it) => s + (Number(it.amount) || 0), 0))
 
 /** 批次下拉：按「物料 + 仓库」拉台账，未填批次 = 审核时 FIFO 自动分配 */
 const batchOptions = ref<Record<string, Array<{ batchNo: string; quantity: number }>>>({})

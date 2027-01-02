@@ -7,6 +7,8 @@
         <template #default>
           与「经营利润表」的毛利存在差额，差额就是那些期末调整（材料成本差异分摊、存货成本重估、完工/在制差异结转）。
           本表回答「这单 / 这个客户 / 这个物料赚了多少」，利润表回答「公司这段时间赚了多少」，两者不互相校验。
+          <br />M145 起<b>收入按不含税金额</b>（出库行价内拆分的净额，历史行按含税合计兜底），与凭证 6001 口径一致；
+          成本仍是出库实际成本，两边都是不含税口径，毛利率才有可比性。
         </template>
       </el-alert>
 
@@ -32,7 +34,7 @@
       <!-- 四个数字：收入 / 成本 / 毛利额 / 毛利率。缺成本时毛利相关卡片转黄，别让用户拿虚高的数去定价 -->
       <div class="metrics">
         <div class="metric-card">
-          <div class="label">收入</div>
+          <div class="label">收入（不含税）</div>
           <div class="value">{{ money(data?.totalRevenue) }}</div>
           <div class="sub">{{ qty(data?.totalQty) }} 件 · {{ Number(data?.lineCount || 0) }} 行</div>
         </div>
@@ -86,7 +88,7 @@
         <el-table-column label="数量" width="90" align="right">
           <template #default="{ row }">{{ qty(row.qty) }}</template>
         </el-table-column>
-        <el-table-column label="收入" width="120" align="right">
+        <el-table-column label="收入（不含税）" width="134" align="right">
           <template #default="{ row }">{{ money(row.revenue) }}</template>
         </el-table-column>
         <el-table-column label="成本" width="120" align="right">
@@ -97,7 +99,7 @@
             <span :class="signedClass(row.grossAmount)">{{ money(row.grossAmount) }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="毛利率" width="90" align="right">
+        <el-table-column label="毛利率" width="112" align="right">
           <template #default="{ row }">{{ rate(row.grossMarginRate) }}</template>
         </el-table-column>
         <el-table-column label="缺成本" width="90" align="center">
