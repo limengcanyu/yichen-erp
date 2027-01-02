@@ -6,9 +6,9 @@
 //       五张结转卡与接口逐分一致、应纳正数不标红 →
 //       工具条「期间 2027-01 开放」+「已结转 VT20270102-002」+ 结转按钮置灰（D4 期间唯一）→
 //       结转台账两行（POSTED 有凭证 PZ20270102-014、REVERSED 有作废日期，坑 63）→
-//       四科目余额卡全 0 + 四项可缴合计 0（已缴清）→
+//       五科目余额卡全 0（2221-07 所得税为 M150 新增第五项）+ 五项可缴合计 0（已缴清）→
 //       「按余额填充」后合计 0、缴纳按钮置灰（D5 只统计正数余额）→
-//       缴纳台账两行（增值税 234.00 / 附加 28.08 / 合计 262.08 / 凭证 PZ20270102-015）→
+//       缴纳台账（M150 起含第五项所得税列）：2027-01 已有 2 有效（262.08 税 + 492.98 所得税）+ 2 已作废 →
 //       口径说明六条 + 与 M147 底稿对应段（底稿应纳 234，已结转 是）→
 //       切到零业务月份（真机 2026-12 无 2221 发生额）：无需结转、两张台账空提示 →
 //       税率配置弹窗显示 7% / 3% / 2% 且「已配置」（D10 单行租户表）
@@ -106,10 +106,12 @@ try {
 
   const payRes = await getJson('/finance/tax-payment/preview?period=2027-01')
   const pay = payRes.data || {}
-  check('缴纳预览：已缴清（四项余额全 0 / 四项可缴合计 0 / 已缴 262.08）',
+  check('缴纳预览：已缴清（五项余额全 0 / 五项可缴合计 0 / 已缴 755.06 = 262.08 税 + 492.98 所得税）',
     round4(pay.vatBalance) === 0 && round4(pay.cityBalance) === 0 && round4(pay.eduBalance) === 0
-      && round4(pay.localEduBalance) === 0 && round4(pay.availableTotal) === 0 && round4(pay.paidTotal) === 262.08,
-    `${pay.vatBalance}/${pay.cityBalance}/${pay.eduBalance}/${pay.localEduBalance} available=${pay.availableTotal} paid=${pay.paidTotal}`)
+      && round4(pay.localEduBalance) === 0 && round4(pay.incomeTaxBalance) === 0
+      && round4(pay.availableTotal) === 0 && round4(pay.paidTotal) === 755.06
+      && round4(pay.paidIncomeTax) === 492.98,
+    `${pay.vatBalance}/${pay.cityBalance}/${pay.eduBalance}/${pay.localEduBalance}/${pay.incomeTaxBalance} available=${pay.availableTotal} paid=${pay.paidTotal}`)
   check('缴纳预览 transferred=true 且带结转单号 / 底稿应纳 234',
     pay.transferred === true && !!pay.transferDocNo && round4(pay.payableFromFiling) === 234,
     `${pay.transferred} / ${pay.transferDocNo} / ${pay.payableFromFiling}`)
@@ -121,11 +123,14 @@ try {
     trList.length === 2 && !!vtPosted && !!vtReversed && !!vtReversed.reversedDate,
     trList.map((r) => `${r.docNo}:${r.status}`).join(','))
   const payList = (await getJson('/finance/tax-payment?period=2027-01')).data?.records || []
-  const tfPosted = payList.find((r) => r.status === 'POSTED')
-  const tfReversed = payList.find((r) => r.status === 'REVERSED')
-  check('接口缴纳台账：一张有效单（262.08）+ 一张已作废单',
-    payList.length === 2 && !!tfPosted && round4(tfPosted.totalAmount) === 262.08
-      && !!tfReversed && !!tfReversed.reversedDate,
+  const tfPosted = payList.filter((r) => r.status === 'POSTED')
+  const tfReversed = payList.filter((r) => r.status === 'REVERSED')
+  // M150 起缴款单多了「所得税」第五项：2027-01 有 2 张有效（262.08 税 + 492.98 所得税）+ 2 张已作废
+  const tfVat = tfPosted.find((r) => round4(r.totalAmount) === 262.08)
+  const tfIncome = tfPosted.find((r) => round4(r.totalAmount) === 492.98)
+  check('接口缴纳台账：两张有效单（262.08 税 / 492.98 所得税）+ 两张已作废单',
+    payList.length === 4 && !!tfVat && !!tfIncome && tfReversed.length === 2
+      && tfReversed.every((r) => !!r.reversedDate),
     payList.map((r) => `${r.docNo}:${r.status}:${r.totalAmount}`).join(','))
 
   // ---------------------------------------------------------------- 2 结转五卡
@@ -143,8 +148,11 @@ try {
     `${cardOf(cards, '本期应纳增值税')?.value} / neg=${await page.locator('.metric-card .value.neg').count()}`)
   check('未交增值税余额卡 = 0.00（缴清后 2221-06 无余额）',
     Math.abs(num(cardOf(cards, '未交增值税余额')?.value)) < 0.005, cardOf(cards, '未交增值税余额')?.value)
-  check('本期已缴合计卡 = 262.08',
-    Math.abs(num(cardOf(cards, '本期已缴合计')?.value) - 262.08) < 0.005, cardOf(cards, '本期已缴合计')?.value)
+  check('本期已缴合计卡 = 755.06（M150 起含所得税 492.98，不只是增值税与附加税）',
+    Math.abs(num(cardOf(cards, '本期已缴合计')?.value) - 755.06) < 0.005, cardOf(cards, '本期已缴合计')?.value)
+  check('本期已缴合计卡副标写明「含增值税、附加税与所得税」（M150 第五项）',
+    flat(await page.locator('.metric-card').nth(4).innerText()).includes('所得税'),
+    flat(await page.locator('.metric-card').nth(4).innerText()))
 
   // ---------------------------------------------------------------- 3 工具条与按钮态
   const toolbar = flat(await page.locator('.toolbar').first().innerText())
@@ -167,16 +175,18 @@ try {
     vtRows.join(' || '))
 
   // ---------------------------------------------------------------- 5 四科目余额卡 + 缴款行
-  const payCards = cards.filter((c) => ['未交增值税（2221-06）', '应交城建税（2221-03）',
-    '应交教育费附加（2221-04）', '应交地方教育附加（2221-05）', '四项可缴合计'].includes(c.label))
-  check('缴款区 5 张余额卡齐（2221-06 / 03 / 04 / 05 / 可缴合计）', payCards.length === 5,
+  const payCards = cards.filter((c) => ['未交增值税', '应交城建税',
+    '应交教育费附加', '应交地方教育附加', '应交企业所得税',
+    '五项可缴合计'].includes(c.label))
+  check('缴款区 6 张余额卡齐（未交增值税 / 城建税 / 教育费附加 / 地方教育附加 / 企业所得税 / 五项可缴合计，科目号在副标）', payCards.length === 6,
     payCards.map((c) => `${c.label}=${c.value}`).join('|'))
-  check('四科目余额卡全 0.00（已缴清）',
-    ['未交增值税（2221-06）', '应交城建税（2221-03）', '应交教育费附加（2221-04）', '应交地方教育附加（2221-05）']
+  check('五科目余额卡全 0.00（已缴清）',
+    ['未交增值税', '应交城建税', '应交教育费附加',
+      '应交地方教育附加', '应交企业所得税']
       .every((k) => Math.abs(num(cardOf(cards, k)?.value)) < 0.005),
     payCards.map((c) => `${c.label}=${c.value}`).join('|'))
-  check('四项可缴合计卡 = 0.00（只统计正数余额，D5）',
-    Math.abs(num(cardOf(cards, '四项可缴合计')?.value)) < 0.005, cardOf(cards, '四项可缴合计')?.value)
+  check('五项可缴合计卡 = 0.00（只统计正数余额，D5）',
+    Math.abs(num(cardOf(cards, '五项可缴合计')?.value)) < 0.005, cardOf(cards, '五项可缴合计')?.value)
 
   await page.getByRole('button', { name: '按余额填充' }).first().click()
   await page.waitForTimeout(400)
@@ -188,14 +198,18 @@ try {
   // ---------------------------------------------------------------- 6 缴纳台账
   const payTable = page.locator('.el-table').nth(1)
   const tfRows = (await payTable.locator('.el-table__body tbody tr').allInnerTexts()).map(flat)
-  check('缴纳台账两行（有效单 + 已作废单）', tfRows.length === 2, tfRows.join(' || '))
-  check('有效缴纳行：单号 + 增值税 234.00 + 附加 28.08 + 合计 262.08 + 凭证 PZ20270102-015 + 已缴纳',
-    tfRows.some((t) => t.includes(tfPosted?.docNo || '#') && t.includes('234.00') && t.includes('28.08')
-      && t.includes('262.08') && t.includes(tfPosted?.voucherNo || '#') && t.includes('已缴纳')),
+  check('缴纳台账四行（2 有效 + 2 已作废）', tfRows.length === 4, tfRows.join(' || '))
+  check('有效增值税缴款行：单号 + 增值税 234.00 + 附加 28.08 + 合计 262.08 + 凭证 + 已缴纳',
+    tfRows.some((t) => t.includes(tfVat?.docNo || '#') && t.includes('234.00') && t.includes('28.08')
+      && t.includes('262.08') && t.includes(tfVat?.voucherNo || '#') && t.includes('已缴纳')),
+    tfRows.join(' || '))
+  check('有效所得税缴款行：单号 + 所得税列 492.98 + 合计 492.98 + 凭证 + 已缴纳（M150 第五项）',
+    tfRows.some((t) => t.includes(tfIncome?.docNo || '#') && t.includes('492.98')
+      && t.includes(tfIncome?.voucherNo || '#') && t.includes('已缴纳')),
     tfRows.join(' || '))
   check('已作废缴纳行：状态「已作废」+ 作废日期可见（坑 63）',
-    tfRows.some((t) => t.includes(tfReversed?.docNo || '#') && t.includes('已作废')
-      && t.includes(tfReversed?.reversedDate || '#')),
+    tfReversed.length === 2 && tfReversed.every((r) =>
+      tfRows.some((t) => t.includes(r.docNo) && t.includes('已作废') && t.includes(r.reversedDate))),
     tfRows.join(' || '))
   check('缴纳方式显示中文「银行」而不是 BANK 原码',
     tfRows.every((t) => !t.includes('BANK')) && tfRows.some((t) => t.includes('银行')),

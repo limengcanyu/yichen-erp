@@ -3282,3 +3282,37 @@ clean         = blocking < 0.01 → false（因 gap 未修）
 
 **文档**：`docs/tax-payment-design.md`（§5 判据 1 按真机修正为「2221-02 净 0」、§8 四项改陈述句、新增 §9 实测）；`AGENTS.md` 追加坑 278/279/280/281 并把 §7 换成 M149 段；`.gitignore` 加 `e2e/m149/`。
 
+
+## M150 企业所得税季度预缴（2027-01-02，V113）
+
+**选题依据（真机证据）**：M147/M148/M149 已把增值税「算清楚 → 计提附加 → 结转并缴掉」打通，但**企业所得税在企业账上完全不存在**——真机 `6801 所得税费用` **零条分录**、`2221` 下没有企业所得税子科目、利润表「减：所得税费用」**恒为 0**、净利润恒等于利润总额（1971.92）。也就是说这套账答不了「税后赚了多少」，月结只能再手写一张计提凭证。按坑 62 grep 确认无既有口径，故这是缺能力。
+
+**口径（D1~D10，设计见 `docs/income-tax-design.md`，十项按推荐项全部采纳）**
+- D1 基数**直接取利润表「三、利润总额」本年累计**（`1 月 1 日 → min(季末, 今天)`；组合取数必须传 `checkFuture=false`，坑 70）
+- D2 入参任意月**规范化到季末月**（`period` 存 `2027-03`、另存 `quarter` = `2027Q1`）
+- D3 `max(0, 利润) × 税率` 四舍五入到分（亏损不预缴）
+- D4 **按季累计口径**：`本次 = 年累计应纳 − 本年已预缴`（按「本季利润 × 税率」算会在第二季把第一季重复计一遍，R1 锁死）
+- D5 税率**随单快照、不建配置表**（默认 25%，小微 5%/10%；取值链 `入参 → 最近一张有效单 → 25%`；非法率 `(0,1]` 外 `10001`）
+- D6 凭证`借 6801 / 贷 2221-07`
+- D7 **缴纳复用 M149 缴款单第五项**（两个缴纳入口会让「本期已缴多少」出现两个数，坑 62）
+- D8 反做换 bizType + `reversed_date` 单独存列（坑 206/63）
+- D9 关账检查**只在季末月判**（非季末 pass「本项不适用」）
+- D10 本期不做汇算清缴 / 递延所得税 / 税会差异 / 申报表导出
+
+**迁移 `V113__income_tax.sql`**：建 `fin_income_tax`（`period`/`quarter`/`as_of_date`/`year_profit`/`tax_rate`/`tax_amount`/`provisioned_before`/`current_amount`/`voucher_id`/`status`/`reversed_voucher_id`/`reversed_date` + BaseEntity 全套），两个唯一索引（`uk_fin_income_tax_doc` 普通 + `uk_fin_income_tax_quarter` = `(tenant_id, quarter) WHERE status='POSTED' AND deleted=FALSE` 部分唯一，坑 25）；`ALTER TABLE fin_tax_payment ADD COLUMN income_tax_amount DECIMAL(18,4) NOT NULL DEFAULT 0`；动态取号种 `2221-07 应交企业所得税`（LIABILITY，科目 id 60）+ 权限 `fin:income-tax`（MENU `/finance/income-tax`，id 224）/ `:post`（BUTTON，id 225）+ role 1 授权 2 条（坑 48/56）。
+
+**后端（新增 9 个类 + 4 处联动 + 缴款扩第五项）**：`FinIncomeTax` / `FinIncomeTaxMapper`（`selectMaxDocNoIncludeDeleted`，坑 17）/ `IncomeTaxPreviewView` / `IncomeTaxView` / `IncomeTaxService`（preview·generate·reverse·list·detail·findActive·provisionedBefore·yearProfit）/ `IncomeTaxController`（`/api/v1/finance/income-tax` 五端点）/ `IncomeTaxNotProvisionedCheck`（finance/WARN/order 91）。**联动四处**：`VoucherBizType` 加 `INCOME_TAX_PROVISION` / `_REVERSAL`、`PeriodCloseCheck` 加 `INCOME_TAX_NOT_PROVISIONED`（`ALL_CODES` 16→17）、`BalanceSheetService` 应交税费行并入 `2221-07`、`CashFlowIndirectService.AP_CODES` 并入 `2221-07`。**`TaxPaymentService` 扩第五项**：`preview` 加 `incomeTaxBalance` / `paidIncomeTax` 并进 `availableTotal`，`pay(...)` 变 9 参、`postVoucher` 加所得税行、`assertWithin` 加第 5 参 `hint`（所得税指向「去企业所得税页面」），`FinTaxPayment` / 两个 view / `TaxPaymentController.PayRequest` 同步加字段。
+
+**测试 `IncomeTaxTest` 13 例全绿**（T1 算式 1971.92→492.98、T2 亏损 skipped 不落库、T3 凭证两行 + 利润表 INCOME_TAX/NET_PROFIT、T4 **R1** 下一季 current=0、T5 同季二次 30002、T6 反做红冲 + 重复作废、T7 季末/非季末、T8 作废后又变红、T9 税率 5% 快照与非法率、T10 缴纳第五项、T11 超额 30002 且 hint 指向季度预缴、T12 资负表 492.98 且 balanced、**T13 台账按申报月查季末月单**）；`ChartOfAccountsTest` 同步 59→60 / 负债 15→16（坑 74）；`TaxPaymentTest` 7 处 `pay(...)` 补 `null`。回归 6 类 **79 例全绿**。
+
+**反向验证 R1~R6 全部实测变红后恢复并重装（坑 263）**：R2 `current = taxAmount`（不减已预缴）→ T4 报「期望 0 实际 492.98」；R3 去掉季末月判断 → T7 报「非季末月不该红」；R4 资负表去掉 `2221-07` → T12 报「期望 492.98 实际 0.0000」；R5 删掉 `assertWithin(income,...)` → T11 报「Expected BusinessException to be thrown」；**R6 去掉 `list` 的期间归一化 → T13 报 `expected: <1> but was: <0>`**（坑 282 的反证）。
+
+**真机验收（18080 换 M150 jar，Flyway v112 → v113）**：`fin_account` 59→**60**（`2221-07`）、权限 224/225 授权 2 条 → 预览 1971.92 × 25% = **492.98**（`period 2027-03` / `quarter 2027Q1` / `asOf 2027-01-02`）→ 计提 `IT20270102-001` + `PZ20270102-016`（借 6801 492.98 / 贷 2221-07 492.98）→ 利润表所得税费用 **492.98**、净利润 **1478.94**；资负表应交税费 **492.98**（`codes` 含 `2221-07`）、`balanced=true`、负债 93886.88 / 权益 2406.0936 → 缴纳 `TF20270102-003` + `PZ20270102-017`（借 2221-07 / 贷 1002），`2221%` 全树净额归 **0**、`1002` 净额 2711.02 → **2218.04**。**反做链**：作废缴纳 → `PZ20270102-018`（2221-07 回 492.98）→ 作废预缴 → `PZ20270102-019` + `reversed_date=2027-01-02`、利润表回 **1971.92**、`6801`/`2221-07` 归 0 → 重提 `IT20270102-002` / `PZ20270102-020`（税率走快照 25%）→ 重缴 `TF20270102-004` / `PZ20270102-021`，留存「2027Q1 已预缴 + 已缴清」态。**关账项**：2027-03（季末月）未预缴时 `passed=false`「季度 2027Q1 年累计应纳税额 492.98（利润 1971.92 × 税率 25%）…」；作废后重新变红、重提后 `passed=true`。**边界**：同季二次 `30002`、超额缴 999 → `30002`「应交企业所得税（2221-07）当前余额 0.00，本次企业所得税 999.00 超额；请先到「企业所得税」页面做季度预缴或核对已缴金额」。
+
+**本轮实测暴露并修掉三处**（详见坑 282/283/284）：① `list` 的 `period` 未归一化 → 页面默认本月查不到季末月的单（台账显示「还没有做过所得税预缴」而库里有 2 张）；② `reason` / 关账 `summary` / 超额提示直接 `toPlainString()` → 露出 `492.9800` 与「税率 0.25」，改 `money()` + `pct()`；③ 预缴台账凭证号 136px 折成两行 → 152px；税款缴纳页 6 张卡 label 带科目号断在括号中间 → 科目号下沉副标（`2221-05 · 来自附加税费计提`），并同步把「本期已缴合计」副标改成「含增值税、附加税与所得税」、路由 desc 补「五项缴纳」。
+
+**前端**：`api/finance.ts` 加 4 类型 + 4 函数与 3 处字段；新页 `views/finance/IncomeTax.vue`（工具条：月份 + 税率选择（25%/10%/5%/沿用上一张）+ 季度 + 两枚状态 tag；5 张指标卡；算式行；10 列预缴台账；7 条口径说明；`reload(next?)` 显式传参规避坑 68）；`TaxPayment.vue` 加所得税输入与第五项（六卡 + 台账所得税列 + 五卡合计口径）；`router/index.ts` 与手写菜单同步（坑 49 三处）。`npx vue-tsc --noEmit` 通过。
+
+**浏览器回归 `e2e/m150-income-tax.mjs` 37 OK / 0 FAIL**：侧栏入口 → preview/台账接口硬断言（含「季初月能查到季末月单」）→ 五卡逐卡比对 + 算式行 + 提示条 → 工具条两枚 tag + 计提按钮置灰 → 台账两行（有效行 25%/492.98/凭证；作废行状态 + 作废日期 + 原凭证）+ 列头齐 → 口径说明七条 → **税率切 5% → 年累计应纳 98.60**、本次仍 0 → 切 2027-04（季度 2027Q2、已预缴仍 492.98、台账空态）→ 税款缴纳页第五项（六卡 + 所得税输入 + 台账所得税列 + 已缴合计 755.06）→ 无 pageerror / 无 `code≠0`。`e2e/m149-tax-payment.mjs` 同步到新基线后 **44 OK / 0 FAIL**。截图 `e2e/m150/`。
+
+**文档**：`docs/income-tax-design.md`（§9 实测改为实测值并补「本轮修正」三条）；`AGENTS.md` 追加坑 282/283/284 并把 §7 换成 M150 段；`.gitignore` 加 `e2e/m150/`。
