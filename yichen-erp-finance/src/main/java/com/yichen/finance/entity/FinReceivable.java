@@ -20,6 +20,16 @@ public class FinReceivable extends BaseEntity {
     private Long bizId;
     private String bizNo;
     private BigDecimal amount;
+
+    /**
+     * 不含税金额（M145）：与 {@code amount}（含税合计）并存。
+     * <p>{@code amount} 的语义一分不改——账龄、信用敞口、资金计划、结算全读它；
+     * 本列只供分析与报表（毛利收入侧取它）。</p>
+     */
+    private BigDecimal netAmount;
+
+    /** 税额（M145）：{@code net_amount + tax_amount = amount}，退货冲减时两列必须同步回减 */
+    private BigDecimal taxAmount;
     private BigDecimal settledAmount;
     private BigDecimal invoicedAmount;
     private LocalDate dueDate;

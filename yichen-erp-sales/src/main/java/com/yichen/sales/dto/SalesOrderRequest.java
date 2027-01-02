@@ -31,6 +31,11 @@ public class SalesOrderRequest {
         private BigDecimal price;
         /** 行交货期：空 = 取订单日期（MRP 的需求日） */
         private LocalDate deliveryDate;
+        /**
+         * 行税率（M145，可空）：{@code 0.1300} = 13%。不传则取物料默认税率；
+         * 传了即作为本行快照，出库行继承它（同一物料卖给不同客户走不同税目是真实场景）。
+         */
+        private BigDecimal taxRate;
         private String remark;
     }
 }

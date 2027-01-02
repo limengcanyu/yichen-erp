@@ -35,6 +35,15 @@ public class SalesReturnItem extends BaseEntity {
     /** 原出库售价，服务端强制取 */
     private BigDecimal price;
     private BigDecimal amount;
+
+    /** 税率（M145）：继承<b>来源出库行</b>的快照，不重新取物料当前值 */
+    private BigDecimal taxRate;
+
+    /** 冲回的不含税收入（M145）：按本行金额重新价内拆分 */
+    private BigDecimal netAmount;
+
+    /** 冲回的销项税额（M145） */
+    private BigDecimal taxAmount;
     /** 成本单价（审核时按原出库成本摊出，仅供展示） */
     private BigDecimal unitCost;
     /** 本次退货成本金额（回冲 6401） */

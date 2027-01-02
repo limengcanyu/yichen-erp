@@ -186,6 +186,14 @@ public class SalesDeliveryService {
             item.setQuantity(reqItem.getQuantity());
             item.setPrice(orderItem.getPrice());
             item.setAmount(reqItem.getQuantity().multiply(orderItem.getPrice()));
+            // 税率继承订单行快照（M145 D2）：不重新读物料——物料改税率不该让已下单的行税额漂移。
+            // amount 仍是含税合计（D3），net/tax 由 TaxSplit 价内拆分，凭证与报表都读它（D4）
+            BigDecimal rate = com.yichen.common.util.TaxSplit.rateOf(orderItem.getTaxRate());
+            com.yichen.common.util.TaxSplit.Split salesSplit =
+                    com.yichen.common.util.TaxSplit.of(item.getAmount(), rate);
+            item.setTaxRate(rate);
+            item.setNetAmount(salesSplit.net());
+            item.setTaxAmount(salesSplit.tax());
             item.setRemark(reqItem.getRemark());
             item.setRowStatus("NORMAL");
             deliveryItemMapper.insert(item);
@@ -271,6 +279,9 @@ public class SalesDeliveryService {
         // 自动记账分录（收入确认 + 成本结转，两组借贷各自平衡）
         List<VoucherPostRequest.Line> voucherLines = new ArrayList<>();
         BigDecimal revenueTotal = BigDecimal.ZERO;
+        // M145：应收金额仍是含税合计（D7），净额/税额只做分析用；退货冲减时两者必须同步回减
+        BigDecimal netTotal = BigDecimal.ZERO;
+        BigDecimal taxTotal = BigDecimal.ZERO;
 
         for (SalesDeliveryItem item : items) {
             // 审核时再次校验超发（多张草稿排队时先审先得）
@@ -308,18 +319,34 @@ public class SalesDeliveryService {
             // M16-B：一次出库可能跨多个批次、各批成本不同，直接用分配结果的总金额（不能取「最近一条流水」）
             BigDecimal cost = issue.getTotalCostAmount();
             String summary = "销售出库-" + delivery.getDocNo();
+            // 价税分离（M145 D5）：收入组拆三行「借 1122 含税 / 贷 6001 净额 / 贷 2221-02 税额」。
+            // 历史行 net/tax 为 NULL 时 ofRow 兜底成「税 0、净额 = 合计」，等价于 M145 之前的两行
+            com.yichen.common.util.TaxSplit.Split salesSplit =
+                    com.yichen.common.util.TaxSplit.ofRow(revenue, item.getNetAmount(), item.getTaxAmount());
             if (revenue.signum() > 0) {
                 revenueTotal = revenueTotal.add(revenue);
+                netTotal = netTotal.add(salesSplit.net());
+                taxTotal = taxTotal.add(salesSplit.tax());
                 VoucherPostRequest.Line ar = new VoucherPostRequest.Line();
                 ar.setSubjectCode("1122");
                 ar.setSummary(summary);
                 ar.setDebitAmount(revenue);
                 voucherLines.add(ar);
-                VoucherPostRequest.Line income = new VoucherPostRequest.Line();
-                income.setSubjectCode("6001");
-                income.setSummary(summary);
-                income.setCreditAmount(revenue);
-                voucherLines.add(income);
+                // 坑 35：金额为 0 的分录会被 FinanceService.post 拒掉，必须逐行判断再 add
+                if (salesSplit.net().signum() > 0) {
+                    VoucherPostRequest.Line income = new VoucherPostRequest.Line();
+                    income.setSubjectCode("6001");
+                    income.setSummary(summary);
+                    income.setCreditAmount(salesSplit.net());
+                    voucherLines.add(income);
+                }
+                if (salesSplit.hasTax()) {
+                    VoucherPostRequest.Line outputTax = new VoucherPostRequest.Line();
+                    outputTax.setSubjectCode("2221-02");
+                    outputTax.setSummary("销售销项税-" + delivery.getDocNo());
+                    outputTax.setCreditAmount(salesSplit.tax());
+                    voucherLines.add(outputTax);
+                }
             }
             if (cost.signum() > 0) {
                 VoucherPostRequest.Line cogs = new VoucherPostRequest.Line();
@@ -361,6 +388,9 @@ public class SalesDeliveryService {
             arReq.setBizId(delivery.getId());
             arReq.setBizNo(delivery.getDocNo());
             arReq.setAmount(revenueTotal);
+            // M145 D7：amount 仍含税（账龄/信用/资金计划读它），net/tax 只供分析与报表
+            arReq.setNetAmount(netTotal);
+            arReq.setTaxAmount(taxTotal);
             // 账龄基准日 = 出库日，不是审核时刻（M50）
             arReq.setBizDate(delivery.getDeliveryDate());
             arReq.setDueDate(delivery.getDeliveryDate() == null ? null

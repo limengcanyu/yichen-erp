@@ -451,6 +451,12 @@ public class SalesOrderService {
             if (!seen.add(item.getMaterialId())) {
                 throw new BusinessException(ErrorCode.PARAM_ERROR, "同一物料不能重复出现多条明细");
             }
+            // 税率（M145）：0~100%，允许 0（免税/零税率货物）；范围外的请求在入口就挡，
+            // 不能让 TaxSplit 的 IllegalArgumentException 变成 500
+            if (item.getTaxRate() != null
+                    && (item.getTaxRate().signum() < 0 || item.getTaxRate().compareTo(BigDecimal.ONE) > 0)) {
+                throw new BusinessException(ErrorCode.PARAM_ERROR, "明细税率必须在 0~1 之间（如 0.13 = 13%）");
+            }
         }
     }
 
@@ -475,6 +481,18 @@ public class SalesOrderService {
             item.setAgreementId(PriceQuoteView.AGREEMENT.equals(quote.getSource()) ? quote.getAgreementId() : null);
             item.setAgreementPrice(quote.getAgreementPrice());
             item.setAmount(item.getQuantity().multiply(item.getPrice()));
+            // 税率快照（M145）：请求显式传优先，否则取物料默认税率；
+            // amount 仍是含税合计（D3），净额/税额由 TaxSplit 价内拆分而来（D4，与采购侧同一个工具）
+            BigDecimal rate = req.getTaxRate();
+            if (rate == null) {
+                BaseMaterial mat = materialMapper.selectById(req.getMaterialId());
+                rate = mat == null ? BigDecimal.ZERO : com.yichen.common.util.TaxSplit.rateOf(mat.getTaxRate());
+            }
+            com.yichen.common.util.TaxSplit.Split salesSplit =
+                    com.yichen.common.util.TaxSplit.of(item.getAmount(), rate);
+            item.setTaxRate(rate);
+            item.setNetAmount(salesSplit.net());
+            item.setTaxAmount(salesSplit.tax());
             item.setDeliveredQty(BigDecimal.ZERO);
             // 行交期留空 = 取订单日期：MRP 必须每行都有需求日，空值会让需求在某次查询里凭空消失
             item.setDeliveryDate(req.getDeliveryDate() != null ? req.getDeliveryDate()

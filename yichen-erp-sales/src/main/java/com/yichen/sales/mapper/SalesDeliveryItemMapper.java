@@ -21,4 +21,23 @@ public interface SalesDeliveryItemMapper extends BaseMapper<SalesDeliveryItem> {
     @Select("SELECT COALESCE(SUM(returned_qty), 0) FROM sales_delivery_item "
             + "WHERE order_item_id = #{orderItemId} AND deleted = FALSE")
     BigDecimal sumReturnedByOrderItem(@Param("orderItemId") Long orderItemId);
+
+    /**
+     * 价税分离不一致的出库行（M145 关账检查 {@code TAX_SPLIT_INCONSISTENT}，WARN）。
+     *
+     * <p>为什么要单独查行表：出库行是销项税额的<b>源头</b>，凭证「借 1122 含税 / 贷 6001 净额 /
+     * 贷 2221-02 税额」就是按它拼的——应付/应收错了可能只是台账错，行错了等于凭证本身错。</p>
+     *
+     * <p>只查 net/tax <b>都非空</b>的行：V109 之前的历史行两列是 NULL，那属于「未拆分」而不是「拆错」。
+     * 容差 0.01 按界面显示精度取（坑 42）。行表没有单号，join 头部取 {@code doc_no} 便于点名。</p>
+     */
+    @Select("""
+            SELECT d.id, h.doc_no AS doc_no, d.amount, d.net_amount, d.tax_amount
+            FROM sales_delivery_item d
+            JOIN sales_delivery h ON h.id = d.delivery_id AND h.deleted = FALSE
+            WHERE d.deleted = FALSE AND d.net_amount IS NOT NULL AND d.tax_amount IS NOT NULL
+              AND ABS(d.net_amount + d.tax_amount - d.amount) > 0.01
+            ORDER BY d.id
+            """)
+    java.util.List<java.util.Map<String, Object>> selectTaxSplitInconsistent();
 }

@@ -26,6 +26,9 @@ import java.util.Map;
  * <ol>
  *   <li><b>基底只算已审核出库行</b>（D1）：订单行是承诺价、未发货没有收入，混进来就与 6001 的发生额脱节。
  *       收入确认点是出库审核（{@code SalesDeliveryService} 记 {@code 贷 6001 / 借 6401}）。</li>
+ *   <li><b>收入取净额、成本已净额（M145 D9）</b>：出库/退货行优先读 {@code net_amount}，历史行（NULL）
+ *       兜底读 {@code amount}。M144 之后入库成本已是净额，若收入仍按含税，毛利会系统性高估一个税点；
+ *       两边都净额，毛利率才能按真值解释。</li>
  *   <li><b>成本查不到要单列，不能当 0</b>（D6）：成本 0 → 毛利率 100%，用户会拿这个数去定价、去考核销售。
  *       {@code costMissingLines} / {@code costMissingRevenue} 就是把「不知道」摆出来。</li>
  *   <li><b>分母 ≤ 0 的毛利率是 null 不是 0</b>（D7）：0 元出库（赠品）与净退货为负时，比率没有定义。</li>

@@ -24,6 +24,15 @@ public class SalesDeliveryItem extends BaseEntity {
     private BigDecimal quantity;
     private BigDecimal price;
     private BigDecimal amount;
+
+    /** 税率（M145）：继承销售订单行快照，凭证按它把收入拆成「净额 + 销项税」 */
+    private BigDecimal taxRate;
+
+    /** 不含税收入（M145）：历史行为 NULL（读取侧按「税 0、净额=合计」兜底） */
+    private BigDecimal netAmount;
+
+    /** 销项税额（M145）：{@code tax = amount − net} */
+    private BigDecimal taxAmount;
     /** 已退货数量（M44）：可退量 = quantity − returned_qty；订单行可补发量也认它 */
     private BigDecimal returnedQty;
     /** 该行实际出库成本（M44 起审核时回写）：销售退货「按原成本回冲」的唯一可靠来源 */

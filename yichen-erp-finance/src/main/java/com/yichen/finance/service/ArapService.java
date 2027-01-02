@@ -131,6 +131,10 @@ public class ArapService {
         ar.setBizId(req.getBizId());
         ar.setBizNo(req.getBizNo());
         ar.setAmount(req.getAmount().setScale(4, RoundingMode.HALF_UP));
+        // 价税分离（M145）：amount 仍是含税合计（账龄/信用敞口/资金计划都读它），
+        // net/tax 只做分析用；不传就留空（历史口径，关账检查不会碰）
+        ar.setNetAmount(req.getNetAmount() == null ? null : req.getNetAmount().setScale(4, RoundingMode.HALF_UP));
+        ar.setTaxAmount(req.getTaxAmount() == null ? null : req.getTaxAmount().setScale(4, RoundingMode.HALF_UP));
         ar.setSettledAmount(BigDecimal.ZERO);
         ar.setInvoicedAmount(BigDecimal.ZERO);
         ar.setDueDate(req.getDueDate());
@@ -277,6 +281,23 @@ public class ArapService {
     @Transactional
     public FinReceivable reduceReceivable(String bizType, Long bizId, BigDecimal amount, String remark,
                                           ArapAdjustSource source) {
+        return reduceReceivable(bizType, bizId, amount, null, null, remark, source);
+    }
+
+    /**
+     * 冲减应收并同步回减净额/税额（M145）。{@code reducePayable} 7 参重载的镜像。
+     *
+     * <p>为什么必须一起减：{@code net_amount + tax_amount} 必须恒等于 {@code amount}。只减含税合计
+     * 会让「净额 + 税额」停在旧值上，关账检查 {@code TAX_SPLIT_INCONSISTENT} 把**每一张被退过货的
+     * 出库单**都报成异常——这正是 M144 在采购侧真机踩到的坑 265，销售侧一次做对。</p>
+     *
+     * <p>{@code netAmount} / {@code taxAmount} 传 null 表示「不调整净税」；原行两列任一为 null
+     * （V109 之前的历史应收）时同样不动。</p>
+     */
+    @Transactional
+    public FinReceivable reduceReceivable(String bizType, Long bizId, BigDecimal amount,
+                                          BigDecimal netAmount, BigDecimal taxAmount,
+                                          String remark, ArapAdjustSource source) {
         if (amount == null || amount.signum() <= 0) return null;
         FinReceivable ar = receivableMapper.selectOne(new LambdaQueryWrapper<FinReceivable>()
                 .eq(FinReceivable::getBizType, bizType)
@@ -296,6 +317,12 @@ public class ArapService {
         }
         BigDecimal newAmount = total.subtract(amount);
         ar.setAmount(newAmount.setScale(4, RoundingMode.HALF_UP));
+        if (netAmount != null && ar.getNetAmount() != null) {
+            ar.setNetAmount(nz(ar.getNetAmount()).subtract(netAmount).setScale(4, RoundingMode.HALF_UP));
+        }
+        if (taxAmount != null && ar.getTaxAmount() != null) {
+            ar.setTaxAmount(nz(ar.getTaxAmount()).subtract(taxAmount).setScale(4, RoundingMode.HALF_UP));
+        }
         ar.setStatus(newAmount.subtract(settled).signum() <= 0
                 ? "SETTLED" : (settled.signum() > 0 ? "PARTIAL" : "OPEN"));
         ar.setRemark(StringUtils.hasText(ar.getRemark())

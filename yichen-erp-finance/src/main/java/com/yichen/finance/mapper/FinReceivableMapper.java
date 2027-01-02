@@ -46,4 +46,19 @@ public interface FinReceivableMapper extends BaseMapper<FinReceivable> {
             """)
     List<ReceivableCreditSnapshot> creditByCustomers(@Param("customerIds") List<Long> customerIds,
                                                      @Param("today") LocalDate today);
+
+    /**
+     * 价税分离不一致的应收行（M145 关账检查 {@code TAX_SPLIT_INCONSISTENT}，WARN）。
+     *
+     * <p>只查 net/tax <b>都非空</b>的行：V109 之前的历史行两列是 NULL，那属于「未拆分」而不是「拆错」
+     * （读取侧按税 0 兜底，见 {@code TaxSplit.ofRow}）。容差 0.01 按界面显示精度取（坑 42）。
+     */
+    @Select("""
+            SELECT id, doc_no, biz_no, amount, net_amount, tax_amount
+            FROM fin_receivable
+            WHERE deleted = FALSE AND net_amount IS NOT NULL AND tax_amount IS NOT NULL
+              AND ABS(net_amount + tax_amount - amount) > 0.01
+            ORDER BY id
+            """)
+    List<java.util.Map<String, Object>> selectTaxSplitInconsistent();
 }

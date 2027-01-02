@@ -20,6 +20,18 @@ public class SalesOrderItem extends BaseEntity {
     private BigDecimal quantity;
     private BigDecimal price;
     private BigDecimal amount;
+
+    /**
+     * 税率快照（M145）：{@code amount} 仍是<b>价税合计</b>，本行税率来自物料默认值或请求覆盖。
+     * <p>出库行继承它而不重新读物料——物料改税率不该让已下单的行税额漂移。</p>
+     */
+    private BigDecimal taxRate;
+
+    /** 不含税金额（M145）：{@code net = round(amount / (1 + rate))}，历史行为 NULL（按税 0 兜底） */
+    private BigDecimal netAmount;
+
+    /** 税额（M145）：{@code tax = amount − net}，保证两者相加等于 {@code amount} */
+    private BigDecimal taxAmount;
     private BigDecimal deliveredQty;
     /** 行级交货期（客户要求到货日） */
     private LocalDate deliveryDate;

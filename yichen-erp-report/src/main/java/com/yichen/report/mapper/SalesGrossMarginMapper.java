@@ -45,7 +45,7 @@ public interface SalesGrossMarginMapper {
      * （退货要留痕），报表回写会让并发刷新互相覆盖、{@code updated_time} 被刷新刷脏。</p>
      */
     @Select("SELECT " + COLS
-            + "       d.quantity AS qty, COALESCE(d.amount, 0) AS revenue, "
+            + "       d.quantity AS qty, COALESCE(d.net_amount, d.amount, 0) AS revenue, "
             + "       COALESCE(d.cost_amount, ("
             + "           SELECT SUM(t.cost_amount) FROM inv_transaction t "
             + "            WHERE t.deleted = FALSE AND t.trans_type = 'SALE_OUT' "
@@ -76,7 +76,7 @@ public interface SalesGrossMarginMapper {
             + "       r.material_id AS materialId, m.code AS materialCode, m.name AS materialName, "
             + "       fr.salesman_id AS salesmanId, COALESCE(u.real_name, u.username) AS salesmanName, "
             + "       oi.price_source AS priceSource, "
-            + "       -r.quantity AS qty, -COALESCE(r.amount, 0) AS revenue, "
+            + "       -r.quantity AS qty, -COALESCE(r.net_amount, r.amount, 0) AS revenue, "
             + "       -COALESCE(r.cost_amount, 0) AS cost "
             + "  FROM sales_return_item r "
             + "  JOIN sales_return rh ON rh.id = r.return_id AND rh.deleted = FALSE AND rh.status = 'APPROVED' "

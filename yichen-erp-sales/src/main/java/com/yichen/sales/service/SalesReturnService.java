@@ -78,6 +78,8 @@ public class SalesReturnService {
     private static final String SUBJECT_COGS = "6401";
     private static final String SUBJECT_INCOME = "6001";
     private static final String SUBJECT_AR = "1122";
+    /** 销项税额明细科目（M145，V108 已建）：2221 保留为父级、不直接记账 */
+    private static final String SUBJECT_OUTPUT_TAX = "2221-02";
 
     /** 来源单据类型：库存流水与应收都挂在原出库单上 */
     private static final String SRC_BIZ_TYPE = "SALES_DELIVERY";
@@ -274,6 +276,14 @@ public class SalesReturnService {
             item.setPrice(nz(src.getPrice()));
             item.setAmount(reqItem.getQuantity().multiply(nz(src.getPrice()))
                     .setScale(4, RoundingMode.HALF_UP));
+            // 税率继承来源出库行快照（M145 D6）：不重新取物料当前值（物料改税率不该让退货税额漂移），
+            // amount 仍是含税合计，net/tax 按本行金额重新价内拆分
+            BigDecimal rate = com.yichen.common.util.TaxSplit.rateOf(src.getTaxRate());
+            com.yichen.common.util.TaxSplit.Split returnSplit =
+                    com.yichen.common.util.TaxSplit.of(item.getAmount(), rate);
+            item.setTaxRate(rate);
+            item.setNetAmount(returnSplit.net());
+            item.setTaxAmount(returnSplit.tax());
             item.setUnitCost(BigDecimal.ZERO);
             item.setCostAmount(BigDecimal.ZERO);
             item.setRowStatus("NORMAL");
@@ -380,6 +390,9 @@ public class SalesReturnService {
         BigDecimal totalQty = BigDecimal.ZERO;
         BigDecimal totalAmount = BigDecimal.ZERO;
         BigDecimal totalCost = BigDecimal.ZERO;
+        // M145：冲减应收时净额/税额必须一起减（坑 265），所以先按行汇总
+        BigDecimal totalNet = BigDecimal.ZERO;
+        BigDecimal totalTax = BigDecimal.ZERO;
         for (SalesReturnItem item : items) {
             SalesDeliveryItem src = deliveryItemMapper.selectById(item.getDeliveryItemId());
             BigDecimal itemCost = resolveItemCost(src, item, delivery);
@@ -400,11 +413,18 @@ public class SalesReturnService {
             totalQty = totalQty.add(item.getQuantity());
             totalAmount = totalAmount.add(nz(item.getAmount()));
             totalCost = totalCost.add(itemCost);
+            // 历史行（V109 之前）net/tax 为 NULL → ofRow 兜底成「税 0、净额 = 合计」
+            com.yichen.common.util.TaxSplit.Split returnSplit = com.yichen.common.util.TaxSplit.ofRow(
+                    nz(item.getAmount()), item.getNetAmount(), item.getTaxAmount());
+            totalNet = totalNet.add(returnSplit.net());
+            totalTax = totalTax.add(returnSplit.tax());
         }
 
         // 3) 冲减原出库单的应收（应收行粒度是出库单，一张退货单只挂一张出库单）
+        //    净额/税额一起减：只减含税合计会让 net + tax ≠ amount，关账检查立刻报红（M144 坑 265）
         if (totalAmount.signum() > 0) {
             arapService.reduceReceivable(SRC_BIZ_TYPE, delivery.getId(), totalAmount,
+                    totalNet, totalTax,
                     "销售退货 " + ret.getDocNo() + " 冲减 "
                             + totalAmount.stripTrailingZeros().toPlainString(),
                     // M83：把退货单（id/单号/业务日期）一并带下去，财务侧才能记进 fin_arap_adjust
@@ -428,13 +448,25 @@ public class SalesReturnService {
                 cogs.setCreditAmount(totalCost);
                 lines.add(cogs);
             }
-            // 收入回冲：借 6001 / 贷 1122
+            // 收入回冲（M145 D6）：借 6001 净额 / 借 2221-02 销项税 / 贷 1122 含税合计
+            // 历史行 net/tax 为 NULL 时按「税 0、净额 = 合计」兜底，等价于 M145 之前的两行
             if (totalAmount.signum() > 0) {
-                VoucherPostRequest.Line income = new VoucherPostRequest.Line();
-                income.setSubjectCode(SUBJECT_INCOME);
-                income.setSummary(summary);
-                income.setDebitAmount(totalAmount);
-                lines.add(income);
+                com.yichen.common.util.TaxSplit.Split reverse =
+                        com.yichen.common.util.TaxSplit.ofRow(totalAmount, totalNet, totalTax);
+                if (reverse.net().signum() > 0) {
+                    VoucherPostRequest.Line income = new VoucherPostRequest.Line();
+                    income.setSubjectCode(SUBJECT_INCOME);
+                    income.setSummary(summary);
+                    income.setDebitAmount(reverse.net());
+                    lines.add(income);
+                }
+                if (reverse.hasTax()) {
+                    VoucherPostRequest.Line outputTax = new VoucherPostRequest.Line();
+                    outputTax.setSubjectCode(SUBJECT_OUTPUT_TAX);
+                    outputTax.setSummary("销售退货冲销项税-" + ret.getDocNo());
+                    outputTax.setDebitAmount(reverse.tax());
+                    lines.add(outputTax);
+                }
                 VoucherPostRequest.Line ar = new VoucherPostRequest.Line();
                 ar.setSubjectCode(SUBJECT_AR);
                 ar.setSummary(summary);
