@@ -44,6 +44,12 @@ public class SalesReturnItem extends BaseEntity {
 
     /** 冲回的销项税额（M145） */
     private BigDecimal taxAmount;
+
+    /**
+     * 价税模式快照（M146）：{@code INCLUSIVE} 价内（单价含税）/ {@code EXCLUSIVE} 价外（单价不含税）。
+     * <p>从上游行继承而非按当前单据头重取——上游改了口径也不该让已下的行金额漂移。</p>
+     */
+    private String taxMode;
     /** 成本单价（审核时按原出库成本摊出，仅供展示） */
     private BigDecimal unitCost;
     /** 本次退货成本金额（回冲 6401） */

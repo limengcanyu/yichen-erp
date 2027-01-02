@@ -646,6 +646,9 @@ public class SubcontractService {
             item.setUnitCost(unitCost);
             // 行 net = 组件 + 加工费净额，net + tax = 组件 + 加工费（拆分见上方 procSplit）
             item.setTaxRate(taxRate);
+            // 价税模式（M146 D7）：委外收货**固定价内**——没有订单行可继承，且加工费报价
+            // 在国内惯例谈的是含税价，所以一期不开开关，落库值显式写成 INCLUSIVE 以便后续翻开关时能区分。
+            item.setTaxMode(com.yichen.common.util.TaxMode.INCLUSIVE);
             item.setNetAmount(componentCost.add(procSplit.net()));
             item.setTaxAmount(procSplit.tax());
             item.setDocNo(receipt.getDocNo());

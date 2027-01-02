@@ -24,6 +24,13 @@ public class SalesOrder extends BaseEntity {
     /** 账期天数，覆盖客户默认；NULL = 用客户账期（M38） */
     private Integer paymentDays;
     private BigDecimal totalAmount;
+
+    /**
+     * 价税模式（M146）：{@code INCLUSIVE} 价内（单价含税，默认）/ {@code EXCLUSIVE} 价外（单价不含税）。
+     * <p>整张单一个口径；行上同样快照该值，出库/入库行继承订单行、退货行继承来源行，
+     * 所以「同一张单一半价内一半价外」不可能出现。</p>
+     */
+    private String taxMode;
     private Long auditorId;
     private LocalDateTime auditTime;
 

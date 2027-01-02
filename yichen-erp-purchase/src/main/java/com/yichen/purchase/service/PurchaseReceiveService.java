@@ -178,13 +178,19 @@ public class PurchaseReceiveService {
             item.setMaterialId(orderItem.getMaterialId());
             item.setQuantity(reqItem.getQuantity());
             item.setPrice(orderItem.getPrice());
-            item.setAmount(reqItem.getQuantity().multiply(orderItem.getPrice()));
+            BigDecimal entryAmount = reqItem.getQuantity().multiply(orderItem.getPrice());
             // 价税分离（M144）：税率<b>继承订单行快照</b>（订单行又来自下单时的物料默认值），
             // 不重取物料当前税率——物料事后调税率不该让已入库的进项税漂移（设计 R5/判据 9）。
+            // 金额口径同样继承订单行（M146）：价外时 price 是净价，合计由 净额 + 税额 得出
             BigDecimal rate = com.yichen.common.util.TaxSplit.rateOf(orderItem.getTaxRate());
-            com.yichen.common.util.TaxSplit.Split taxSplit =
-                    com.yichen.common.util.TaxSplit.of(item.getAmount(), rate);
+            String mode = com.yichen.common.util.TaxMode.normalize(orderItem.getTaxMode());
+            boolean exclusive = com.yichen.common.util.TaxMode.isExclusive(mode);
+            com.yichen.common.util.TaxSplit.Split taxSplit = exclusive
+                    ? com.yichen.common.util.TaxSplit.ofExclusive(entryAmount, rate)
+                    : com.yichen.common.util.TaxSplit.of(entryAmount, rate);
+            item.setAmount(exclusive ? taxSplit.net().add(taxSplit.tax()) : entryAmount);
             item.setTaxRate(rate);
+            item.setTaxMode(mode);
             item.setNetAmount(taxSplit.net());
             item.setTaxAmount(taxSplit.tax());
             // 批次空值存 null（不归一成 DEFAULT）：null 表示「未指定批次」，明细才看得出这是默认桶入库

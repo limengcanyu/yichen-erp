@@ -344,10 +344,12 @@ public class PurchaseOrderService {
         order.setSourcePrId(sourcePrId);
         order.setSourcePrNo(sourcePrNo);
         order.setStatus("DRAFT");
+        // 价税模式（M146）：留空 = 含税，与全部历史单据一致
+        order.setTaxMode(com.yichen.common.util.TaxMode.normalize(req.getTaxMode()));
         order.setDocNo(generateDocNo(tenantId));
         orderMapper.insert(order);
 
-        BigDecimal total = saveItems(order.getId(), tenantId, req.getItems());
+        BigDecimal total = saveItems(order.getId(), tenantId, req.getItems(), order.getTaxMode());
         order.setTotalAmount(total);
         order.setDeliveryDate(earliestDelivery(order.getId()));
         orderMapper.updateById(order);
@@ -379,6 +381,10 @@ public class PurchaseOrderService {
         order.setSupplierId(req.getSupplierId());
         order.setOrderDate(req.getOrderDate() != null ? req.getOrderDate() : order.getOrderDate());
         order.setRemark(req.getRemark());
+        // 价税模式（M146）：留空 = 保留原口径（不是改回含税），显式传才切换
+        if (req.getTaxMode() != null) {
+            order.setTaxMode(com.yichen.common.util.TaxMode.normalize(req.getTaxMode()));
+        }
         // 驳回单修改后回到草稿
         if ("REJECTED".equals(order.getStatus())) {
             order.setStatus("DRAFT");
@@ -388,7 +394,7 @@ public class PurchaseOrderService {
         // 明细整体替换：先删旧明细，再插入新明细
         itemMapper.delete(new LambdaQueryWrapper<PurchaseOrderItem>().eq(PurchaseOrderItem::getOrderId, id));
         Long tenantId = order.getTenantId() != null ? order.getTenantId() : 1L;
-        BigDecimal total = saveItems(id, tenantId, req.getItems());
+        BigDecimal total = saveItems(id, tenantId, req.getItems(), order.getTaxMode());
         order.setTotalAmount(total);
         // updateById 跳 null：清空交期要显式 set
         LocalDate earliest = earliestDelivery(id);
@@ -538,6 +544,12 @@ public class PurchaseOrderService {
     }
 
     private void validateRequest(PurchaseOrderRequest req) {
+        // 价税模式只允许含税/不含税（M146，D10）
+        try {
+            com.yichen.common.util.TaxMode.normalize(req.getTaxMode());
+        } catch (IllegalArgumentException e) {
+            throw new BusinessException(ErrorCode.PARAM_ERROR, e.getMessage());
+        }
         if (req.getSupplierId() == null) {
             throw new BusinessException(ErrorCode.PARAM_ERROR, "供应商不能为空");
         }
@@ -580,7 +592,8 @@ public class PurchaseOrderService {
     }
 
     /** 保存明细并计算总金额（数量*单价，4 位小数） */
-    private BigDecimal saveItems(Long orderId, Long tenantId, List<PurchaseOrderRequest.Item> items) {
+    private BigDecimal saveItems(Long orderId, Long tenantId, List<PurchaseOrderRequest.Item> items,
+                                 String taxMode) {
         BigDecimal total = BigDecimal.ZERO;
         PurchaseOrder order = orderMapper.selectById(orderId);
         LocalDate baseDate = order != null && order.getOrderDate() != null ? order.getOrderDate() : LocalDate.now();
@@ -595,27 +608,32 @@ public class PurchaseOrderService {
             // 无论走哪支都要算一次 quote：快照和来源都来自它，不能只在取价分支里查。
             var supplierId = order != null ? order.getSupplierId() : null;
             var quote = priceResolver.resolve(supplierId, req.getMaterialId(), baseDate);
-            BigDecimal price = req.getPrice();
-            if (price == null) {
-                price = quote.getPrice() == null ? BigDecimal.ZERO : quote.getPrice();
-                item.setPriceSource(quote.getSource());
-            } else {
-                item.setPriceSource(PurchasePriceQuoteView.MANUAL);
-            }
-            item.setAgreementId(quote.getAgreementId());
-            item.setAgreementPrice(quote.getAgreementPrice());
-            item.setPrice(price);
-            item.setAmount(req.getQuantity().multiply(price));
-            // 税率快照（M144）：请求显式传优先（同一物料不同供应商/不同税目不罕见），
-            // 否则取物料默认税率；amount 仍是含税合计，净额/税额由 TaxSplit 价内拆分而来。
             BigDecimal rate = req.getTaxRate();
             if (rate == null) {
                 BaseMaterial mat = materialMapper.selectById(req.getMaterialId());
                 rate = mat == null ? BigDecimal.ZERO : com.yichen.common.util.TaxSplit.rateOf(mat.getTaxRate());
             }
-            com.yichen.common.util.TaxSplit.Split taxSplit =
-                    com.yichen.common.util.TaxSplit.of(item.getAmount(), rate);
+            boolean exclusive = com.yichen.common.util.TaxMode.isExclusive(taxMode);
+            boolean manual = req.getPrice() != null;
+            BigDecimal grossPrice = manual ? req.getPrice()
+                    : (quote.getPrice() == null ? BigDecimal.ZERO : quote.getPrice());
+            // D8：供应商协议 / 最近采购价 / 物料参考进价一律按含税维护，价外单据自动取价时倒算净单价
+            BigDecimal price = exclusive && !manual
+                    ? com.yichen.common.util.TaxSplit.of(grossPrice, rate).net()
+                    : grossPrice;
+            item.setPriceSource(manual ? PurchasePriceQuoteView.MANUAL : quote.getSource());
+            item.setAgreementId(quote.getAgreementId());
+            item.setAgreementPrice(quote.getAgreementPrice());
+            item.setPrice(price);
+            // 金额口径（M146）：价内时 qty × price 就是含税合计；价外时它是净额，合计由 净额 + 税额 得出
+            BigDecimal entryAmount = req.getQuantity().multiply(price);
+            com.yichen.common.util.TaxSplit.Split taxSplit = exclusive
+                    ? com.yichen.common.util.TaxSplit.ofExclusive(entryAmount, rate)
+                    : com.yichen.common.util.TaxSplit.of(entryAmount, rate);
+            // amount 在任何口径下都是价税合计（D1）
+            item.setAmount(exclusive ? taxSplit.net().add(taxSplit.tax()) : entryAmount);
             item.setTaxRate(rate);
+            item.setTaxMode(taxMode);
             item.setNetAmount(taxSplit.net());
             item.setTaxAmount(taxSplit.tax());
             item.setRemark(req.getRemark());

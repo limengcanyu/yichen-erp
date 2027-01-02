@@ -77,6 +77,31 @@ public final class TaxSplit {
         return v == null ? BigDecimal.ZERO : v;
     }
 
+    /**
+     * 价外拆分（M146）：{@code net} 是<b>不含税</b>金额，税额另加。
+     *
+     * <p>{@code tax = round(net × rate, 4)}，调用方把合计写成 {@code net + tax}，
+     * 于是 {@code net + tax == amount} 仍然恒成立（与价内同一条不变量，坑 35/42）。</p>
+     *
+     * <p>与 {@link #of} 的分工由 {@link TaxMode} 决定：价内是「已知含税总额倒算净额」（带一次除法），
+     * 价外是「已知净额正算税额」（不带除法，因此 {@code net} 与 {@code qty × price} 精确相等）。</p>
+     *
+     * @param net  不含税金额（null 视为 0）
+     * @param rate 税率（null 视为 0；0.1300 = 13%）
+     * @return 净额与税额，净额原样返回，税额按 4 位四舍五入
+     */
+    public static Split ofExclusive(BigDecimal net, BigDecimal rate) {
+        BigDecimal n = nz(net).setScale(SCALE, RoundingMode.HALF_UP);
+        BigDecimal r = nz(rate);
+        if (r.signum() < 0 || r.compareTo(MAX_RATE) > 0) {
+            throw new IllegalArgumentException("税率必须在 0~1 之间：" + r.toPlainString());
+        }
+        if (r.signum() == 0 || n.signum() == 0) {
+            return new Split(n, BigDecimal.ZERO.setScale(SCALE, RoundingMode.HALF_UP));
+        }
+        return new Split(n, n.multiply(r).setScale(SCALE, RoundingMode.HALF_UP));
+    }
+
     /** 拆分结果：不含税金额 + 税额 */
     public record Split(BigDecimal net, BigDecimal tax) {
         public boolean hasTax() {

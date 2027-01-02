@@ -185,13 +185,18 @@ public class SalesDeliveryService {
             item.setSerialNos(reqItem.getSerialNos());
             item.setQuantity(reqItem.getQuantity());
             item.setPrice(orderItem.getPrice());
-            item.setAmount(reqItem.getQuantity().multiply(orderItem.getPrice()));
-            // 税率继承订单行快照（M145 D2）：不重新读物料——物料改税率不该让已下单的行税额漂移。
-            // amount 仍是含税合计（D3），net/tax 由 TaxSplit 价内拆分，凭证与报表都读它（D4）
+            BigDecimal entryAmount = reqItem.getQuantity().multiply(orderItem.getPrice());
+            // 税率与金额口径都继承订单行快照（M145/M146 D2）：不重新读物料、不按单据头重取口径，
+            // 上游改了税率或口径也不该让已下单的行金额漂移。amount 恒为含税合计（D1）
             BigDecimal rate = com.yichen.common.util.TaxSplit.rateOf(orderItem.getTaxRate());
-            com.yichen.common.util.TaxSplit.Split salesSplit =
-                    com.yichen.common.util.TaxSplit.of(item.getAmount(), rate);
+            String mode = com.yichen.common.util.TaxMode.normalize(orderItem.getTaxMode());
+            boolean exclusive = com.yichen.common.util.TaxMode.isExclusive(mode);
+            com.yichen.common.util.TaxSplit.Split salesSplit = exclusive
+                    ? com.yichen.common.util.TaxSplit.ofExclusive(entryAmount, rate)
+                    : com.yichen.common.util.TaxSplit.of(entryAmount, rate);
+            item.setAmount(exclusive ? salesSplit.net().add(salesSplit.tax()) : entryAmount);
             item.setTaxRate(rate);
+            item.setTaxMode(mode);
             item.setNetAmount(salesSplit.net());
             item.setTaxAmount(salesSplit.tax());
             item.setRemark(reqItem.getRemark());

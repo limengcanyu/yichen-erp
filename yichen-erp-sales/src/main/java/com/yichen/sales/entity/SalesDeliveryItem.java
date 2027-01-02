@@ -33,6 +33,12 @@ public class SalesDeliveryItem extends BaseEntity {
 
     /** 销项税额（M145）：{@code tax = amount − net} */
     private BigDecimal taxAmount;
+
+    /**
+     * 价税模式快照（M146）：{@code INCLUSIVE} 价内（单价含税）/ {@code EXCLUSIVE} 价外（单价不含税）。
+     * <p>从上游行继承而非按当前单据头重取——上游改了口径也不该让已下的行金额漂移。</p>
+     */
+    private String taxMode;
     /** 已退货数量（M44）：可退量 = quantity − returned_qty；订单行可补发量也认它 */
     private BigDecimal returnedQty;
     /** 该行实际出库成本（M44 起审核时回写）：销售退货「按原成本回冲」的唯一可靠来源 */

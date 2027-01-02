@@ -39,6 +39,12 @@ public class PurSubcontractReceiptItem extends BaseEntity {
     /** 加工费进项税额（M144）：只有加工费部分有税 */
     private BigDecimal taxAmount;
 
+    /**
+     * 价税模式快照（M146）：{@code INCLUSIVE} 价内（单价含税）/ {@code EXCLUSIVE} 价外（单价不含税）。
+     * <p>从上游行继承而非按当前单据头重取——上游改了口径也不该让已下的行金额漂移。</p>
+     */
+    private String taxMode;
+
     @TableField(exist = false)
     private String materialCode;
     @TableField(exist = false)

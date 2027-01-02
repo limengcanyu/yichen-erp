@@ -16,6 +16,13 @@ public class PurchaseOrderRequest {
     /** 账期天数，留空用供应商账期（M38） */
     private Integer paymentDays;
     private String remark;
+
+    /**
+     * 价税模式（M146，可空）：{@code INCLUSIVE} 价内（行单价含税，默认）/ {@code EXCLUSIVE} 价外（行单价不含税）。
+     * <p>整张单一个口径。留空 = 含税，与全部历史单据一致；切换口径由前端换算单价、金额不变。</p>
+     */
+    private String taxMode;
+
     private List<Item> items;
 
     @Data

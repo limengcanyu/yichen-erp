@@ -33,6 +33,12 @@ public class PurchaseReceiveItem extends BaseEntity {
 
     /** 进项税额（M144）：{@code tax = amount − net}，入库凭证据此记 2221-01 */
     private BigDecimal taxAmount;
+
+    /**
+     * 价税模式快照（M146）：{@code INCLUSIVE} 价内（单价含税）/ {@code EXCLUSIVE} 价外（单价不含税）。
+     * <p>从上游行继承而非按当前单据头重取——上游改了口径也不该让已下的行金额漂移。</p>
+     */
+    private String taxMode;
     private String rowStatus;
     /** 已被已开票发票占用的数量（M12-K-B），开票累加、作废回退 */
     private BigDecimal invoicedQty;

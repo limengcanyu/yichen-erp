@@ -274,14 +274,19 @@ public class SalesReturnService {
             item.setQuantity(reqItem.getQuantity());
             // 原出库售价：服务端强制取，前端传什么都不看（设计 §5①）
             item.setPrice(nz(src.getPrice()));
-            item.setAmount(reqItem.getQuantity().multiply(nz(src.getPrice()))
-                    .setScale(4, RoundingMode.HALF_UP));
+            BigDecimal entryAmount = reqItem.getQuantity().multiply(nz(src.getPrice()))
+                    .setScale(4, RoundingMode.HALF_UP);
             // 税率继承来源出库行快照（M145 D6）：不重新取物料当前值（物料改税率不该让退货税额漂移），
-            // amount 仍是含税合计，net/tax 按本行金额重新价内拆分
+            // amount 仍是含税合计；金额口径同样继承来源出库行（M146），价外行 price 是净价
             BigDecimal rate = com.yichen.common.util.TaxSplit.rateOf(src.getTaxRate());
-            com.yichen.common.util.TaxSplit.Split returnSplit =
-                    com.yichen.common.util.TaxSplit.of(item.getAmount(), rate);
+            String mode = com.yichen.common.util.TaxMode.normalize(src.getTaxMode());
+            boolean exclusive = com.yichen.common.util.TaxMode.isExclusive(mode);
+            com.yichen.common.util.TaxSplit.Split returnSplit = exclusive
+                    ? com.yichen.common.util.TaxSplit.ofExclusive(entryAmount, rate)
+                    : com.yichen.common.util.TaxSplit.of(entryAmount, rate);
+            item.setAmount(exclusive ? returnSplit.net().add(returnSplit.tax()) : entryAmount);
             item.setTaxRate(rate);
+            item.setTaxMode(mode);
             item.setNetAmount(returnSplit.net());
             item.setTaxAmount(returnSplit.tax());
             item.setUnitCost(BigDecimal.ZERO);

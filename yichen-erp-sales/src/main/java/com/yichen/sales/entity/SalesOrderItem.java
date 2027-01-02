@@ -32,6 +32,12 @@ public class SalesOrderItem extends BaseEntity {
 
     /** 税额（M145）：{@code tax = amount − net}，保证两者相加等于 {@code amount} */
     private BigDecimal taxAmount;
+
+    /**
+     * 价税模式快照（M146）：{@code INCLUSIVE} 价内（单价含税）/ {@code EXCLUSIVE} 价外（单价不含税）。
+     * <p>从上游行继承而非按当前单据头重取——上游改了口径也不该让已下的行金额漂移。</p>
+     */
+    private String taxMode;
     private BigDecimal deliveredQty;
     /** 行级交货期（客户要求到货日） */
     private LocalDate deliveryDate;
