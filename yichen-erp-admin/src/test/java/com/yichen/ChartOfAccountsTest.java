@@ -65,7 +65,7 @@ class ChartOfAccountsTest extends PostgresIntegrationTest {
     // ------------------------------------------------------------ 1 种子完整性
 
     @Test
-    @DisplayName("V108 后科目表 55 个：资产 21 / 负债 11 / 权益 5 / 收入 5 / 支出 13")
+    @DisplayName("V111 后科目表 58 个：资产 21 / 负债 14 / 权益 5 / 收入 5 / 支出 13")
     void seedAccountsComplete() {
         List<FinAccount> all = accountMapper.selectList(null).stream()
                 .filter(a -> !TEST_ONLY_CODES.contains(a.getCode()))
@@ -74,13 +74,14 @@ class ChartOfAccountsTest extends PostgresIntegrationTest {
         Map<String, Long> byCategory = all.stream()
                 .collect(Collectors.groupingBy(FinAccount::getCategory, Collectors.counting()));
 
-        assertEquals(55, all.size(), "总数变了要同步设计文档 §4 与 AGENTS.md 的科目清单；实际科目="
+        assertEquals(58, all.size(), "总数变了要同步设计文档 §4 与 AGENTS.md 的科目清单；实际科目="
                 + all.stream().map(FinAccount::getCode).sorted().collect(Collectors.joining(",")));
         assertEquals(21L, byCategory.getOrDefault("ASSET", 0L),
                 "V65 委外多了 1408；V72 存货跌价多了 1471（备抵）；V91 采购发票价差多了 1404（材料成本差异）；"
                         + "V106 坏账准备多了 1231（备抵）");
-        assertEquals(11L, byCategory.getOrDefault("LIABILITY", 0L),
-                "V108 增值税多了 2221-01 进项税额 / 2221-02 销项税额两个明细科目（2221 保留为父级不记账）");
+        assertEquals(14L, byCategory.getOrDefault("LIABILITY", 0L),
+                "V108 增值税多了 2221-01 进项税额 / 2221-02 销项税额；V111 附加税费多了 "
+                        + "2221-03 城建税 / 2221-04 教育费附加 / 2221-05 地方教育附加（2221 保留为父级不记账）");
         assertEquals(5L, byCategory.getOrDefault("EQUITY", 0L));
         assertEquals(5L, byCategory.getOrDefault("INCOME", 0L));
 

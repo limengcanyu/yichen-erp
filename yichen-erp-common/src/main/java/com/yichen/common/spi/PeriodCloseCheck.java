@@ -74,6 +74,16 @@ public interface PeriodCloseCheck {
      */
     String TAX_SPLIT_INCONSISTENT = "TAX_SPLIT_INCONSISTENT";
 
+    /**
+     * 本期应纳增值税为正、但没计提附加税费（M148）：城建税与两项教育费附加按应纳额比例计征，
+     * 计提了才有 6403 税金及附加，不提醒就永远漏掉一笔费用（利润表高估利润、负债低估）。
+     *
+     * <p>判据是「<b>基数对不对</b>」而不是「有没有单」：已计提但应纳额在那之后变了（新增出库/退货），
+     * 基数与当期应纳不一致同样要重提——这与 {@link #BAD_DEBT_NOT_PROVISIONED}（按期末账龄重算目标）
+     * 同一思路。留抵月份（应纳 ≤ 0）直接 PASS，不问。
+     */
+    String SURCHARGE_NOT_PROVISIONED = "SURCHARGE_NOT_PROVISIONED";
+
     /** 系统应有的检查项全集：缺了要显性告诉用户（「全绿」不能是假的） */
     List<String> ALL_CODES = List.of(
             VOUCHER_UNBALANCED,
@@ -89,7 +99,8 @@ public interface PeriodCloseCheck {
             PROD_VARIANCE_UNCLOSED,
             PRICE_DIFF_UNALLOCATED,
             BAD_DEBT_NOT_PROVISIONED,
-            TAX_SPLIT_INCONSISTENT);
+            TAX_SPLIT_INCONSISTENT,
+            SURCHARGE_NOT_PROVISIONED);
 
     /** 严重级：BLOCK 硬拦（必须修好才能关账）/ WARN 可放行（必须填原因） */
     enum Severity {

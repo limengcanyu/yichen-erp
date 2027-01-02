@@ -129,7 +129,18 @@ public enum VoucherBizType {
      * {@code FinanceService.post} 的幂等键 {@code bizType + bizId} 会把计提那张凭证原样返回，
      * 反向凭证发不出去（AGENTS 坑 206）。
      */
-    BAD_DEBT_PROVISION_REVERSAL("坏账准备计提作废");
+    BAD_DEBT_PROVISION_REVERSAL("坏账准备计提作废"),
+    /**
+     * M148 附加税费计提：按应纳增值税额计提城建税 / 教育费附加 / 地方教育附加
+     * （借 6403 合计 / 贷 2221-03、2221-04、2221-05）。单独立码而不是复用 {@link #BAD_DEBT_PROVISION}——
+     * 基数取自增值税申报底稿，明细账上看不出「这是附加税」就得回去查表。
+     */
+    SURCHARGE_PROVISION("附加税费计提"),
+    /**
+     * M148 计提作废红冲。<b>不能复用 {@link #SURCHARGE_PROVISION}</b>：bizId 是同一张计提单，
+     * 幂等键会把计提那张凭证原样返回（AGENTS 坑 206）。
+     */
+    SURCHARGE_PROVISION_REVERSAL("附加税费计提作废");
 
     private final String label;
 
